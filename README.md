@@ -184,7 +184,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `eravon.dossier/1`（案件卷宗） | `base/docs/eravon-dossier-v1.md` |
 | Eravon 标准（链上合约，作为一处 `galeed.venue/1` 场所） | `base/docs/eravon-standard-v1.md` |
 | `galeed/1`、`galeed.roster/1`、`galeed.venue/1`、`galeed.papers/1` | `base/docs/galeed-v1.md`、`base/docs/galeed-roster-v1.md`、`base/docs/galeed-venue-v1.md`、`base/docs/galeed-papers-v1.md` |
-| `courtevidence/1`（证据清单） | `base/docs/courtevidence-v1.md` |
+| `courtevidence/2`（证据清单与判官收件钥；两种 `spec` 字面的清单都读，本家写出 `courtevidence/1`；证据只加密到后量子混合形收件钥） | `base/docs/courtevidence-v2.md`、`base/docs/courtevidence-v1.md` |
 | `eravon.complaint/1`（投诉文件） | `docs/complaint.md` |
 
 ## 许可
