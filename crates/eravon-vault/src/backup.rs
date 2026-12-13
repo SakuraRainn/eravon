@@ -1,5 +1,6 @@
 use crate::fault::{classify, Fault, Known};
 use crate::local::{Doc, Whose};
+use crate::records::{held_name, logical_of};
 use crate::roles::Role;
 use std::path::{Path, PathBuf};
 use eravon::json::{self, Value};
@@ -414,23 +415,6 @@ fn index_bytes(at: u64, held: &[(Doc, String)]) -> Vec<u8> {
     items.sort();
     items.dedup();
     json::canon_bytes(&obj(vec![("at", Value::Int(at)), ("form", s(INDEX_FORM)), ("items", Value::Arr(items.into_iter().map(Value::Str).collect()))]))
-}
-
-fn logical_of(f: &crate::local::Found, bytes: &[u8], key: &crate::keybox::LocalKey) -> Result<String, Fault> {
-    match crate::records::logical_under(&f.rel, crate::records::envelope_on_disk(&f.at, key))? {
-        Some(l) => Ok(l),
-        None => crate::local::logical_rel(f.doc, &f.rel, bytes),
-    }
-}
-
-fn held_name(whose: &Whose, logical: &str) -> String {
-    let home = match whose {
-        Whose::Machine => "machine".to_string(),
-        Whose::Loose => "loose".to_string(),
-        Whose::Kept { n } => format!("kept-{n}"),
-        Whose::Seat { id, seat } | Whose::Left { id, seat } => format!("{id}-{}", seat.as_str()),
-    };
-    format!("{home}|{logical}")
 }
 
 fn write_index(at: u64, held: &[(Doc, String)]) -> Result<(), Fault> {

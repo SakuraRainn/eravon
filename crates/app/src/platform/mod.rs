@@ -111,6 +111,16 @@ pub fn say_without_window(line: &str, sentence: &str) {
 }
 
 #[cfg(feature = "desktop")]
+pub fn open_package(path: &std::path::Path, form: Option<crate::update::Form>) -> bool {
+    imp::open_package(path, form)
+}
+
+#[cfg(not(feature = "desktop"))]
+pub fn open_package(_path: &std::path::Path, _form: Option<crate::update::Form>) -> bool {
+    false
+}
+
+#[cfg(feature = "desktop")]
 pub fn user_temp_dir() -> Option<std::path::PathBuf> {
     imp::user_temp_dir()
 }

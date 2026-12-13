@@ -38,15 +38,7 @@ pub fn accepts(verb: &str, homed: bool) -> Option<Vec<&'static str>> {
     ACCEPTS.iter().find(|(name, _, _, _)| *name == verb).map(|(_, shared, own, _)| flags(shared, own))
 }
 
-pub fn required(verb: &str, homed: bool) -> Vec<Need> {
-    if homed && HOME.iter().any(|(name, _)| *name == verb) {
-        return Vec::new();
-    }
-    let Some((_, shared, _, own)) = ACCEPTS.iter().find(|(name, _, _, _)| *name == verb) else { return Vec::new() };
-    let mut out: Vec<Need> = crate::shared::ctx_musts().iter().map(|f| f.trim_start_matches("--")).filter(|f| shared.contains(f)).map(Need::Flag).collect();
-    out.extend(own.iter().copied());
-    out
-}
+pub use crate::verbs_own::required;
 
 pub(crate) fn rest_keys_from(a: &Args) {
     let Some(path) = a.one("rest-keys") else { return };
@@ -146,16 +138,6 @@ pub(crate) fn entry_id_form(x: &str) -> String {
     }
 }
 
-fn reasons_listed() -> &'static [Reason] {
-    &Reason::ALL
-}
-
-
-fn down_listed() -> &'static [&'static str] {
-    &crate::codes_own::DOWN
-}
-
-
 pub(crate) fn contract(_a: &Args) -> Answer {
     let m = |k: Contract, v: Value| (k.as_str().to_string(), v);
     let names = |xs: &[&str]| Value::Arr(xs.iter().map(|x| s(x)).collect());
@@ -163,7 +145,7 @@ pub(crate) fn contract(_a: &Args) -> Answer {
         .iter()
         .map(|e| Value::Obj(vec![m(Contract::Code, Value::Int(e.code() as u64)), m(Contract::Name, s(e.name()))]))
         .collect();
-    let reasons = reasons_listed().iter().map(|r| r.as_str()).chain(crate::codes_own::desk_names()).chain(down_listed().iter().copied()).map(s).collect();
+    let reasons = Reason::ALL.iter().map(|r| r.as_str()).chain(crate::codes_own::desk_names()).chain(crate::codes_own::down_names().iter().copied()).map(s).collect();
     let stands = args::STANDS_FOR
         .iter()
         .map(|(flag, of)| Value::Obj(vec![m(Contract::Flag, s(flag)), m(Contract::For, s(of))]))

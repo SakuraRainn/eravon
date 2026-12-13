@@ -16,6 +16,7 @@ pub struct Flags {
     pairs: Vec<(String, String)>,
     pub own_chain: bool,
     pub pick: crate::schema::Pick,
+    pub all_kinds: bool,
 }
 
 impl Flags {
@@ -24,7 +25,7 @@ impl Flags {
     }
 
     pub fn read(args: &[String]) -> Result<Flags, Misuse> {
-        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free })
+        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false })
     }
 
     pub fn one(&self, k: &str) -> Option<&str> {
@@ -74,6 +75,10 @@ pub const E_CHAIN_PICK: &str = crate::deskops::chain::E_CHAIN_PICK;
 
 pub const E_UNCHECKED: &str = "E_UNCHECKED";
 
+pub fn unread_said(chains: &[u64]) -> String {
+    format!("这几条链没读成:{}", listed(chains))
+}
+
 fn listed(chains: &[u64]) -> String {
     chains.iter().map(u64::to_string).collect::<Vec<_>>().join("、")
 }
@@ -105,6 +110,10 @@ fn object_chains(c: &Ctx, f: &Flags) -> Vec<u64> {
     }
 }
 
+fn stray_token(token: &str, set: &[u64]) -> Fault {
+    Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这枚币 {token} 不在这个家任何一条链的币表里:{};用 --chain 指一条", listed(set)) }
+}
+
 fn token_chains(c: &Ctx, token: &str) -> Vec<u64> {
     let rows = eravon_vault::tokens::list(&c.data);
     c.chains.iter().copied().filter(|ch| eravon_vault::tokens::find(&rows, *ch, token).is_some()).collect()
@@ -119,6 +128,25 @@ fn link_chain(text: &str) -> R<u64> {
         Err(_) => k3::transport::decode_link(crate::deskops::launch::split(text.trim()).link.as_bytes()).map_err(Fault::from)?.0,
     };
     Ok(k3::link::link(&bytes).map_err(Fault::from)?.chain_id)
+}
+
+pub fn wallet_closed(home: &eravon_vault::settings::Settings, chain: u64) -> R<()> {
+    if !eravon_vault::chains::is_wallet(home, chain) {
+        return Ok(());
+    }
+    Err(wallet_said(chain))
+}
+
+pub fn wallet_said(chain: u64) -> Fault {
+    let said = eravon_literals::constants::network_of(chain).map_or_else(|| format!("链 {chain}"), |n| format!("{} (链 {chain})", n.name));
+    Fault::Down { layer: "desk", token: crate::deskops::chain::E_WALLET_CHAIN.into(), why: format!("{said}是钱包链:钱包链只有钱包功能,不能发布商品与下单") }
+}
+
+pub fn trade_closed(c: &Ctx, chain: u64) -> R<()> {
+    if c.chains.contains(&chain) && !c.trade.contains(&chain) {
+        return Err(wallet_said(chain));
+    }
+    Ok(())
 }
 
 pub fn link_closed(chain: u64, closed: eravon_vault::chains::Closed) -> Fault {
@@ -139,6 +167,7 @@ fn link_pick(c: &mut Ctx, f: &Flags) -> R<()> {
         return Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这条链接在链 {chain},--chain 给的是 {a}") });
     }
     if let Some(home) = c.who(f.one("--address")).ok().and_then(|w| eravon_vault::store::home_settings(&c.data, &w).ok().flatten()) {
+        wallet_closed(&home, chain)?;
         eravon_vault::chains::open_on(&home, chain).map_err(|x| link_closed(chain, x))?;
     }
     c.stand_on(chain);
@@ -146,6 +175,9 @@ fn link_pick(c: &mut Ctx, f: &Flags) -> R<()> {
 }
 
 pub fn picked(c: &mut Ctx, f: &Flags) -> R<Option<Vec<u64>>> {
+    if let Some(a) = c.asked.filter(|_| !f.all_kinds && f.pick != crate::schema::Pick::Free) {
+        trade_closed(c, a)?;
+    }
     if f.pick == crate::schema::Pick::Link {
         link_pick(c, f)?;
         return Ok(None);
@@ -158,15 +190,25 @@ pub fn picked(c: &mut Ctx, f: &Flags) -> R<Option<Vec<u64>>> {
             }
         }
     }
-    if c.asked.is_some() || c.chains.len() < 2 {
+    let set: Vec<u64> = if f.all_kinds { c.chains.clone() } else { c.trade.clone() };
+    if c.asked.is_some() || set.len() < 2 {
+        if c.asked.is_none() {
+            if let [one] = set.as_slice() {
+                c.stand_on(*one);
+            }
+        }
         return Ok(None);
     }
     match f.pick {
         crate::schema::Pick::Free | crate::schema::Pick::Link => Ok(None),
+        crate::schema::Pick::Whole => match f.one("--token") {
+            Some(token) if !token_chains(c, token).iter().any(|x| set.contains(x)) => Err(stray_token(token, &set)),
+            _ => Ok(None),
+        },
         crate::schema::Pick::List => match f.one("--token") {
-            None => Ok(Some(c.chains.clone())),
-            Some(token) => match token_chains(c, token).as_slice() {
-                [] => Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这枚币 {token} 不在这个家任何一条链的币表里:{};用 --chain 指一条", listed(&c.chains)) }),
+            None => Ok(Some(set)),
+            Some(token) => match token_chains(c, token).into_iter().filter(|x| set.contains(x)).collect::<Vec<_>>().as_slice() {
+                [] => Err(stray_token(token, &set)),
                 [one] => {
                     c.stand_on(*one);
                     Ok(None)
@@ -174,7 +216,7 @@ pub fn picked(c: &mut Ctx, f: &Flags) -> R<Option<Vec<u64>>> {
                 many => Ok(Some(many.to_vec())),
             },
         },
-        crate::schema::Pick::Write => Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这个家有几条链:{};用 --chain 指一条", listed(&c.chains)) }),
+        crate::schema::Pick::Write => Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这个家有几条链:{};用 --chain 指一条", listed(&set)) }),
         crate::schema::Pick::Object => match object_chains(c, f).as_slice() {
             [] => Ok(None),
             [one] => {
@@ -220,7 +262,7 @@ pub fn per_chain(c: &mut Ctx, f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> 
     }
     let mut m = vec![("chains", Out::A(rows)), ("ok", Out::B(unread.is_empty()))];
     if !unread.is_empty() {
-        m.push(("detail", Out::S(format!("这几条链没读成:{}", listed(&unread)))));
+        m.push(("detail", Out::S(unread_said(&unread))));
         m.push(("token", Out::S(E_UNCHECKED.into())));
     }
     m.sort_by(|a, b| a.0.cmp(b.0));
@@ -345,13 +387,8 @@ fn eth_after_fee(w: &Wire, to: &str, have: &str) -> R<Option<k2::u256::U256>> {
     if !eravon_chain::read::code(&w.t, &w.table, to, "latest").map_err(Fault::from)?.0.is_empty() {
         return Ok(None);
     }
-    let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(Fault::from)?;
-    let block = eravon_chain::read::read_agreed(&w.t, &w.table, eravon_chain::seam::M_GET_BLOCK, vec![Out::S(eravon_chain::seam::quantity(head)), Out::B(false)]).map_err(Fault::from)?;
-    let base = eravon_chain::ask::core_of(&block.value).and_then(|b| eravon_chain::send::base_fee_of(&b)).map(u128::from);
-    let price = k2::u256::U256::from_dec(&eravon_chain::gas::Fees::of(base, None).cap).unwrap_or(k2::u256::U256::ZERO);
-    let wide = price.mul_wide(&k2::u256::U256::from_u64(eravon_chain::send::limit_for(PLAIN_TRANSFER_GAS)));
-    let fee = k2::u256::U256([wide.0[0], wide.0[1], wide.0[2], wide.0[3]]);
-    Ok(Some(if have_u.cmp_u(&fee) == std::cmp::Ordering::Greater { have_u.overflowing_sub(&fee).0 } else { k2::u256::U256::ZERO }))
+    let call = Call { to: eravon_standard::order::addr_norm("收款", to)?, data: Vec::new() };
+    Ok(Some(crate::former::eth_room(w, &call, eravon_chain::send::limit_for(PLAIN_TRANSFER_GAS), &have_u, None)?.avail))
 }
 
 pub fn wire(f: &Flags, ctx: &Ctx, who: Option<&str>) -> R<Wire> {
@@ -378,8 +415,12 @@ pub fn wire_on(f: &Flags, ctx: &Ctx, who: Option<&str>, chain: u64) -> R<Wire> {
     wire_at(f, ctx, who, chain, chain)
 }
 
+pub fn nodes_given(f: &Flags) -> (Vec<String>, Option<&str>) {
+    (f.many("--endpoint"), f.one("--table"))
+}
+
 fn wire_at(f: &Flags, ctx: &Ctx, who: Option<&str>, nodes_on: u64, chain_id: u64) -> R<Wire> {
-    let (inline, file) = (f.many("--endpoint"), f.one("--table"));
+    let (inline, file) = nodes_given(f);
     let nodes = match who {
         Some(a) if inline.is_empty() && file.is_none() => Some(crate::home::or_missing(eravon_vault::store::endpoints(&ctx.data, a, nodes_on).map_err(Fault::from))?),
         _ => None,
@@ -613,6 +654,12 @@ pub fn decimals_for(data: &str, chain: u64, w: Option<&Wire>, token: &str) -> Op
         Some(w) => eravon_standard::chain::amount_decimals(&w.t, &w.table, &rows, token),
         None => eravon_vault::tokens::decimals_of(&rows, chain, token, None),
     }
+}
+
+pub const AMOUNT_FLAG: &str = "--amount";
+
+pub fn amount_given(f: &Flags, decimals: impl FnOnce() -> Option<u8>) -> R<Option<String>> {
+    amount_flag(f, AMOUNT_FLAG, "--amount-text", decimals)
 }
 
 pub fn amount_flag(f: &Flags, raw: &str, text: &str, decimals: impl FnOnce() -> Option<u8>) -> R<Option<String>> {

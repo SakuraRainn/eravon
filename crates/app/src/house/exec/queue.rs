@@ -4,7 +4,7 @@ use crate::shell::Shell;
 
 pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     match a.step {
-        Step::QueueDirectCheck | Step::QueueDirectGiveUp => Some(a.arg("tx").and_then(|tx| direct(sh, a.step, &tx))),
+        Step::QueueDirectCheck | Step::QueueDirectGiveUp | Step::QueueDirectResend => Some(a.arg("tx").and_then(|tx| direct(sh, a.step, &tx))),
         Step::QueueDirectOpen => Some(open(sh, a)),
         _ => None,
     }
@@ -25,7 +25,11 @@ fn direct(sh: &mut Shell, step: Step, tx: &str) -> Said {
     let d = eravon_cli::deskops::direct::find(&me, &key, tx).map_err(|n| format!("{} · {}", n.name, n.detail()))?;
     let data = sh.desk.data.clone();
     let started = sh.house_spawn(crate::task::Kind::Wallet, crate::house::desk::Site::Page, true, move |_| {
-        let said = if step == Step::QueueDirectGiveUp { crate::house::queue::direct_give_up(&data, &me, &key, &d) } else { crate::house::queue::direct_check(&data, &me, &key, &d) };
+        let said = match step {
+            Step::QueueDirectGiveUp => crate::house::queue::direct_give_up(&data, &me, &key, &d),
+            Step::QueueDirectResend => crate::house::queue::direct_resend(&data, &me, &key, &d),
+            _ => crate::house::queue::direct_check(&data, &me, &key, &d),
+        };
         crate::house::landed::Landed::Direct(step, said)
     });
     if !started {

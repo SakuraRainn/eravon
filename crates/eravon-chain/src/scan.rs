@@ -1,15 +1,17 @@
 use crate::rpc::{Broke, Endpoint, Trouble};
-use crate::tx;
+use crate::tx::{self, Tx};
+use eravon::cryptox;
 use eravon::hexfmt;
 use crate::wire::W;
 use eravon::json::Value;
+use eravon::tokens::Verdict;
 
 pub const ANCHORED_SIGNATURE: &str = "Anchored(address,bytes32)";
 
 pub const OVER_ASKS: &str = "OVER_ASKS";
 
 pub fn topic0() -> [u8; 32] {
-    eravon::cryptox::keccak256(ANCHORED_SIGNATURE.as_bytes())
+    cryptox::keccak256(ANCHORED_SIGNATURE.as_bytes())
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -121,7 +123,6 @@ pub fn serves_another(served: Option<u64>, given: u64) -> Option<u64> {
     served.filter(|s| *s != given)
 }
 
-#[cfg(test)]
 #[derive(Clone, Debug)]
 pub struct Window {
     pub chain_id: u64,
@@ -129,6 +130,187 @@ pub struct Window {
     pub to_block: u64,
     pub registries: Vec<[u8; 20]>,
     pub senders: Vec<[u8; 20]>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Basis {
+    pub windows: Vec<Window>,
+    pub value: Value,
+}
+
+#[derive(Clone, Debug)]
+pub struct AnchorRec {
+    pub chain_id: u64,
+    pub block_number: u64,
+    pub block_timestamp: u64,
+    pub tx: [u8; 32],
+    pub sender: [u8; 20],
+    pub hash: [u8; 32],
+    pub verdict: Verdict,
+}
+
+pub struct Scanned {
+    pub anchors: Vec<AnchorRec>,
+    pub basis: Value,
+    pub candidates: Vec<Claim>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Claim {
+    pub chain_id: u64,
+    pub block_number: u64,
+    pub tx: [u8; 32],
+    pub log_index: u64,
+    pub sender: [u8; 20],
+    pub hash: [u8; 32],
+}
+
+#[derive(Clone)]
+pub enum Pick {
+    All,
+    Only(std::sync::Arc<dyn Fn(&[u8; 32]) -> bool + Send + Sync>),
+}
+
+impl Pick {
+    pub fn only(choose: impl Fn(&[u8; 32]) -> bool + Send + Sync + 'static) -> Pick {
+        Pick::Only(std::sync::Arc::new(choose))
+    }
+
+    fn tests(&self, chain: u64, w: &Window, log: &W, t0: &[u8; 32]) -> bool {
+        match self {
+            Pick::All => true,
+            Pick::Only(f) => anchored_log(log, t0).is_some_and(|x| f(&x.hash) || claim_of(chain, w, log, t0).is_none()),
+        }
+    }
+}
+
+impl std::fmt::Debug for Pick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Pick::All => "Pick::All",
+            Pick::Only(_) => "Pick::Only",
+        })
+    }
+}
+
+fn claim_of(chain: u64, w: &Window, log: &W, t0: &[u8; 32]) -> Option<Claim> {
+    let f = anchored_log(log, t0)?;
+    if f.block_number < w.from_block || f.block_number > w.to_block || !window_admits(w, &f.claimed) {
+        return None;
+    }
+    let emitter = emitter_of(log)?;
+    if !w.registries.iter().any(|r| *r == emitter) {
+        return None;
+    }
+    let log_index = log.member("logIndex").and_then(tx::hex_qty)?;
+    Some(Claim { chain_id: chain, block_number: f.block_number, tx: f.tx, log_index, sender: f.claimed, hash: f.hash })
+}
+
+pub fn candidates_in(fragment: &Value) -> Vec<Claim> {
+    let Some(Value::Arr(xs)) = fragment.member("candidates") else { return Vec::new() };
+    xs.iter()
+        .filter_map(|c| {
+            let int = |k: &str| match c.member(k) {
+                Some(Value::Int(n)) => Some(*n),
+                _ => None,
+            };
+            let h32s = |k: &str| c.member(k).and_then(Value::as_str).and_then(hexfmt::decode).and_then(|b| <[u8; 32]>::try_from(b).ok());
+            Some(Claim {
+                chain_id: int("chainId")?,
+                block_number: int("blockNumber")?,
+                tx: h32s("tx")?,
+                log_index: int("logIndex")?,
+                sender: c.member("sender").and_then(addr_of)?,
+                hash: h32s("hash")?,
+            })
+        })
+        .collect()
+}
+
+fn claim_value(c: &Claim) -> Value {
+    Value::Obj(vec![
+        ("blockNumber".into(), Value::Int(c.block_number)),
+        ("chainId".into(), Value::Int(c.chain_id)),
+        ("hash".into(), Value::Str(hexfmt::encode(&c.hash))),
+        ("logIndex".into(), Value::Int(c.log_index)),
+        ("sender".into(), Value::Str(hex20(&c.sender))),
+        ("tx".into(), Value::Str(hexfmt::encode(&c.tx))),
+    ])
+}
+
+pub fn basis_of_chains(mut chains: Vec<Value>) -> Value {
+    let at = |c: &Value, k: &str| match c.member(k) {
+        Some(Value::Int(n)) => *n,
+        _ => 0,
+    };
+    chains.sort_by_key(|c| (at(c, "chainId"), at(c, "fromBlock")));
+    Value::Obj(vec![("chains".to_string(), Value::Arr(chains))])
+}
+
+pub fn joined(parts: &[Value], basis: Value) -> Value {
+    let mut anchors = Vec::new();
+    let mut candidates = Vec::new();
+    for p in parts {
+        if let Some(Value::Arr(xs)) = p.member("anchors") {
+            anchors.extend(xs.iter().cloned());
+        }
+        if let Some(Value::Arr(xs)) = p.member("candidates") {
+            candidates.extend(xs.iter().cloned());
+        }
+    }
+    let mut members = vec![("anchors".to_string(), Value::Arr(anchors)), ("basis".to_string(), basis)];
+    if !candidates.is_empty() {
+        members.push(("candidates".to_string(), Value::Arr(candidates)));
+    }
+    Value::Obj(members)
+}
+
+pub fn ask_core_about_basis(basis_bytes: &[u8]) -> Option<Value> {
+    let mut doc = Vec::new();
+    doc.extend_from_slice(b"{\"anchors\":[],\"basis\":");
+    doc.extend_from_slice(basis_bytes);
+    doc.extend_from_slice(b",\"pile\":[],\"root\":\"0x0000000000000000000000000000000000000000\"}");
+    let v = zikaron_core::json::parse_tests_1_3(&doc).ok()?;
+    zikaron_core::v2::audit::audit_full(&v)?;
+    eravon::json::parse(&zikaron_core::json::canon_bytes(v.member("basis")?)).ok()
+}
+
+pub fn no_label() -> Value {
+    eravon::json::parse(&zikaron_core::json::canon_bytes(&zikaron_core::v2::audit::no_label())).unwrap_or(Value::Null)
+}
+
+fn addr_of(v: &Value) -> Option<[u8; 20]> {
+    let b = hexfmt::decode(v.as_str()?)?;
+    if b.len() != 20 {
+        return None;
+    }
+    let mut a = [0u8; 20];
+    a.copy_from_slice(&b);
+    Some(a)
+}
+
+fn h32(v: &W) -> Option<[u8; 32]> {
+    let b = hexfmt::decode(v.as_str()?)?;
+    if b.len() != 32 {
+        return None;
+    }
+    let mut a = [0u8; 32];
+    a.copy_from_slice(&b);
+    Some(a)
+}
+
+pub fn read_basis(basis: &Value) -> Option<Basis> {
+    let mut windows = Vec::new();
+    for c in basis.member("chains")?.as_arr()? {
+        windows.push(Window {
+            chain_id: c.member("chainId")?.as_int()?,
+            from_block: c.member("fromBlock")?.as_int()?,
+            to_block: c.member("toBlock")?.as_int()?,
+            registries: c.member("registries")?.as_arr()?.iter().map(addr_of).collect::<Option<_>>()?,
+            senders: c.member("senders")?.as_arr()?.iter().map(addr_of).collect::<Option<_>>()?,
+        });
+    }
+    Some(Basis { windows, value: basis.clone() })
 }
 
 pub fn hex_quantity(x: u64) -> String {
@@ -183,8 +365,315 @@ impl<'a> Chain<'a> {
             other => other,
         }
     }
+
+    fn tx_by_hash(&mut self, h: &[u8; 32]) -> Result<Option<Tx>, Refusal> {
+        let v = self.ask("eth_getTransactionByHash", vec![Value::Str(hexfmt::encode(h))])?;
+        if v.is_null() {
+            return Ok(None);
+        }
+        match tx::read(&v) {
+            Ok(t) if t.hash != *h => Err(Refusal::TxNotItself(hexfmt::encode(h))),
+            Ok(t) => Ok(Some(t)),
+            Err(tx::Bad::HashMismatch) => Err(Refusal::TxNotItself(hexfmt::encode(h))),
+            Err(tx::Bad::Shape(w)) => Err(Refusal::Malformed(Shape::TxLacks { part: w.to_string(), tx: hexfmt::encode(h) })),
+        }
+    }
+
+    fn status_one(&mut self, h: &[u8; 32]) -> Result<bool, Refusal> {
+        if let Some(one) = crate::ahead::status_at(self.id, h) {
+            return Ok(one);
+        }
+        let v = self.ask("eth_getTransactionReceipt", vec![Value::Str(hexfmt::encode(h))])?;
+        if v.is_null() {
+            return Err(Refusal::Unanswered { chain: self.id, asked: Asked::NoReceipt(hexfmt::encode(h)) });
+        }
+        Ok(tx::qty_u64(&v, "status") == Some(1))
+    }
+
+    fn block_timestamp(&mut self, n: u64) -> Result<u64, Refusal> {
+        if let Some(t) = crate::ahead::time_at(self.id, n) {
+            return Ok(t);
+        }
+        let v = self.ask("eth_getBlockByNumber", block_params(n))?;
+        tx::qty_u64(&v, "timestamp").ok_or(Refusal::Malformed(Shape::NoTimestamp(n)))
+    }
+
+    fn verdict_at(&mut self, who: &[u8; 20], block: u64) -> Result<Verdict, Refusal> {
+        let mut coded = false;
+        if block > 0 {
+            match self.code_at(who, block - 1)? {
+                None => return Ok(Verdict::Unproven),
+                Some(c) => coded |= c,
+            }
+        }
+        match self.code_at(who, block)? {
+            None => return Ok(Verdict::Unproven),
+            Some(c) => coded |= c,
+        }
+        Ok(if coded { Verdict::Void } else { Verdict::Counted })
+    }
+
+    fn code_at(&mut self, who: &[u8; 20], block: u64) -> Result<Option<bool>, Refusal> {
+        if let Some(coded) = crate::ahead::code_at(self.id, who, block) {
+            return Ok(Some(coded));
+        }
+        code_at(self.ep, self.id, who, block)
+    }
 }
-#[cfg(test)]
+
+pub fn code_at(ep: &mut dyn Endpoint, chain: u64, who: &[u8; 20], block: u64) -> Result<Option<bool>, Refusal> {
+    let params = vec![Value::Str(hex20(who)), Value::Str(hex_quantity(block))];
+    match crate::patience::ask(ep, "eth_getCode", &Value::Arr(params)) {
+        Ok(v) => {
+            let b = v.as_str().and_then(hexfmt::decode).ok_or(Refusal::Malformed(Shape::CodeNotBytes))?;
+            Ok(Some(!b.is_empty()))
+        }
+        Err(Trouble::Node(_)) => Ok(None),
+        Err(Trouble::NotServed(k)) => Err(Refusal::Unanswered { chain, asked: Asked::NotServed(k) }),
+        Err(Trouble::Transport(b)) => Err(Refusal::Unanswered { chain, asked: Asked::Broke { method: "eth_getCode".into(), broke: b } }),
+        Err(Trouble::Contradiction(k)) => Err(Refusal::Malformed(Shape::Contradiction(k))),
+    }
+}
+
+pub fn run(
+    basis_bytes: &[u8],
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
+) -> Result<Result<Scanned, Value>, Refusal> {
+    crate::seam();
+    noting(basis_bytes, endpoints, &Known::default(), &[], &mut Vec::new(), &Pick::All).map(|r| r.map(|(s, _, _)| s))
+}
+
+pub type RecordKey = (u64, u64, [u8; 32], [u8; 32]);
+
+pub type FactKey = (u64, [u8; 32], [u8; 32], u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fact {
+    pub block_number: u64,
+    pub sender: [u8; 20],
+    pub hash: [u8; 32],
+    pub emitter: [u8; 20],
+    pub block_timestamp: u64,
+    pub verdict: Verdict,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known(pub std::collections::BTreeMap<FactKey, Fact>, pub std::collections::BTreeMap<FactKey, Fact>);
+
+pub type Sightings = Vec<(FactKey, Fact)>;
+
+fn fact_key(chain: u64, log: &W, tx: &[u8; 32]) -> Option<FactKey> {
+    let block = log.member("blockHash").and_then(h32)?;
+    let index = log.member("logIndex").and_then(tx::hex_qty)?;
+    Some((chain, block, *tx, index))
+}
+
+pub type Emitters = std::collections::BTreeMap<RecordKey, std::collections::BTreeSet<[u8; 20]>>;
+
+pub fn record_key(a: &AnchorRec) -> RecordKey {
+    (a.chain_id, a.block_number, a.tx, a.hash)
+}
+
+pub fn run_noting(
+    basis_bytes: &[u8],
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
+) -> Result<Result<(Scanned, Emitters), Value>, Refusal> {
+    crate::seam();
+    noting(basis_bytes, endpoints, &Known::default(), &[], &mut Vec::new(), &Pick::All).map(|r| r.map(|(s, e, _)| (s, e)))
+}
+
+pub fn run_knowing(
+    basis_bytes: &[u8],
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
+    known: &Known,
+) -> Result<Result<(Scanned, Emitters, Sightings), Value>, Refusal> {
+    crate::seam();
+    noting(basis_bytes, endpoints, known, &[], &mut Vec::new(), &Pick::All)
+}
+
+pub fn run_knowing_picked(
+    basis_bytes: &[u8],
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
+    known: &Known,
+    pick: &Pick,
+) -> Result<Result<(Scanned, Emitters, Sightings), Value>, Refusal> {
+    crate::seam();
+    noting(basis_bytes, endpoints, known, &[], &mut Vec::new(), pick)
+}
+
+pub fn run_settling(
+    basis_bytes: &[u8],
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
+    known: &Known,
+    nodes: &[(u64, String)],
+) -> Result<Result<(Scanned, Emitters, Sightings, Vec<crate::settled::Settling>), Value>, Refusal> {
+    run_picked(basis_bytes, endpoints, known, nodes, &Pick::All)
+}
+
+pub fn run_picked(
+    basis_bytes: &[u8],
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
+    known: &Known,
+    nodes: &[(u64, String)],
+    pick: &Pick,
+) -> Result<Result<(Scanned, Emitters, Sightings, Vec<crate::settled::Settling>), Value>, Refusal> {
+    crate::seam();
+    let mut out = Vec::new();
+    noting(basis_bytes, endpoints, known, nodes, &mut out, pick).map(|r| r.map(|(s, e, k)| (s, e, k, out)))
+}
+
+fn noting(
+    basis_bytes: &[u8],
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
+    known: &Known,
+    nodes: &[(u64, String)],
+    settling: &mut Vec<crate::settled::Settling>,
+    pick: &Pick,
+) -> Result<Result<(Scanned, Emitters, Sightings), Value>, Refusal> {
+    let Some(basis_value) = ask_core_about_basis(basis_bytes) else {
+        return Ok(Err(no_label()));
+    };
+    let basis = read_basis(&basis_value).ok_or(Refusal::Malformed(Shape::Basis))?;
+
+    let mut chains: Vec<u64> = basis.windows.iter().map(|w| w.chain_id).collect();
+    chains.sort_unstable();
+    chains.dedup();
+
+    let t0 = topic0();
+    let mut handed: Vec<(u64, &mut (dyn Endpoint + Send))> = Vec::new();
+    for (c, ep) in endpoints.iter_mut() {
+        if chains.contains(c) && !handed.iter().any(|(x, _)| x == c) {
+            handed.push((*c, &mut **ep));
+        }
+    }
+    if let Some(id) = chains.iter().find(|c| !handed.iter().any(|(x, _)| x == *c)) {
+        return Err(Refusal::NoEndpoint(*id));
+    }
+    handed.sort_by_key(|(c, _)| *c);
+    let read = crate::endpoints::each_chain_here(handed, |id, ep| chain_part(&basis, id, ep, known, nodes, pick, &t0), |_, _| {});
+    let mut anchors: Vec<AnchorRec> = Vec::new();
+    let mut candidates: Vec<Claim> = Vec::new();
+    let mut emitters = Emitters::new();
+    let mut seen = Sightings::new();
+    for (id, got) in read {
+        let part = match got {
+            crate::endpoints::Got::Read(p) => p,
+            crate::endpoints::Got::Failed(r) => return Err(r),
+            crate::endpoints::Got::Late | crate::endpoints::Got::Lost => return Err(Refusal::Unanswered { chain: id, asked: Asked::Short }),
+        };
+        anchors.extend(part.anchors);
+        candidates.extend(part.candidates);
+        for (k, v) in part.emitters {
+            emitters.entry(k).or_default().extend(v);
+        }
+        seen.extend(part.seen);
+        settling.extend(part.settling);
+    }
+
+    let anchors = zikaron_core::audit::ordered(anchors, |a, b| {
+        (a.chain_id, a.block_number, a.tx, a.hash).cmp(&(b.chain_id, b.block_number, b.tx, b.hash))
+    });
+    let deduped = dedupe(anchors);
+    candidates.sort();
+    candidates.dedup();
+
+    Ok(Ok((Scanned { anchors: deduped, basis: basis_value, candidates }, emitters, seen)))
+}
+
+struct ChainPart {
+    anchors: Vec<AnchorRec>,
+    candidates: Vec<Claim>,
+    emitters: Emitters,
+    seen: Sightings,
+    settling: Vec<crate::settled::Settling>,
+}
+
+fn chain_part(basis: &Basis, id: u64, ep: &mut (dyn Endpoint + Send), known: &Known, nodes: &[(u64, String)], pick: &Pick, t0: &[u8; 32]) -> Result<ChainPart, Refusal> {
+    let mut anchors: Vec<AnchorRec> = Vec::new();
+    let mut candidates: Vec<Claim> = Vec::new();
+    let mut emitters = Emitters::new();
+    let mut seen = Sightings::new();
+    let mut settled: Vec<crate::settled::Settling> = Vec::new();
+    let settling = &mut settled;
+    let t0 = *t0;
+    let mut chain = Chain { id, ep };
+    let served = chain.ask("eth_chainId", vec![])?;
+    if !endpoint_serves(&served, id) {
+        return Err(Refusal::ChainIdMismatch { declared: id, served: crate::wire::write(&served) });
+    }
+
+    let list = nodes.iter().find(|(c, _)| *c == id).map(|(_, l)| l.as_str());
+    let filters: Vec<(LogFilter, u64, u64)> =
+        basis.windows.iter().filter(|w| w.chain_id == id && !w.registries.is_empty() && !w.senders.is_empty()).map(|w| (anchor_filter(w, &t0), w.from_block, w.to_block)).collect();
+    let reads: Vec<(&LogFilter, u64, u64)> = filters.iter().map(|(f, a, b)| (f, *a, *b)).collect();
+    if reads.len() >= 2 {
+        let asks = logs_ahead_asks(&*chain.ep, id, &reads, list);
+        crate::ahead::ask_ahead(&mut *chain.ep, &asks);
+    }
+
+    for w in basis.windows.iter().filter(|w| w.chain_id == id) {
+        if w.registries.is_empty() || w.senders.is_empty() {
+            continue;
+        }
+        let over = match nodes.iter().find(|(c, _)| *c == id) {
+            Some((_, list)) => Over::Agreed { nodes: list, out: &mut *settling },
+            None => Over::Alone,
+        };
+        let logs = paged(&mut chain, &anchor_filter(w, &t0), w.from_block, w.to_block, over)?;
+        let (logs, untested): (Vec<W>, Vec<W>) = logs.into_iter().partition(|l| pick.tests(id, w, l, &t0));
+        candidates.extend(untested.iter().filter_map(|l| claim_of(id, w, l, &t0)));
+        let (mut wants, mut receipts): (Vec<crate::ahead::Want>, Vec<[u8; 32]>) = (Vec::new(), Vec::new());
+        for l in &logs {
+            match wanted(chain.id, w, l, &t0, known) {
+                Some(Wanted::All(x)) => wants.push(x),
+                Some(Wanted::Receipt(tx)) if !receipts.contains(&tx) => receipts.push(tx),
+                _ => {}
+            }
+        }
+        let share = crate::ahead::Share::of(&chain.ep.place(), list);
+        crate::ahead::read_ahead_receipts(&mut *chain.ep, chain.id, &wants, &receipts, share);
+        for log in &logs {
+            let Some(rec) = registry_record(&mut chain, w, log, &t0, known, &mut seen)? else { continue };
+            if let Some(at) = emitter_of(log) {
+                emitters.entry(record_key(&rec)).or_default().insert(at);
+            }
+            anchors.push(rec);
+        }
+    }
+    Ok(ChainPart { anchors, candidates, emitters, seen, settling: settled })
+}
+
+pub fn served_single_chains(basis_bytes: &[u8], nodes: &[(u64, String)]) -> Vec<u64> {
+    if !crate::settled::keeps() {
+        return Vec::new();
+    }
+    let Some(basis) = eravon::json::parse(basis_bytes).ok().as_ref().and_then(read_basis) else { return Vec::new() };
+    let t0 = topic0();
+    let mut out: Vec<u64> = basis
+        .windows
+        .iter()
+        .filter(|w| !w.registries.is_empty() && !w.senders.is_empty())
+        .filter_map(|w| {
+            let (_, list) = nodes.iter().find(|(c, _)| *c == w.chain_id)?;
+            subject_groups(&anchor_filter(w, &t0))
+                .iter()
+                .any(|g| {
+                    let key = crate::settled::Key { chain: w.chain_id, nodes: crate::settled::spell_nodes(list), filter: filter_key(g) };
+                    crate::settled::entry(&key).is_some_and(|e| e.single_source && e.from <= w.from_block)
+                })
+                .then_some(w.chain_id)
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn emitter_of(log: &W) -> Option<[u8; 20]> {
+    let b = log.member("address").and_then(|a| a.as_str()).and_then(hexfmt::decode)?;
+    b.try_into().ok()
+}
+
 fn padded(a: &[u8; 20]) -> [u8; 32] {
     let mut out = [0u8; 32];
     out[12..].copy_from_slice(a);
@@ -250,7 +739,10 @@ fn merged(parts: Vec<Vec<W>>) -> Vec<W> {
     all
 }
 
-#[cfg(test)]
+pub fn lineage_filter(registries: &[[u8; 20]], senders: &[[u8; 20]]) -> LogFilter {
+    LogFilter { addresses: registries.to_vec(), topics: vec![Topic::One(topic0()), Topic::AnyOf(senders.iter().map(padded).collect())] }
+}
+
 fn anchor_filter(w: &Window, t0: &[u8; 32]) -> LogFilter {
     LogFilter { addresses: w.registries.clone(), topics: vec![Topic::One(*t0), Topic::AnyOf(w.senders.iter().map(padded).collect())] }
 }
@@ -629,6 +1121,721 @@ fn pieces(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, width: u64,
     Ok(out)
 }
 
+#[derive(Clone, Debug)]
+pub struct LogFacts {
+    pub claimed: [u8; 20],
+    pub hash: [u8; 32],
+    pub tx: [u8; 32],
+    pub block_number: u64,
+}
+
+pub fn anchored_log(log: &W, t0: &[u8; 32]) -> Option<LogFacts> {
+    let topics = log.member("topics")?.as_arr()?;
+    if topics.len() != 3 {
+        return None;
+    }
+    if log.member("data")?.as_str()? != "0x" {
+        return None;
+    }
+    let (a, b, c) = (h32(&topics[0])?, h32(&topics[1])?, h32(&topics[2])?);
+    if &a != t0 || b[..12].iter().any(|x| *x != 0) {
+        return None;
+    }
+    let mut claimed = [0u8; 20];
+    claimed.copy_from_slice(&b[12..]);
+    Some(LogFacts {
+        claimed,
+        hash: c,
+        tx: log.member("transactionHash").and_then(h32)?,
+        block_number: log.member("blockNumber").and_then(tx::hex_qty)?,
+    })
+}
+
+fn no_tx(tx: &[u8; 32]) -> Refusal {
+    Refusal::Malformed(Shape::TxLacks { part: "transaction".into(), tx: hexfmt::encode(tx) })
+}
+
+pub fn author_key(ep: &mut dyn Endpoint, chain: u64, emitters: &[[u8; 20]], author: &[u8; 20], from: u64, to: u64) -> Result<Option<[u8; 65]>, Refusal> {
+    crate::seam();
+    let t0 = topic0();
+    let emitters = emitters.to_vec();
+    let filter = LogFilter { addresses: emitters.clone(), topics: vec![Topic::One(t0), Topic::One(padded(author))] };
+    let mut c = Chain { id: chain, ep };
+    for log in paged(&mut c, &filter, from, to, Over::Alone)? {
+        let Some(f) = anchored_log(&log, &t0) else { continue };
+        if &f.claimed != author || !emitter_of(&log).is_some_and(|e| emitters.contains(&e)) || f.block_number < from || f.block_number > to {
+            continue;
+        }
+        let id = c.id;
+        let Some(t) = crate::action::proven(id, &f.tx, || c.tx_by_hash(&f.tx))? else { return Err(no_tx(&f.tx)) };
+        if t.sender != Some(*author) || t.chain_id != Some(chain) {
+            continue;
+        }
+        if let Some(key) = t.pubkey.filter(|k| cryptox::address_of_pubkey(k) == *author) {
+            return Ok(Some(key));
+        }
+    }
+    Ok(None)
+}
+
+pub fn tx_proved(ep: &mut dyn Endpoint, chain: u64, hash: &[u8; 32]) -> Result<Option<Tx>, Refusal> {
+    crate::seam();
+    let mut c = Chain { id: chain, ep };
+    crate::action::proven(chain, hash, || c.tx_by_hash(hash))
+}
+
+pub fn accessions_under(ep: &mut dyn Endpoint, chain: u64, book: &[u8; 20], root: &[u8; 20], from: u64, to: u64) -> Result<Vec<Value>, Refusal> {
+    crate::seam();
+    let mut c = Chain { id: chain, ep };
+    let served = c.ask("eth_chainId", vec![])?;
+    if !endpoint_serves(&served, chain) {
+        return Err(Refusal::ChainIdMismatch { declared: chain, served: crate::wire::write(&served) });
+    }
+    if to < from {
+        return Ok(Vec::new());
+    }
+    let t0 = cryptox::keccak256(crate::revoke::ACCEDED_SIGNATURE.as_bytes());
+    let filter = LogFilter { addresses: vec![*book], topics: vec![Topic::One(t0), Topic::Any, Topic::Any, Topic::One(padded(root))] };
+    let logs = asked(&mut c, &filter, from, to)?;
+    let mut asks: Vec<crate::rpc::Ask<'_>> = Vec::new();
+    let under_root = |log: &W| emitter_of(log) == Some(*book) && form_topics(log, &t0, 4).and_then(|t| address_topic(&t[3])) == Some(*root);
+    for log in logs.iter().filter(|l| under_root(l)) {
+        let (Some(txh), Some((n, _, _))) = (log.member("transactionHash").and_then(h32), position_of(log)) else { continue };
+        if (from..=to).contains(&n) {
+            asks.push(("eth_getTransactionReceipt", by_hash(&txh)));
+            asks.push(("eth_getBlockByNumber", Value::Arr(block_params(n))));
+        }
+    }
+    asks.sort_by(|a, b| (a.0, eravon::json::canon_bytes(&a.1)).cmp(&(b.0, eravon::json::canon_bytes(&b.1))));
+    asks.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    crate::ahead::ask_ahead(c.ep, &asks);
+    let mut recs: Vec<((u64, u64, u64), Value)> = Vec::new();
+    for log in &logs {
+        if emitter_of(log) != Some(*book) {
+            continue;
+        }
+        let Some(topics) = form_topics(log, &t0, 4) else { continue };
+        let (Some(holder), Some(to_key), Some(of)) = (address_topic(&topics[1]), address_topic(&topics[2]), address_topic(&topics[3])) else { continue };
+        if of != *root {
+            continue;
+        }
+        let txh = log.member("transactionHash").and_then(h32);
+        let (Some(at), Some(txh)) = (position_of(log), txh) else {
+            return Err(Refusal::Malformed(Shape::TxLacks { part: "log position".into(), tx: txh.map(|h| hexfmt::encode(&h)).unwrap_or_default() }));
+        };
+        if at.0 < from || at.0 > to || !c.status_one(&txh)? {
+            continue;
+        }
+        let time = c.block_timestamp(at.0)?;
+        recs.push((
+            at,
+            Value::Obj(vec![
+                ("blockNumber".into(), Value::Int(at.0)),
+                ("blockTimestamp".into(), Value::Int(time)),
+                ("chainId".into(), Value::Int(chain)),
+                ("holder".into(), Value::Str(hex20(&holder))),
+                ("logIndex".into(), Value::Int(at.2)),
+                ("root".into(), Value::Str(hex20(&of))),
+                ("to".into(), Value::Str(hex20(&to_key))),
+                ("tx".into(), Value::Str(hexfmt::encode(&txh))),
+                ("txIndex".into(), Value::Int(at.1)),
+            ]),
+        ));
+    }
+    recs.sort_by(|a, b| a.0.cmp(&b.0));
+    recs.dedup_by(|a, b| a.0 == b.0);
+    Ok(recs.into_iter().map(|(_, v)| v).collect())
+}
+
+pub fn window_admits(w: &Window, claimed: &[u8; 20]) -> bool {
+    w.senders.contains(claimed)
+}
+
+enum Wanted {
+    All(crate::ahead::Want),
+    Receipt([u8; 32]),
+}
+
+fn wanted(chain: u64, w: &Window, log: &W, t0: &[u8; 32], known: &Known) -> Option<Wanted> {
+    let f = anchored_log(log, t0)?;
+    if f.block_number < w.from_block || f.block_number > w.to_block || !window_admits(w, &f.claimed) {
+        return None;
+    }
+    let emitter: [u8; 20] = emitter_of(log)?;
+    if !w.registries.iter().any(|r| *r == emitter) {
+        return None;
+    }
+    let key = fact_key(chain, log, &f.tx);
+    let said_then = |k: &Fact| k.block_number == f.block_number && k.sender == f.claimed && k.hash == f.hash && k.emitter == emitter;
+    if key.and_then(|k| known.0.get(&k)).is_some_and(said_then) {
+        return None;
+    }
+    if key.and_then(|k| known.1.get(&k)).is_some_and(said_then) {
+        return Some(Wanted::Receipt(f.tx));
+    }
+    let block = log.member("blockHash").and_then(h32)?;
+    Some(Wanted::All(crate::ahead::Want { tx: f.tx, block, number: f.block_number, who: f.claimed, hash: f.hash }))
+}
+
+fn registry_record(
+    chain: &mut Chain,
+    w: &Window,
+    log: &W,
+    t0: &[u8; 32],
+    known: &Known,
+    seen: &mut Sightings,
+) -> Result<Option<AnchorRec>, Refusal> {
+    let Some(f) = anchored_log(log, t0) else { return Ok(None) };
+    let (claimed, hash, txh, bn) = (f.claimed, f.hash, f.tx, f.block_number);
+    if bn < w.from_block || bn > w.to_block {
+        return Ok(None);
+    }
+    let Some(addr) = log.member("address").and_then(|a| a.as_str()).and_then(hexfmt::decode) else {
+        return Ok(None);
+    };
+    if addr.len() != 20 || !w.registries.iter().any(|r| r[..] == addr[..]) {
+        return Ok(None);
+    }
+    let mut emitter = [0u8; 20];
+    emitter.copy_from_slice(&addr);
+    let key = fact_key(chain.id, log, &txh);
+    let said_then = |f: &&Fact| f.block_number == bn && f.sender == claimed && f.hash == hash && f.emitter == emitter;
+    if let Some(f) = key.and_then(|k| known.0.get(&k)).filter(said_then) {
+        if !window_admits(w, &claimed) {
+            return Ok(None);
+        }
+        return Ok(Some(AnchorRec { chain_id: chain.id, block_number: bn, block_timestamp: f.block_timestamp, tx: txh, sender: claimed, hash, verdict: f.verdict }));
+    }
+    if let Some((k, f)) = key.and_then(|k| known.1.get(&k).filter(said_then).map(|f| (k, *f))) {
+        if !window_admits(w, &claimed) || !chain.status_one(&txh)? {
+            return Ok(None);
+        }
+        crate::ahead::note_proved(k);
+        seen.push((k, f));
+        return Ok(Some(AnchorRec { chain_id: chain.id, block_number: bn, block_timestamp: f.block_timestamp, tx: txh, sender: claimed, hash, verdict: f.verdict }));
+    }
+
+    let _at = crate::ahead::reading_at(log.member("blockHash").and_then(h32));
+    let id = chain.id;
+    let Some(t) = crate::action::proven(id, &txh, || chain.tx_by_hash(&txh))? else { return Ok(None) };
+    if !chain.status_one(&txh)? {
+        return Ok(None);
+    }
+    if !window_admits(w, &claimed) {
+        return Ok(None);
+    }
+    if !calldata_carries(&t.input, &hash) {
+        return Ok(None);
+    }
+    if t.sender != Some(claimed) || t.chain_id != Some(chain.id) || t.to.is_none() {
+        return Ok(None);
+    }
+    let block_timestamp = chain.block_timestamp(bn)?;
+    let verdict = chain.verdict_at(&claimed, bn)?;
+    if let (Some(k), false) = (key, verdict == Verdict::Unproven) {
+        if crate::ahead::proved_here(chain.id, &claimed, bn) {
+            crate::ahead::note_proved(k);
+        }
+        seen.push((k, Fact { block_number: bn, sender: claimed, hash, emitter, block_timestamp, verdict }));
+    }
+    Ok(Some(AnchorRec {
+        chain_id: chain.id,
+        block_number: bn,
+        block_timestamp,
+        tx: txh,
+        sender: claimed,
+        hash,
+        verdict,
+    }))
+}
+
+fn position_of(log: &W) -> Option<(u64, u64, u64)> {
+    Some((log.member("blockNumber").and_then(tx::hex_qty)?, log.member("transactionIndex").and_then(tx::hex_qty)?, log.member("logIndex").and_then(tx::hex_qty)?))
+}
+
+fn form_topics(log: &W, t0: &[u8; 32], n: usize) -> Option<Vec<[u8; 32]>> {
+    let topics: Vec<[u8; 32]> = log.member("topics")?.as_arr()?.iter().map(h32).collect::<Option<_>>()?;
+    (topics.len() == n && &topics[0] == t0 && log.member("data")?.as_str()? == "0x").then_some(topics)
+}
+
+fn address_topic(t: &[u8; 32]) -> Option<[u8; 20]> {
+    t[..12].iter().all(|x| *x == 0).then(|| t[12..].try_into().ok()).flatten()
+}
+
+fn by_position(mut rs: Vec<((u64, u64, u64), Value)>) -> Value {
+    rs.sort_by(|a, b| a.0.cmp(&b.0));
+    rs.dedup_by(|a, b| a.0 == b.0);
+    Value::Arr(rs.into_iter().map(|(_, v)| v).collect())
+}
+
+pub fn notice_input(ep: &mut dyn Endpoint, v: &crate::revoke::Venue, to: u64, asked: &NoticesFor) -> Result<Value, Refusal> {
+    crate::seam();
+    read_notices(ep, v, to, None, asked).map(|(n, _)| n)
+}
+
+pub const REVOCATIONS: &str = "revocations";
+
+#[derive(Debug)]
+pub struct NoticesRead {
+    pub read: Vec<(usize, Value)>,
+    pub refused: Vec<(usize, Refusal)>,
+}
+
+pub fn notices_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, v: &crate::revoke::Venue, to: u64, asked: &NoticesFor) -> NoticesRead {
+    crate::seam();
+    let places: Vec<String> = nodes.iter().map(|ep| ep.place()).collect();
+    let list = crate::settled::nodes_of(places.iter().map(String::as_str));
+    let mut out = NoticesRead { read: Vec::new(), refused: Vec::new() };
+    let mut runs: Vec<Vec<crate::settled::Settling>> = Vec::new();
+    type Got = Result<(Value, Vec<crate::settled::Settling>), Refusal>;
+    let spare: Vec<Option<Box<dyn Endpoint + Send>>> = nodes.iter().map(|ep| ep.another()).collect();
+    let chain = v.chain;
+    let ask = |nodes: Vec<Box<dyn Endpoint + Send>>, at: Vec<String>| -> Vec<Option<Got>> {
+        let (venue, list, asked) = (v.clone(), list.clone(), asked.clone());
+        crate::endpoints::until_enough(
+            nodes,
+            move |mut ep| read_notices(ep.as_mut(), &venue, to, Some(&list), &asked),
+            move || Err(Refusal::Unanswered { chain, asked: Asked::Short }),
+            move |slots: &[Option<Got>]| {
+                let read: Vec<(&str, Vec<u8>)> = at.iter().zip(slots).filter_map(|(p, g)| match g {
+                    Some(Ok((n, _))) => Some((p.as_str(), eravon::json::canon_bytes(n))),
+                    _ => None,
+                }).collect();
+                crate::judge::two_places_alike(&read) || crate::action::read_while_cut(read.iter().map(|(p, _)| *p))
+            },
+            |g: &Got| g.is_ok(),
+        )
+    };
+    let mut got = ask(nodes, places.clone());
+    crate::action::cut_and_ask(
+        &mut got,
+        |i, _| vec![places[i].clone()],
+        |g| matches!(g, Some(Ok(_))),
+        |g| matches!(g, Some(Err(r)) if r.cut()),
+        |idx, got| {
+            let (mut eps, mut at, mut slot) = (Vec::new(), Vec::new(), Vec::new());
+            for (j, i) in idx.iter().enumerate() {
+                if let Some(ep) = spare[*i].as_ref().and_then(|e| e.another()) {
+                    eps.push(ep);
+                    at.push(places[*i].clone());
+                    slot.push(j);
+                }
+            }
+            let mut redo: Vec<Option<Got>> = idx.iter().map(|i| got[*i].take()).collect();
+            for (j, g) in slot.into_iter().zip(ask(eps, at)) {
+                redo[j] = g;
+            }
+            redo
+        },
+    );
+    for (i, r) in got.into_iter().enumerate() {
+        match r {
+            Some(Ok((n, settling))) => {
+                out.read.push((i, n));
+                runs.push(settling);
+            }
+            Some(Err(r)) => out.refused.push((i, r)),
+            None => {}
+        }
+    }
+    let bytes: Vec<Vec<u8>> = out.read.iter().map(|(_, n)| eravon::json::canon_bytes(n)).collect();
+    let alike = bytes.iter().find(|b| crate::endpoints::distinct_places(out.read.iter().zip(&bytes).filter(|(_, x)| x == b).map(|((i, _), _)| places[*i].as_str())) >= 2).cloned();
+    if let Some(b) = alike {
+        let keep: Vec<bool> = bytes.iter().map(|x| *x == b).collect();
+        let runs: Vec<Vec<crate::settled::Settling>> = runs.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(r, _)| r).collect();
+        crate::settled::settle_judged(&runs);
+        out.read = out.read.into_iter().zip(keep).filter(|(_, k)| *k).map(|(r, _)| r).collect();
+        out.refused.clear();
+        return out;
+    }
+    let alike = out.read.first().is_some_and(|(_, first)| {
+        let b = eravon::json::canon_bytes(first);
+        out.read.iter().all(|(_, n)| eravon::json::canon_bytes(n) == b)
+    });
+    if alike && out.refused.iter().all(|(_, r)| r.stands_aside()) {
+        crate::settled::settle_judged(&runs);
+    }
+    out
+}
+
+type Rec = ((u64, u64, u64), Value);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    Notice,
+    Accession,
+}
+
+impl Form {
+    fn word(self) -> &'static str {
+        match self {
+            Form::Notice => "notice",
+            Form::Accession => "accession",
+        }
+    }
+}
+
+fn judged_key(chain: u64, nodes: &str, filter: &LogFilter, form: Form) -> crate::settled::Key {
+    let mut ms: Vec<(String, Value)> = match filter.at(0, 0) {
+        Value::Obj(ms) => ms.into_iter().filter(|(k, _)| k == "address" || k == "topics").collect(),
+        _ => Vec::new(),
+    };
+    ms.push(("judged".into(), Value::Str(form.word().into())));
+    ms.sort_by(|a, b| a.0.cmp(&b.0));
+    crate::settled::Key { chain, nodes: crate::settled::spell_nodes(nodes), filter: String::from_utf8(eravon::json::canon_bytes(&Value::Obj(ms))).unwrap_or_default() }
+}
+
+fn record_position(r: &Value) -> Option<(u64, u64, u64)> {
+    let at = |k: &str| r.member(k).and_then(Value::as_int);
+    Some((at("blockNumber")?, at("txIndex")?, at("logIndex")?))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NoticesFor {
+    pub grants: Vec<[u8; 32]>,
+    pub keys: Vec<[u8; 20]>,
+    pub roots: Vec<[u8; 20]>,
+}
+
+fn read_notices(ep: &mut dyn Endpoint, v: &crate::revoke::Venue, to: u64, nodes: Option<&str>, asked: &NoticesFor) -> Result<(Value, Vec<crate::settled::Settling>), Refusal> {
+    let mut chain = Chain { id: v.chain, ep };
+    let served = chain.ask("eth_chainId", vec![])?;
+    if !endpoint_serves(&served, v.chain) {
+        return Err(Refusal::ChainIdMismatch { declared: v.chain, served: crate::wire::write(&served) });
+    }
+    let from = v.from_block.min(to);
+    let book_from = v.book_from_block.min(to);
+    let int = |n: u64| Value::Int(n);
+    let s = |x: String| Value::Str(x);
+    let mut settling = Vec::new();
+
+    let revoked = cryptox::keccak256(crate::revoke::REVOKED_SIGNATURE.as_bytes());
+    let notice_filter = LogFilter { addresses: vec![v.contract], topics: vec![Topic::One(revoked), Topic::Any, Topic::AnyOf(asked.grants.clone())] };
+    let acceded = cryptox::keccak256(crate::revoke::ACCEDED_SIGNATURE.as_bytes());
+    let by_key = LogFilter { addresses: vec![v.book], topics: vec![Topic::One(acceded), Topic::Any, Topic::AnyOf(asked.keys.iter().map(padded).collect())] };
+
+    let place = chain.ep.place();
+    let mut asks = if asked.grants.is_empty() { Vec::new() } else { form_asks(&place, v.chain, &notice_filter, Form::Notice, from, to, nodes) };
+    let by_root = |roots: &[[u8; 20]]| LogFilter { addresses: vec![v.book], topics: vec![Topic::One(acceded), Topic::Any, Topic::Any, Topic::AnyOf(roots.iter().map(padded).collect())] };
+    let known = by_root(&asked.roots);
+    for (on, filter) in [(!asked.keys.is_empty(), &by_key), (!asked.roots.is_empty(), &known)] {
+        if !on {
+            continue;
+        }
+        for a in form_asks(&place, v.chain, filter, Form::Accession, book_from, to, nodes) {
+            if !asks.contains(&a) {
+                asks.push(a);
+            }
+        }
+    }
+    crate::ahead::ask_ahead(chain.ep, &asks);
+
+    let notices = if asked.grants.is_empty() {
+        Vec::new()
+    } else {
+        judged_form(&mut chain, &notice_filter, Form::Notice, from, to, nodes, &mut settling, &mut |c, logs| notices_of(c, v, &revoked, from, to, logs))?
+    };
+    let mut accessions = if asked.keys.is_empty() {
+        Vec::new()
+    } else {
+        judged_form(&mut chain, &by_key, Form::Accession, book_from, to, nodes, &mut settling, &mut |c, logs| accessions_of(c, v, &acceded, book_from, to, logs))?
+    };
+    let mut found: Vec<[u8; 20]> = Vec::new();
+    for (_, r) in &accessions {
+        if let Some(root) = r.member("root").and_then(Value::as_str).and_then(eravon::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok()) {
+            if !asked.roots.contains(&root) && !found.contains(&root) {
+                found.push(root);
+            }
+        }
+    }
+    found.sort_unstable();
+    for (on, filter) in [(!asked.roots.is_empty(), known), (!found.is_empty(), by_root(&found))] {
+        if on {
+            accessions.extend(judged_form(&mut chain, &filter, Form::Accession, book_from, to, nodes, &mut settling, &mut |c, logs| accessions_of(c, v, &acceded, book_from, to, logs))?);
+        }
+    }
+
+    let n = Value::Obj(vec![
+        ("accessions".into(), by_position(accessions)),
+        (
+            "basis".into(),
+            Value::Obj(vec![
+                ("book".into(), s(hex20(&v.book))),
+                ("bookFromBlock".into(), int(book_from)),
+                ("chainId".into(), int(v.chain)),
+                ("fromBlock".into(), int(from)),
+                ("revocationContract".into(), s(hex20(&v.contract))),
+                ("toBlock".into(), int(to)),
+            ]),
+        ),
+        (REVOCATIONS.into(), by_position(notices)),
+    ]);
+    Ok((n, settling))
+}
+
+enum FormOn {
+    Whole,
+    Held(crate::settled::Entry),
+    Kept(crate::settled::Entry),
+}
+
+fn form_on(chain: u64, filter: &LogFilter, form: Form, from: u64, nodes: &str) -> (crate::settled::Key, FormOn) {
+    use crate::settled::judgement;
+    let key = judged_key(chain, nodes, filter, form);
+    let usable = |e: &crate::settled::Entry| e.from <= from && e.logs.iter().all(|l| judgement(l).is_some());
+    let on = match crate::action::judged_held(&key).filter(|e| e.from <= from) {
+        Some(e) if usable(&e) => FormOn::Held(e),
+        Some(_) => FormOn::Whole,
+        None => crate::settled::judged_entry(&key).filter(usable).map_or(FormOn::Whole, FormOn::Kept),
+    };
+    (key, on)
+}
+
+fn form_asks(place: &str, chain: u64, filter: &LogFilter, form: Form, from: u64, to: u64, nodes: Option<&str>) -> Vec<crate::rpc::Ask<'static>> {
+    if to < from {
+        return Vec::new();
+    }
+    let Some(nodes) = nodes else { return whole_ask(place, filter, from, to) };
+    match form_on(chain, filter, form, from, nodes).1 {
+        FormOn::Whole => whole_ask(place, filter, from, to),
+        FormOn::Held(e) => {
+            let ask_from = from.max(e.settled.saturating_add(1));
+            if ask_from <= to {
+                whole_ask(place, filter, ask_from, to)
+            } else {
+                Vec::new()
+            }
+        }
+        FormOn::Kept(e) => kept_asks(place, &e, filter, from, to),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn judged_form(
+    chain: &mut Chain,
+    filter: &LogFilter,
+    form: Form,
+    from: u64,
+    to: u64,
+    nodes: Option<&str>,
+    settling: &mut Vec<crate::settled::Settling>,
+    judge: &mut dyn FnMut(&mut Chain, &[W]) -> Result<Vec<Option<Rec>>, Refusal>,
+) -> Result<Vec<Rec>, Refusal> {
+    use crate::settled::{block_of, judged_log, judgement, Entry, Settling, MARGIN};
+    let Some(nodes) = nodes else {
+        let logs = asked(chain, filter, from, to)?;
+        return Ok(judge(chain, &logs)?.into_iter().flatten().collect());
+    };
+    let (key, on) = form_on(chain.id, filter, form, from, nodes);
+    let held = match on {
+        FormOn::Held(e) => Some(e),
+        FormOn::Kept(e) => {
+            let asks = kept_asks(&chain.ep.place(), &e, filter, from, to);
+            crate::ahead::ask_ahead(chain.ep, &asks);
+            rechecked(chain, e)
+        }
+        FormOn::Whole => None,
+    };
+    let in_range = |l: &W| block_of(l).is_some_and(|b| (from..=to).contains(&b));
+    let mut records: Vec<Rec> = held
+        .iter()
+        .flat_map(|e| e.logs.iter())
+        .filter(|l| in_range(l))
+        .filter_map(|l| judgement(l).flatten())
+        .filter_map(|r| Some((record_position(&r)?, r)))
+        .collect();
+    let ask_from = held.as_ref().map_or(from, |e| from.max(e.settled.saturating_add(1)));
+    let fetched = if ask_from <= to { asked(chain, filter, ask_from, to)? } else { Vec::new() };
+    let judged = judge(chain, &fetched)?;
+    records.extend(judged.iter().flatten().cloned());
+
+    let mut settle_to = to.saturating_sub(MARGIN);
+    let mut settleable = true;
+    for (l, j) in fetched.iter().zip(&judged) {
+        let undecided = j.as_ref().is_some_and(|(_, r)| r.member("verdict").and_then(Value::as_str) == Some(Verdict::Unproven.as_str()));
+        match (undecided, block_of(l)) {
+            (false, _) => {}
+            (true, Some(b)) if b > 0 => settle_to = settle_to.min(b - 1),
+            (true, _) => settleable = false,
+        }
+    }
+    let (base_from, base_logs, base_settled) = match &held {
+        Some(e) => (e.from, e.logs.clone(), Some(e.settled)),
+        None => (from, Vec::new(), None),
+    };
+    let carried = base_settled.is_none_or(|s| ask_from == s.saturating_add(1) && settle_to > s);
+    let entry = if settleable && carried && settle_to >= base_from {
+        let mut kept = base_logs;
+        let mut readable = true;
+        for (l, j) in fetched.iter().zip(&judged) {
+            match block_of(l) {
+                Some(b) if b <= settle_to => kept.push(judged_log(l, j.as_ref().map(|(_, r)| r))),
+                Some(_) => {}
+                None => readable = false,
+            }
+        }
+        readable.then_some(Entry { from: base_from, settled: settle_to, logs: kept, single_source: true })
+    } else {
+        None
+    };
+    settling.push(Settling { key, entry, served_single: held.as_ref().is_some_and(|e| e.single_source), base: held.as_ref().map(|e| (e.from, e.settled)) });
+    Ok(records)
+}
+
+fn by_hash(h: &[u8; 32]) -> Value {
+    Value::Arr(vec![Value::Str(hexfmt::encode(h))])
+}
+
+fn once(mut txs: Vec<[u8; 32]>) -> Vec<[u8; 32]> {
+    txs.sort_unstable();
+    txs.dedup();
+    txs
+}
+
+fn notices_of(chain: &mut Chain, v: &crate::revoke::Venue, t0: &[u8; 32], from: u64, to: u64, logs: &[W]) -> Result<Vec<Option<Rec>>, Refusal> {
+    struct Cand {
+        at: (u64, u64, u64),
+        txh: [u8; 32],
+        sender: [u8; 20],
+        grant: [u8; 32],
+    }
+    let cands: Vec<Option<Cand>> = logs
+        .iter()
+        .map(|log| {
+            if emitter_of(log) != Some(v.contract) {
+                return None;
+            }
+            let (topics, at, txh) = (form_topics(log, t0, 3)?, position_of(log)?, log.member("transactionHash").and_then(h32)?);
+            let sender = address_topic(&topics[1])?;
+            (at.0 >= from && at.0 <= to).then_some(Cand { at, txh, sender, grant: topics[2] })
+        })
+        .collect();
+    let txs = once(cands.iter().flatten().map(|c| c.txh).collect());
+    let mut codes: Vec<Value> = Vec::new();
+    for c in cands.iter().flatten() {
+        for b in [c.at.0.checked_sub(1), Some(c.at.0)].into_iter().flatten() {
+            let q = Value::Arr(vec![Value::Str(hex20(&c.sender)), Value::Str(hex_quantity(b))]);
+            if crate::ahead::code_at(chain.id, &c.sender, b).is_none() && !codes.contains(&q) {
+                codes.push(q);
+            }
+        }
+    }
+    let rest: Vec<crate::rpc::Ask<'_>> = txs.iter().map(|h| ("eth_getTransactionReceipt", by_hash(h))).chain(codes.into_iter().map(|q| ("eth_getCode", q))).collect();
+    crate::ahead::ask_txs_ahead(&mut *chain.ep, chain.id, &txs, &rest, false);
+    let mut passed: Vec<Option<&Cand>> = Vec::with_capacity(cands.len());
+    for c in &cands {
+        let Some(c) = c else {
+            passed.push(None);
+            continue;
+        };
+        let id = chain.id;
+        let Some(t) = crate::action::proven(id, &c.txh, || chain.tx_by_hash(&c.txh))? else { return Err(no_tx(&c.txh)) };
+        let ok = chain.status_one(&c.txh)? && t.sender == Some(c.sender) && t.chain_id == Some(chain.id) && t.to.is_some() && calldata_carries(&t.input, &c.grant);
+        passed.push(ok.then_some(c));
+    }
+    let mut out = Vec::with_capacity(passed.len());
+    for c in passed {
+        let Some(c) = c else {
+            out.push(None);
+            continue;
+        };
+        let verdict = chain.verdict_at(&c.sender, c.at.0)?;
+        out.push(Some((
+            c.at,
+            Value::Obj(vec![
+                ("blockNumber".into(), Value::Int(c.at.0)),
+                ("chainId".into(), Value::Int(chain.id)),
+                ("grant".into(), Value::Str(hexfmt::encode(&c.grant))),
+                ("logIndex".into(), Value::Int(c.at.2)),
+                ("sender".into(), Value::Str(hex20(&c.sender))),
+                ("tx".into(), Value::Str(hexfmt::encode(&c.txh))),
+                ("txIndex".into(), Value::Int(c.at.1)),
+                ("verdict".into(), Value::Str(verdict.as_str().into())),
+            ]),
+        )));
+    }
+    Ok(out)
+}
+
+fn accessions_of(chain: &mut Chain, v: &crate::revoke::Venue, t0: &[u8; 32], from: u64, to: u64, logs: &[W]) -> Result<Vec<Option<Rec>>, Refusal> {
+    let cands: Vec<Option<((u64, u64, u64), [u8; 32], [[u8; 20]; 3])>> = logs
+        .iter()
+        .map(|log| {
+            if emitter_of(log) != Some(v.book) {
+                return None;
+            }
+            let (topics, at, txh) = (form_topics(log, t0, 4)?, position_of(log)?, log.member("transactionHash").and_then(h32)?);
+            let keys = [address_topic(&topics[1])?, address_topic(&topics[2])?, address_topic(&topics[3])?];
+            (at.0 >= from && at.0 <= to).then_some((at, txh, keys))
+        })
+        .collect();
+    let txs = once(cands.iter().flatten().map(|c| c.1).collect());
+    crate::ahead::ask_ahead(&mut *chain.ep, &txs.iter().map(|h| ("eth_getTransactionReceipt", by_hash(h))).collect::<Vec<_>>());
+    let mut out = Vec::with_capacity(cands.len());
+    for c in cands {
+        let Some((at, txh, [holder, to_key, root])) = c else {
+            out.push(None);
+            continue;
+        };
+        if !chain.status_one(&txh)? {
+            out.push(None);
+            continue;
+        }
+        out.push(Some((
+            at,
+            Value::Obj(vec![
+                ("blockNumber".into(), Value::Int(at.0)),
+                ("chainId".into(), Value::Int(chain.id)),
+                ("holder".into(), Value::Str(hex20(&holder))),
+                ("logIndex".into(), Value::Int(at.2)),
+                ("root".into(), Value::Str(hex20(&root))),
+                ("to".into(), Value::Str(hex20(&to_key))),
+                ("txIndex".into(), Value::Int(at.1)),
+            ]),
+        )));
+    }
+    Ok(out)
+}
+
+pub fn dedupe(anchors: Vec<AnchorRec>) -> Vec<AnchorRec> {
+    let mut out: Vec<AnchorRec> = Vec::new();
+    for a in anchors {
+        let key = (a.chain_id, a.block_number, a.tx, a.hash);
+        if out.last().map(|p| (p.chain_id, p.block_number, p.tx, p.hash)) == Some(key) {
+            continue;
+        }
+        out.push(a);
+    }
+    out
+}
+
+pub fn fragment(s: &Scanned) -> Value {
+    crate::seam();
+    let anchors = s
+        .anchors
+        .iter()
+        .map(|a| {
+            Value::Obj(vec![
+                ("blockNumber".into(), Value::Int(a.block_number)),
+                ("blockTimestamp".into(), Value::Int(a.block_timestamp)),
+                ("chainId".into(), Value::Int(a.chain_id)),
+                ("hash".into(), Value::Str(hexfmt::encode(&a.hash))),
+                ("sender".into(), Value::Str(hex20(&a.sender))),
+                ("tx".into(), Value::Str(hexfmt::encode(&a.tx))),
+                ("verdict".into(), Value::Str(a.verdict.as_str().into())),
+            ])
+        })
+        .collect();
+    let mut members = vec![("anchors".into(), Value::Arr(anchors)), ("basis".into(), s.basis.clone())];
+    if !s.candidates.is_empty() {
+        members.push(("candidates".into(), Value::Arr(s.candidates.iter().map(claim_value).collect())));
+    }
+    Value::Obj(members)
+}
+
+#[cfg(test)]
+mod notice_tests;
+
 #[cfg(test)]
 mod ahead_logs_tests;
 
@@ -639,11 +1846,106 @@ mod width_tests;
 mod window_tests {
     use super::*;
 
+    #[test]
+    fn a_transaction_that_is_not_the_one_asked_is_refused_as_not_itself() {
+        let asked = [0x01u8; 32];
+        let unsigned = |hash: String| move |_: u64, _: u64, _: usize| -> Result<W, Trouble> {
+            Ok(crate::wire::parse(format!(r#"{{"hash":"{hash}","input":"0x","r":"0x0","s":"0x0","type":"0x0"}}"#).as_bytes()).expect("a transaction"))
+        };
+        let mut n = logs(unsigned(format!("0x{}", "02".repeat(32))));
+        let got = Chain { id: 1, ep: &mut n }.tx_by_hash(&asked);
+        assert!(matches!(got, Err(Refusal::TxNotItself(_))), "another transaction: {got:?}");
+        let mut n = logs(unsigned(hexfmt::encode(&asked)));
+        let got = Chain { id: 1, ep: &mut n }.tx_by_hash(&asked);
+        assert!(matches!(got, Ok(Some(_))), "its own: {got:?}");
+    }
+
+    #[test]
+    fn a_receipt_is_each_nodes_own_word() {
+        let h = [0x03u8; 32];
+        let mut n = logs(|_, _, _| Ok(crate::wire::parse(br#"{"blockNumber":"0x5","status":"0x0"}"#).expect("a receipt")));
+        assert_eq!(Chain { id: 1, ep: &mut n }.status_one(&h).ok(), Some(false), "status 0: did not succeed, its own word");
+        let mut n = logs(|_, _, _| Ok(crate::wire::parse(b"null").expect("null")));
+        let got = Chain { id: 1, ep: &mut n }.status_one(&h);
+        assert!(matches!(got, Err(Refusal::Unanswered { asked: Asked::NoReceipt(_), .. })), "no receipt: {got:?}");
+    }
+
+    struct NoTx {
+        contract: [u8; 20],
+        sender: [u8; 20],
+    }
+
+    impl Endpoint for NoTx {
+        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            let filter_t0 = match params {
+                Value::Arr(ps) => ps.first().and_then(|f| f.member("topics")).and_then(Value::as_arr).and_then(|t| t.first()).and_then(Value::as_str).map(str::to_string),
+                _ => None,
+            };
+            let text = match method {
+                "eth_chainId" => "\"0x1\"".to_string(),
+                "eth_getLogs" => {
+                    let t0 = filter_t0.unwrap_or_default();
+                    let revoked = hexfmt::encode(&cryptox::keccak256(crate::revoke::REVOKED_SIGNATURE.as_bytes()));
+                    if t0 != revoked {
+                        return Ok(W::of(crate::wire::Body::Arr(Vec::new())));
+                    }
+                    format!(
+                        r#"[{{"address":"{}","blockNumber":"0x5","transactionIndex":"0x0","logIndex":"0x0","transactionHash":"0x{}","topics":["{}","0x{}{}","0x{}"],"data":"0x"}}]"#,
+                        hexfmt::encode(&self.contract),
+                        "ab".repeat(32),
+                        revoked,
+                        "00".repeat(12),
+                        hexfmt::encode(&self.sender).trim_start_matches("0x"),
+                        "cd".repeat(32)
+                    )
+                }
+                "eth_getTransactionByHash" => "null".to_string(),
+                "eth_getTransactionReceipt" => r#"{"status":"0x1","logs":[]}"#.to_string(),
+                _ => "null".to_string(),
+            };
+            Ok(crate::wire::parse(text.as_bytes()).expect("json"))
+        }
+        fn name(&self) -> String {
+            "no-tx".into()
+        }
+        fn place(&self) -> String {
+            "no-tx".into()
+        }
+    }
+
+    #[test]
+    fn a_notice_whose_transaction_is_not_given_is_no_notice_input() {
+        let contract = [0x50; 20];
+        let v = crate::revoke::Venue { chain: 1, contract, from_block: 0, book: [0x60; 20], book_from_block: 0 };
+        let got = notice_input(&mut NoTx { contract, sender: [0x22; 20] }, &v, 10, &NoticesFor { grants: vec![[0x99; 32]], keys: Vec::new(), roots: Vec::new() });
+        assert!(matches!(&got, Err(Refusal::Malformed(Shape::TxLacks { part, .. })) if part == "transaction"), "refused naming the transaction: {got:?}");
+    }
+
     struct Logs<F: FnMut(u64, u64, usize) -> Result<W, Trouble>> {
         rule: F,
         asked: Vec<(u64, u64)>,
         methods: Vec<String>,
         name: String,
+    }
+
+    struct Shared<E>(std::sync::Arc<std::sync::Mutex<E>>);
+
+    impl<E> Clone for Shared<E> {
+        fn clone(&self) -> Self {
+            Shared(self.0.clone())
+        }
+    }
+
+    impl<E: Endpoint> Endpoint for Shared<E> {
+        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            self.0.lock().unwrap().call(method, params)
+        }
+        fn name(&self) -> String {
+            self.0.lock().unwrap().name()
+        }
+        fn place(&self) -> String {
+            self.0.lock().unwrap().place()
+        }
     }
 
     impl<F: FnMut(u64, u64, usize) -> Result<W, Trouble>> Endpoint for Logs<F> {
@@ -764,6 +2066,18 @@ mod window_tests {
     }
 
     #[test]
+    fn the_scans_other_questions_are_asked_once_when_refused() {
+        no_pauses();
+        let busy = || Err(node_says(-32603, "service temporarily unavailable"));
+        let mut node = logs(move |_, _, _| busy());
+        assert_eq!(code_at(&mut node, 1, &[0x22; 20], 5), Ok(None));
+        assert_eq!(node.methods, vec!["eth_getCode".to_string()]);
+        let mut node = logs(move |_, _, _| busy());
+        assert!(Chain { id: 1, ep: &mut node }.tx_by_hash(&[0x44; 32]).is_err());
+        assert_eq!(node.methods, vec!["eth_getTransactionByHash".to_string()]);
+    }
+
+    #[test]
     fn an_answer_that_is_not_a_log_list_is_refused_never_empty() {
         let mut node = logs(|_, _, _| Ok(W::of(crate::wire::Body::Null)));
         assert!(matches!(scan_window(&mut node, &window(1, 10)), Err(Refusal::Unanswered { asked: Asked::NotLogs, .. })));
@@ -829,5 +2143,342 @@ mod window_tests {
         }
     }
 
+    #[test]
+    fn a_transaction_the_node_does_not_have_is_no_anchor() {
+        let t0 = topic0();
+        let mut padded = [0u8; 32];
+        padded[12..].copy_from_slice(&[0x22; 20]);
+        let log = crate::wire::parse(
+            format!(
+                "{{\"address\":\"{}\",\"blockNumber\":\"0x5\",\"data\":\"0x\",\"logIndex\":\"0x0\",\"topics\":[\"{}\",\"{}\",\"0x{}\"],\"transactionHash\":\"0x{}\"}}",
+                hex20(&[0x11; 20]),
+                hexfmt::encode(&t0),
+                hexfmt::encode(&padded),
+                "33".repeat(32),
+                "44".repeat(32)
+            )
+            .as_bytes(),
+        )
+        .expect("a log");
+        let mut node = logs(|_, _, _| Ok(W::of(crate::wire::Body::Null)));
+        let mut chain = Chain { id: 1, ep: &mut node };
+        let got = registry_record(&mut chain, &window(1, 10), &log, &t0, &Known::default(), &mut Vec::new());
+        assert!(matches!(got, Ok(None)));
+        assert_eq!(node.methods, vec!["eth_getTransactionByHash".to_string()]);
+    }
+
+    struct Kept(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+
+    impl crate::settled::Keep for Kept {
+        fn load(&self, part: &str) -> Option<Vec<u8>> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).get(part).cloned()
+        }
+        fn save(&self, part: &str, plain: &[u8]) -> Result<(), crate::settled::Unkept> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(part.to_string(), plain.to_vec());
+            Ok(())
+        }
+    }
+
+    struct Laid {
+        hashes: std::collections::BTreeMap<u64, String>,
+        logs: Vec<u64>,
+        posts: std::sync::Arc<std::sync::Mutex<usize>>,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<(String, Option<(u64, u64)>)>>>,
+    }
+
+    impl Laid {
+        fn answer(&self, method: &str, params: &Value) -> Result<W, Trouble> {
+            let first = params.as_arr().and_then(|p| p.first());
+            let n = |v: Option<&Value>| v.and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok());
+            let range = (method == "eth_getLogs").then(|| (n(first.and_then(|f| f.member("fromBlock"))).unwrap_or(0), n(first.and_then(|f| f.member("toBlock"))).unwrap_or(0)));
+            self.asked.lock().unwrap().push((method.to_string(), range));
+            let text = match method {
+                "eth_getBlockByNumber" => {
+                    let b = n(first).unwrap_or(0);
+                    format!(r#"{{"hash":"{}","number":"0x{b:x}","timestamp":"0x1"}}"#, self.hashes.get(&b).cloned().unwrap_or_default())
+                }
+                "eth_getLogs" => {
+                    let (from, to) = range.unwrap_or((0, 0));
+                    let logs: Vec<String> = self
+                        .logs
+                        .iter()
+                        .filter(|b| (from..=to).contains(*b))
+                        .map(|b| format!(r#"{{"address":"0x{}","blockHash":"{}","blockNumber":"0x{b:x}","data":"0x","logIndex":"0x0","topics":[],"transactionHash":"0x{b:064x}","transactionIndex":"0x0"}}"#, "11".repeat(20), self.hashes.get(b).cloned().unwrap_or_default()))
+                        .collect();
+                    format!("[{}]", logs.join(","))
+                }
+                _ => "null".into(),
+            };
+            Ok(crate::wire::parse(text.as_bytes()).expect("json"))
+        }
+    }
+
+    impl Endpoint for Laid {
+        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            *self.posts.lock().unwrap() += 1;
+            self.answer(method, params)
+        }
+        fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {
+            *self.posts.lock().unwrap() += 1;
+            Some(Ok(asks.iter().map(|(m, p)| Some(self.answer(m, p))).collect()))
+        }
+        fn name(&self) -> String {
+            "laid".into()
+        }
+        fn place(&self) -> String {
+            "laid".into()
+        }
+    }
+
+    #[test]
+    fn a_kept_reads_check_and_tail_go_together_and_a_replaced_block_reads_as_a_whole_read() {
+        no_pauses();
+        let keep: std::sync::Arc<dyn crate::settled::Keep> = std::sync::Arc::new(Kept(std::sync::Mutex::new(Default::default())));
+        let filter = LogFilter { addresses: vec![[0x11; 20]], topics: Vec::new() };
+        let hashes = |replaced_from: u64| (0..=300u64).map(|b| (b, format!("0x{}{b:062x}", if b >= replaced_from { "bb" } else { "aa" }))).collect::<std::collections::BTreeMap<u64, String>>();
+        let laid = |hashes, logs: Vec<u64>| Laid { hashes, logs, posts: Default::default(), asked: Default::default() };
+        let read = |node: Laid, keeper: Option<std::sync::Arc<dyn crate::settled::Keep>>| {
+            let (posts, asked) = (node.posts.clone(), node.asked.clone());
+            let got = {
+                let _action = crate::action::open(keeper);
+                let mut ep = crate::endpoints::remembering("laid", Box::new(node));
+                paged(&mut Chain { id: 1, ep: ep.as_mut() }, &filter, 0, 200, Over::Alone).expect("read")
+            };
+            let mut seen: Vec<(u64, String)> = got.iter().map(|l| (crate::settled::block_of(l).unwrap_or(0), l.member("blockHash").and_then(W::as_str).unwrap_or_default().to_string())).collect();
+            seen.sort();
+            let asked = asked.lock().unwrap().clone();
+            (seen, *posts.lock().unwrap(), asked)
+        };
+        let _ = read(laid(hashes(u64::MAX), vec![5, 7]), Some(keep.clone()));
+        let (seen, posts, asked) = read(laid(hashes(u64::MAX), vec![5, 7, 150]), Some(keep.clone()));
+        assert_eq!(seen.iter().map(|(b, _)| *b).collect::<Vec<_>>(), [5, 7, 150]);
+        assert_eq!(posts, 1, "the check and the tail in one post: {asked:?}");
+        assert_eq!(asked.iter().filter_map(|(_, r)| *r).collect::<Vec<_>>(), [(137, 200)], "the logs after the kept part, once");
+        let after = vec![5, 7, 50, 160];
+        let (kept_read, _, asked) = read(laid(hashes(7), after.clone()), Some(keep.clone()));
+        let (whole, _, _) = read(laid(hashes(7), after), None);
+        assert_eq!(kept_read, whole, "log for log, a read with nothing kept: {asked:?}");
+        assert!(asked.iter().any(|(_, r)| *r == Some((6, 200))), "read again from the block after the last that matched: {asked:?}");
+    }
+
+    fn at_seven(from: u64, to: u64) -> Result<W, Trouble> {
+        let log = "{\"address\":\"0x1111111111111111111111111111111111111111\",\"blockNumber\":\"0x7\",\"data\":\"0x\",\"logIndex\":\"0x0\",\"topics\":[]}";
+        Ok(crate::wire::parse(if (from..=to).contains(&7) { format!("[{log}]") } else { "[]".to_string() }.as_bytes()).expect("logs"))
+    }
+
+    #[test]
+    fn a_stretch_two_endpoints_bore_alike_is_served_to_a_table_of_three() {
+        no_pauses();
+        let keep: std::sync::Arc<dyn crate::settled::Keep> = std::sync::Arc::new(Kept(std::sync::Mutex::new(Default::default())));
+        let nodes = crate::settled::nodes_of(["http://a.test", "http://b.test", "rest://row.test"]);
+        let filter = anchor_filter(&window(0, 1000), &topic0());
+        let bounded = |f: u64, t: u64, _: usize| if t - f + 1 > 100 { Err(node_says(-32012, "getLogs request exceeded max allowed range")) } else { at_seven(f, t) };
+        {
+            let _action = crate::action::open(Some(keep.clone()));
+            let (mut a, mut row, mut b) = (logs(|f, t, _| at_seven(f, t)), logs(|f, t, _| at_seven(f, t)), logs(bounded));
+            let (mut by_a, mut by_row, mut by_b) = (Vec::new(), Vec::new(), Vec::new());
+            paged(&mut Chain { id: 1, ep: &mut a }, &filter, 0, 1000, Over::Agreed { nodes: &nodes, out: &mut by_a }).expect("the whole range");
+            paged(&mut Chain { id: 1, ep: &mut row }, &filter, 0, 1000, Over::Agreed { nodes: &nodes, out: &mut by_row }).expect("the whole range, in two parts");
+            assert!(paged(&mut Chain { id: 1, ep: &mut b }, &filter, 0, 1000, Over::Agreed { nodes: &nodes, out: &mut by_b }).is_err(), "the bounded node refuses it");
+            assert!(by_b.is_empty(), "a round that refused settles nothing");
+            crate::settled::settle(&[by_a, by_row], &[]);
+        }
+        let _next = crate::action::open(Some(keep));
+        let mut b = logs(bounded);
+        let mut out = Vec::new();
+        let got = paged(&mut Chain { id: 1, ep: &mut b }, &filter, 0, 1000, Over::Agreed { nodes: &nodes, out: &mut out }).expect("served, and the blocks after answered");
+        assert_eq!(b.asked, vec![(1000 - crate::settled::MARGIN + 1, 1000)], "only the blocks after what the table settled");
+        assert_eq!(got.len(), 1, "the settled log served");
+        assert!(out.iter().all(|s| !s.served_single), "served an agreed entry: not single-source");
+    }
+
+    #[test]
+    fn any_logs_are_read_in_one_agreed_round_and_kept_once_alike() {
+        no_pauses();
+        let keep: std::sync::Arc<dyn crate::settled::Keep> = std::sync::Arc::new(Kept(std::sync::Mutex::new(Default::default())));
+        let filter = LogFilter { addresses: vec![[0x22; 20]], topics: vec![Topic::One([0x33; 32])] };
+        let named = |mut n: Logs<fn(u64, u64, usize) -> Result<W, Trouble>>, place: &str| {
+            n.name = place.to_string();
+            n
+        };
+        let seven: fn(u64, u64, usize) -> Result<W, Trouble> = |f, t, _| at_seven(f, t);
+        {
+            let _action = crate::action::open(Some(keep.clone()));
+            let (a, b) = (named(logs(seven), "http://a.test"), named(logs(seven), "http://b.test"));
+            let got = logs_agreed(vec![Box::new(a), Box::new(b)], 1, &filter, 0, 1000);
+            assert!(got.agreed && got.answered == 2 && got.refused.is_empty() && got.logs.len() == 1, "{got:?}");
+        }
+        {
+            let _next = crate::action::open(Some(keep.clone()));
+            let a = Shared(std::sync::Arc::new(std::sync::Mutex::new(named(logs(seven), "http://a.test"))));
+            let b = named(logs(seven), "http://b.test");
+            let got = logs_agreed(vec![Box::new(a.clone()), Box::new(b)], 1, &filter, 0, 1000);
+            assert!(got.agreed && got.logs.len() == 1);
+            assert_eq!(a.0.lock().unwrap().asked, vec![(1000 - crate::settled::MARGIN + 1, 1000)], "served what was kept, asked only after");
+        }
+        let _other = crate::action::open(Some(keep));
+        let (a, odd, down) = (logs(|f, t, _| at_seven(f, t)), logs(|_, _, _| Ok(crate::wire::parse(b"[]").expect("none"))), logs(|_, _, _| Err(node_says(-32000, "down"))));
+        let filter2 = LogFilter { addresses: vec![[0x44; 20]], topics: Vec::new() };
+        let got = logs_agreed(vec![Box::new(a), Box::new(odd), Box::new(down)], 1, &filter2, 0, 1000);
+        assert!(!got.agreed && got.answered == 2 && got.refused.len() == 1 && got.logs.len() == 1, "{got:?}");
+    }
 }
 
+#[cfg(test)]
+mod face_tests {
+    use super::*;
+
+    struct Book {
+        book: [u8; 20],
+        root: [u8; 20],
+        positioned: bool,
+    }
+
+    fn w(text: &str) -> W {
+        crate::wire::parse(text.as_bytes()).expect("json")
+    }
+
+    fn topic(a: &[u8; 20]) -> String {
+        format!("0x{}{}", "00".repeat(12), hexfmt::encode(a).trim_start_matches("0x"))
+    }
+
+    impl Endpoint for Book {
+        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            let first = match params {
+                Value::Arr(ps) => ps.first().cloned(),
+                _ => None,
+            };
+            let t0 = hexfmt::encode(&cryptox::keccak256(crate::revoke::ACCEDED_SIGNATURE.as_bytes()));
+            Ok(match method {
+                "eth_chainId" => w("\"0x1\""),
+                "eth_getLogs" => {
+                    let log = |block: u64, tx: u8, root: &[u8; 20], positioned: bool| {
+                        let at = if positioned { format!(r#""blockNumber":"0x{block:x}","transactionIndex":"0x0","logIndex":"0x{tx:x}","#) } else { String::new() };
+                        format!(
+                            r#"{{"address":"{}",{at}"transactionHash":"0x{}","topics":["{t0}","{}","{}","{}"],"data":"0x"}}"#,
+                            hexfmt::encode(&self.book),
+                            format!("{tx:02x}").repeat(32),
+                            topic(&[0x31; 20]),
+                            topic(&[0x32; 20]),
+                            topic(root)
+                        )
+                    };
+                    let mut logs = vec![log(5, 1, &self.root, true), log(6, 2, &self.root, true), log(7, 3, &[0x99; 20], true)];
+                    if !self.positioned {
+                        logs.push(log(8, 4, &self.root, false));
+                    }
+                    w(&format!("[{}]", logs.join(",")))
+                }
+                "eth_getTransactionReceipt" => {
+                    let h = first.as_ref().and_then(Value::as_str).unwrap_or_default().to_string();
+                    w(if h.starts_with("0x02") { r#"{"status":"0x0"}"# } else { r#"{"status":"0x1"}"# })
+                }
+                "eth_getBlockByNumber" => {
+                    let n = first.as_ref().and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+                    w(&format!(r#"{{"number":"0x{n:x}","timestamp":"0x{:x}"}}"#, 1000 + n))
+                }
+                _ => w("null"),
+            })
+        }
+        fn name(&self) -> String {
+            "book".into()
+        }
+        fn place(&self) -> String {
+            "book".into()
+        }
+    }
+
+    struct Batching {
+        inner: Book,
+        batches: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        singles: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl Batching {
+        fn answer(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            let got = self.inner.call(method, params)?;
+            if method != "eth_getTransactionReceipt" {
+                return Ok(got);
+            }
+            let tx = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).unwrap_or_default().to_string();
+            let block = if tx.starts_with("0x02") { 6 } else { 5 };
+            let status = got.member("status").and_then(W::as_str).unwrap_or("0x0").to_string();
+            Ok(w(&format!(r#"{{"blockHash":"0x{}","blockNumber":"0x{block:x}","status":"{status}"}}"#, "cd".repeat(32))))
+        }
+    }
+
+    impl Endpoint for Batching {
+        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            self.singles.lock().unwrap().push(method.to_string());
+            self.answer(method, params)
+        }
+        fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {
+            self.batches.lock().unwrap().push(asks.iter().map(|(m, _)| m.to_string()).collect());
+            Some(Ok(asks.iter().map(|(m, p)| Some(self.answer(m, p))).collect()))
+        }
+        fn name(&self) -> String {
+            "book".into()
+        }
+        fn place(&self) -> String {
+            "book".into()
+        }
+    }
+
+    #[test]
+    fn a_face_reading_asks_its_accessions_receipts_and_blocks_in_one_batch() {
+        let (book, root) = ([0x60; 20], [0x11; 20]);
+        let (batches, singles) = (std::sync::Arc::new(std::sync::Mutex::new(Vec::new())), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        let node = Batching { inner: Book { book, root, positioned: true }, batches: batches.clone(), singles: singles.clone() };
+        let _action = crate::action::open(None);
+        let mut ep = crate::endpoints::remembering("book", Box::new(node));
+        let got = accessions_under(ep.as_mut(), 1, &book, &root, 0, 100).expect("read");
+        assert_eq!(got.len(), 1);
+        let batches = batches.lock().unwrap().clone();
+        assert_eq!(batches.len(), 1, "one batch: {batches:?}");
+        let mut kinds = batches[0].clone();
+        kinds.sort();
+        assert_eq!(kinds, ["eth_getBlockByNumber", "eth_getBlockByNumber", "eth_getTransactionReceipt", "eth_getTransactionReceipt"], "two accessions under the root, each its receipt and its block");
+        assert_eq!(singles.lock().unwrap().clone(), ["eth_chainId", "eth_getLogs"], "nothing asked again alone");
+    }
+
+    #[test]
+    fn the_accessions_under_a_root_carry_nine_members_and_are_read_whole() {
+        let (book, root) = ([0x60; 20], [0x11; 20]);
+        let got = accessions_under(&mut Book { book, root, positioned: true }, 1, &book, &root, 0, 100).expect("read");
+        assert_eq!(got.len(), 1, "block 6 failed, block 7 is another root's: {got:?}");
+        let r = &got[0];
+        let Value::Obj(ms) = r else { panic!("an object") };
+        let names: Vec<&str> = ms.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["blockNumber", "blockTimestamp", "chainId", "holder", "logIndex", "root", "to", "tx", "txIndex"]);
+        assert_eq!(r.member("blockTimestamp").and_then(Value::as_int), Some(1005));
+        assert_eq!(r.member("root").and_then(Value::as_str), Some(hexfmt::encode(&root).as_str()));
+        assert_eq!(r.member("to").and_then(Value::as_str), Some(hexfmt::encode(&[0x32u8; 20]).as_str()));
+        assert_eq!(r.member("tx").and_then(Value::as_str), Some(format!("0x{}", "01".repeat(32)).as_str()));
+        let got = accessions_under(&mut Book { book, root, positioned: false }, 1, &book, &root, 0, 100);
+        assert!(matches!(got, Err(Refusal::Malformed(Shape::TxLacks { .. }))), "a log without its position: {got:?}");
+        assert_eq!(accessions_under(&mut Book { book, root, positioned: true }, 1, &book, &root, 0, 4).map(|v| v.len()), Ok(0), "outside the range");
+    }
+}
+
+#[cfg(test)]
+mod basis_order_tests {
+    use super::*;
+
+    fn window(chain: u64) -> Value {
+        Value::Obj(vec![
+            ("chainId".to_string(), Value::Int(chain)),
+            ("fromBlock".to_string(), Value::Int(1)),
+            ("registries".to_string(), Value::Arr(vec![Value::Str(format!("0x{}", "11".repeat(20)))])),
+            ("senders".to_string(), Value::Arr(vec![Value::Str(format!("0x{}", "22".repeat(20)))])),
+            ("toBlock".to_string(), Value::Int(100)),
+        ])
+    }
+
+    #[test]
+    fn a_basis_whose_writing_chain_has_the_larger_id_reaches_the_core_in_its_order() {
+        let written_first = Value::Obj(vec![("chains".to_string(), Value::Arr(vec![window(11_155_111), window(560_048)]))]);
+        assert!(ask_core_about_basis(&eravon::json::canon_bytes(&written_first)).is_none(), "the core takes chains in order only");
+        let joined = basis_of_chains(vec![window(11_155_111), window(560_048)]);
+        assert!(ask_core_about_basis(&eravon::json::canon_bytes(&joined)).is_some(), "the writing chain first, an earlier chain of a smaller id after: read");
+    }
+}

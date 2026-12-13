@@ -163,14 +163,34 @@ pub(super) fn receipt_paste(c: &Ctx, f: &Flags) -> R<Out> {
         None => eravon_watch::paste::paste_receipt(&c.data, &c.writer, c.now, &who, &rb, f.one("--id"), &wire_of),
     }
     .map_err(s4)?;
-    Ok(ok(vec![
+    let chain = eravon_watch::poll::order_chain(&c.data, &who, &o);
+    let o = match shared::wire_on(f, c, Some(&who), chain) {
+        Ok(w) => {
+            let w = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+            eravon_watch::send::tick(&c.data, &c.writer, c.now, &who, &w, &o.id, eravon_watch::send::Opens::Read, None).map(|t| t.order).unwrap_or(o)
+        }
+        Err(_) => o,
+    };
+    Ok(ok(pasted_rows(&o, chain, None, false)))
+}
+
+pub fn pasted_rows(o: &eravon_watch::order::Order, chain: u64, sent: Option<&str>, opens: bool) -> Vec<(&'static str, Out)> {
+    let mut rows = vec![
         ("budget", Out::S(o.instance.clone())),
         ("buyerKey", Out::S(o.buyer_key.clone())),
         ("candidate", Out::N(o.candidate)),
         ("caseId", Out::S(o.case_id.clone())),
         ("id", Out::S(o.id.clone())),
         ("instance", Out::S(o.instance.clone())),
+        ("number", Out::S(eravon_literals::constants::order_number(chain, &o.instance))),
         ("openBy", Out::N(o.open_by)),
+        ("opens", Out::B(opens)),
+        ("state", Out::S(o.state.word().to_string())),
         ("verdict", Out::S(o.verdict.clone())),
-    ]))
+    ];
+    if let Some(tx) = sent {
+        rows.push(("sent", Out::S(tx.to_string())));
+    }
+    rows.sort_by(|a, b| a.0.cmp(b.0));
+    rows
 }

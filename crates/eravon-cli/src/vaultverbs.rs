@@ -17,6 +17,7 @@ pub fn run(verb: &str, c: &Ctx, f: &Flags) -> Option<R<Out>> {
         "vault-switch" => switch(c, f),
         "vault-rotate" => rotateverb::rotate(c, f),
         "vault-remove" => remove(c, f),
+        "vault-primary" => primary(c, f),
         "vault-reset" => reset(c, f),
         "vault-backup" => backup(c, f),
         "vault-restore" => restore(c, f),
@@ -38,6 +39,7 @@ pub const VERBS: &[&str] = &[
     "vault-phrase",
     "vault-rebuild",
     "vault-remove",
+    "vault-primary",
     "vault-reset",
     "vault-restore",
     "vault-switch",
@@ -66,10 +68,12 @@ fn new_key(c: &Ctx, f: &Flags) -> R<Out> {
     let label = f.opt("--label").unwrap_or_else(|| "新钥".to_string());
     let s = c.write()?;
     let session = c.session(f.one("--passcode"))?;
+    let was = h2::accounts::active(&c.data, c.seat).ok().flatten();
+    let landing = home::landing(c, f, was.as_deref())?;
     let (address, phrase) =
         h2::accounts::new_words_as(&session, c.seat, &label, named, c.now).map_err(home::down)?;
     let mut after = home::After::default();
-    let mut out = after.born(&s, &c.data, &address, c.nodes_on, c.now);
+    let mut out = after.land(&s, &c.data, &address, landing, c.now);
     out.extend([
         ("address", Out::S(address)),
         ("label", Out::S(label)),
@@ -86,10 +90,12 @@ fn import_words(c: &Ctx, f: &Flags) -> R<Out> {
     let phrase = need(f, "--phrase")?;
     let s = c.write()?;
     let session = c.session(f.one("--passcode"))?;
+    let was = h2::accounts::active(&c.data, c.seat).ok().flatten();
+    let landing = home::landing(c, f, was.as_deref())?;
     let address = h2::accounts::import_words_as(&session, c.seat, &label, named, &phrase, c.now)
         .map_err(home::down)?;
     let mut after = home::After::default();
-    let born = after.born(&s, &c.data, &address, c.nodes_on, c.now);
+    let born = after.land(&s, &c.data, &address, landing, c.now);
     let mut out = vec![
         ("address", Out::S(address)),
         ("kind", Out::S("words".into())),
@@ -123,13 +129,27 @@ fn remove(c: &Ctx, f: &Flags) -> R<Out> {
     ]))
 }
 
+fn primary(c: &Ctx, f: &Flags) -> R<Out> {
+    let who = c.who(f.one("--address"))?;
+    let passcode = need(f, "--passcode")?;
+    let _s = c.write()?;
+    let id = {
+        let session = c.session(Some(&passcode))?;
+        h2::accounts::find(&session.vault().map_err(home::down)?, &who).map_err(home::down)?.id.clone()
+    };
+    h2::rekey::set_primary(&id, &passcode).map_err(|e| home::down(e.into()))?;
+    Ok(ok(vec![("address", Out::S(who)), ("primary", Out::B(true))]))
+}
+
 fn reset(c: &Ctx, f: &Flags) -> R<Out> {
     let named = f.opt("--label").is_some();
     let label = f.opt("--label").unwrap_or_else(|| "新主钥".to_string());
     let s = c.write()?;
     let passcode = need(f, "--passcode")?;
+    let was = h2::accounts::who(&c.data, c.seat).ok();
+    let landing = home::landing(c, f, was.as_deref())?;
     let mut session = c.session_mut()?;
-    let r = crate::deskops::reset::run(&mut session, &s, &c.data, c.seat, &label, named, f.one("--phrase"), &passcode, c.now).map_err(home::down)?;
+    let r = crate::deskops::reset::run(&mut session, &s, &c.data, c.seat, &label, named, f.one("--phrase"), &passcode, landing, c.now).map_err(home::down)?;
     drop(session);
     let mut after = home::After::default();
     for t in r.trouble {
@@ -171,10 +191,12 @@ fn restore(c: &Ctx, f: &Flags) -> R<Out> {
     let bytes = home::read_bounded(&path)?;
     let s = c.write()?;
     let session = c.session(Some(&need(f, "--passcode")?))?;
+    let was = h2::accounts::active(&c.data, c.seat).ok().flatten();
+    let landing = home::landing(c, f, was.as_deref())?;
     let (address, kind) = h2::restore::add_as(&session, &bytes, &file_pass, c.seat, &label, named, c.now)
         .map_err(home::down)?;
     let mut after = home::After::default();
-    let born = after.born(&s, &c.data, &address, c.nodes_on, c.now);
+    let born = after.land(&s, &c.data, &address, landing, c.now);
     let mut out = vec![
         ("address", Out::S(address)),
         ("kind", Out::S(kind.word().to_string())),
@@ -187,6 +209,7 @@ fn restore(c: &Ctx, f: &Flags) -> R<Out> {
 
 fn rebuild(c: &Ctx, f: &Flags) -> R<Out> {
     let path = need(f, "--file")?;
+    let ground = crate::home::birth_on(c.asked)?;
     let file_pass = need(f, "--file-passcode")?;
     let next = need(f, "--new-passcode")?;
     let again = need(f, "--again")?;
@@ -215,7 +238,8 @@ fn rebuild(c: &Ctx, f: &Flags) -> R<Out> {
         g.last_writer = c.writer.clone();
         after.note(eravon_vault::store::write_global(&c.data, &g).map_err(Fault::from));
     }
-    let mut out = after.born(&s, &c.data, &address, c.nodes_on, c.now);
+    let landing = h2::onboard::Landing { ground, testing: false, custom: None, defaults: true };
+    let mut out = after.land(&s, &c.data, &address, landing, c.now);
     out.extend([
         ("address", Out::S(address)),
         ("otherKeysCounted", Out::B(dropped.is_some())),

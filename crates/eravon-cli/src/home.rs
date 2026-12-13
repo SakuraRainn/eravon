@@ -21,6 +21,7 @@ pub struct Ctx {
     pub nodes_on: u64,
     pub asked: Option<u64>,
     pub chains: Vec<u64>,
+    pub trade: Vec<u64>,
 }
 
 std::thread_local! {
@@ -90,7 +91,7 @@ fn held_for_desktop() -> Option<Fault> {
 
 pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Option<&str>) -> Ctx {
     if let Some(s) = crate::deskwire::lent_session(&data) {
-        return Ctx { _reads: None, data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(None), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new() };
+        return Ctx { _reads: None, data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(None), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new(), trade: Vec::new() };
     }
     let reads = eravon_chain::action::open(eravon_chain::action::keeper());
     let mut s = h2::session::Session::locked(&data);
@@ -103,7 +104,7 @@ pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Op
             e
         }
         None if eravon_os::machine::here().is_ok_and(|(m, _)| crate::desk::writes_alone(&m)) => {
-            let e = crate::sealed::open(&mut s, now).err();
+            let e = open_session(&mut s, now).err();
             if e.is_none() {
                 keep_reads_sealed();
                 ALONE.with(|a| a.set(true));
@@ -117,7 +118,7 @@ pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Op
     {
         crate::out::emit(crate::verbwire::answer_of(&crate::answer::refuse(&f)));
     }
-    Ctx { _reads: Some(reads), data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(unlock_err), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new() }
+    Ctx { _reads: Some(reads), data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(unlock_err), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new(), trade: Vec::new() }
 }
 
 const DEFAULT_CHAIN: u64 = eravon_literals::constants::default_network().chain_id;
@@ -164,7 +165,8 @@ impl Ctx {
     pub fn settle_chain(&mut self, asked: Option<u64>, own: bool, who: Option<&str>) {
         let set = who.and_then(|w| store::home_settings(&self.data, w).ok().flatten());
         let home = set.as_ref().map_or(DEFAULT_CHAIN, eravon_vault::chains::home_chain);
-        self.chains = set.map(|s| s.chains.iter().map(|c| c.chain_id).collect()).unwrap_or_default();
+        self.chains = set.as_ref().map(eravon_vault::chains::all_chains).unwrap_or_default();
+        self.trade = set.as_ref().map(eravon_vault::chains::trade_chains).unwrap_or_default();
         self.asked = asked;
         self.chain = asked.unwrap_or(home);
         self.nodes_on = asked.filter(|c| !own && (self.chains.contains(c) || eravon_literals::constants::network_of(*c).is_some())).unwrap_or(home);
@@ -252,6 +254,30 @@ impl Source {
 }
 
 pub const FILE_BOUND: u64 = 16 * 1024 * 1024;
+
+pub fn birth_ground(asked: Option<u64>) -> Result<h2::chains::Ground, (&'static str, String)> {
+    let Some(c) = asked else { return Ok(h2::chains::Ground::Factory) };
+    match eravon_literals::constants::network_of(c) {
+        Some(n) if n.kind.trades() => Ok(h2::chains::Ground::On(c)),
+        Some(_) => Err((crate::deskops::chain::E_WALLET_CHAIN, format!("链 {c} 是钱包链,不能单独建家"))),
+        None => Err((crate::deskops::network::NETWORK_UNKNOWN, format!("链 {c} 不是已知的网"))),
+    }
+}
+
+pub fn birth_on(asked: Option<u64>) -> R<h2::chains::Ground> {
+    birth_ground(asked).map_err(|(name, why)| Fault::Named { name, why })
+}
+
+pub fn landing(c: &Ctx, f: &crate::shared::Flags, was: Option<&str>) -> R<h2::onboard::Landing> {
+    let testing = match f.one("--test-mode") {
+        None => was.is_some_and(|w| h2::onboard::testing_of(&c.data, w)),
+        Some("on") => true,
+        Some("off") => false,
+        Some(v) => return Err(Fault::Arg(format!("--test-mode 只收 on 或 off,给的是 {v:?}"))),
+    };
+    let ground = birth_on(c.asked)?;
+    Ok(h2::onboard::Landing { ground, testing, custom: None, defaults: true })
+}
 
 pub fn read_bounded(path: &str) -> R<Vec<u8>> {
     let m = std::fs::metadata(path).map_err(|e| Fault::Io(format!("看不到 {path}:{e}")))?;
@@ -355,11 +381,12 @@ impl After {
         self.trouble.push(line);
     }
 
-    pub fn born(&mut self, s: &eravon_vault::store::Store, data: &str, addr: &str, chain: u64, now: u64) -> Vec<(&'static str, eravon_literals::json::Out)> {
-        let b = h2::onboard::born_added(s, data, addr, chain, now);
+    pub fn land(&mut self, s: &eravon_vault::store::Store, data: &str, addr: &str, l: h2::onboard::Landing, now: u64) -> Vec<(&'static str, eravon_literals::json::Out)> {
+        let (b, then) = h2::onboard::land_key(s, data, addr, l, now);
         for o in b.others {
             self.note(o.map_err(down));
         }
+        self.note(then.map_err(down));
         self.born_of(b.own)
     }
 
@@ -377,6 +404,52 @@ impl After {
             Vec::new()
         } else {
             vec![("trouble", Out::A(self.trouble.into_iter().map(Out::S).collect()))]
+        }
+    }
+}
+
+pub fn open_session(s: &mut eravon_vault::session::Session, now: u64) -> Result<(), crate::fault::Fault> {
+    let refused = |t: eravon_seal::Trouble| crate::named::credential(&t).unwrap_or_else(|| crate::home::down(eravon_vault::vfault::Fault::from(eravon_vault::fault::Fault::from(t))));
+    let u = crate::sealed::unlocked(now).map_err(refused)?;
+    if u.account != eravon_vault::places::key_account() {
+        let at: std::path::PathBuf = eravon_os::machine::here().map(|(m, _)| m).unwrap_or_default();
+        return Err(refused(eravon_seal::Trouble::new(eravon_seal::Code::CredentialShape, eravon_seal::credential::path(&at, &u.account).display().to_string())));
+    }
+    s.opened().map_err(crate::home::down)
+}
+
+pub fn store_refused(f: &eravon_store::fault::Fault) -> crate::out::Answer {
+    let e = crate::deskops::No::store(f.clone()).fault();
+    crate::deskwire::answered(String::from_utf8_lossy(&eravon_literals::json::write(&crate::answer::refuse(&e))).into_owned())
+}
+
+pub fn this_machines(home: &std::path::Path, machine: &std::path::Path) -> Result<(), eravon_store::fault::Fault> {
+    use eravon_store::fault::Fault;
+    eravon_store::writer::machine_at(Some(machine.to_path_buf()));
+    let data = home.display().to_string();
+    if let Some(f) = eravon_store::writer::mark_trouble(&data) {
+        return Err(Fault::OtherMachine(format!("写者标读不懂:{};标原样留着,要在这台机器写,先改由本机写", f.detail())));
+    }
+    match eravon_store::writer::other_machine(&data)? {
+        Some(m) => Err(Fault::OtherMachine(format!("这一家由另一台机器在写(那台机器的标 {m});要在这台机器写,先改由本机写"))),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod birth_tests {
+    use super::h2;
+
+    #[test]
+    fn a_home_born_on_a_wallet_chain_is_named_the_same_at_every_door() {
+        assert_eq!(super::birth_ground(None), Ok(h2::chains::Ground::Factory));
+        assert_eq!(super::birth_ground(Some(10)), Ok(h2::chains::Ground::On(10)));
+        assert_eq!(super::birth_ground(Some(8453)).map_err(|e| e.0), Err(crate::deskops::chain::E_WALLET_CHAIN), "victim: one told the file is damaged when he named a wallet chain");
+        assert_eq!(super::birth_ground(Some(5)).map_err(|e| e.0), Err(crate::deskops::network::NETWORK_UNKNOWN));
+        assert_eq!(super::birth_on(Some(8453)).map_err(|f| f.name()), Err(crate::deskops::chain::E_WALLET_CHAIN));
+        for n in eravon_literals::constants::PRESETS {
+            let got = super::birth_ground(Some(n.chain_id));
+            assert_eq!(got.is_ok(), n.kind.trades(), "{}: a home is born on a trade chain only", n.name);
         }
     }
 }

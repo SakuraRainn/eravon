@@ -430,3 +430,28 @@ fn elide_in(ctx: &egui::Context, s: &str, font: egui::FontId, max_w: f32) -> Str
     }
     cut(lo)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    Family,
+    Own(usize),
+}
+
+pub fn doing_now(family: Option<crate::task::Kind>, family_others: &[crate::task::Kind], own: &[Option<crate::task::Kind>]) -> Option<(Doing, usize)> {
+    if family.is_none() {
+        return (!own.is_empty()).then_some((Doing::Own(0), own.len()));
+    }
+    let mut seen: Vec<crate::task::Kind> = family.into_iter().chain(family_others.iter().copied()).collect();
+    let mut n = seen.len();
+    for k in own {
+        match k {
+            Some(k) if seen.contains(k) => {}
+            Some(k) => {
+                seen.push(*k);
+                n += 1;
+            }
+            None => n += 1,
+        }
+    }
+    Some((Doing::Family, n))
+}

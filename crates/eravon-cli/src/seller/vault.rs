@@ -6,7 +6,7 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
         Fault::Arg("要 --phrase(十二个词);生成并摆出来那一路在桌面应用的首启向导里".into())
     })?;
     let label = f.opt("--label").unwrap_or_else(|| "主钥".to_string());
-    let chain = h2::store::birth_chain(f.opt_int("--chain")?)?;
+    let chain = crate::home::birth_on(f.opt_int("--chain")?)?;
     let s = c.write()?;
     if h2::vault::exists(&c.data) {
         return Err(Fault::Exists(format!("{} 里已经有一本密钥库了", c.data)));
@@ -26,7 +26,7 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
     s.init(&g)?;
     s.init_identity(&born.address, c.now)?;
     h2::firstseat::mark(&c.data, &born.address).map_err(home::down)?;
-    h2::store::change_home(&c.data, &born.address, |h| h2::store::found(h, chain, false))?;
+    h2::store::change_home(&c.data, &born.address, |h| h2::store::found_on(h, chain, false))?;
     let (params, ms) = born.sealed_at;
     Ok(ok(vec![
         ("address", Out::S(born.address.clone())),
@@ -46,9 +46,11 @@ pub(super) fn vault_import(c: &Ctx, f: &Flags) -> R<Out> {
     let label = given.clone().unwrap_or_else(|| "既有钥".to_string());
     let s = c.write()?;
     let session = c.session(f.one("--passcode"))?;
+    let was = h2::accounts::active(&c.data, c.seat).ok().flatten();
+    let landing = home::landing(c, f, was.as_deref())?;
     let address = h2::add::made(&session, c.seat, &label, given.is_some()).map_err(home::down)?;
     let mut after = home::After::default();
-    let born = after.born(&s, &c.data, &address, c.nodes_on, c.now);
+    let born = after.land(&s, &c.data, &address, landing, c.now);
     let identities = after.note(h2::vault::read(&c.data).map_err(home::down)).map_or(0, |v| v.identities.len() as u64);
     let mut out = vec![
         ("address", Out::S(address)),

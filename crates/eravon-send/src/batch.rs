@@ -1,10 +1,17 @@
+use crate::node::{self, Endpoint};
 use crate::{Code, Trouble, Why};
+use eravon::json::Value;
 
 pub fn funds_check(need: u128, have: u128) -> Result<(), Trouble> {
     if have < need {
         return Err(Trouble::new(Code::InsufficientFunds, Why::Funds { need, have }));
     }
     Ok(())
+}
+
+pub fn data_fee(eps: &[Endpoint], tx: &eravon_chain::send::Unsigned) -> Result<u128, Trouble> {
+    let shape = |_: &str, w: &Value| Trouble::new(Code::ChainShape, Why::Text(format!("{w:?}")));
+    eravon_chain::send::data_fee(tx, &mut |method, params| node::ask(eps, method, params).map(|r| r.value), &shape)
 }
 
 pub(crate) fn with_left(t: Trouble, left: &[Why]) -> Trouble {

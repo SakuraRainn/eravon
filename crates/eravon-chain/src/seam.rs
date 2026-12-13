@@ -17,7 +17,9 @@ pub const BATCHES_IN_FLIGHT: usize = 2;
 pub const TRACES_IN_FLIGHT: usize = 2;
 pub const ITEMS_AT_ONCE: usize = 6;
 
-pub const HEIGHT_SLACK: u64 = 64;
+pub fn height_slack(block_ms: Option<u64>) -> u64 {
+    eravon_literals::constants::head_lag(block_ms)
+}
 pub const M_ESTIMATE_GAS: &str = "eth_estimateGas";
 pub const M_GAS_PRICE: &str = "eth_gasPrice";
 pub const M_FEE_HISTORY: &str = "eth_feeHistory";

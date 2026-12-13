@@ -313,9 +313,9 @@ mod tests {
             row: eravon_orders::table::Row {
             chain_id: 1,
                 instance: "0xabcdef0000000000000000000000000000000001".into(), case_id: String::new(), record: String::new(), number: String::new(),
-                buyer: String::new(), label: String::new(), product: String::new(), amount: "10".into(), token: String::new(),
+                buyer: String::new(), party: String::new(), label: String::new(), product: String::new(), amount: "10".into(), token: String::new(),
                 status: Err((String::new(), String::new())), deadline: 0, placed: 0, block: None, chain: Some(view(seats)), local: None,
-                handed: false, note: String::new(), terms_hash: String::new(), decimals: None, past: false, logic: String::new(), series: None,
+                handed: false, note: String::new(), seen: Default::default(), terms_hash: String::new(), decimals: None, past: false, logic: String::new(), series: None,
             },
             owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None,
         };

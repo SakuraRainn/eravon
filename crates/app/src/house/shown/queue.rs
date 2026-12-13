@@ -9,12 +9,15 @@ fn w(lang: Lang, k: Key) -> String {
 
 pub fn what_word(lang: Lang, what: &str) -> String {
     use eravon_watch::send::{PENDING_DEPLOY, PENDING_EXPIRE, PENDING_INIT};
-    match what {
-        PENDING_DEPLOY => w(lang, Key::HomeActDeploy),
-        PENDING_INIT => w(lang, Key::WlKindOpen),
-        PENDING_EXPIRE => w(lang, Key::BoActExpire),
-        other => other.to_string(),
-    }
+    w(
+        lang,
+        match what {
+            PENDING_DEPLOY => Key::OrdersPendingDeploy,
+            PENDING_INIT => Key::DoingOpenCase,
+            PENDING_EXPIRE => Key::BoActExpire,
+            _ => Key::SendTx,
+        },
+    )
 }
 
 pub fn waiting_line(lang: Lang, n: usize) -> Option<String> {
@@ -32,7 +35,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     let rows: Vec<Out> = direct
         .iter()
         .map(|d| obj(vec![("kind", s("direct")), ("nonce", Out::N(d.at.nonce)), ("tag", s(w(lang, Key::QueueSrcDirect))), ("title", s(eravon_orders::table::short(&d.to))), ("sub", s(format!("{} · #{}", eravon_orders::table::short(d.last()), d.at.nonce))), ("tx", s(d.last().to_string())), ("find", s(format!("{} {} {}", d.to, d.from, d.txs.join(" "))))]))
-        .chain(orders.iter().map(|o| obj(vec![("kind", s("order")), ("instance", s(o.instance.clone())), ("tag", s(w(lang, Key::QueueSrcOrder))), ("title", s(what_word(lang, &o.what))), ("sub", s(format!("{} · {}", crate::house::orders::order_label(&o.instance), eravon_orders::table::short(&o.tx)))), ("tx", s(o.tx.clone())), ("find", s(format!("{} {} {}", o.instance, what_word(lang, &o.what), o.tx)))])))
+        .chain(orders.iter().map(|o| obj(vec![("kind", s("order")), ("instance", s(o.instance.clone())), ("tag", s(w(lang, Key::QueueSrcOrder))), ("title", s(what_word(lang, &o.what))), ("sub", s(format!("{} · {}", eravon_literals::constants::order_number(o.chain, &o.instance), eravon_orders::table::short(&o.tx)))), ("tx", s(o.tx.clone())), ("find", s(format!("{} {} {}", o.instance, what_word(lang, &o.what), o.tx)))])))
         .collect();
     let all = direct.len() + orders.len();
     let mut m: Vec<(&'static str, Out)> = vec![
@@ -53,7 +56,8 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
         }
         rows.push(("nonce".to_string(), d.at.nonce.to_string()));
         rows.push((w(lang, Key::SendTx), tx.clone()));
-        let said = v.said.as_ref().map_or(Out::Null, |x| {
+        let lost = v.said.as_ref().is_some_and(|x| x.name == eravon_cli::deskops::direct::E_LOST);
+        let said = v.said.as_ref().filter(|_| !lost).map_or(Out::Null, |x| {
             let (text, tone) = super::said::strip(lang, x);
             obj(vec![("text", s(text)), ("tone", s(tone)), ("raw", s(super::said::raw_of(&x.name, &x.detail)))])
         });
@@ -61,14 +65,16 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
             "open",
             obj(vec![
                 ("chain", opt(d.chain.map(chain_said))),
+                ("explorer", opt(d.chain.and_then(|ch| eravon_literals::constants::explorer_tx(ch, &tx)))),
+                ("lost", Out::B(lost)),
                 ("checkable", Out::B(!sh.tasks.in_flight(crate::task::Kind::Wallet))),
                 ("rows", pairs(&rows)),
                 ("said", said),
                 ("title", s(format!("{} · {}", w(lang, Key::QueueSrcDirect), eravon_orders::table::short(&d.to)))),
                 ("tx", s(tx.clone())),
                 ("txs", if d.txs.len() > 1 { Out::A(d.txs.iter().map(|t| s(t.clone())).collect()) } else { Out::Null }),
-                ("waiting", s(w(lang, Key::QueueWaiting))),
-                ("waitingSub", s(filln(Key::OrdersNoteSentWaiting, &[&eravon_orders::table::short(&tx)]))),
+                ("waiting", s(w(lang, if lost { Key::LostHead } else { Key::QueueWaiting }))),
+                ("waitingSub", s(filln(if lost { Key::LostSub } else { Key::OrdersNoteSentWaiting }, &[&eravon_orders::table::short(&tx)]))),
             ]),
         ));
     }

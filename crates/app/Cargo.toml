@@ -34,6 +34,7 @@ eravon-watch = { path = "../eravon-watch" }
 eravon-deliver = { path = "../eravon-deliver" }
 eravon-dispute = { path = "../eravon-dispute" }
 eravon-orders = { path = "../eravon-orders" }
+eravon-addrbook = { path = "../eravon-addrbook" }
 eravon-home = { path = "../eravon-home" }
 eravon-pay = { path = "../eravon-pay" }
 eravon-import = { path = "../eravon-import" }
@@ -49,6 +50,7 @@ eravon-export = { path = "../eravon-export" }
 eravon-statement = { path = "../eravon-statement" }
 eravon-dossier = { path = "../eravon-dossier" }
 eravon-glue = { path = "../eravon-glue" }
+eravon-record = { path = "../eravon-record" }
 eravon-seal = { path = "../eravon-seal" }
 eravon-send = { path = "../eravon-send" }
 pdf-writer = "0.15"
@@ -84,6 +86,7 @@ real-notify = []
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [build-dependencies]
 eravon-pack = { path = "../eravon-pack" }

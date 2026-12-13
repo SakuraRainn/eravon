@@ -10,7 +10,7 @@ use crate::fault::{Fault, R};
 
 pub const SAY_BY_CALL: &str = "此订单以调用同意";
 pub const SAY_COMPANY: &str = "公司订单:操作将导出提案";
-pub const SAY_FOREIGN_KEY: &str = "这份订单的买家钥不在本机";
+pub const SAY_FOREIGN_KEY: &str = "该订单的买家钥不在本机";
 pub const SAY_TERMS_MISSING: &str = "条款未保存";
 pub const SAY_NOT_OPENED: &str = "订单尚未开启";
 
@@ -97,8 +97,13 @@ fn mode_of(pk: &k3::pack::Pack, s: &Session, me: &str, buyer: &str) -> R<Mode> {
     if by_call(pk) {
         return Ok(if ours(s.data(), me, buyer)? { Mode::Company } else { Mode::ByCall });
     }
+    if eravon_vault::keyset::buyer_all(s, me)?.mine.iter().any(|k| k.eq_ignore_ascii_case(buyer)) {
+        return Err(Fault::new("E_P4_FOREIGN_KEY", SAY_OTHER_IDENTITY));
+    }
     Err(Fault::new("E_P4_FOREIGN_KEY", SAY_FOREIGN_KEY))
 }
+
+pub const SAY_OTHER_IDENTITY: &str = "该订单属于本机另一身份,请切换身份后导入";
 
 fn held(s: &Session, me: &str, buyer: &str) -> R<bool> {
     Ok(eravon_vault::keyset::buyer(s, me)?.mine.iter().any(|k| k.eq_ignore_ascii_case(buyer)))

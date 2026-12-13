@@ -80,7 +80,7 @@ fn page(sh: &mut Shell, a: &Act) -> Said {
     if let Some(pg) = p {
         match pg {
             Page::PayLink if seat != Seat::Buyer => return Err("付款链接页只在买家席".to_string()),
-            Page::Orders | Page::Alerts | Page::Export | Page::Queue | Page::Settings | Page::PayLink | Page::Wallet => {}
+            Page::Orders | Page::Alerts | Page::Export | Page::Queue | Page::Settings | Page::PayLink | Page::Wallet | Page::Addrbook => {}
             _ => need_seller(sh)?,
         }
         if sh.desk.addr.is_empty() && pg != Page::Settings && pg != Page::PayLink {
@@ -88,6 +88,11 @@ fn page(sh: &mut Shell, a: &Act) -> Said {
             return Err(format!("这一席还没有当前钥,身份目录里的页开不了:{why}"));
         }
     }
+    sh.desk.lit_flow = match (p, a.opt("flow")) {
+        (Some(Page::Wallet), Some(f)) if !f.trim().is_empty() => Some(f.trim().to_string()),
+        (_, Some(f)) => return Err(format!("流程号只随钱包页给:{f}")),
+        _ => None,
+    };
     let tab = match (p, a.opt("tab")) {
         (_, None) => None,
         (Some(Page::Orders), Some("done")) if seat == Seat::Buyer => Some(true),
@@ -116,6 +121,7 @@ fn page(sh: &mut Shell, a: &Act) -> Said {
         Some(Page::Wallet) => K::TaskWallet,
         Some(Page::Export) => K::IdExportGroup,
         Some(Page::Queue) => K::NavQueue,
+        Some(Page::Addrbook) => K::NavAddrbook,
         None => K::NavHome,
     }))
 }
@@ -336,7 +342,7 @@ fn note(sh: &mut Shell, a: &Act) -> Said {
 
 fn order_info(sh: &mut Shell, a: &Act) -> Said {
     let o = sh.desk.sh.seller.orders.as_ref().ok_or_else(|| "先打开订单那一面".to_string())?;
-    let d = o.open.detail.as_ref().ok_or_else(|| "先打开那一单".to_string())?;
+    let d = o.open.detail.as_ref().ok_or_else(|| "请先打开该订单".to_string())?;
     let n: usize = a.arg("n")?.parse().map_err(|_| "n 要是整数".to_string())?;
     use crate::house::i18n::Key as K;
     let t = crate::house::i18n::t;

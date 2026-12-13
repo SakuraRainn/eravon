@@ -43,7 +43,7 @@ fn the_locked_book_is_the_products_on_every_network_it_knows() {
     let (address, chains) = lock_book();
     assert!(address.eq_ignore_ascii_case(k::SUCCESSION_BOOK), "锁说 {address},字面说 {}", k::SUCCESSION_BOOK);
     for n in k::PRESETS {
-        assert!(chains.contains(&n.chain_id) || n.chain_id == k::NETWORK_OP.chain_id, "已知网 {} 的链号 {} 不在锁的 successionBook.chains {chains:?} 里", n.name, n.chain_id);
+        assert!(chains.contains(&n.chain_id) || n.chain_id == k::NETWORK_OP.chain_id || n.kind == k::PresetKind::Wallet, "已知网 {} 的链号 {} 不在锁的 successionBook.chains {chains:?} 里", n.name, n.chain_id);
     }
     for c in &chains {
         assert!(k::PRESETS.iter().any(|n| n.chain_id == *c), "锁上的链 {c} 是一条已知网");

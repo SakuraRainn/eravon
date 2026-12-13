@@ -128,6 +128,23 @@ pub fn send_everywhere<T: Transport>(t: &T, table: &Table, raw: &[u8], tx_hash: 
 }
 
 
+pub fn send_to_one<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> R<Sent> {
+    mark::mark(mark::FEATURE);
+    match hand(t, endpoint, raw, tx_hash) {
+        Handed::Took => Ok(Sent { tx_hash: tx_hash.to_string(), endpoint: endpoint.clone() }),
+        Handed::Stop(f) | Handed::Next(f) => Err(f),
+    }
+}
+
+
+pub fn held_at<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> bool {
+    holds(t, endpoint, tx_hash)
+}
+
+pub fn row_on_host(table: &Table, host: &str) -> Option<String> {
+    table.list.iter().find(|row| seam::parse_url(row).is_ok_and(|u| u.host.eq_ignore_ascii_case(host.trim()))).cloned()
+}
+
 pub fn next_nonce_at<T: Transport>(t: &T, endpoint: &NodeAt, who: &str, at: &str) -> R<u64> {
     seam::need_address(who)?;
     let v = ask::call_one(
@@ -303,6 +320,16 @@ pub fn watch_receipt<T: Transport + Send + 'static>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_one_node_is_found_by_its_host_and_handed_the_row_the_user_wrote() {
+        let t = Table::new(1, vec!["https://node.example".into(), "https://RPC.MevBlocker.io/fast?x=1".into()]).expect("table");
+        assert_eq!(row_on_host(&t, "rpc.mevblocker.io"), Some("https://RPC.MevBlocker.io/fast?x=1".to_string()), "victim: one whose private send drops the path he chose for that node");
+        for lookalike in ["https://rpc.mevblocker.io.evil.example", "https://evil.example/rpc.mevblocker.io"] {
+            let t = Table::new(1, vec![lookalike.into()]).expect("table");
+            assert!(row_on_host(&t, "rpc.mevblocker.io").is_none(), "victim: one whose private swap is handed to {lookalike}");
+        }
+    }
+
     #[derive(Clone)]
     struct Two;
 
@@ -420,6 +447,22 @@ mod tests {
         let lost = |_: u16, m: &str| -> R<&'static str> { if m == seam::M_SEND_RAW { Err(Fault::Transport("stream 对端没答完就断了".into())) } else { Ok("null") } };
         let f = send_everywhere(&bench(lost), &two(), &[0x02], HASH).unwrap_err();
         assert!(f.name() == "E_CHAIN_TRANSPORT" && f.detail().contains(":1") && f.detail().contains(":2"), "{f:?}");
+    }
+
+    #[test]
+    fn a_private_send_hands_the_bytes_to_that_one_node_and_to_no_other() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let one = NodeAt::new("http://127.0.0.1:2");
+        let t = bench(|_, m| if m == seam::M_SEND_RAW { Ok(HASH_Q) } else { Ok("null") });
+        let sent = send_to_one(&t, &one, &[0x02, 0xaa], HASH).expect("那一家收");
+        let raws: Vec<u16> = t.seen.lock().unwrap().iter().filter(|(_, b)| b.contains(seam::M_SEND_RAW)).map(|(p, _)| *p).collect();
+        {
+            assert_eq!((raws, sent.endpoint.said().ends_with(":2")), (vec![2], true), "victim: one whose private swap is seen by a public node before it lands");
+            let down = bench(|_, m| if m == seam::M_SEND_RAW { Err(Fault::Transport("connection refused".into())) } else { Ok("null") });
+            let f = send_to_one(&down, &one, &[0x02], HASH).unwrap_err();
+            assert_eq!(f.name(), "E_CHAIN_TRANSPORT", "victim: one told a private swap went out when that node never took it: {f:?}");
+            assert!(down.seen.lock().unwrap().iter().all(|(p, _)| *p == 2), "no other node is tried when the one node is down");
+        }
     }
 
     #[test]

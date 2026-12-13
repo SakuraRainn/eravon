@@ -89,25 +89,6 @@ mod tests {
     }
 }
 
-pub fn challenge() -> R<[usize; 3]> {
-    let b = k1::words::random_bytes(8).ok_or_else(|| Fault::Vault("取不到随机".into()))?;
-    let mut picked: Vec<usize> = Vec::new();
-    let mut i = 0usize;
-    while picked.len() < 3 {
-        let x = usize::from(b[i % b.len()]).wrapping_add(i * 7) % seam::WORDS;
-        if !picked.contains(&x) {
-            picked.push(x);
-        }
-        i += 1;
-        if i > 64 {
-            return Err(Fault::Vault("取不出三枚互异的位".into()));
-        }
-    }
-    picked.sort_unstable();
-    Ok([picked[0], picked[1], picked[2]])
-}
-
-
 pub fn verify<S: AsRef<str>>(phrase: &str, at: &[usize], given: &[S]) -> R<()> {
     let w: Vec<&str> = phrase.split_whitespace().collect();
     if w.len() != seam::WORDS {
@@ -144,18 +125,6 @@ mod challenge_tests {
     use super::*;
 
     const GOOD: &str = "test test test test test test test test test test test junk";
-
-    #[test]
-    fn the_three_places_are_distinct_in_range_and_not_always_the_same() {
-        let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..24 {
-            let c = challenge().unwrap();
-            assert!(c[0] < c[1] && c[1] < c[2], "三枚互异且升序:{c:?}");
-            assert!(c[2] < seam::WORDS, "都在十二位之内");
-            seen.insert(c);
-        }
-        assert!(seen.len() > 1, "三位固定即核对变成背那三个词");
-    }
 
     #[test]
     fn the_right_words_pass_and_a_wrong_one_says_which_place() {

@@ -14,4 +14,5 @@ eravon-chain = { path = "../eravon-chain" }
 eravon-seal = { path = "../eravon-seal" }
 
 [dev-dependencies]
+eravon-record = { path = "../eravon-record" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

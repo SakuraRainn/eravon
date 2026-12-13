@@ -13,6 +13,7 @@ struct Posted {
     value: String,
     gas_limit: Option<u64>,
     cap: Option<String>,
+    l1: Option<String>,
 }
 
 fn wire(scene: Scene) -> (Node, Node, eravon_cli::shared::Wire) {
@@ -43,6 +44,7 @@ fn a_former_keys_token_goes_whole_to_the_key_in_office_its_fee_paid_in_by_the_ke
             value: p.value.to_string(),
             gas_limit: p.opts.gas_limit,
             cap: p.opts.fees.as_ref().map(|(c, _)| c.clone()),
+            l1: p.opts.l1_fee.clone(),
         });
         Ok(format!("0x{:064x}", posted.len()))
     };
@@ -57,7 +59,9 @@ fn a_former_keys_token_goes_whole_to_the_key_in_office_its_fee_paid_in_by_the_ke
     assert_eq!((tok.to.as_str(), &tok.data, tok.value.as_str()), (want.to.as_str(), &want.data, "0"));
     let (gas, cap) = (tok.gas_limit.expect("pinned gas"), tok.cap.clone().expect("pinned fees"));
     let most = eravon_terms::u256::U256::from_dec(&cap).expect("a cap").mul_wide(&eravon_terms::u256::U256::from_u64(gas));
-    assert_eq!(fee.value, eravon_terms::u256::U256([most.0[0], most.0[1], most.0[2], most.0[3]]).to_dec());
+    let l1 = eravon_terms::u256::U256::from_dec(tok.l1.as_deref().expect("the L1 data fee pinned with the gas")).expect("a fee");
+    let (want_fee, _) = eravon_terms::u256::U256([most.0[0], most.0[1], most.0[2], most.0[3]]).overflowing_add(&l1);
+    assert_eq!(fee.value, want_fee.to_dec(), "victim: a former key's token left behind because the fee paid in did not cover the L1 data fee");
     assert_eq!(m.paid, vec![eravon_cli::former::Leg { token: String::new(), amount: fee.value.clone(), tx: format!("0x{:064x}", 1) }]);
     assert_eq!(m.moved, vec![eravon_cli::former::Leg { token: TOKEN.to_string(), amount: "1000000".into(), tx: format!("0x{:064x}", 2) }]);
     assert_eq!(m.sent, vec![format!("0x{:064x}", 1), format!("0x{:064x}", 2)]);

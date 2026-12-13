@@ -470,15 +470,15 @@ pub fn home_opening(data: &str, addr: &str) -> eravon_goods::opening::Opening {
     eravon_goods::opening::of(None, &eravon_goods::opening::home(data, addr).unwrap_or_else(|_| eravon_goods::opening::factory()))
 }
 
-pub fn chains_of(data: &str, addr: &str) -> Vec<u64> {
+pub fn publish_chain(data: &str, addr: &str) -> u64 {
     match eravon_vault::store::home_settings(data, addr) {
-        Ok(Some(h)) if !h.chains.is_empty() => h.chains.iter().map(|c| c.chain_id).collect(),
-        _ => vec![crate::house::coin::here(data, addr)],
+        Ok(Some(h)) if !h.chains.is_empty() => eravon_vault::chains::publish_chain(&h),
+        _ => crate::house::coin::here(data, addr),
     }
 }
 
 fn shown_of(data: &str, addr: &str, id: &str, now: u64) -> Shown {
-    let order = chains_of(data, addr);
+    let order = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
     let group = g1::pieces_of(data, addr, id).map(|rows| g1::groups(rows, &order).into_iter().next());
     let (lead, group, every, pieces, waiting, state) = match group {
         Ok(Some(g)) => {
@@ -554,7 +554,7 @@ impl Goods {
     }
 
     pub fn sweep(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, views: &[(u64, std::sync::Arc<eravon_chain::recall::Recall>)]) {
-        let chains = chains_of(data, addr);
+        let chains = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
         let k = eravon_goods::sign::Signer::locked();
         let regs: &[String] = &f.registries;
         let kept: Vec<(u64, Option<eravon_goods::resign::Read>)> = if views.is_empty() {
@@ -592,7 +592,7 @@ impl Goods {
     }
 
     fn reload(&mut self, data: &str, addr: &str) {
-        self.order = chains_of(data, addr);
+        self.order = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
         self.rows = g1::list(data, addr, &self.query).map_err(|e| Said::bad(e.name(), e.detail()));
         self.groups = self.rows.as_ref().map(|r| g1::groups(r.clone(), &self.order)).unwrap_or_default();
         self.names = g1::names(data, addr).unwrap_or_default();
@@ -892,10 +892,10 @@ impl Goods {
 
     pub fn open_one(&mut self, data: &str, addr: &str, id: &str) {
         let pieces = g1::pieces_of(data, addr, id).unwrap_or_default();
-        let lead = g1::lead_of(&pieces, &chains_of(data, addr)).map(|i| pieces[i].id.clone()).unwrap_or_else(|| id.to_string());
+        let lead = g1::lead_of(&pieces, &crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE)).map(|i| pieces[i].id.clone()).unwrap_or_else(|| id.to_string());
         let live: Vec<u64> = pieces.iter().filter(|r| !r.revoked).map(|r| r.chain).collect();
         let mut chains: Vec<u64> = if live.is_empty() { pieces.iter().map(|r| r.chain).collect() } else { live };
-        let chain = g1::piece_chain(data, addr, &lead).unwrap_or_else(|_| chains_of(data, addr)[0]);
+        let chain = g1::piece_chain(data, addr, &lead).unwrap_or_else(|_| crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE)[0]);
         chains.retain(|c| *c != chain);
         chains.insert(0, chain);
         let every = pieces.iter().any(|r| r.every);

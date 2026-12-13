@@ -3,7 +3,7 @@ use eravon_literals::schema::{T_ARR, T_BOOL, T_INT, T_PATH, T_STR};
 
 use crate::seam;
 
-const TYPES: [(&str, &str); 137] = [
+const TYPES: [(&str, &str); 147] = [
     ("--address", T_STR),
     ("--advance", T_STR),
     ("--again", T_STR),
@@ -31,6 +31,7 @@ const TYPES: [(&str, &str); 137] = [
     ("--company", T_STR),
     ("--count", T_INT),
     ("--data", T_PATH),
+    ("--deadline-mins", T_INT),
     ("--decimals", T_STR),
     ("--draft", T_BOOL),
     ("--draft-file", T_PATH),
@@ -41,8 +42,11 @@ const TYPES: [(&str, &str); 137] = [
     ("--export-proposal", T_PATH),
     ("--file", T_PATH),
     ("--file-passcode", T_STR),
+    ("--flow", T_STR),
     ("--from", T_STR),
     ("--from-block", T_INT),
+    ("--from-chain", T_INT),
+    ("--from-token", T_STR),
     ("--fund", T_STR),
     ("--fund-own", T_BOOL),
     ("--gas-limit", T_INT),
@@ -114,6 +118,7 @@ const TYPES: [(&str, &str); 137] = [
     ("--sig", T_STR),
     ("--sig-buyer", T_STR),
     ("--sig-seller", T_STR),
+    ("--slippage-bps", T_INT),
     ("--stage", T_INT),
     ("--stages", T_INT),
     ("--t1", T_STR),
@@ -125,17 +130,22 @@ const TYPES: [(&str, &str); 137] = [
     ("--tab", T_STR),
     ("--table", T_PATH),
     ("--terms", T_PATH),
+    ("--test-mode", T_STR),
     ("--text", T_STR),
     ("--time-check", T_STR),
     ("--title", T_STR),
     ("--to", T_STR),
     ("--to-again", T_STR),
     ("--to-block", T_STR),
+    ("--to-chain", T_INT),
+    ("--to-token", T_STR),
     ("--token", T_STR),
     ("--tx", T_STR),
     ("--units-text", T_BOOL),
     ("--usd", T_BOOL),
+    ("--via", T_STR),
     ("--wait", T_INT),
+    ("--was", T_STR),
     ("--way", T_STR),
     ("--who", T_STR),
     ("--writer", T_STR),
@@ -143,30 +153,34 @@ const TYPES: [(&str, &str); 137] = [
     ("--zone", T_STR),
 ];
 
-const WRITES: [&str; 120] = [
+const WRITES: [&str; 144] = [
+    "seller-book-add", "seller-book-rename", "seller-book-readdress", "seller-book-remove",
+    "buyer-book-add", "buyer-book-rename", "buyer-book-readdress", "buyer-book-remove",
     "seller-vault-init", "seller-vault-import", "seller-vault-unlock", "seller-vault-passcode",
     "seller-vault-recover", "seller-vault-new-key", "seller-vault-import-words", "seller-vault-switch", "seller-vault-rotate",
-    "seller-vault-remove", "seller-vault-reset", "seller-vault-backup", "seller-vault-restore",
+    "seller-vault-remove", "seller-vault-primary", "seller-vault-reset", "seller-vault-backup", "seller-vault-restore",
     "seller-vault-rebuild", "seller-vault-phrase", "seller-payout-set", "seller-terms-build", "seller-offer-sign",
     "seller-receipt-paste", "seller-claim", "seller-dossier-export", "seller-product-new", "seller-product-edit",
     "seller-product-save", "seller-product-publish", "seller-product-left", "seller-product-link", "seller-product-qr",
     "seller-product-resign", "seller-candidate-add", "seller-candidate-remove", "buyer-vault-init",
     "buyer-vault-import", "buyer-vault-unlock", "buyer-vault-passcode", "buyer-vault-recover", "buyer-vault-new-key",
-    "buyer-vault-import-words", "buyer-vault-switch", "buyer-vault-rotate", "buyer-vault-remove", "buyer-vault-reset", "buyer-vault-backup",
+    "buyer-vault-import-words", "buyer-vault-switch", "buyer-vault-rotate", "buyer-vault-remove", "buyer-vault-primary", "buyer-vault-reset", "buyer-vault-backup",
     "buyer-vault-restore", "buyer-vault-rebuild", "buyer-vault-phrase", "buyer-payout-set", "buyer-open",
     "buyer-order-sign", "buyer-import", "seller-vault-rename", "seller-seat-set", "seller-backup-export",
     "seller-backup-restore", "seller-settings-endpoints", "seller-chain-add", "seller-chain-remove", "seller-settings-rest-add", "seller-settings-rest-remove", "seller-settings-rest-mode", "seller-settings-log-asks", "seller-face-consent", "seller-home-change", "seller-settings-zikaron",
     "seller-settings-zikaron-link", "seller-settings-zone", "seller-settings-cli-path", "seller-settings-proxy",
+    "seller-update-check", "seller-update-fetch", "seller-update-cancel", "seller-update-install", "seller-settings-update-check", "seller-settings-update-fetch",
     "seller-settings-token-add", "seller-settings-token-remove", "seller-settings-token-decimals",
     "seller-settings-company", "seller-settings-time-check", "seller-settings-past-cases", "seller-note-handle", "seller-export",
-    "seller-direct-check", "seller-direct-give-up", "seller-payways-set", "seller-candidate-rename",
+    "seller-direct-check", "seller-direct-give-up", "seller-direct-resend", "seller-payways-set", "seller-candidate-rename",
     "seller-product-listed", "seller-product-delete", "seller-product-export-proposal", "seller-pending-bump",
     "seller-pending-void", "seller-order-label", "seller-deliver-save", "seller-statement-export",
     "buyer-vault-rename", "buyer-seat-set", "buyer-backup-export", "buyer-backup-restore", "buyer-settings-endpoints", "buyer-chain-add", "buyer-chain-remove", "buyer-settings-rest-add", "buyer-settings-rest-remove", "buyer-settings-rest-mode", "buyer-settings-log-asks", "buyer-face-consent", "buyer-home-change",
     "buyer-settings-zikaron", "buyer-settings-zikaron-link", "buyer-settings-zone",
     "buyer-settings-cli-path", "buyer-settings-proxy", "buyer-settings-token-add", "buyer-settings-token-remove",
+    "buyer-update-check", "buyer-update-fetch", "buyer-update-cancel", "buyer-update-install", "buyer-settings-update-check", "buyer-settings-update-fetch",
     "buyer-settings-token-decimals", "buyer-settings-company", "buyer-settings-time-check", "buyer-settings-past-cases", "buyer-note-handle",
-    "buyer-export", "buyer-direct-check", "buyer-direct-give-up", "seller-product-post", "seller-product-revoke",
+    "buyer-export", "buyer-direct-check", "buyer-direct-give-up", "buyer-direct-resend", "seller-product-post", "seller-product-revoke",
     "buyer-attach", "buyer-confirm",
 ];
 
@@ -204,6 +218,10 @@ pub fn passcode_only(verb: &str) -> bool {
     [seam::SEAT_SELLER, seam::SEAT_BUYER]
         .into_iter()
         .any(|seat| args_at(seat, verb).is_some_and(|a| (verb.starts_with("vault-") && writes(seat, verb) && !sends(seat, verb)) || a.iter().any(|(n, _)| secret(n))))
+}
+
+pub fn rekeys(verb: &str) -> bool {
+    verb == "vault-rotate"
 }
 
 const HERE: [&str; 11] = [
@@ -244,9 +262,11 @@ pub fn signs(seat: &str, verb: &str, args: &[(String, String)]) -> bool {
     ours && (SIGNING.contains(&verb) || countersigns || (sends(seat, verb) && flag("send")))
 }
 
+const OPENS: [&str; 1] = ["receipt-paste"];
+
 pub fn may_wait(seat: &str, verb: &str) -> bool {
     let ours = (seat == seam::SEAT_SELLER || seat == seam::SEAT_BUYER) && args_at(seat, verb).is_some();
-    ours && (SIGNING.contains(&verb) || sends(seat, verb))
+    ours && (SIGNING.contains(&verb) || sends(seat, verb) || (seat == seam::SEAT_SELLER && OPENS.contains(&verb)))
 }
 
 const OWN_CHAIN: [&str; 7] = ["chain-add", "chain-check", "chain-remove", "settings-endpoints", "settings-rest-add", "settings-rest-remove", "vault-rotate"];
@@ -263,23 +283,35 @@ pub enum Pick {
     Link,
     List,
     Write,
+    Whole,
 }
 
-const PER_CHAIN_READS: [&str; 7] = ["order-list", "fund-check", "history", "list", "offers", "wallet-balance", "wallet-tx"];
+const PER_CHAIN_READS: [&str; 5] = ["order-list", "fund-check", "history", "list", "offers"];
+
+const WHOLE_HOME_READS: [&str; 2] = ["wallet-balance", "wallet-tx"];
 
 const PER_CHAIN_WRITES: [&str; 3] = ["settings-token-add", "settings-token-remove", "settings-token-decimals"];
 
+const ONE_CHAIN_READS: [&str; 1] = ["wallet-quote"];
+
+pub fn all_kinds(verb: &str) -> bool {
+    verb.starts_with("wallet-") || PER_CHAIN_WRITES.contains(&verb)
+}
+
 pub fn pick_of(seat: &str, verb: &str) -> Pick {
     let Some(row) = args_at(seat, verb) else { return Pick::Free };
-    if chain_is_own(verb) || verb.starts_with("product-") {
+    let by_record = row.iter().any(|(n, _)| *n == "--flow") && !row.iter().any(|(n, _)| *n == "--token");
+    if chain_is_own(verb) || verb.starts_with("product-") || by_record || row.iter().any(|(n, _)| *n == "--from-chain") {
         Pick::Free
     } else if row.iter().any(|(n, _)| *n == "--instance" || *n == "--pack") || (sends(seat, verb) && row.iter().any(|(n, _)| *n == "--id") && verb != "fund-check") {
         Pick::Object
     } else if row.iter().any(|(n, _)| *n == "--link" || *n == "--settle") {
         Pick::Link
+    } else if WHOLE_HOME_READS.contains(&verb) {
+        Pick::Whole
     } else if PER_CHAIN_READS.contains(&verb) {
         Pick::List
-    } else if sends(seat, verb) || PER_CHAIN_WRITES.contains(&verb) {
+    } else if sends(seat, verb) || PER_CHAIN_WRITES.contains(&verb) || ONE_CHAIN_READS.contains(&verb) {
         Pick::Write
     } else {
         Pick::Free
@@ -384,7 +416,7 @@ mod tests {
             assert!(door_takes(seat, "vault-rotate") && !passcode_only("vault-rotate"), "{seat}: the door takes the rotation");
             assert!(signs(seat, "vault-rotate", &send), "{seat}: a rotation asked to send goes by the cell");
             assert!(!signs(seat, "vault-rotate", &list), "{seat}: its list runs at once");
-            for kept in ["vault-new-key", "vault-switch", "vault-remove", "vault-rename", "vault-phrase", "vault-unlock"] {
+            for kept in ["vault-new-key", "vault-switch", "vault-remove", "vault-primary", "vault-rename", "vault-phrase", "vault-unlock"] {
                 assert!(passcode_only(kept) && !door_takes(seat, kept), "{seat} {kept}: the vault's own, done on the desktop");
             }
         }
@@ -397,10 +429,26 @@ mod tests {
             assert!(!books.contains(&"settings-network"), "{seat}: retired");
             for v in crate::deskport::LOCAL {
                 assert!(books.contains(&v) && crate::deskverbs::VERBS.contains(&v), "{seat} {v}: in the book and the desktop's table");
-                assert!(door_takes(seat, v) && !passcode_only(v) && !sends(seat, v), "{seat} {v}: a local verb the door takes");
+                assert!(door_takes(seat, v) && !passcode_only(v), "{seat} {v}: a local verb the door takes");
+                let row = crate::verbs::HOME.iter().find(|(f, _)| *f == format!("{seat}-{v}")).map(|(_, r)| crate::doorverbs::names(r)).unwrap_or_default();
+                assert!(!may_wait(seat, v) || row.contains(&"wait"), "{seat} {v}: a local verb that signs or sends goes by the card and can wait on it");
             }
             for v in ["chain-add", "chain-check", "chain-remove", "settings-rest-add", "settings-rest-remove"] {
                 assert!(chain_is_own(v), "{seat} {v}: its --chain names the chain it acts on");
+            }
+        }
+    }
+
+    #[test]
+    fn a_verb_that_names_the_chain_it_leaves_is_not_asked_to_pick_one() {
+        for seat in [seam::SEAT_SELLER, seam::SEAT_BUYER] {
+            assert_eq!(pick_of(seat, "wallet-bridge"), Pick::Free, "{seat}: --from-chain names the chain the deposit leaves");
+            for v in ["wallet-balance", "wallet-tx"] {
+                assert_eq!(pick_of(seat, v), Pick::Whole, "{seat} {v}: victim, a person whose balance on a three-chain home comes back once per chain, each copy holding every chain");
+            }
+            assert_eq!(pick_of(seat, "wallet-bridge-next"), Pick::Free, "{seat}: victim, a two-chain home asked for --chain on every claim though the record names it");
+            for v in ["wallet-quote", "wallet-swap", "wallet-wrap", "wallet-unwrap", "wallet-allowance-revoke"] {
+                assert_eq!(pick_of(seat, v), Pick::Write, "{seat} {v}: victim, a multi-chain home quoting or swapping on a chain the person did not name");
             }
         }
     }
@@ -445,6 +493,11 @@ mod tests {
             (seam::SEAT_SELLER, "watch", &dry, false),
             (seam::SEAT_SELLER, "watch", &none, false),
             (seam::SEAT_BUYER, "wallet-send", &dry, false),
+            (seam::SEAT_BUYER, "wallet-bridge", &send, true),
+            (seam::SEAT_SELLER, "wallet-bridge", &dry, false),
+            (seam::SEAT_BUYER, "wallet-bridge-next", &send, true),
+            (seam::SEAT_SELLER, "wallet-bridge-next", &dry, false),
+            (seam::SEAT_BUYER, "wallet-flows", &send, false),
             (seam::SEAT_SELLER, "settings-zone", &send, false),
             (seam::SEAT_SELLER, "product-save", &none, false),
             (seam::SEAT_BUYER, "order-sign-x", &none, false),

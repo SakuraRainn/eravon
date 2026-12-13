@@ -86,11 +86,14 @@ pub struct Edit {
 pub fn save(data: &str, writer: &str, now: u64, addr: &str, e: &Edit) -> R<Ways> {
     crate::mark::mark(crate::mark::FEATURE);
     let s = eravon_vault::store::open_write(data, writer, now)?;
-    let mut t = read_identity(s.data(), addr)?;
-    let judged = judge_into(&mut t, e);
-    if lands(&judged) {
-        eravon_vault::store::write_identity(s.data(), addr, &t)?;
-    }
+    let missing_as_new = |d: &str, a: &str| match eravon_vault::store::read_identity(d, a) {
+        Err(eravon_store::fault::Fault::Missing(_)) => Ok(Identity::default()),
+        other => other,
+    };
+    let (t, judged) = eravon_vault::store::identity_turn(s.data(), addr, missing_as_new, |t| {
+        let judged = judge_into(t, e);
+        (lands(&judged), Ok(judged))
+    })?;
     judged?;
     Ok(view(&t, addr))
 }

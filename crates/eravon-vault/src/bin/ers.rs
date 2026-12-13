@@ -455,11 +455,11 @@ fn identity_settings_put(f: &Flags) -> Result<Out, Misuse> {
     let addr = need(f, "--address")?;
     ans((|| {
         let _s = eravon_vault::store::open_write(&data, &writer, now)?;
-        let mut t = eravon_vault::store::identity_to_change(&data, &addr)?;
-        if let Some(v) = f.one("--payout") {
-            t.payout = v.to_string();
-        }
-        eravon_vault::store::write_identity(&data, &addr, &t)?;
+        eravon_vault::store::change_identity(&data, &addr, |t| {
+            if let Some(v) = f.one("--payout") {
+                eravon_vault::payout::given(t, v);
+            }
+        })?;
         let added = f.one("--add-chain") == Some("true");
         if let Some(c) = f.one("--chain") {
             let c: u64 = c.parse().map_err(|_| eravon_store::fault::Fault::Form(format!("--chain 要链号:{c}")))?;

@@ -1,0 +1,16 @@
+[package]
+name = "eravon-record"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A record kit's entries read against the publisher's ledger and its anchors on chain, as ZIKARON's record-anchor component: what the update check stands on"
+
+[dependencies]
+eravon = { package = "zikaron", path = "../../vendor/zikaron-crates/crates/zikaron" }
+eravon-chain = { path = "../eravon-chain" }
+eravon-core = { package = "eravon", path = "../eravon" }
+eravon-face = { path = "../eravon-face" }
+eravon-glue = { path = "../eravon-glue" }
+eravon-recordkit = { path = "../eravon-recordkit" }
+eravon-os = { path = "../eravon-os" }

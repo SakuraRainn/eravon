@@ -60,12 +60,22 @@ impl Win {
             stagger(ui, 1 + i.min(3), |ui| self.chain_group(ui, *chain, name, sub, now));
         }
         if !fixed {
-            let mut open = false;
-            stagger(ui, 4, |ui| card::form(ui, |ui, f| open = f.add_glyph(ui, Glyph::Plus, t(Key::ChainAddNetwork)).clicked()));
+            let (mut open, mut wallet) = (false, false);
+            stagger(ui, 4, |ui| {
+                card::form(ui, |ui, f| {
+                    open = f.add_glyph(ui, Glyph::Plus, t(Key::ChainAddNetwork)).clicked();
+                    wallet = f.add_glyph(ui, Glyph::Plus, t(Key::ChainAddWallet)).clicked();
+                })
+            });
             if open {
                 self.chain_sheet_open(None);
             }
+            if wallet {
+                self.wallet_sheet_open();
+            }
         }
+        let ctx = ui.ctx().clone();
+        self.own_net_frame(&ctx, now);
     }
 
     pub(super) fn gas_words(&self, chain: Option<u64>, amount: &str) -> String {
@@ -82,13 +92,11 @@ impl Win {
     }
 
     fn chain_group(&mut self, ui: &mut egui::Ui, chain: u64, name: &str, sub: &str, now: f64) {
-        let tag = self.own_chain_tag(chain);
+        let tags = self.own_chain_tags(chain);
         let online = self.own_chain_online(chain);
-        let removable = self.own_chain_removable(chain).is_ok();
-        let mut pills: Vec<(&str, PillTone)> = Vec::new();
-        if let Some((w, tone)) = &tag {
-            pills.push((w.as_str(), *tone));
-        }
+        let removable = self.own_chain_removable(chain);
+        let fixed = self.own_chain_fixed();
+        let mut pills: Vec<(&str, PillTone)> = tags.iter().map(|(w, tone)| (w.as_str(), *tone)).collect();
         if let Some((w, tone, _)) = &online {
             pills.push((w.as_str(), *tone));
         }
@@ -96,8 +104,9 @@ impl Win {
         let gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         card::chain_head(ui, name, sub, &pills, |ui| {
-            if removable {
-                remove = key::key(ui, t(Key::KitRemove), Role::Plain, true).clicked();
+            if !fixed {
+                let why = removable.clone().err().unwrap_or_default();
+                remove = key::show(ui, key::Key::new(t(Key::KitRemove), Role::Plain).enabled(removable.is_ok()).why(&why)).clicked();
             }
         });
         let nodes = self.own_chain_nodes(chain);
@@ -140,9 +149,14 @@ impl Win {
             if let Some(payer) = self.own_gas_payer() {
                 f.key(("chain-gas", chain));
                 let (m, said) = self.chain_gas_said(chain, &payer);
-                let _ = f.info(ui, t(Key::IdGas), card::Show::MarkAmount(m, &said));
+                match self.own_chain_gas_tail(chain) {
+                    Some(tail) => more = self.own_gas_row(ui, f, t(Key::IdGas), m, &said, &tail),
+                    None => {
+                        let _ = f.info(ui, t(Key::IdGas), card::Show::MarkAmount(m, &said));
+                    }
+                }
             }
-            more = self.own_chain_more(ui, f, chain);
+            more = more.or(self.own_chain_more(ui, f, chain));
         });
         ui.spacing_mut().item_spacing.y = gap;
         if let Some(rows) = &rest {
@@ -180,8 +194,8 @@ impl Win {
         ui.add_space(gap);
         tell_copied(ui.ctx(), copied);
         if remove {
-            let a = self.own_chain_remove(chain);
-            self.act(a, now);
+            self.sheets_clear();
+            self.ux.chain_rm = Some(chain);
             return;
         }
         if let Some(p) = more {
@@ -236,19 +250,207 @@ impl Win {
         }
     }
 
+    pub(super) fn wallet_sheet_open(&mut self) {
+        self.sheets_clear();
+        self.ux.chain_sheet = true;
+        self.ux.chain_wallet = true;
+        self.ux.chain_asked = false;
+        self.ux.chain_trouble = None;
+        self.ux.chain_empty.clear();
+        self.ux.chain_tab = 0;
+        self.typed.chain_cells = self.own_wallet_presets().first().map(|(_, c, _)| c.clone()).unwrap_or_else(eravon_vault::chains::blank_wallet_cells);
+    }
+
+    fn wallet_add_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        use eravon_cli::deskops::chain::WalletRow as R;
+        use eravon_vault::chains as cs;
+        let presets = self.own_wallet_presets();
+        let mut tabs: Vec<String> = presets.iter().map(|(l, _, _)| l.clone()).collect();
+        tabs.push(t(Key::SetTokensCustom).to_string());
+        let tab = self.ux.chain_tab.min(tabs.len() - 1);
+        let preset = presets.get(tab).cloned();
+        let checking = self.own_chain_checking();
+        if self.typed.chain_cells.len() != cs::WALLET_CELLS {
+            self.typed.chain_cells = preset.as_ref().map(|(_, c, _)| c.clone()).unwrap_or_else(cs::blank_wallet_cells);
+        }
+        if self.ux.chain_asked && !checking && self.own_chain_landed_wallet() {
+            self.chain_sheet_shut();
+            return;
+        }
+        let listed = self.own_wallet_listed(&self.typed.chain_cells);
+        let judged = self.own_wallet_check(&self.typed.chain_cells);
+        let failed = judged.as_ref().and_then(|w| w.first_failed());
+        let passed = judged.as_ref().is_some_and(|w| w.passed());
+        let banner = match &listed {
+            Some(_) => Some(t(Key::WcListed).to_string()),
+            None => judged.as_ref().and_then(|w| crate::action::chain::wallet_banner(crate::lang::lang(), w)),
+        };
+        let empty = self.ux.chain_empty.clone();
+        let (mut go, mut close, mut picked, mut edited) = (false, false, None, false);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("chain-add-wallet", tk::SHEET_WIDE),
+            self,
+            |ui, me| {
+                sheet::title(ui, t(Key::ChainAddWallet), t(Key::ErrEWALLETCHAIN));
+                if tabs.len() > 1 {
+                    let cells: Vec<seg::Cell> = tabs.iter().map(|w| seg::Cell::from(w.as_str())).collect();
+                    picked = seg::seg(ui, "chain-wallet-tabs", &cells, tab).filter(|i| *i != tab);
+                    ui.add_space(tk::S4);
+                }
+                if let Some(b) = banner.as_deref() {
+                    states::banner(ui, states::Banner::Bad, b, |_| ());
+                    ui.add_space(tk::S2);
+                }
+                let locked = preset.is_some();
+                let cells = &mut me.typed.chain_cells;
+                let bad_chain = listed.is_some() || failed == Some(R::Chain) || empty.contains(&cs::CELL_CHAIN);
+                let bad_nodes = matches!(failed, Some(R::Reach | R::Agree)) || empty.contains(&cs::CELL_NODES);
+                let bad_coins = failed == Some(R::Coins) || empty.contains(&cs::CELL_COINS);
+                fields::stack(ui, |ui, st| {
+                    let look = |bad: bool, mono: bool| fields::Look { mono, bad, read_only: locked, ..Default::default() };
+                    let (head, tail) = cells.split_at_mut(cs::CELL_CHAIN);
+                    let (chain_cell, rest) = tail.split_at_mut(1);
+                    let chain_line = listed.as_deref().map(|n| (n, true));
+                    let (a, b) = st.pair(
+                        ui,
+                        |ui, st| st.field(ui, t(Key::GoodsName), None, None, |ui, w| fields::line(ui, &mut head[cs::CELL_NAME], "", w, look(false, false))),
+                        |ui, st| st.field(ui, t(Key::SetChainId), None, chain_line, |ui, w| fields::line(ui, &mut chain_cell[0], "", w, look(bad_chain, true))),
+                    );
+                    edited |= a.changed() || b.changed();
+                    let nodes_at = cs::CELL_NODES - cs::CELL_CHAIN - 1;
+                    let hint = if locked { None } else { Some(t(Key::WcNodesHint)) };
+                    let nodes_line = bad_nodes.then_some(("", true));
+                    edited |= st.field(ui, t(Key::NetRpcTitle), hint, nodes_line, |ui, _| {
+                        if locked {
+                            let mut shown = rest[nodes_at].clone();
+                            let lines = shown.lines().count().max(1);
+                            let _ = input::area_hint(ui, &mut shown, lines, "");
+                            false
+                        } else {
+                            input::area_hint(ui, &mut rest[nodes_at], 2, "https://\u{2026}").changed()
+                        }
+                    });
+                    if !locked {
+                        let coins_at = cs::CELL_COINS - cs::CELL_CHAIN - 1;
+                        edited |= st.field(ui, t(Key::WcCoinAddrs), Some(t(Key::OnePerLine)), bad_coins.then_some(("", true)), |ui, _| input::area_hint(ui, &mut rest[coins_at], 2, "0x\u{2026}")).changed();
+                    }
+                });
+                if let Some((_, _, coins)) = &preset {
+                    ui.add_space(tk::S3);
+                    eravon_ui::kv::kv(ui, &[(t(Key::WcPresetCoins), eravon_ui::kv::Val::Text(coins.join("\u{3001}")))]);
+                }
+                if checking || judged.is_some() {
+                    ui.add_space(tk::S3);
+                    use eravon_cli::deskops::chain::Judged as J;
+                    let mark = |r: R| match &judged {
+                        _ if checking => Mark::Busy,
+                        Some(w) => match w.judged(r) {
+                            J::Passed => Mark::Ok,
+                            J::Partly => Mark::Warn,
+                            J::Failed => Mark::Bad,
+                            J::Unjudged => Mark::Todo,
+                        },
+                        None => Mark::Todo,
+                    };
+                    let tail = |r: R| -> Option<String> {
+                        let w = judged.as_ref().filter(|w| !checking && w.judged(r) != J::Unjudged)?;
+                        match r {
+                            R::Reach => Some(format!("{} / {}", w.reached, w.nodes)),
+                            R::Chain => Some(w.other.map_or_else(|| w.chain.to_string(), |o| fill1(Key::WcChainAnswered, &o.to_string()))),
+                            R::Coins if w.passes(r) => Some(fill1(Key::WcCoinsN, &w.coins.len().to_string())),
+                            _ => None,
+                        }
+                    };
+                    let rows: Vec<(Mark, String, Option<String>)> = [(R::Reach, Key::WcRowReach), (R::Chain, Key::WcRowChain), (R::Agree, Key::SyncAgreed), (R::BaseFee, Key::WcRowBaseFee), (R::Coins, Key::WcRowDecimals)]
+                        .into_iter()
+                        .map(|(r, k)| (mark(r), t(k).to_string(), tail(r)))
+                        .collect();
+                    states::checks(ui, &rows, false);
+                }
+            },
+            |ui, _me| {
+                let phase = if checking { Phase::Busy { frac: None } } else { Phase::Idle };
+                let why = if checking { t(Key::UpdateChecking).to_string() } else { banner.clone().unwrap_or_default() };
+                let word = if passed { t(Key::ReadNetAdd) } else { t(Key::WizardNext) };
+                go = key::show(ui, key::Key::new(word, Role::Primary).enabled(!checking && banner.is_none()).phase(phase).why(&why)).clicked();
+                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+            },
+        );
+        if let Some(i) = picked {
+            self.ux.chain_tab = i;
+            self.ux.chain_trouble = None;
+            self.ux.chain_empty.clear();
+            self.typed.chain_cells = presets.get(i).map(|(_, c, _)| c.clone()).unwrap_or_else(cs::blank_wallet_cells);
+            return;
+        }
+        if edited {
+            self.ux.chain_trouble = None;
+            self.ux.chain_empty.clear();
+        }
+        if close || out.esc {
+            self.chain_sheet_shut();
+        } else if go {
+            let empty = self.own_chain_wanted(&self.typed.chain_cells);
+            if !empty.is_empty() {
+                self.ux.chain_empty = empty;
+                return;
+            }
+            let cells = self.typed.chain_cells.clone();
+            let a = if passed { self.own_chain_add(&cells) } else { self.own_chain_check(&cells) };
+            match self.act(a, now) {
+                Applied::Started(_) => self.ux.chain_asked = passed,
+                Applied::Trouble(f) => self.ux.chain_trouble = Some(f),
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn chain_rm_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(chain) = self.ux.chain_rm else { return };
+        let name = self.house_chain_name(chain);
+        let (mut go, mut close) = (false, false);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("chain-rm", tk::SHEET_W),
+            self,
+            |ui, _me| {
+                sheet::title(ui, &fill1(Key::PhoneChainRemoveQ, &name), t(Key::SetTokensEffectSays));
+                eravon_ui::kv::kv(ui, &[(t(Key::GoodsName), eravon_ui::kv::Val::Text(name.clone())), (t(Key::SetChainId), eravon_ui::kv::Val::Mono(chain.to_string()))]);
+            },
+            |ui, _me| {
+                go = key::key(ui, t(Key::KitRemove), Role::Danger, true).clicked();
+                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+            },
+        );
+        if close || out.esc {
+            self.ux.chain_rm = None;
+        } else if go {
+            self.ux.chain_rm = None;
+            let a = self.own_chain_remove(chain);
+            self.act(a, now);
+        }
+    }
+
     pub(super) fn chain_sheet_open(&mut self, from: Option<Vec<String>>) {
         self.sheets_clear();
         self.ux.chain_sheet = true;
+        self.ux.chain_wallet = false;
         self.ux.chain_asked = false;
         self.ux.chain_trouble = None;
         self.ux.chain_empty.clear();
         let presets = self.own_chain_presets();
-        match from {
-            Some(cells) => {
+        let picked = from.as_ref().and_then(|cells| presets.iter().position(|(_, p)| p.get(cp::CHAIN) == cells.get(cp::CHAIN)));
+        match (from, picked) {
+            (_, Some(i)) => {
+                self.ux.chain_tab = i;
+                self.typed.chain_cells = presets.get(i).map(|(_, c)| c.clone()).unwrap_or_default();
+            }
+            (Some(cells), None) => {
                 self.ux.chain_tab = presets.len();
                 self.typed.chain_cells = cells;
             }
-            None => {
+            (None, None) => {
                 self.ux.chain_tab = 0;
                 self.typed.chain_cells = presets.first().map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
             }
@@ -257,6 +459,7 @@ impl Win {
 
     pub(super) fn chain_sheet_shut(&mut self) {
         self.ux.chain_sheet = false;
+        self.ux.chain_wallet = false;
         self.ux.chain_asked = false;
         self.ux.chain_trouble = None;
         self.ux.chain_empty.clear();
@@ -362,6 +565,10 @@ impl Win {
         if !self.ux.chain_sheet {
             return;
         }
+        if self.ux.chain_wallet {
+            self.wallet_add_sheet(ctx, now);
+            return;
+        }
         let presets = self.own_chain_presets();
         let mut tabs: Vec<String> = presets.iter().map(|(l, _)| l.clone()).collect();
         tabs.push(t(Key::SetTokensCustom).to_string());
@@ -419,7 +626,7 @@ impl Win {
         }
     }
 
-    pub(super) fn chain_pick(&mut self, ui: &mut egui::Ui, rows: &[String], at: usize, test_on: bool) -> Option<PickHit> {
+    pub(super) fn chain_pick(&mut self, ui: &mut egui::Ui, rows: &[String], at: usize, test_on: bool, test_sub: &str) -> Option<PickHit> {
         let mut hit = None;
         fields::off(ui, test_on, |ui| {
             eravon_ui::fields::rows(ui, |ui, f| {
@@ -435,7 +642,7 @@ impl Win {
             });
         });
         eravon_ui::fields::rows(ui, |ui, f| {
-            if f.switch(ui, t(Key::ChainTagTest), "", test_on, true) {
+            if f.switch(ui, t(Key::ChainTagTest), test_sub, test_on, true) {
                 hit = Some(PickHit::Test(!test_on));
             }
         });

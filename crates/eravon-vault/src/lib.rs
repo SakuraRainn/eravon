@@ -17,6 +17,7 @@ pub mod session;
 pub use eravon_store::lock;
 pub mod onboard;
 pub mod payout;
+pub mod proxychoice;
 pub mod restore;
 pub mod rules;
 pub mod seam;

@@ -103,8 +103,12 @@ fn the_contract_answer_is_what_the_tables_say() {
         .collect();
     assert_eq!(exits, pinned);
     let reasons: Vec<String> = arr(member(&v, Contract::Reasons)).iter().map(text).collect();
-    let real: Vec<String> = Reason::ALL.iter().map(|r| r.as_str().to_string()).chain(eravon_cli::codes_own::desk_names().into_iter().map(str::to_string)).chain(eravon_cli::codes_own::DOWN.iter().map(|n| n.to_string())).collect();
+    let down = eravon_cli::codes_own::down_names();
+    let real: Vec<String> = Reason::ALL.iter().map(|r| r.as_str().to_string()).chain(eravon_cli::codes_own::desk_names().into_iter().map(str::to_string)).chain(down.iter().map(|d| d.to_string())).collect();
     assert_eq!(reasons, real);
+    let above: Vec<&str> = Reason::ALL.iter().map(|r| r.as_str()).chain(eravon_cli::codes_own::desk_names()).collect();
+    assert!(down.iter().all(|d| !above.contains(d)), "a name below collides with no reason and no desk name");
+    assert!(down.iter().enumerate().all(|(i, d)| !down[..i].contains(d)), "each name below once");
     let stands = stands_for(&v);
     let real: Vec<(String, String)> = eravon_cli::args::STANDS_FOR.iter().map(|(f, o)| (f.to_string(), o.to_string())).collect();
     assert_eq!(stands, real);
@@ -112,7 +116,7 @@ fn the_contract_answer_is_what_the_tables_say() {
     let verbs = listed(&v);
     let names: Vec<&str> = verbs.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, eravon_cli::verbs::VERBS.to_vec());
-    assert_eq!(names.len(), 198);
+    assert_eq!(names.len(), 244);
     for (name, fl) in &verbs {
         let row: Vec<String> = eravon_cli::verbs::accepts(name, false).expect("动词没有行").iter().map(|x| x.to_string()).collect();
         assert_eq!(fl, &row, "{name} 的旗单与表不一");

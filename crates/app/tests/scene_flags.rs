@@ -17,7 +17,7 @@ fn drive_and_page_frames_take_one_scene() {
     let drive = args_of(&v, "drive");
     let frames = args_of(&v, "page-frames");
     assert!(drive.iter().any(|a| a == "--registry"), "{drive:?}");
-    assert_eq!(frames.iter().filter(|a| !["--page", "--width", "--look"].contains(&a.as_str())).cloned().collect::<Vec<_>>(), drive, "page-frames takes drive's scene, then its own");
+    assert_eq!(frames.iter().filter(|a| !["--page", "--width", "--look"].contains(&a.as_str())).cloned().collect::<Vec<_>>(), drive.iter().filter(|a| *a != "--roots").cloned().collect::<Vec<_>>(), "page-frames takes drive's scene, then its own");
 
     let root = std::env::temp_dir().join(format!("ev-scene-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

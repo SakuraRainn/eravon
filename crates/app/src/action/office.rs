@@ -289,7 +289,7 @@ pub(super) fn seat_landed(shell: &mut Shell, got: Result<Done, crate::fault::Fau
     }
 }
 
-enum Wished {
+pub(crate) enum Wished {
     Identity(String),
     Seat(crate::roles::Role),
 }
@@ -300,5 +300,4 @@ fn wished_next(shell: &mut Shell, now_id: Option<&String>, seat: crate::roles::R
     }
     shell.seat_wish.take().filter(|w| *w != seat).map(Wished::Seat)
 }
-
 

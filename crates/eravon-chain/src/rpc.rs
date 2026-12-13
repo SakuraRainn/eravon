@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use crate::wire::{self, Body, W};
 use eravon::json::{canon_bytes, Value};
 
@@ -27,6 +28,7 @@ pub enum Broke {
     Unsigned,
     NoRegistry,
     EchoNotOurs,
+    Proof(ProofGap),
     Unserved { node: String, method: String },
     NoKey { node: String },
     LogsBehind { node: String },
@@ -73,6 +75,7 @@ impl Broke {
             Broke::Unsigned => "UNSIGNED".to_string(),
             Broke::NoRegistry => "NO_REGISTRY".to_string(),
             Broke::EchoNotOurs => "ECHO_NOT_OURS".to_string(),
+            Broke::Proof(g) => format!("PROOF {g:?}"),
             Broke::Unserved { node, method } => format!("NOT_SERVED {node} {method}"),
             Broke::NoKey { node } => format!("NO_KEY_HERE {node}"),
             Broke::LogsBehind { node } => format!("LOGS_NOT_YET {node}"),
@@ -252,6 +255,97 @@ pub trait Endpoint {
     fn place(&self) -> String;
 }
 
+fn key(method: &str, params: &Value) -> String {
+    let mut k = String::from(method);
+    k.push(' ');
+    k.push_str(&String::from_utf8_lossy(&canon_bytes(params)));
+    k
+}
+
+fn key_of(method: &str, params: &W) -> String {
+    match wire::to_core(params) {
+        Some(v) => key(method, &v),
+        None => format!("{method} {}", wire::write(params)),
+    }
+}
+
+pub struct Replay {
+    who: String,
+    answers: BTreeMap<String, Result<W, String>>,
+    pub asked: Vec<String>,
+}
+
+impl Replay {
+    pub fn new(who: impl Into<String>, exchanges: &[W]) -> Result<Replay, Trouble> {
+        let mut answers: BTreeMap<String, Result<W, String>> = BTreeMap::new();
+        for e in exchanges {
+            let m = e.member("method").and_then(|x| x.as_str()).unwrap_or("");
+            let p = e.member("params").cloned().unwrap_or(W::of(Body::Arr(Vec::new())));
+            let k = key_of(m, &p);
+            let a = match (e.member("result"), e.member("error").filter(|x| !x.is_null())) {
+                (Some(r), None) => Ok(r.clone()),
+                (None, Some(err)) => Err(wire::write(err)),
+                _ => continue,
+            };
+            if let Some(prev) = answers.get(&k) {
+                if prev != &a {
+                    return Err(Trouble::Contradiction(k));
+                }
+            }
+            answers.insert(k, a);
+        }
+        Ok(Replay { who: who.into(), answers, asked: Vec::new() })
+    }
+}
+
+impl Replay {
+    pub fn answer(&mut self, k: &str) -> Result<W, Trouble> {
+        match self.answers.get(k) {
+            None => Err(Trouble::NotServed(k.to_string())),
+            Some(Ok(v)) => Ok(v.clone()),
+            Some(Err(e)) => Err(Trouble::Node(e.clone())),
+        }
+    }
+}
+
+fn without_senders(method: &str, params: &Value) -> Option<Value> {
+    if method != "eth_getLogs" {
+        return None;
+    }
+    let Value::Arr(ps) = params else { return None };
+    let [Value::Obj(filter)] = ps.as_slice() else { return None };
+    let at = filter.iter().position(|(k, _)| k == "topics")?;
+    let Value::Arr(topics) = &filter[at].1 else { return None };
+    if topics.len() != 2 {
+        return None;
+    }
+    let mut wider = filter.clone();
+    wider[at].1 = Value::Arr(vec![topics[0].clone()]);
+    Some(Value::Arr(vec![Value::Obj(wider)]))
+}
+
+impl Endpoint for Replay {
+    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        let k = key(method, params);
+        self.asked.push(k.clone());
+        if !self.answers.contains_key(&k) {
+            if let Some(wider) = without_senders(method, params) {
+                let w = key(method, &wider);
+                if self.answers.contains_key(&w) {
+                    return self.answer(&w);
+                }
+            }
+        }
+        self.answer(&k)
+    }
+    fn name(&self) -> String {
+        self.who.clone()
+    }
+    fn place(&self) -> String {
+        self.name()
+    }
+}
+
 pub use eravon_net::{env, Limits};
 
 pub use eravon_net::{follow_the_terminal, proxy_of, read_address, set_choice, Choice, NotAProxy, NotAnAddress, SystemProxies};
@@ -347,6 +441,72 @@ impl Endpoint for Http {
     }
 }
 
+pub struct Recorder {
+    inner: Box<dyn Endpoint + Send>,
+    pub exchanges: Vec<W>,
+}
+
+impl Recorder {
+    pub fn new(inner: Box<dyn Endpoint + Send>) -> Recorder {
+        Recorder { inner, exchanges: Vec::new() }
+    }
+}
+
+impl Recorder {
+    fn record(&mut self, method: &str, params: &Value, out: Result<W, Trouble>) -> Result<W, Trouble> {
+        let mut rec = vec![
+            ("method".to_string(), W::of(Body::Str(method.to_string()))),
+            ("params".to_string(), wire::from_core(params)),
+        ];
+        match &out {
+            Ok(v) => rec.push(("result".to_string(), v.clone())),
+            Err(Trouble::Node(e)) => rec.push((
+                "error".to_string(),
+                wire::parse(e.as_bytes()).unwrap_or(W::of(Body::Str(e.clone()))),
+            )),
+            Err(_) => {}
+        }
+        if !matches!(out, Err(Trouble::Transport(_)) | Err(Trouble::NotServed(_)) | Err(Trouble::Contradiction(_))) {
+            self.exchanges.push(W::of(Body::Obj(rec)));
+        }
+        out
+    }
+}
+
+impl Endpoint for Recorder {
+    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        let out = self.inner.call(method, params);
+        self.record(method, params, out)
+    }
+    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+        let out = self.inner.call_within(method, params, within);
+        self.record(method, params, out)
+    }
+    fn call_batch(&mut self, asks: &[Ask<'_>]) -> Option<Result<Batched, Trouble>> {
+        let out = self.inner.call_batch(asks)?;
+        if let Ok(got) = &out {
+            for ((method, params), a) in asks.iter().zip(got) {
+                if let Some(Ok(w)) = a {
+                    let _ = self.record(method, params, Ok(w.clone()));
+                }
+            }
+        }
+        Some(out)
+    }
+    fn waits_out_limits(&self, method: &str) -> bool {
+        self.inner.waits_out_limits(method)
+    }
+    fn asks_a_node(&self) -> bool {
+        self.inner.asks_a_node()
+    }
+    fn name(&self) -> String {
+        self.inner.name()
+    }
+    fn place(&self) -> String {
+        self.inner.place()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +518,7 @@ mod tests {
         assert_eq!(eth.name(), polygon.name(), "said alike: scheme, host and port only");
         assert_ne!(eth.place(), polygon.place(), "two places");
         assert_eq!(Http::new("HTTPS://Node.Example:443/eth/k1").expect("an address").place(), eth.place(), "one place however it is written");
+        let r = Replay::new("a recording", &[]).expect("an empty recording");
+        assert_eq!(r.place(), r.name());
     }
 }

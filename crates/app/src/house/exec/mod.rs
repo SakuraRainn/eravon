@@ -1,6 +1,7 @@
 use crate::house::act::{Act, Said};
 use crate::shell::Shell;
 
+mod addrbook;
 mod bo;
 mod cands;
 mod complaint;
@@ -14,7 +15,7 @@ mod paylink;
 mod payways;
 mod queue;
 pub(crate) mod settings;
-mod wallet;
+pub(crate) mod wallet;
 
 pub(crate) use goods::follow;
 
@@ -27,7 +28,7 @@ pub fn run(sh: &mut Shell, a: &Act) -> Said {
 
 fn domains(sh: &mut Shell, a: &Act) -> Said {
     sh.desk.rows_gen += 1;
-    let domains: [fn(&mut Shell, &Act) -> Option<Said>; 14] = [core::run, complaint::run, first::run, settings::run, orders::run, goods::run, inner::run, cands::run, payways::run, wallet::run, export::run, queue::run, bo::run, paylink::run];
+    let domains: [fn(&mut Shell, &Act) -> Option<Said>; 15] = [core::run, complaint::run, first::run, settings::run, addrbook::run, orders::run, goods::run, inner::run, cands::run, payways::run, wallet::run, export::run, queue::run, bo::run, paylink::run];
     for d in domains {
         if let Some(said) = d(sh, a) {
             return said;
@@ -86,6 +87,26 @@ mod gate_on_chain_tests {
         let sh = two_chains(Table::Ready, Table::Unread);
         assert_eq!(sh.write_cause(Write::Chain(SECOND)), Some("write.unread"), "victim: a user let through on a chain never read because the first chain read, refused only further down");
         assert_eq!((sh.write_cause(Write::Local), sh.write_cause(Write::Vault)), (None, None), "local and vault writes read no table");
+    }
+
+    #[test]
+    fn a_send_from_the_command_line_meets_the_same_gate_and_reads_the_chain_itself() {
+        let mut sh = two_chains(Table::Unread, Table::Bad);
+        assert_eq!(sh.send_cause(1), Some("write.unread"), "the window holds a send on a chain it has not read");
+        sh.desk.one_act = true;
+        assert_eq!(sh.send_cause(1), None, "victim: a command-line sender told to refresh, a step it has none of, where the send's own read names the node");
+        assert_eq!(sh.send_cause(SECOND), None, "victim: a command-line sender with --endpoint held by the node table it does not use; the send resolves its nodes and names their faults");
+        sh.vault = crate::shell::Vault::Read(crate::keybox::State::LockedOut);
+        assert_eq!(sh.send_cause(1), Some("write.locked"), "victim: a sender on the command line let through a gate the window keeps");
+    }
+
+    #[test]
+    fn a_send_through_the_door_that_carries_its_own_nodes_is_not_held_by_the_windows_table() {
+        let mut sh = two_chains(Table::Unset, Table::Ready);
+        assert_eq!(sh.send_why_reached(1), None, "victim: a sender through the door who gave --endpoint, told to add nodes in Settings first while the same command without a window sends");
+        assert!(sh.send_why(1).is_some(), "with no nodes of its own the send is held by the window's table");
+        sh.vault = crate::shell::Vault::Read(crate::keybox::State::LockedOut);
+        assert!(sh.send_why_reached(1).is_some(), "the lock still holds a send that carries its own nodes");
     }
 
     #[test]

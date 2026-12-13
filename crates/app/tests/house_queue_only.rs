@@ -61,7 +61,7 @@ fn member(out: &str, k: &str) -> String {
 fn queue_only_refuses_the_command_lines_own_signature_and_send() {
     let b = Bench::new("q");
     let data = b.data.to_str().expect("utf-8").to_string();
-    let (code, out) = b.run(&["buyer-vault-init", "--data", &data, "--writer", "w", "--now", "1", "--passcode", PIN, "--phrase", WORDS], EN);
+    let (code, out) = b.run(&["buyer-vault-init", "--chain", "1", "--data", &data, "--writer", "w", "--now", "1", "--passcode", PIN, "--phrase", WORDS], EN);
     assert_eq!(code, 0, "{out}");
     let send = |lang: &str| {
         b.run(

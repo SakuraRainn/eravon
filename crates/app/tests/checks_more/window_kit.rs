@@ -15,7 +15,7 @@ fn seller_with_a_draft(tag: &str) -> app::shell::Shell {
     std::fs::create_dir_all(&home).expect("home");
     let (pin, now) = ("Qw7Rt2Lp", "1758412800");
     let data_s = data.display().to_string();
-    let argv: Vec<String> = ["--data", &data_s, "--writer", "j", "--now", now, "--passcode", pin, "--phrase", "test test test test test test test test test test test junk"].iter().map(|x| x.to_string()).collect();
+    let argv: Vec<String> = ["--chain", "1", "--data", &data_s, "--writer", "j", "--now", now, "--passcode", pin, "--phrase", "test test test test test test test test test test test junk"].iter().map(|x| x.to_string()).collect();
     let flags = eravon_cli::shared::Flags::read(&argv).expect("the init's flags");
     let made = eravon_cli::seller::run("vault-init", &flags).expect("vault-init runs");
     let made = String::from_utf8_lossy(&eravon_literals::json::write(&made)).into_owned();

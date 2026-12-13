@@ -55,8 +55,12 @@ fn queue(shell: &mut Shell, a: Asked) {
     shell.desk.door_held.push_back(Held { asked: a, open_until, home, approved: false });
 }
 
+pub fn card_held(shell: &Shell) -> bool {
+    shell.desk.door_held.iter().any(|h| h.open_until.is_some())
+}
+
 pub fn holding(shell: &Shell) -> bool {
-    shell.desk.door_held.iter().any(|h| h.open_until.is_some()) || shell.desk.door_local.is_some()
+    card_held(shell) || shell.desk.door_local.is_some()
 }
 
 fn front(shell: &Shell) -> Option<usize> {

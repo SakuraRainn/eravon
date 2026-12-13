@@ -292,7 +292,7 @@ fn the_head_is_the_smallest_and_a_node_too_far_behind_is_named() {
     quick();
     let (high, near, far) = (rpc_node(node_at_256), rpc_node(node_at_240), rpc_node(node_at_128));
     assert_eq!(head_block(&eps(&[&high, &near])).expect("a head"), (0xf0, 2));
-    assert_eq!(eravon_chain::seam::HEIGHT_SLACK, 64);
+    assert_eq!(eravon_chain::seam::height_slack(None), 64);
     let f = head_block(&eps(&[&high, &far])).expect_err("a node behind");
     assert_eq!(f.name(), "E_CHAIN_DISAGREE");
     assert!(f.detail().contains(&far) && f.detail().contains("128") && f.detail().contains("256"), "{}", f.detail());

@@ -38,6 +38,7 @@ fn the_senders_closure_is_the_anchoring_crates_and_the_sealed_layers() {
     let sender = closure("eravon-send");
     let mut under: BTreeSet<String> = closure("eravon-chain").union(&closure("eravon-seal")).cloned().collect();
     under.insert("eravon-send".into());
+    under.insert("eravon-record".into());
     assert_eq!(sender, under, "the sender reaches only what the anchoring crate and the sealed layer reach");
     let all = closure("eravon-send");
     assert!(all.contains("eravon-send"), "the closure was read: {all:?}");

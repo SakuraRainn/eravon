@@ -23,7 +23,7 @@ fn page(h: &Home, id: &str) -> app::house::seller::GoodsEdit {
 #[test]
 fn the_review_step_shows_each_other_pieces_coin_from_disk_as_soon_as_the_editor_opens() {
     let mut h = Home::bare("goods-piece-coin");
-    let made = h.run(&["seller-vault-init", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
     assert_eq!(made.code, 0, "{} {}", made.text, made.err);
     h.address = made.get("address").to_ascii_lowercase();
     // SAFETY: this test binary holds one test; nothing else reads the environment meanwhile.

@@ -154,6 +154,7 @@ pub fn compose(dir: &Path, f: &Facts, zip_file: &str) -> Result<(super::pdf::Doc
     fl.section(1, &t(Key::TrSecCase), true);
     let mut rows = vec![
         (t(Key::OrdersKvCase), Cell::mono(&r.idx.case_id)),
+        (t(Key::OrdersColNo), Cell::mono(&eravon_literals::constants::order_number(r.idx.chain_id, &r.idx.instance))),
         (t(Key::TrOrderAddr), Cell::mono(&r.idx.instance)),
         (t(Key::SetNetwork), Cell::text(&wf(lang, Key::TrNetworkIs, &[&crate::house::coin::chain_name_in(lang, r.idx.chain_id, None), &r.idx.chain_id.to_string()]))),
         (t(Key::ExTerminal), Cell::text(&terminal_word(lang, r.idx.terminal.as_deref().unwrap_or_default()))),

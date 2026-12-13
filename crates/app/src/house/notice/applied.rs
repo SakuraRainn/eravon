@@ -59,6 +59,9 @@ pub fn of_applied(sh: &crate::shell::Shell, a: &Applied, typed: Typed<'_>) -> Op
         Applied::CliPathRead(_) => None,
         Applied::RefreshEvery(n) => note(refresh_every(*n)),
         Applied::CliAnchorSet(to) => note(fill1(Key::SaidCliAnchor, t(cli_anchor_label(*to)))),
+        Applied::Update(crate::update::Did::Shown(at)) => note(fill1(Key::UpdatePackageAt, at)),
+        Applied::Update(crate::update::Did::Unmatched(v)) => Some(Notice { next: t(Key::UpdateDeletedSmall).to_string(), ..Notice::bad(fill1(Key::UpdateSumsFailed, &crate::update::shown(*v))) }),
+        Applied::Update(_) => None,
         Applied::CliDesktopSet(on) => note(t(if *on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string()),
         Applied::CliAloneSet(Some(expires)) => note(fill1(Key::SaidCliAloneOn, &cli_expiry_said(*expires))),
         Applied::CliAloneSet(None) => note(t(Key::SaidCliAloneOff).to_string()),
@@ -156,19 +159,16 @@ fn first_seat(id: &str) -> Option<crate::roles::Role> {
     got
 }
 
-fn first_seat_landed(sh: &crate::shell::Shell, a: &Applied) {
-    let (id, seat) = match a {
-        Applied::IdentityMade { id, .. } => match sh.identities.as_ref().and_then(|r| r.now()).filter(|(row, _)| row.id == *id) {
-            Some((_, seat)) => (id, Some(seat)),
-            None => return,
-        },
-        Applied::IdentityDeleted { id } => (id, None),
+fn first_seat_landed(_sh: &crate::shell::Shell, a: &Applied) {
+    let id = match a {
+        Applied::IdentityMade { id, .. } => {
+            FIRSTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|((_, i), _)| !i.eq_ignore_ascii_case(id));
+            return;
+        }
+        Applied::IdentityDeleted { id } => id,
         _ => return,
     };
-    let landed = crate::house::write_global(|g| match seat {
-        Some(s) => eravon_vault::firstseat::put(g, id, s),
-        None => eravon_vault::firstseat::drop_from(g, id),
-    });
+    let landed = crate::house::write_global(|g| eravon_vault::firstseat::drop_from(g, id));
     if landed.is_ok() {
         let mut known = FIRSTS.lock().unwrap_or_else(|e| e.into_inner());
         known.retain(|((_, i), _)| !i.eq_ignore_ascii_case(id));

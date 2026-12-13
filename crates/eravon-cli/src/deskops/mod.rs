@@ -51,9 +51,7 @@ impl From<No> for crate::fault::Fault {
 
 pub fn write_identity(data: &str, writer: &str, now: u64, me: &str, f: impl FnOnce(&mut eravon_store::settings::Identity)) -> Result<(), No> {
     let s = eravon_vault::store::open_write(data, writer, now).map_err(No::store)?;
-    let mut t = eravon_vault::store::identity_to_change(s.data(), me).map_err(No::store)?;
-    f(&mut t);
-    eravon_vault::store::write_identity(s.data(), me, &t).map_err(No::store)
+    eravon_vault::store::change_identity(s.data(), me, f).map_err(No::store)
 }
 
 pub fn write_global(data: &str, writer: &str, now: u64, f: impl FnOnce(&mut eravon_store::settings::Global)) -> Result<(), No> {

@@ -84,7 +84,7 @@ fn keep(data: &str, stamp: Option<(u64, std::time::SystemTime)>, rows: std::sync
 
 fn rows_of(g: settings::Global) -> std::sync::Arc<Vec<TokenRow>> {
     std::sync::Arc::new(match g.tokens.clone() {
-        Some(rows) => with_unseen_networks(rows.into_iter().filter_map(bounded).collect()),
+        Some(rows) => with_unseen_networks(rows.into_iter().filter_map(bounded).filter(|r| r.source != FROM_FACTORY || builtin(r)).collect()),
         None => factory(),
     })
 }
@@ -227,6 +227,16 @@ pub fn manual_decimals(text: &str) -> Result<u8, &'static str> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_factory_row_the_factory_table_no_longer_holds_is_dropped_on_read_and_a_manual_one_stays() {
+        let wbtc = "0x68f180fcce6836688e9084f035309e29bf0a2095";
+        let row = |source: &str| TokenRow { chain: 10, address: wbtc.into(), label: "WBTC".into(), decimals: Some(8), source: source.into() };
+        let g = |r: TokenRow| settings::Global { tokens: Some(vec![r]), ..settings::Global::default() };
+        assert!(!rows_of(g(row(FROM_FACTORY))).iter().any(|r| r.address == wbtc), "victim: one shown WBTC on OP with a price source the factory table dropped");
+        assert!(rows_of(g(row(FROM_MANUAL))).iter().any(|r| r.address == wbtc && r.source == FROM_MANUAL), "a row the person added stays");
+    }
+
     use super::*;
 
     fn main_chain() -> u64 {

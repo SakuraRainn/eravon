@@ -235,7 +235,7 @@ fn no_button_word_ends_in_an_ellipsis() {
             }
         }
     }
-    for k in ["SetTokensDecimalsEdit", "ChangePinTitle", "BackupRestoreTitle", "OrdersRefundKey", "SetTokensAddNav", "IdRotate", "WlVaultSetKey"] {
+    for k in ["SetTokensDecimalsEdit", "ChangePinTitle", "BackupRestoreTitle", "OrdersRefundKey", "SetTokensAdd", "IdRotate", "WlVaultSetKey"] {
         assert!(seen.contains(k), "the scan did not reach Key::{k}");
     }
 }
@@ -735,6 +735,61 @@ fn shipped_crate_files() -> Vec<(PathBuf, String)> {
     out
 }
 
+fn gas_times_fee(line: &str) -> bool {
+    let mut bare = String::new();
+    let mut quoted = false;
+    let mut last = ' ';
+    for ch in line.chars() {
+        if ch == '"' && last != '\\' {
+            quoted = !quoted;
+        } else if !quoted {
+            bare.push(ch);
+        }
+        last = ch;
+    }
+    bare.split([',', ';', '{', '}']).any(|piece| {
+        let words: Vec<&str> = piece.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+        let labels: Vec<String> = piece.split("::").flat_map(|p| p.split(|c: char| c == ' ' || c == '(')).filter_map(|w| w.strip_suffix(':').map(str::to_string)).collect();
+        let named: Vec<&str> = words.iter().copied().filter(|w| !labels.iter().any(|l| l == w)).collect();
+        let times = piece.contains(" * ") || ["saturating_mul", "checked_mul", "wrapping_mul"].iter().any(|m| piece.contains(m));
+        let gas = named.iter().any(|w| w.to_ascii_lowercase().contains("gas") && !w.to_ascii_lowercase().contains("per_gas"));
+        let fee = named.iter().any(|w| {
+            let w = w.to_ascii_lowercase();
+            w.contains("fee") || w.contains("price") || w.contains("per_gas")
+        });
+        times && gas && fee
+    })
+}
+
+#[test]
+fn an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula() {
+    for was in [
+        "let need = u128::from(fees.gas_limit).saturating_mul(u128::from(fees.max_fee)).saturating_mul(2).saturating_mul(calls as u128);",
+        "let cost = u128::from(tf.gas_limit).saturating_mul(u128::from(tf.max_fee));",
+        "let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), u128::from(per_gas) * u128::from(stuck.sent.gas_limit));",
+    ] {
+        assert!(gas_times_fee(was), "the gauge sees the hand-rolled forms: {was}");
+    }
+    assert!(!gas_times_fee("Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }"));
+    assert!(!gas_times_fee("(\"insufficient funds for gas * price + value\", Refusal::Funds),"));
+    const TEST_TOOLING: &str = "eravon-campaign";
+    let formula = Path::new("eravon-chain").join("src").join("send.rs");
+    let mut found = Vec::new();
+    for (path, text) in shipped_crate_files() {
+        if path.components().any(|c| c.as_os_str() == TEST_TOOLING) {
+            continue;
+        }
+        let shipped = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for line in code_only(shipped).lines() {
+            if gas_times_fee(line) {
+                found.push((path.clone(), line.trim().to_string()));
+            }
+        }
+    }
+    assert_eq!(found.len(), 1, "gas times fee is multiplied in one place only, `Fees::at_gas`: {found:?}");
+    assert!(found[0].0.ends_with(&formula) && found[0].1.contains("self.max_fee as u128 * gas as u128") && found[0].1.contains("self.data"), "{found:?}");
+}
+
 #[test]
 fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_variable() {
     let (mut named, mut read) = (Vec::new(), Vec::new());
@@ -952,16 +1007,16 @@ fn the_two_seats_carry_the_prototype_rails() {
     use app::nav::{count, rail};
     use app::roles::Role;
     set(Lang::Zh);
-    assert_eq!(count(Role::Author), 9);
-    assert_eq!(count(Role::Grantee), 7);
+    assert_eq!(count(Role::Author), 10);
+    assert_eq!(count(Role::Grantee), 8);
     let shape = |r: Role| -> Vec<(String, Vec<String>)> {
         rail(r)
             .iter()
             .map(|g| (g.title.map(t).unwrap_or("").to_string(), g.items.iter().map(|i| t(i.name).to_string()).collect()))
             .collect()
     };
-    let want_author = vec![("", vec!["首页", "订单", "待上链", "商品", "判官与行会", "导出", "钱包", "付款方式", "通知"])];
-    let want_grantee = vec![("", vec!["首页", "订单", "待上链", "付款链接", "钱包", "通知", "导出"])];
+    let want_author = vec![("", vec!["首页", "订单", "待上链", "商品", "判官与行会", "钱包", "付款方式", "地址簿", "导出", "通知"])];
+    let want_grantee = vec![("", vec!["首页", "订单", "待上链", "付款链接", "钱包", "地址簿", "导出", "通知"])];
     let own = |w: Vec<(&str, Vec<&str>)>| -> Vec<(String, Vec<String>)> {
         w.into_iter().map(|(g, i)| (g.to_string(), i.into_iter().map(str::to_string).collect())).collect()
     };
@@ -2089,7 +2144,7 @@ fn the_embedded_faces_carry_their_licence() {
 
 #[test]
 fn the_desktop_says_the_connection_layers_before_it_reaches_the_sender() {
-    let wiring = ["chainx.rs", "fault.rs"];
+    let wiring = ["chainx.rs", "auditx.rs", "fault.rs"];
     for (name, text) in shipped() {
         let code = code_only(&text);
         if code.contains("eravon_send::") {
@@ -2666,6 +2721,10 @@ mod door_serial;
 mod rest_rows;
 #[path = "checks_more/identity_page.rs"]
 mod identity_page;
+#[path = "checks_more/identity_own.rs"]
+mod identity_own;
+#[path = "checks_more/address_book.rs"]
+mod address_book;
 #[path = "checks_more/first_run.rs"]
 mod first_run;
 #[path = "checks_more/settled_kept.rs"]
@@ -2775,3 +2834,51 @@ fn a_rest_rows_own_refusal_is_said_as_its_own() {
 }
 
 
+fn numbers_named(changes: &str) -> std::collections::BTreeMap<String, Vec<u64>> {
+    let mut out: std::collections::BTreeMap<String, Vec<u64>> = std::collections::BTreeMap::new();
+    for line in changes.lines().filter_map(|l| l.strip_prefix("- ")) {
+        let head = line.split(": ").next().unwrap_or_default();
+        for token in head.split(", ") {
+            let Some((id, number)) = token.trim().strip_prefix('`').and_then(|t| t.split_once("` ")) else { continue };
+            if let Ok(n) = number.parse::<u64>() {
+                out.entry(id.to_string()).or_default().push(n);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let registry = eravon::json::parse(&std::fs::read(root.join("family-components.json")).expect("the registry")).expect("the registry is JSON");
+    let table = std::fs::read_to_string(root.join("FAMILY.md")).expect("the table");
+    let releases: Vec<&str> = table.split("\n## Changes in ").skip(1).collect();
+    let (now, before) = releases.split_first().expect("the release's changes");
+    let now = numbers_named(now);
+    let mut earlier: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for (id, ns) in before.iter().flat_map(|r| numbers_named(r)) {
+        let top = ns.into_iter().max().unwrap_or_default();
+        let at = earlier.entry(id).or_default();
+        *at = (*at).max(top);
+    }
+    let components = registry.member("components").and_then(|c| c.as_arr()).expect("the components");
+    for c in components {
+        let id = c.member("id").and_then(|v| v.as_str()).expect("an id");
+        let number = c.member("familyVersion").and_then(|v| v.as_int()).expect("a number");
+        let previous = c.member("origin").and_then(|o| o.member("previous")).and_then(|v| v.as_int());
+        let last = earlier.get(id).copied();
+        match now.get(id) {
+            None => assert_eq!(Some(number), last, "{id} has no line in this release, so it keeps the number of the last"),
+            Some(lines) => {
+                assert_eq!(lines, &vec![number], "{id} moves once this release, its one line naming its number");
+                assert_eq!(previous, last, "{id}'s previous number is the last release's");
+                assert!(last.map_or(number == 1, |l| number > l), "{id} is past the last release's number (the highest of the family's, plus one), or new at one");
+            }
+        }
+    }
+    let ids: Vec<&str> = components.iter().filter_map(|c| c.member("id").and_then(|v| v.as_str())).collect();
+    for id in now.keys() {
+        assert!(ids.contains(&id.as_str()), "this release's line for {id} names a component");
+    }
+}

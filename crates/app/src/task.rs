@@ -76,6 +76,18 @@ pub fn ticket_void() -> bool {
     eravon_vault::glue::task::ticket_void()
 }
 
+pub fn aside<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(Option<(u64, std::sync::Arc<std::sync::atomic::AtomicU64>)>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let held = self.0.take();
+            eravon_vault::glue::task::set_ticket(held);
+        }
+    }
+    let _back = Back(eravon_vault::glue::task::take_ticket());
+    f()
+}
+
 pub fn void_ticket_fault(at: &std::path::Path) -> Fault {
     Fault::known(crate::fault::Known::HomeUnreachable, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::TailTicketVoid, &[&at.display().to_string()])))
 }
@@ -111,6 +123,8 @@ pub use crate::kinds::Kind;
 #[derive(Clone, Debug)]
 pub enum Done {
     Path(Option<String>),
+    Updated(Box<crate::update::Landed>),
+    PhoneUpdate(crate::update_phone::Seen, u64),
     Kept(Vec<crate::shell::Kept>),
     CliPath(eravon_os::cli_path::State),
     Seated(Seated),
@@ -126,8 +140,8 @@ pub enum Done {
     Vault(Vault),
     Door(eravon_cli::door::Reply),
     House(Box<crate::house::landed::Landed>),
-    ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas },
-    ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)> },
+    ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas, turn: u64 },
+    ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)>, turn: u64 },
 }
 
 #[derive(Clone, Debug)]

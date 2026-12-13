@@ -95,7 +95,7 @@ pub fn expire(w: &Wire, c: &Case) -> R<(Plan, String)> {
         return Err(Fault::new("E_P6_NOT_COMPANY", "该订单不属于本公司"));
     }
     if c.chain.as_ref().is_some_and(|v| v.phase != 0) {
-        return Err(Fault::new("E_P6_OPENED", "订单已开启,不能过期退款"));
+        return Err(Fault::new("E_P6_OPENED", "订单已开案,不能过期退款"));
     }
     let o = crate::act::unopened(c).ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?;
     let logic = c.pack.as_ref().and_then(|b| eravon_link::pack::pack(b).ok()).map(|p| p.listing.logic).unwrap_or_else(|| w.logic.clone());

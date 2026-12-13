@@ -106,7 +106,7 @@ fn estimates_that_differ_are_a_quantity_read_by_the_largest() {
 fn a_replacement_rises_by_the_pools_bump_at_least() {
     use eravon_chain::send::{Fees, REPLACE_BUMP_PERCENT};
     assert_eq!(REPLACE_BUMP_PERCENT, 10);
-    let old = Fees { max_fee: 2_000_000_001, priority: 1_000_000_000, gas_limit: 90_000, from_chain: true };
+    let old = Fees { max_fee: 2_000_000_001, priority: 1_000_000_000, gas_limit: 90_000, from_chain: true, data: 0 };
     let low = Fees::of(Some(100), Some(5));
     let r = Fees::replacing(old, low);
     assert_eq!((r.max_fee, r.priority, r.gas_limit), (2_200_000_002, 1_100_000_000, 90_000));
@@ -114,7 +114,7 @@ fn a_replacement_rises_by_the_pools_bump_at_least() {
     let r = Fees::replacing(old, high);
     assert_eq!((r.max_fee, r.priority, r.gas_limit), (11_000_000_000, 1_100_000_000, 90_000));
     assert!(r.from_chain);
-    let tiny = Fees { max_fee: 1, priority: 1, gas_limit: 21_000, from_chain: true };
+    let tiny = Fees { max_fee: 1, priority: 1, gas_limit: 21_000, from_chain: true, data: 0 };
     let r = Fees::replacing(tiny, Fees::of(Some(0), Some(0)));
     assert_eq!((r.max_fee, r.priority), (2, 2));
     assert!(r.priority <= r.max_fee);

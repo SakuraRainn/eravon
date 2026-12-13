@@ -69,8 +69,18 @@ fn a_hung_node_costs_the_reads_before_a_send_one_bound_a_question() {
     assert!(held > 0 && took < eravon_chain::send::ONE_ASK * held + Duration::from_secs(5), "within its hung questions' bounds: {took:?} for {held}");
 }
 
+const TX: &str = "0xabababababababababababababababababababababababababababababababab";
+
+fn holding(hung: bool) -> [Node; 3] {
+    let [a, b, c] = [node(), node(), node()];
+    a.set(Scene { holds: true, ..Scene::default() });
+    b.set(Scene { holds: true, ..Scene::default() });
+    c.set(Scene { holds: true, hang: if hung { vec!["eth_chainId", "eth_getTransactionByHash"] } else { Vec::new() }, ..Scene::default() });
+    [a, b, c]
+}
+
 fn balance(h: &Home, nodes: &[&Node]) -> (Ran, Duration) {
-    let mut args: Vec<&str> = vec!["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--chain", "31337"];
+    let mut args: Vec<&str> = vec!["buyer-wallet-tx", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--chain", "31337", "--tx", TX];
     for n in nodes {
         args.extend(["--endpoint", n.url.as_str()]);
     }
@@ -85,13 +95,13 @@ fn balance(h: &Home, nodes: &[&Node]) -> (Ran, Duration) {
 #[test]
 fn a_hung_node_costs_a_read_only_action_no_bound() {
     let h = Home::new("hung-balance-well");
-    let well = three(false);
+    let well = holding(false);
     let (plain, _) = balance(&h, &[&well[0], &well[1], &well[2]]);
     assert_eq!(plain.code, 0, "{} {}", plain.text, plain.err);
     let h = Home::new("hung-balance-hung");
-    let hung = three(true);
+    let hung = holding(true);
     let (r, took) = balance(&h, &[&hung[0], &hung[1], &hung[2]]);
     assert_eq!(r.code, 0, "{} {}", r.text, r.err);
-    assert_eq!(r.get("native"), plain.get("native"), "the same balance");
+    assert_eq!(but_nodes(&r.out), but_nodes(&plain.out), "the same transaction");
     assert!(took < eravon_chain::send::ONE_ASK, "no hung question's bound waited: {took:?}");
 }

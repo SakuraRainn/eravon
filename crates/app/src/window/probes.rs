@@ -68,7 +68,7 @@ pub fn probe_network_press(ctx: &egui::Context, shell: Shell, press: NetPress, w
     ux.nav.land(crate::nav::history_of(Place::Settings(crate::nav::Section::Network), role));
     ux.wizard_asked = true;
     let mut typed = Typed::default();
-    let first = shell.settings.chains.first().map(|c| c.chain_id);
+    let first = eravon_vault::chains::home_record(&shell.settings).map(|c| c.chain_id);
     match (&press, first) {
         (NetPress::AddRpc(text), Some(c)) => {
             typed.node_new.insert(c, text.clone());
@@ -524,7 +524,7 @@ pub fn probe_wizard_network_next(ctx: &egui::Context, shell: Shell, test: bool, 
     win.shell.desk.wiz_test = test;
     win.shell.desk.wiz_custom = false;
     if !test {
-        win.shell.desk.wiz_chain = Some(eravon_literals::constants::NETWORK_MAINNET.chain_id);
+        win.shell.desk.wiz_chain = Some(eravon_vault::chains::Ground::Factory);
     }
     let step = |win: &Win| win.ux.wizard.map(|s| format!("{s:?}")).unwrap_or_default();
     let mut out = run(&mut win, Vec::new());
@@ -543,4 +543,89 @@ pub fn probe_wizard_network_next(ctx: &egui::Context, shell: Shell, test: bool, 
     }
     let after = step(&win);
     (win.shell, [before, after])
+}
+
+pub fn probe_sheet_keys(ctx: &egui::Context, shell: Shell, cross: bool, sends: bool, keys: &[&str], width: f32, height: f32) -> (Shell, String) {
+    let (shell, typed, _) = probe_sheet_quiet(ctx, shell, cross, sends, keys, width, height);
+    (shell, typed)
+}
+
+pub fn probe_sheet_quiet(ctx: &egui::Context, shell: Shell, cross: bool, sends: bool, keys: &[&str], width: f32, height: f32) -> (Shell, String, u64) {
+    use crate::house::action::Action as Step;
+    let mut win = fresh_win(shell, Typed::default(), Ux { wizard_asked: true, ..Ux::default() });
+    win.faults_told = usize::MAX;
+    win.step(Step::Seat, &[("to", crate::house::shell::Seat::Seller.name())]);
+    win.step(Step::Page, &[("to", crate::house::seller::Page::Wallet.name())]);
+    if cross {
+        win.shell.desk.open_cross(crate::house::desk::BridgeForm { from: 1, to: 10, entry: crate::house::desk::Entry::Wallet, ..Default::default() });
+    } else {
+        win.shell.desk.swap_form = Some(crate::house::desk::SwapForm { chain: 1, pay: None, get: None, amount: String::new(), slippage: 50, minutes: 20 });
+    }
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let hold = held.clone();
+    let reading = if cross { Step::FlowDeposit } else { Step::WlQuote };
+    let _ = crate::action::spawn_for(&mut win.shell, crate::task::Kind::of_act(crate::task::Kind::Wallet, reading), move || {
+        while hold.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        Ok(crate::task::Done::Path(None))
+    });
+    win.shell.desk.bridge_sends = sends;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, events: Vec<egui::Event>| {
+        clock += 0.1;
+        let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() }, |ui| win.draw(ui));
+    };
+    for _ in 0..6 {
+        run(&mut win, Vec::new());
+    }
+    let id = egui::Id::new(("figure-edit", if cross { "wl-cross-amount" } else { "wl-swap-pay" }));
+    ctx.memory_mut(|m| m.request_focus(id));
+    run(&mut win, Vec::new());
+    run(&mut win, Vec::new());
+    for k in keys {
+        run(&mut win, vec![egui::Event::Text((*k).to_string())]);
+        run(&mut win, Vec::new());
+    }
+    let before = win.shell.desk.tr.taken;
+    for _ in 0..4 {
+        run(&mut win, Vec::new());
+    }
+    let idle = win.shell.desk.tr.taken - before;
+    let typed = if cross { win.shell.desk.bridge_form.as_ref().map(|f| f.amount.clone()) } else { win.shell.desk.swap_form.as_ref().map(|f| f.amount.clone()) };
+    held.store(false, std::sync::atomic::Ordering::SeqCst);
+    (win.shell, typed.unwrap_or_default(), idle)
+}
+
+pub fn probe_net_fill(ctx: &egui::Context, shell: Shell, frames: usize) -> (Shell, bool, u64) {
+    let mut win = fresh_win(shell, Typed::default(), Ux { wizard_asked: true, ..Ux::default() });
+    win.faults_told = usize::MAX;
+    let form = crate::house::desk::BridgeForm { from: 1, to: 10, amount: "1".into(), fill: true, entry: crate::house::desk::Entry::Network, ..Default::default() };
+    win.shell.desk.bridge_form = Some(form.clone());
+    let dry = crate::house::wallet::BridgeDry { available: "2000000000000000000".into(), balance: "3000000000000000000".into(), ..Default::default() };
+    win.shell.desk.sh.wallet.get_or_insert_with(Default::default).bridge = Some((form.key(), String::new(), Ok(dry)));
+    let before = win.shell.desk.tr.taken;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 820.0));
+    for i in 0..frames {
+        let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(0.1 * (i + 1) as f64), ..Default::default() }, |ui| win.house_net_frame(ui.ctx(), 0.0));
+    }
+    let fill = win.shell.desk.bridge_form.as_ref().is_some_and(|f| f.fill);
+    let sent = win.shell.desk.tr.taken - before;
+    (win.shell, fill, sent)
+}
+
+impl UnseenProbe {
+    pub fn pass_wakes(&mut self, ctx: &egui::Context, step: f64) -> std::time::Duration {
+        self.t += step;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(super::W, super::H));
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.t), ..Default::default() };
+        let (win, frame) = (&mut self.win, &mut self.frame);
+        let out = ctx.run_ui(input, |ui| eframe::App::logic(win, ui.ctx(), frame));
+        out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay)
+    }
+}
+
+pub fn page_frames(shell: Shell, pages: &[FrameTarget], width: f32, dark: bool) -> Result<eravon_literals::json::Out, String> {
+    house::pageframes::read(shell, pages, width, dark)
 }

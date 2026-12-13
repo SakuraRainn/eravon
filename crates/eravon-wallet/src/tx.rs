@@ -21,10 +21,15 @@ pub enum Kind {
     Sweep,
     Send,
     Cancel,
+    Deposit,
+    Wrap,
+    Unwrap,
+    Swap,
+    Revoke,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Pay,
         Kind::Open,
         Kind::Fee,
@@ -38,6 +43,11 @@ impl Kind {
         Kind::Sweep,
         Kind::Send,
         Kind::Cancel,
+        Kind::Deposit,
+        Kind::Wrap,
+        Kind::Unwrap,
+        Kind::Swap,
+        Kind::Revoke,
     ];
 
     pub const fn word(self) -> &'static str {
@@ -55,24 +65,11 @@ impl Kind {
             Kind::Sweep => "sweep",
             Kind::Send => "send",
             Kind::Cancel => "cancel",
-        }
-    }
-
-    pub const fn say(self) -> &'static str {
-        match self {
-            Kind::Pay => "付款",
-            Kind::Open => "开案",
-            Kind::Fee => "诉讼费",
-            Kind::Approve => "授权",
-            Kind::Dispute => "申请退款",
-            Kind::Confirm => "确认收货",
-            Kind::Commit => "举证",
-            Kind::Advance => "到期戳",
-            Kind::Settle => "和解",
-            Kind::Expire => "过期退款",
-            Kind::Sweep => "取回",
-            Kind::Send => "转出",
-            Kind::Cancel => "撤单",
+            Kind::Deposit => "deposit",
+            Kind::Wrap => "wrap",
+            Kind::Unwrap => "unwrap",
+            Kind::Swap => "swap",
+            Kind::Revoke => "revoke",
         }
     }
 
@@ -171,7 +168,7 @@ fn fee_of(gas_used: u64, price: &U256) -> String {
     U256([w.0[0], w.0[1], w.0[2], w.0[3]]).to_dec()
 }
 
-fn keep(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, tag: &Tag) -> R<()> {
+pub(crate) fn keep(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, tag: &Tag) -> R<()> {
     write(k, w, from, to, hash, &tag.kind.word().to_string(), &tag.order, &tag.token, &tag.amount)
 }
 

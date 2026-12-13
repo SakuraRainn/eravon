@@ -53,7 +53,7 @@ fn member(out: &str, k: &str) -> String {
 
 fn seller(b: &Bench) -> String {
     let data = b.data();
-    let (code, out) = b.run(&["seller-vault-init", "--data", &data, "--writer", "w", "--now", "1", "--passcode", PIN, "--phrase", WORDS]);
+    let (code, out) = b.run(&["seller-vault-init", "--chain", "1", "--data", &data, "--writer", "w", "--now", "1", "--passcode", PIN, "--phrase", WORDS]);
     assert_eq!(code, 0, "{out}");
     member(&out, "address").to_ascii_lowercase()
 }

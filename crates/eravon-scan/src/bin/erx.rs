@@ -158,7 +158,6 @@ mod register {
         Verb::new("ledger", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--root", T_STR), Arg::need("--basis-file", T_PATH)], &["E_A3_FORM"], &[C_CHAIN, C_K1]),
         Verb::new("board-key", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--key", T_STR), Arg::opt("--from", T_INT)], &["E_A3_FORM"], &[C_CHAIN]),
         Verb::new("board-tx", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--tx", T_STR), Arg::need("--hash", T_STR)], &["E_A3_FORM"], &[C_CHAIN]),
-        Verb::new("order-no", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--logic", T_STR), Arg::need("--key", T_STR), Arg::need("--side", T_STR), Arg::opt("--from", T_INT), Arg::opt("--to", T_INT)], &["E_A3_FORM"], &[C_CHAIN]),
         Verb::plain("schema", &[]),
     ];
 }
@@ -174,7 +173,6 @@ fn run(args: &[String]) -> Result<Out, Misuse> {
         "ledger" => ledger(&f),
         "board-key" => board_key(&f),
         "board-tx" => board_tx(&f),
-        "order-no" => order_no(&f),
         "schema" => Ok(ok(eravon_literals::schema::out_rows(eravon_literals::schema::register(
             &eravon_literals::schema::version("erx"),
             register::ALL,
@@ -405,44 +403,3 @@ fn board_tx(f: &Flags) -> Result<Out, Misuse> {
     })())
 }
 
-fn order_no(f: &Flags) -> Result<Out, Misuse> {
-    let t = table(f)?;
-    let (chain, logic) = chain_and_logic(f)?;
-    let key = need(f, "--key")?;
-    let side = match need(f, "--side")?.as_str() {
-        "seller" => Side::Seller,
-        "buyer" => Side::Buyer,
-        x => return Err(Misuse::bad("--side", x, eravon_literals::misuse::SEAT)),
-    };
-    let from = f.num("--from", 0)?;
-    let to = upto(f)?;
-    ans((|| {
-        let t = t?;
-        let w = wire(f)?;
-        a2::read::chain_guard(&w, &t, chain)?;
-        let sw = scan::by_key(&w, &t, &logic, side, &key, from, to)?;
-        let mut stamps = Vec::with_capacity(sw.cases.len());
-        for c in &sw.cases {
-            stamps.push(scan::block_stamp(&w, &t, c.block)?);
-        }
-        let nos = scan::order_numbers(&sw.cases, &stamps)?;
-        Ok(ok(vec![
-            ("count", Out::N(nos.len() as u64)),
-            (
-                "orders",
-                Out::A(
-                    nos.iter()
-                        .map(|n| {
-                            Out::O(vec![
-                                ("caseId", Out::S(n.case_id.clone())),
-                                ("month", Out::S(n.month.clone())),
-                                ("no", Out::S(format!("{}-{:04}", n.month, n.seq))),
-                                ("seq", Out::N(n.seq)),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-        ]))
-    })())
-}

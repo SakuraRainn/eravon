@@ -466,8 +466,17 @@ pub const DESK: [(&str, &str); 301] = [
     ("unknown", "E_UNKNOWN"),
 ];
 
-pub const DOWN: [&str; 34] = [
+pub fn down_names() -> &'static [&'static str] {
+    &DOWN
+}
+
+pub const DOWN: [&str; 72] = [
     "E_A1_READ",
+    "E_BOOK_ADDRESS",
+    "E_BOOK_LABEL",
+    "E_BOOK_NAMED",
+    "E_BOOK_NOT_IN",
+    "E_BOOK_NO_ORDER",
     "E_CANCEL_OPENED",
     "E_CHAIN_CELL",
     "E_CHAIN_PICK",
@@ -476,18 +485,35 @@ pub const DOWN: [&str; 34] = [
     "E_CREDENTIAL_DESKTOP_HOLDS",
     "E_DELIVER_ORIGINAL",
     "E_EVIDENCE_NOT_KEPT",
+    "E_FLOW_ATTEST_DOWN",
+    "E_FLOW_FIND_KIND",
+    "E_FLOW_FIND_OTHER",
+    "E_FLOW_FIND_PENDING",
+    "E_FLOW_IN_FLIGHT",
+    "E_FLOW_NOTHING_NEXT",
+    "E_FLOW_NOT_HELD",
+    "E_FLOW_NOT_YET",
+    "E_FLOW_NO_BRIDGE",
+    "E_FLOW_NO_FLOW",
+    "E_FLOW_NO_LANE",
+    "E_FLOW_UNREAD",
+    "E_FLOW_UNSAVED",
     "E_GOODS_FUND_SELLER",
     "E_GOODS_FUND_UNSET",
     "E_GOODS_GUILD_OPEN",
     "E_GOODS_SERIES_PREV",
     "E_JUDGE_NONE",
+    "E_L1_FEE",
     "E_LINK_UNPOSTED",
+    "E_NOTE_KEEPS",
     "E_NO_DESK",
     "E_OPEN_OPENED",
     "E_ORDER_OPENBY_BYCALL",
     "E_P3_SERIES_PREV",
     "E_P3_SERIES_SAME",
     "E_P7_AGAIN",
+    "E_P7_NO_ETH",
+    "E_P7_NO_TOKEN",
     "E_PAYOUT_OWN_SEAT",
     "E_POOL_BOOK_UNREAD",
     "E_S7_MISSING",
@@ -498,8 +524,24 @@ pub const DOWN: [&str; 34] = [
     "E_S9_ZK_OFF",
     "E_SEGMENT_HASH",
     "E_SEGMENT_INLINE",
+    "E_SWAP_IN_FLIGHT",
+    "E_SWAP_MOVED",
+    "E_SWAP_NO_CONTRACT",
+    "E_SWAP_NO_PERMIT",
+    "E_SWAP_NO_POOL",
+    "E_SWAP_NO_PRIVATE",
+    "E_SWAP_NO_WETH",
+    "E_SWAP_OVER",
+    "E_SWAP_SAME",
+    "E_SWAP_TIER",
+    "E_SWAP_UNREAD",
+    "E_TX_NOT_LANDED",
+    "E_TX_NO_CALL",
+    "E_UNWRAP_FEE",
     "E_V_COMPANY_GUILD",
     "E_V_COMPANY_PROPOSES",
+    "E_V_ROTATE_WORDS_GONE",
+    "E_WALLET_CHAIN",
     "E_WATCH_NOT_VOID",
 ];
 
@@ -1533,6 +1575,21 @@ impl Key {
 
 }
 
+pub fn credential(t: &eravon_seal::Trouble) -> Option<crate::fault::Fault> {
+    use eravon_seal::Code as C;
+    let said = match t.code {
+        C::CredentialExpired => crate::out::Said::CredentialExpired,
+        C::CredentialMissing => crate::out::Said::CredentialMissing,
+        C::CredentialShape => crate::out::Said::CredentialShape,
+        C::CredentialPassMissing => crate::out::Said::CredentialPassMissing,
+        C::CredentialPassUnknown => crate::out::Said::CredentialPassUnknown,
+        _ => return None,
+    };
+    let token = crate::sealed::word(t.code);
+    let (reason, _) = crate::codes_own::desk_reason(&token)?;
+    Some(crate::fault::Fault::Named { name: reason.as_str(), why: format!("{}({token} {})", said.text(), t.tail) })
+}
+
 #[cfg(test)]
 mod exit_sets {
     use super::Reason;
@@ -1594,7 +1651,7 @@ mod down_names {
     fn given(texts: &[String], known: &BTreeMap<String, String>) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for t in texts {
-            for head in ["token: ", "No::new("] {
+            for head in ["token: ", "No::new(", "p9(", "waits("] {
                 for piece in t.split(head).skip(1) {
                     let expr: String = piece.chars().take_while(|c| !matches!(c, ',' | '}' | ')')).collect();
                     let expr = expr.trim().trim_end_matches(".into()").trim_end_matches(".to_string()");
@@ -1613,15 +1670,41 @@ mod down_names {
         out
     }
 
+    fn closure(crates: &Path, from: &[&str]) -> BTreeSet<String> {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut todo: Vec<String> = from.iter().map(|x| x.to_string()).collect();
+        while let Some(c) = todo.pop() {
+            if !seen.insert(c.clone()) {
+                continue;
+            }
+            let toml = std::fs::read_to_string(crates.join(&c).join("Cargo.toml")).expect("a member's manifest reads");
+            for piece in toml.split("path = \"../").skip(1) {
+                let dep: String = piece.chars().take_while(|ch| *ch != '"').collect();
+                if crates.join(&dep).join("src").is_dir() {
+                    todo.push(dep);
+                }
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn the_crates_scanned_are_the_closure_of_the_command_line_and_the_house() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let got = closure(&crates, &["eravon-cli", "app"]);
+        for c in ["eravon-wallet", "app", "eravon-goods", "eravon-vault"] {
+            assert!(got.contains(c), "victim: a script meeting a name from {c}, a crate the scan was never told of");
+        }
+    }
+
     #[test]
     fn every_name_the_command_line_gives_as_a_lower_token_is_in_the_contracts_list() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut mine = Vec::new();
-        sources(&root.join("src"), &mut mine);
-        let mut all = mine.clone();
-        for c in ["eravon-goods", "eravon-after", "eravon-pay", "eravon-orders", "eravon-watch", "eravon-cands", "eravon-dispute", "eravon-vault"] {
-            sources(&root.join("..").join(c).join("src"), &mut all);
+        for c in closure(&crates, &["eravon-cli", "app"]) {
+            sources(&crates.join(c).join("src"), &mut mine);
         }
+        let all = mine.clone();
         let listed: BTreeSet<&str> = super::Reason::ALL.iter().map(|r| r.as_str()).chain(super::DOWN.iter().copied()).collect();
         let missing: Vec<String> = given(&mine, &consts(&all)).into_iter().filter(|n| !listed.contains(n.as_str())).collect();
         assert!(missing.is_empty(), "victim: a script that branches on the names `eravon contract` lists meets these unlisted: {missing:?}");

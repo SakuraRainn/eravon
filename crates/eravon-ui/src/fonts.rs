@@ -77,8 +77,6 @@ pub const ROLES: [(Role, &str, u32, Place); 5] = [
 
 const NOTO_SANS_SC: &[u8] = include_bytes!("../fonts/NotoSansSC-Regular.otf");
 
-pub const CJK_FILE: &str = "NotoSansSC-Regular.otf";
-
 pub fn embedded(file: &str) -> Option<&'static [u8]> {
     match file {
         "JetBrainsMono-Regular.ttf" => Some(JETBRAINS_MONO),

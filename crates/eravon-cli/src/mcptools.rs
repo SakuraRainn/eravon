@@ -17,7 +17,7 @@ pub static TABLE: Table = Table {
     told,
 };
 
-const WITHHELD: [&str; 46] = [
+const WITHHELD: [&str; 42] = [
     "seller-vault-init",
     "seller-vault-import",
     "seller-vault-unlock",
@@ -29,6 +29,7 @@ const WITHHELD: [&str; 46] = [
     "seller-vault-phrase",
     "seller-vault-rebuild",
     "seller-vault-remove",
+    "seller-vault-primary",
     "seller-vault-reset",
     "seller-vault-restore",
     "seller-vault-switch",
@@ -37,9 +38,6 @@ const WITHHELD: [&str; 46] = [
     "seller-vault-rename",
     "seller-backup-export",
     "seller-backup-restore",
-    "seller-direct-check",
-    "seller-direct-give-up",
-    "seller-pending-bump",
     "seller-vault-lock",
     "buyer-vault-init",
     "buyer-vault-import",
@@ -52,17 +50,15 @@ const WITHHELD: [&str; 46] = [
     "buyer-vault-phrase",
     "buyer-vault-rebuild",
     "buyer-vault-remove",
+    "buyer-vault-primary",
     "buyer-vault-reset",
     "buyer-vault-restore",
     "buyer-vault-switch",
     "buyer-vault-rotate",
     "buyer-payout-set",
-    "buyer-import",
     "buyer-vault-rename",
     "buyer-backup-export",
     "buyer-backup-restore",
-    "buyer-direct-check",
-    "buyer-direct-give-up",
     "buyer-vault-lock",
 ];
 
@@ -82,7 +78,9 @@ const READS: [(&str, &[&str]); 10] = [
     ("buyer-choose", &HELD),
 ];
 
-const DOOR_READS: [&str; 33] = [
+const DOOR_READS: [&str; 43] = [
+    "seller-wallet-quote",
+    "buyer-wallet-quote",
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -116,6 +114,14 @@ const DOOR_READS: [&str; 33] = [
     "seller-self-check",
     "buyer-home-measure",
     "buyer-self-check",
+    "seller-note-list",
+    "buyer-note-list",
+    "seller-book-list",
+    "buyer-book-list",
+    "seller-wallet-balance",
+    "seller-wallet-tx",
+    "seller-wallet-flows",
+    "buyer-wallet-flows",
 ];
 
 const PATHS: [(&str, &str); 19] = [
@@ -140,8 +146,9 @@ const PATHS: [(&str, &str); 19] = [
     ("", "terms"),
 ];
 
-const SENDS: [&str; 32] = [
+const SENDS: [&str; 45] = [
     "seller-watch",
+    "seller-pending-bump",
     "seller-deploy",
     "seller-expire",
     "seller-claim",
@@ -173,13 +180,25 @@ const SENDS: [&str; 32] = [
     "buyer-wallet-send",
     "buyer-wallet-former-move",
     "buyer-expire",
+    "seller-wallet-bridge",
+    "buyer-wallet-bridge",
+    "seller-wallet-bridge-next",
+    "buyer-wallet-bridge-next",
+    "seller-wallet-swap",
+    "seller-wallet-wrap",
+    "seller-wallet-unwrap",
+    "seller-wallet-allowance-revoke",
+    "buyer-wallet-swap",
+    "buyer-wallet-wrap",
+    "buyer-wallet-unwrap",
+    "buyer-wallet-allowance-revoke",
 ];
 
 fn told(tool: &str) -> &'static str {
     let (zh, en) = match tool {
         "seller-terms-build" => ("生成条款文件", "Build a terms document"),
         "seller-offer-sign" => ("签一份要约", "Sign an offer"),
-        "seller-receipt-paste" => ("收下买家回执,记下订单", "Take a buyer's receipt and record the order"),
+        "seller-receipt-paste" => ("收下买家回执,记下订单;给了口令即当场轮一趟,见款自动开案开着就开", "Take a buyer's receipt and record the order; with the passcode it polls the order once and opens it when the product opens on payment"),
         "seller-watch" => ("查看各单链上状态,可开案", "Watch orders on chain; may open cases"),
         "seller-deploy" => ("为一单开案", "Open the case for one order"),
         "seller-expire" => ("让一单过期", "Expire an order"),
@@ -223,6 +242,12 @@ fn told(tool: &str) -> &'static str {
         "seller-settings-zikaron-link" | "buyer-settings-zikaron-link" => ("开关 ZIKARON 连接", "Turn the ZIKARON link on or off"),
         "seller-settings-zone" | "buyer-settings-zone" => ("设置时区", "Set the time zone"),
         "seller-settings-cli-path" | "buyer-settings-cli-path" => ("把命令行放上或移出路径", "Put the command line on the path, or take it off"),
+        "seller-update-check" | "buyer-update-check" => ("经桌面检查更新", "Check for an update through the desktop"),
+        "seller-update-fetch" | "buyer-update-fetch" => ("经桌面下载更新并核验", "Download and verify an update through the desktop"),
+        "seller-update-cancel" | "buyer-update-cancel" => ("取消正在下载的更新", "Cancel the update being downloaded"),
+        "seller-update-install" | "buyer-update-install" => ("打开已下载并核验的安装包", "Open the downloaded and verified installer"),
+        "seller-settings-update-check" | "buyer-settings-update-check" => ("开关自动检查更新", "Turn automatic update checks on or off"),
+        "seller-settings-update-fetch" | "buyer-settings-update-fetch" => ("开关自动下载更新", "Turn automatic update downloads on or off"),
         "seller-settings-proxy" | "buyer-settings-proxy" => ("设置代理", "Set the proxy"),
         "seller-settings-token-add" | "buyer-settings-token-add" => ("添加代币", "Add a token"),
         "seller-settings-token-remove" | "buyer-settings-token-remove" => ("移除代币", "Remove a token"),
@@ -259,7 +284,7 @@ fn told(tool: &str) -> &'static str {
         "buyer-withdraw-to" => ("从买家钥转出结算代币", "Withdraw the settlement token from the buyer key"),
         "buyer-wallet-send" => ("从钱包转账", "Send from the wallet"),
         "buyer-wallet-former-move" => ("把前任钥上的钱转到当前钥", "Move what a former key holds to the current key"),
-        "seller-wallet-send" => ("从卖家钱包转出", "Send from the seller wallet"),
+        "seller-wallet-send" => ("从卖家钱包转出;--to-again 照抄一遍 --to 即过,转去地址簿或本机席位的地址可不给", "Send from the seller wallet; repeat --to as --to-again, not needed for an address in the address book or a seat on this machine"),
         "seller-wallet-former-move" => ("把前任卖家钥上的钱转到当前钥", "Move what a former seller key holds to the current key"),
         "buyer-expire" => ("让一单过期", "Expire an order"),
         "buyer-seat-set" => ("为一把钥立买家席", "Set up the buyer seat for a key"),
@@ -292,6 +317,27 @@ fn told(tool: &str) -> &'static str {
         "buyer-settle-sign" => ("会签一份和解要约", "Countersign a settlement offer"),
         "buyer-wallet-balance" => ("读钱包余额", "Read the wallet's balance"),
         "buyer-wallet-tx" => ("读一笔交易", "Read one transaction"),
+        "seller-wallet-balance" => ("读钱包各链余额", "Read the wallet's balance on each chain"),
+        "seller-wallet-tx" => ("读钱包的交易,或 --tx 那一笔", "Read the wallet's transactions, or the one --tx names"),
+        "seller-note-list" | "buyer-note-list" => ("列出首页的提醒", "List the home page's reminders"),
+        "seller-wallet-flows" | "buyer-wallet-flows" => ("列出在途的搬钱;--scan true 另从链上找回本钥还在途的存入,答里写扫了多远;--tx 与 --from-chain 按交易号找回一笔,答里 found 是它的流号", "List money moves in flight; --scan true also finds this key's deposits still in flight on chain and says how far it scanned; --tx with --from-chain finds one move by its transaction and answers its flow id in found"),
+        "seller-wallet-bridge" | "buyer-wallet-bridge" => ("跨链搬到本钥:不给 --token 是 ETH 从主网存入 OP;--token 给 USDC 走 Circle CCTP,给主网 USDT 走 OP 官方桥,都要 --from-chain 与 --to-chain;--send true 才发", "Move to this same key on another chain: without --token, ETH from Ethereum to OP; --token USDC goes by Circle CCTP and Ethereum USDT by the OP bridge, both with --from-chain and --to-chain; sends only with --send true"),
+        "seller-wallet-bridge-next" | "buyer-wallet-bridge-next" => ("按 --flow 那一条在途记录的态做下一步:证明出了即在去链领取,已授权未销毁或未存入即发末一笔;没到时答 nextAt;--send true 才发", "Take the next step of the --flow record: claim on the destination once the attestation is out, or send the last leg after an approval; not yet answers nextAt; sends only with --send true"),
+        "seller-wallet-quote" | "buyer-wallet-quote" => ("问一笔兑换的价:各费档取收到最多的那一档,答里有最少收到、授权与手续费;币只收地址,ETH 写 eth", "Quote a swap: the fee tier that gives the most, with the minimum received, the approval and the fee; coins are addresses, ETH is eth"),
+        "seller-wallet-swap" | "buyer-wallet-swap" => ("在 Uniswap 兑换;发的那一刻重问价,只授权这一笔;主网只交 MEV Blocker,没有那一行给 --via table;--send true 才发", "Swap on Uniswap; quotes again when sending and approves only this amount; on Ethereum it goes only to MEV Blocker, or give --via table without it; sends only with --send true"),
+        "seller-wallet-wrap" | "buyer-wallet-wrap" => ("把 ETH 包成 WETH,一笔;--send true 才发", "Wrap ETH to WETH in one transaction; sends only with --send true"),
+        "seller-wallet-unwrap" | "buyer-wallet-unwrap" => ("把 WETH 解包成 ETH,一笔,手续费付 ETH;--send true 才发", "Unwrap WETH to ETH in one transaction, paying the fee in ETH; sends only with --send true"),
+        "seller-wallet-allowance-revoke" | "buyer-wallet-allowance-revoke" => ("收回给本链兑换合约的授权,并结掉那一条兑换记录;额度已为零即只结记录;--send true 才发", "Revoke the approval to this chain's swap router and close that swap record; with a zero allowance it only closes the record; sends only with --send true"),
+        "seller-book-list" | "buyer-book-list" => ("列出这一席的地址簿,--q 按备注名、地址或订单号搜", "List this seat's address book; --q searches by name, address or order number"),
+        "seller-book-add" | "buyer-book-add" => ("把一个地址连同备注名存进地址簿;或给 --instance 从订单存对方", "Save an address with a name to the address book; or give --instance to save an order's other party"),
+        "seller-book-rename" | "buyer-book-rename" => ("改地址簿里一条的备注名", "Rename an address book entry"),
+        "seller-book-readdress" | "buyer-book-readdress" => ("把地址簿里一条改成新地址,备注名不变", "Change an address book entry to a new address, keeping its name"),
+        "seller-book-remove" | "buyer-book-remove" => ("把一条移出地址簿", "Remove an entry from the address book"),
+        "seller-pending-bump" => ("加价重发一单的待定交易", "Resend an order's pending transaction at higher fees"),
+        "buyer-import" => ("导入一份案件包", "Import a case pack"),
+        "seller-direct-check" | "buyer-direct-check" => ("核一笔结局不明的直发交易", "Check a direct send whose end is not known"),
+        "seller-direct-give-up" | "buyer-direct-give-up" => ("放弃一笔永不会上链的直发交易", "Give up a direct send that can never be included"),
+        "seller-direct-resend" | "buyer-direct-resend" => ("重发一笔没上链的直发交易", "Send again a direct send that did not land"),
         _ => ("", ""),
     };
     out::say(zh, en)

@@ -114,7 +114,7 @@ impl Win {
         if let Some(left) = s.left {
             self.orders_left_card(ui, left, s.left_open.clone());
         }
-        let names: Vec<(u64, String)> = self.shell.settings.chains.iter().map(|c| (c.chain_id, crate::house::coin::chain_name(c.chain_id, c.name.as_deref()))).collect();
+        let names: Vec<(u64, String)> = eravon_vault::chains::trade_chains(&self.shell.settings).into_iter().map(|c| (c, crate::house::coin::chain_name(c, self.shell.settings.chain(c).and_then(|x| x.name.as_deref())))).collect();
         let chain_said = |c: u64| names.iter().find(|(x, _)| *x == c).map_or_else(|| crate::house::coin::chain_name(c, None), |(_, n)| n.clone());
         let mut chain_act: Option<(&'static str, u64)> = None;
         let posting = self.shell.key_busy(crate::task::Kind::Goods, Step::PdPost) || self.shell.key_busy(crate::task::Kind::Goods, Step::PePublishSend);
@@ -540,7 +540,7 @@ impl Win {
         let name_of = |a: &str| named.iter().find(|(x, _)| x.eq_ignore_ascii_case(a)).map_or_else(|| eravon_orders::table::short(a.rsplit(':').next().unwrap_or(a)), |(_, n)| n.clone());
         let known: Vec<eravon_goods::series::Known> = self.shell.desk.sh.seller.goods.as_ref().map(|g| g.series_known()).unwrap_or_default().into_iter().filter(|k| eravon_goods::series::next_stage(k).is_some()).collect();
         let mut series_pick: Option<String> = None;
-        let home: Vec<(u64, String)> = self.shell.settings.chains.iter().map(|c| (c.chain_id, crate::house::coin::chain_name(c.chain_id, c.name.as_deref()))).collect();
+        let home: Vec<(u64, String)> = eravon_vault::chains::trade_chains(&self.shell.settings).into_iter().map(|c| (c, crate::house::coin::chain_name(c, self.shell.settings.chain(c).and_then(|x| x.name.as_deref())))).collect();
         let mut chains_pick: Option<Vec<u64>> = None;
         let mut chain_token_pick: Option<(u64, String)> = None;
         let mut every_pick: Option<bool> = None;
@@ -900,7 +900,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: K| crate::house::i18n::get(lang, k).0;
         let busy = self.shell.house_in_flight(crate::task::Kind::Goods);
-        let home: Vec<(u64, String)> = self.shell.settings.chains.iter().map(|c| (c.chain_id, crate::house::coin::chain_name(c.chain_id, c.name.as_deref()))).collect();
+        let home: Vec<(u64, String)> = eravon_vault::chains::trade_chains(&self.shell.settings).into_iter().map(|c| (c, crate::house::coin::chain_name(c, self.shell.settings.chain(c).and_then(|x| x.name.as_deref())))).collect();
         let name_on = |c: u64| home.iter().find(|(x, _)| *x == c).map_or_else(|| crate::house::coin::chain_name(c, None), |(_, n)| n.clone());
         match pass {
             crate::house::seller::Pass::Gas { rows, short: owed } => {

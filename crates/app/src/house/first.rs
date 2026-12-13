@@ -93,14 +93,15 @@ impl First {
     }
 }
 
-pub fn chain_on(chosen: Option<u64>, home: Option<&eravon_vault::settings::Settings>) -> u64 {
-    chosen.or_else(|| home.map(eravon_vault::store::chain_of)).unwrap_or(eravon_literals::constants::default_network().chain_id)
+pub fn ground_on(chosen: Option<h2::chains::Ground>, home: Option<&eravon_vault::settings::Settings>) -> h2::chains::Ground {
+    chosen.or_else(|| home.filter(|h| !h.chains.is_empty()).map(|h| h2::chains::Ground::On(eravon_vault::store::chain_of(h)))).unwrap_or(h2::chains::Ground::Factory)
 }
 
-pub fn born_added(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, Said> {
+pub fn land_key(data: &str, me: &str, l: h2::onboard::Landing, now: u64) -> Result<usize, Said> {
     let s = h2::store::open_write(data, seam::WRITER, now).map_err(|e| Said::bad(e.name(), e.detail()))?;
-    let b = h2::onboard::born_added(&s, data, me, chain, now);
+    let (b, then) = h2::onboard::land_key(&s, data, me, l, now);
     b.own.map_err(|e| crate::house::said_of(&e))?;
+    then.map_err(|e| crate::house::said_of(&e))?;
     let mut n = 1;
     for o in b.others {
         o.map_err(|e| crate::house::said_of(&e))?;
@@ -109,7 +110,7 @@ pub fn born_added(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, S
     Ok(n)
 }
 
-pub fn land_seat(data: &str, seat: Seat, me: &str, chain: u64, now: u64) -> Result<h2::onboard::Born, Said> {
+pub fn land_seat(data: &str, seat: Seat, me: &str, chain: h2::chains::Ground, now: u64) -> Result<h2::onboard::Born, Said> {
     h2::onboard::seat(data, laid(seat), me, chain, now).map_err(|e| crate::house::said_of(&e))
 }
 
@@ -155,13 +156,13 @@ mod tests {
 
     #[test]
     fn a_choice_of_network_stands_on_the_homes_own_network() {
-        let head = eravon_literals::constants::default_network().chain_id;
+        use eravon_vault::chains::Ground;
         let on_sepolia = eravon_vault::settings::Settings { chains: vec![eravon_vault::store::factory_record(&eravon_literals::constants::NETWORK_SEPOLIA)], ..Default::default() };
         let none_chosen = eravon_vault::settings::Settings::default();
-        assert_eq!(super::chain_on(None, Some(&on_sepolia)), 11_155_111);
-        assert_eq!(super::chain_on(None, Some(&none_chosen)), head);
-        assert_eq!(super::chain_on(None, None), head);
-        assert_eq!(super::chain_on(Some(1), Some(&on_sepolia)), 1, "what was chosen stands");
+        assert_eq!(super::ground_on(None, Some(&on_sepolia)), Ground::On(11_155_111));
+        assert_eq!(super::ground_on(None, Some(&none_chosen)), Ground::Factory, "victim: a seat laid with no chain chosen standing on one chain where the wizard laid two");
+        assert_eq!(super::ground_on(None, None), Ground::Factory);
+        assert_eq!(super::ground_on(Some(Ground::On(1)), Some(&on_sepolia)), Ground::On(1), "what was chosen stands");
     }
 }
 
@@ -173,7 +174,7 @@ impl crate::shell::Shell {
         let Some(j) = self.desk.chain_check.as_ref().filter(|j| j.stands(cells)) else { return false };
         let passed = j.each.iter().all(|v| crate::action::chain::verdict_word(v).is_none());
         let chain = cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
-        if !passed || chain.is_none() || chain != self.settings.chains.first().map(|c| c.chain_id) {
+        if !passed || chain.is_none() || chain != eravon_vault::chains::home_record(&self.settings).map(|c| c.chain_id) {
             return false;
         }
         self.desk.wiz_custom = false;

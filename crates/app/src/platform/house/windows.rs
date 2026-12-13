@@ -35,7 +35,7 @@ unsafe extern "system" {
 #[link(name = "shell32")]
 unsafe extern "system" {
     fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: *mut c_void, out: *mut *mut u16) -> i32;
-    fn ShellExecuteW(hwnd: *mut c_void, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> *mut c_void;
+    fn ShellExecuteW(hwnd: *mut c_void, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
 }
 
 #[link(name = "ole32")]
@@ -119,7 +119,7 @@ pub fn alert(text: &str) {
 pub fn open_url(url: &str) -> Result<(), String> {
     let (op, u) = (wide("open"), wide(url));
     // SAFETY: two NUL-terminated strings; no window, parameters or directory.
-    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) } as isize;
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
     if r > 32 { Ok(()) } else { Err(format!("ShellExecuteW 答 {r}")) }
 }
 
@@ -135,7 +135,7 @@ pub fn opens(url: &str) -> Result<bool, String> {
 pub fn reveal(path: &str) -> Result<(), String> {
     let (op, exe, args) = (wide("open"), wide("explorer.exe"), wide(&format!("/select,\"{path}\"")));
     // SAFETY: three NUL-terminated strings; no window and no directory.
-    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), exe.as_ptr(), args.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) } as isize;
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), exe.as_ptr(), args.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
     if r > 32 { Ok(()) } else { Err(format!("ShellExecuteW 答 {r}")) }
 }
 

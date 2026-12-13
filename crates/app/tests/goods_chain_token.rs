@@ -25,7 +25,7 @@ fn missing(v: &eravon::json::Value) -> Vec<String> {
 #[test]
 fn a_group_on_a_chain_of_the_sellers_own_takes_the_coin_set_for_that_piece_and_keeps_it() {
     let mut h = Home::bare("goods-coin");
-    let made = h.run(&["seller-vault-init", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
     assert_eq!(made.code, 0, "{} {}", made.text, made.err);
     h.address = made.get("address").to_ascii_lowercase();
     // SAFETY: this test binary holds one test; nothing else reads the environment meanwhile.

@@ -350,6 +350,8 @@ fn a_chain_that_is_the_verbs_own_argument_goes_through_the_door() {
         return;
     }
     let (b, mut shell) = Bench::new("chain");
+    shell.desk.data = b.machine.display().to_string();
+    shell.refresh_addr();
     let mainnet = eravon_literals::constants::NETWORK_MAINNET.chain_id;
     let sepolia = eravon_literals::constants::NETWORK_SEPOLIA.chain_id;
     let here = eravon_literals::constants::default_network().chain_id;

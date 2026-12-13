@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-版本 0.1.3
+版本 0.1.4
 
 Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完结，条款里写明的一位判官或一个判官行会在发生争议时裁决。卖家在桌面客户端里发布商品、跟进订单；买家在同一个桌面客户端或安卓手机版里打开付款链接，逐项核验后付款；手机版只有买家端。每笔订单由它自己的一个 Eravon 标准合约实例结算，这个合约没有所有者，也没有任何特权地址；买卖双方之间不经任何服务器或账户。
 
@@ -10,17 +10,17 @@ Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完�
 
 ## 下载
 
-0.1.3 的安装包（[发布页](https://github.com/kaptonia/eravon/releases/tag/v0.1.3)）：
+0.1.4 的安装包（[发布页](https://github.com/kaptonia/eravon/releases/tag/v0.1.4)）：
 
 | 平台 | 下载 |
 |---|---|
-| macOS（Apple 芯片，macOS 11 起） | [`ERAVON-0.1.3-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-macos-arm64.dmg) · [`.pkg` 安装包](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-macos-arm64.pkg) |
-| Windows 10 / 11（x86_64） | [`ERAVON-0.1.3-windows-x86_64.zip`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-windows-x86_64.zip) |
-| Linux（x86_64，glibc 2.31 起） | [`eravon-app_0.1.3_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/eravon-app_0.1.3_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-x86_64.AppImage) |
-| 安卓 11 起(arm64) | [`ERAVON-0.1.3-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/ERAVON-0.1.3-android-arm64.apk) |
-| 源码 | [`eravon-0.1.3-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/eravon-0.1.3-src.tar.gz) |
+| macOS（Apple 芯片，macOS 11 起） | [`ERAVON-0.1.4-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-macos-arm64.dmg) · [`.pkg` 安装包](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-macos-arm64.pkg) |
+| Windows 10 / 11（x86_64） | [`ERAVON-0.1.4-windows-x86_64.msi`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-windows-x86_64.msi) · [`.zip` 包](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-windows-x86_64.zip) |
+| Linux（x86_64，glibc 2.31 起） | [`eravon-app_0.1.4_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-app_0.1.4_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-x86_64.AppImage) |
+| 安卓 11 起(arm64) | [`ERAVON-0.1.4-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-android-arm64.apk) |
+| 源码 | [`eravon-0.1.4-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-0.1.4-src.tar.gz) |
 
-下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.3/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
+下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
 
 ## 平台
 
@@ -45,18 +45,18 @@ Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完�
 
 首次启动时，家那条链已填好出厂节点（每条预置链三家，运营方各不相同）；「设置 > 网络」里每条链一组,可以逐台增删 RPC 节点，打开「REST API 模式」添加 Etherscan、Blockscout 一类的服务，并设置代理。
 
-在主网上发布商品、付款与开案都要花真实的 ETH 付 gas，结算用真实的代币。内置的结算币：主网为 USDT、USDC、USDS、DAI、PYUSD、FDUSD、EURC、USDe、WETH、WBTC；OP Mainnet 为 USDC、USDT、DAI、WETH、WBTC;Sepolia 为 USDC、EURC、USDT、WETH、RPT。想不花真钱先试用，建家时打开「测试模式」。
+在主网上发布商品、付款与开案都要花真实的 ETH 付 Gas，结算用真实的代币。内置的结算币：主网为 USDT、USDC、USDS、DAI、PYUSD、FDUSD、EURC、USDe、WETH、WBTC；OP Mainnet 为 USDC、USDT、DAI、WETH、WBTC;Sepolia 为 USDC、EURC、USDT、WETH、RPT。想不花真钱先试用，建家时打开「测试模式」。
 
 ## 安装
 
-0.1.3 提供 macOS 与 Linux 安装包、Windows 的 zip 包与安卓 APK。桌面各包附带第三方组件许可（`THIRD-PARTY-LICENSES.txt`）；安卓的许可编在应用里，见「设置 › 关于 › 第三方组件许可」。
+0.1.4 提供 macOS 与 Linux 安装包、Windows 的 msi 安装包与 zip 包、安卓 APK。桌面各包附带第三方组件许可（`THIRD-PARTY-LICENSES.txt`）；安卓的许可编在应用里，见「设置 › 关于 › 第三方组件许可」。
 
 **macOS。** 从 `.dmg` 安装 `Eravon.app`（拖进「应用程序」），或用 `.pkg` 安装包安装。应用是自签的，未经 Apple 公证。从浏览器下载的文件带有 macOS 的隔离标记，系统会拒绝打开；在较新的 macOS 上，「系统设置 > 隐私与安全性」里的「仍要打开」也不一定有效。先用 `shasum -a 256 <文件>` 核对 SHA-256，再在「终端」里去掉隔离标记：
 
 - 用 dmg：打开 dmg 之前先运行下面这条，再打开 dmg，把 `Eravon.app` 拖进「应用程序」：
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.3-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.4-macos-arm64.dmg
   ```
 
   如果已经拖进去了，改为运行：
@@ -68,18 +68,18 @@ Eravon 让卖家经付款链接出售商品：货款在链上托管到订单完�
 - 用 pkg：先运行下面这条，再双击安装：
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.3-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.4-macos-arm64.pkg
   ```
 
 命令里的路径按你实际下载的位置改。
 
 要求 macOS 11 或更新。命令行在 `Eravon.app/Contents/MacOS/eravon`；用 pkg 安装时，另装一份到 `/usr/local/bin/eravon`；用 dmg 安装时，先把应用拖进「应用程序」，再在应用的「设置 > 命令行与 AI 控制」里打开「启用 eravon 命令」（它在 `/usr/local/bin` 放一个链接，系统可能要管理员确认），即可在终端里直接敲 `eravon`。`eravon://` 链接由 `Eravon.app` 登记，点击即交给它。本机数据在 `~/Library/Application Support/ERAVON/`。
 
-**Linux。** x86_64 用 `.deb` 或 AppImage。`.deb` 用 `sudo apt install ./eravon-app_0.1.3_amd64.deb` 安装，把窗口程序 `eravon-app` 与命令行 `eravon` 装进 `/usr/bin`，应用菜单里即有 Eravon。AppImage 不用安装：`chmod +x ERAVON-0.1.3-x86_64.AppImage` 之后运行 `./ERAVON-0.1.3-x86_64.AppImage window` 打开窗口；命令行在包内但不直接暴露，「启用 eravon 命令」与「接入 AI 应用」在 AppImage 里也不可用；系统没有 FUSE 时运行 `./ERAVON-0.1.3-x86_64.AppImage --appimage-extract-and-run window`。两者都要求 glibc 2.31 或更新，包没有签名，先用 `sha256sum <文件>` 核对。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`（`.deb` 把两者列为推荐依赖）。`eravon://` 链接由客户端每次启动时为当前用户登记。本机数据在 `~/.local/share/ERAVON/`。
+**Linux。** x86_64 用 `.deb` 或 AppImage。`.deb` 用 `sudo apt install ./eravon-app_0.1.4_amd64.deb` 安装，把窗口程序 `eravon-app` 与命令行 `eravon` 装进 `/usr/bin`，应用菜单里即有 Eravon。AppImage 不用安装：`chmod +x ERAVON-0.1.4-x86_64.AppImage` 之后运行 `./ERAVON-0.1.4-x86_64.AppImage window` 打开窗口；命令行在包内但不直接暴露，「启用 eravon 命令」与「接入 AI 应用」在 AppImage 里也不可用；系统没有 FUSE 时运行 `./ERAVON-0.1.4-x86_64.AppImage --appimage-extract-and-run window`。两者都要求 glibc 2.31 或更新，包没有签名，先用 `sha256sum <文件>` 核对。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`（`.deb` 把两者列为推荐依赖）。`eravon://` 链接由客户端每次启动时为当前用户登记。本机数据在 `~/.local/share/ERAVON/`。
 
 **安卓。** 只发 APK，不上应用商店。先用 `sha256sum <文件>` 核对 SHA-256，再用 Android SDK 的 `apksigner verify --print-certs <文件>` 核签名证书的 SHA-256 与发布页写的相同。用浏览器或文件管理器打开 APK 安装，系统会要你允许这个来源安装应用。Google 对未经身份核验的开发者的应用收紧了安装：受管的机器上头一次装要先打开开发者模式、等一天、再用生物识别或锁屏口令确认，只做一次。调试签的包与发布签的包互相覆盖不了，换用另一种之前先卸载（卸载会删掉应用里的数据，先在「设置 › 本机数据」导出整机备份）。数据在应用的私有存储里，不进系统的云备份。
 
-**Windows。** x86_64 的 Windows 10 或 11 用 `ERAVON-0.1.3-windows-x86_64.zip`：先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256，解压到任意文件夹，双击 `eravon-app.exe` 即开，命令行是同一文件夹里的 `eravon-cli.exe`（在终端里运行）。不用安装，也不需另装运行库。程序没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。`eravon://` 链接由客户端每次启动时为当前用户登记。本机数据默认在 `%LOCALAPPDATA%\ERAVON\`，删掉解压的文件夹不会删掉它。要在任何终端里直接敲 `eravon-cli`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 eravon 命令」，它把命令行所在的文件夹加进本用户的 `PATH`。
+**Windows。** x86_64 的 Windows 10 或 11 用 `ERAVON-0.1.4-windows-x86_64.msi` 或 zip 包，先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256。msi 双击即装：可选为当前用户安装（装在 `%LOCALAPPDATA%\Apps\Eravon`，不用管理员权限）或为所有用户安装（装在 `C:\Program Files\Eravon`），可选「添加到 PATH」与「创建桌面快捷方式」（默认都选上）；装好后从开始菜单的「Eravon」打开，命令行是安装文件夹里的 `eravon-cli.exe`；在「设置 › 应用」里卸载。zip 包解压到任意文件夹，双击 `eravon-app.exe` 即开，命令行是同一文件夹里的 `eravon-cli.exe`（在终端里运行），不用安装。两种都不需另装运行库。程序没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。`eravon://` 链接由客户端每次启动时为当前用户登记。本机数据默认在 `%LOCALAPPDATA%\ERAVON\`，卸载 msi 或删掉解压的文件夹都不会删掉它。用 zip 包时，要在任何终端里直接敲 `eravon-cli`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 eravon 命令」，它把命令行所在的文件夹加进本用户的 `PATH`。
 
 用户手册：[中文](docs/manual.zh.md)、[English](docs/manual.en.md)。
 

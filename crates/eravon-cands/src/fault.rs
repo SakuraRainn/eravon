@@ -81,7 +81,7 @@ impl Absent {
 
     pub fn detail(&self) -> String {
         match self {
-            Absent::NoRegistry => "暂时读不到这位判官的资料:判官登记处还没设好".into(),
+            Absent::NoRegistry => "暂时无法读取该判官的资料:判官登记处尚未设置".into(),
             Absent::Unreachable(e) => format!("无法连接:{e}"),
             Absent::NoDocument => "未找到该判官的资料".into(),
             Absent::Unverified(e) => format!("校验失败:{e}"),

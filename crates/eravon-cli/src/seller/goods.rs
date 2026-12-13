@@ -158,7 +158,7 @@ fn chains_asked(c: &Ctx, f: &Flags, id: Option<&str>, who: &str) -> R<(Vec<u64>,
     if !given.is_empty() && every.is_some() {
         return Err(Fault::Arg("--publish-chain 与 --every-chain 只给一个:开了在所有链同时上架,发布链即这个家的全部链".into()));
     }
-    let home: Vec<u64> = if c.chains.is_empty() { vec![c.chain] } else { c.chains.clone() };
+    let home: Vec<u64> = if c.trade.is_empty() { vec![c.chain] } else { c.trade.clone() };
     let pieces = match id {
         Some(i) => match eravon_goods::goods::pieces_of(&c.data, who, i) {
             Ok(x) => x,
@@ -177,8 +177,11 @@ fn chains_asked(c: &Ctx, f: &Flags, id: Option<&str>, who: &str) -> R<(Vec<u64>,
         let live: Vec<u64> = pieces.iter().filter(|r| !r.revoked).map(|r| r.chain).collect();
         if live.is_empty() { pieces.iter().map(|r| r.chain).collect() } else { live }
     } else {
-        vec![c.chain]
+        vec![c.asked.unwrap_or_else(|| eravon_vault::store::home_settings(&c.data, who).ok().flatten().filter(|s| !s.chains.is_empty()).map_or(c.chain, |s| eravon_vault::chains::publish_chain(&s)))]
     };
+    for x in &chains {
+        crate::shared::trade_closed(c, *x)?;
+    }
     if let Some(x) = chains.iter().find(|x| !home.contains(x)) {
         return Err(Fault::Down { layer: "desk", token: crate::deskops::chain::E_CHAIN_NOT_ADDED.into(), why: format!("这个家没添过链 {x}:先用 chain-add 添它") });
     }

@@ -137,9 +137,9 @@ fn statement_files_in(root: &std::path::Path, with_compliance: bool, token: &str
         split: Some(["870000000".into(), "420000000".into(), "90000000".into(), "30000000".into()]),
         received: vec![("judge", "0xdc870685b6451795dfb586fe24c4d543e3320aa2".into(), "90000000".into())],
         rows: vec![
-            ("post".into(), "0x1f8a6c2e94b07d35a1c8e6f4027b9d53c0a7e1f6482b5d93c7a0e4f18b62d9c5".into(), 26210418, 1_793_000_000, None),
-            ("init".into(), "0x5a0c7e2f94d1b6835c0a7e9f2d4b61850c3e7a9f1d5b2084c6e3a1f97d0b5248".into(), 26215917, 1_793_000_100, Some("120000000".into())),
-            ("withdraw".into(), "0xd5f7092b4c6e8a1d3f507294b6c8ea0d2f4163850a7c9e1b3d5f70924b6c8ea1".into(), 26356040, 1_793_900_000, Some(out.into())),
+            ("post".into(), "0x1f8a6c2e94b07d35a1c8e6f4027b9d53c0a7e1f6482b5d93c7a0e4f18b62d9c5".into(), 26210418, 1_793_000_000, None, false),
+            ("init".into(), "0x5a0c7e2f94d1b6835c0a7e9f2d4b61850c3e7a9f1d5b2084c6e3a1f97d0b5248".into(), 26215917, 1_793_000_100, Some("120000000".into()), false),
+            ("withdraw".into(), "0xd5f7092b4c6e8a1d3f507294b6c8ea0d2f4163850a7c9e1b3d5f70924b6c8ea1".into(), 26356040, 1_793_900_000, Some(out.into()), false),
         ],
     };
     let at = root.join("statement-494dac978063fdd6-1790000000.json");

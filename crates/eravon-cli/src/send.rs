@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use eravon_chain::sending as a2send;
+use eravon::json::Value;
 use eravon_literals::json::Out;
 use eravon_standard as a1;
 
@@ -81,11 +82,20 @@ pub fn asked(f: &Flags) -> bool {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Via {
+    #[default]
+    Table,
+    One(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Opts {
     pub gas_limit: Option<u64>,
     pub fees: Option<(String, String)>,
     pub wait: Option<u64>,
     pub nonce: Option<u64>,
+    pub l1_fee: Option<String>,
+    pub via: Via,
 }
 
 impl Opts {
@@ -95,7 +105,7 @@ impl Opts {
             (None, None) => None,
             _ => return Err(Fault::Arg("--max-fee 与 --priority-fee 要两个一起给".into())),
         };
-        Ok(Opts { gas_limit: f.opt_int("--gas-limit")?, fees, wait: f.opt_int("--wait")?, nonce: None })
+        Ok(Opts { gas_limit: f.opt_int("--gas-limit")?, fees, wait: f.opt_int("--wait")?, nonce: None, l1_fee: None, via: Via::Table })
     }
 }
 
@@ -147,6 +157,7 @@ pub struct Cost {
     pub fee_source: &'static str,
     pub balance: String,
     pub need: String,
+    pub l1_fee: [u8; 32],
 }
 
 impl Cost {
@@ -203,19 +214,23 @@ pub fn plan(w: &Wire, who: &str, legs: &[Leg<'_>], base: &Opts) -> R<Plan> {
     let lead_o = Opts { gas_limit: base.gas_limit.or(capped(lead)), ..base.clone() };
     let c = cost_at(w, head, who, lead.call(), "0", &lead_o)?;
     let fees = Some((dec(&c.max_fee), dec(&c.priority_fee)));
-    let pin = |gas: u64| Opts { gas_limit: Some(gas), fees: fees.clone(), ..base.clone() };
-    let mut out = vec![pin(c.gas_limit)];
+    let pin = |gas: u64, l1: &[u8; 32]| Opts { gas_limit: Some(gas), fees: fees.clone(), l1_fee: Some(dec(l1)), ..base.clone() };
+    let mut out = vec![pin(c.gas_limit, &c.l1_fee)];
     let mut total = c.gas_limit;
+    let mut l1_all = c.l1_fee;
+    let at = eravon_chain::seam::quantity(head);
     for leg in rest {
         let gas = match (base.gas_limit, capped(leg)) {
             (Some(g), _) | (None, Some(g)) => g,
             (None, None) => limit_at(w, head, who, leg.call(), "0")?,
         };
+        let l1 = l1_for(w, &at, leg.call(), &[0u8; 32], gas, &c.max_fee, &c.priority_fee, base)?;
+        l1_all = add_words(&l1_all, &l1);
         total = total.saturating_add(gas);
-        out.push(pin(gas));
+        out.push(pin(gas, &l1));
     }
-    let need = most_spent(&c.max_fee, total, &[0u8; 32]);
-    Ok(Plan { legs: out, cost: Cost { gas_limit: total, need, ..c } })
+    let need = most_spent(&c.max_fee, total, &[0u8; 32], &l1_all);
+    Ok(Plan { legs: out, cost: Cost { gas_limit: total, need, l1_fee: l1_all, ..c } })
 }
 
 pub fn cost(w: &Wire, who: &str, call: &a1::call::Call, value: &str, o: &Opts) -> R<Cost> {
@@ -238,8 +253,9 @@ fn cost_at(w: &Wire, head: u64, who: &str, call: &a1::call::Call, value: &str, o
     let gas_limit = gas_limit?;
     let (max_fee, priority_fee, fee_source) = fees_got?;
     let (balance, _) = balance?;
-    let need = most_spent(&max_fee, gas_limit, &value_word);
-    Ok(Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need })
+    let l1_fee = l1_for(w, &eravon_chain::seam::quantity(head), call, &value_word, gas_limit, &max_fee, &priority_fee, o)?;
+    let need = most_spent(&max_fee, gas_limit, &value_word, &l1_fee);
+    Ok(Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need, l1_fee })
 }
 
 pub type Land<'a> = &'a mut dyn FnMut(u64, &str, &eravon_watch::order::Broadcast) -> R<()>;
@@ -266,10 +282,15 @@ pub fn deliver_key(
 }
 
 pub fn direct(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str) -> R<Delivered> {
+    direct_noted(key_of, o, w, who, call, value, &|_| Ok(()))
+}
+
+pub fn direct_noted(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>) -> R<Delivered> {
     let machine = eravon_store::writer::machine_dir().map_err(|e| Fault::Io(format!("直发的记录没处放:{}", e.detail())))?;
     let dir = eravon_send::sent::place(&machine, w.chain_id, &account(who)?, &account(&call.to)?, &call.data, &word(value)?);
     crate::deskops::direct::note_chain(&machine, &dir, w.chain_id).map_err(record_fault)?;
-    direct_at(&dir, key_of, o, w, who, call, value)
+    crate::deskops::direct::note_call(&machine, &dir, &crate::deskops::direct::Call { to: call.to.clone(), data: call.data.clone(), value: value.to_string() }).map_err(record_fault)?;
+    direct_at(&dir, key_of, o, w, who, call, value, note)
 }
 
 fn account(a: &str) -> R<[u8; 20]> {
@@ -285,7 +306,7 @@ pub fn record_fault(said: String) -> Fault {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str) -> R<Delivered> {
+fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>) -> R<Delivered> {
     use eravon_send::sent;
     let dir = dir.to_path_buf();
     let seal = std::rc::Rc::new(sent::Seal::of(&key_of()?, &dir));
@@ -296,7 +317,11 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         let (from, to, seal) = (from.clone(), to.clone(), seal.clone());
         move |n: u64, tx: &str, b: &eravon_watch::order::Broadcast| {
             let c = sent::Carried { max_fee: b.max_fee.clone(), priority_fee: b.priority_fee.clone(), gas_limit: b.gas_limit, from: from.clone(), to: to.clone() };
-            sent::land_carried(&dir, &seal, n, &hash_of(tx)?, &c).map_err(record_fault)
+            sent::land_carried(&dir, &seal, n, &hash_of(tx)?, &c).map_err(record_fault)?;
+            if let Ok(machine) = eravon_store::writer::machine_dir() {
+                crate::deskops::direct::note_tx(&machine, tx, n, &from).map_err(record_fault)?;
+            }
+            note(tx)
         }
     };
     let closed = |d: R<Delivered>| -> R<Delivered> {
@@ -332,12 +357,18 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         }
     }
     for r in &open {
-        let (held, _) = eravon_chain::read::transaction(&w.t, &w.table, &r.tx_hex()).map_err(|f| unheard(&r.tx_hex(), f))?;
-        if matches!(held, eravon_literals::json::In::Null) {
-            continue;
+        let one = match &o.via {
+            Via::One(row) => Some(row.clone()).filter(|row| a2send::held_at(&w.t, &eravon_chain::seam::NodeAt::new(row.clone()), &r.tx_hex())),
+            Via::Table => None,
+        };
+        if one.is_none() {
+            let (held, _) = eravon_chain::read::transaction(&w.t, &w.table, &r.tx_hex()).map_err(|f| unheard(&r.tx_hex(), f))?;
+            if matches!(held, eravon_literals::json::In::Null) {
+                continue;
+            }
         }
         let wait = o.wait.unwrap_or(WAIT_SECS);
-        let Some(url) = w.table.list.first().filter(|_| wait > 0) else { return Ok(answered(r, Ok(None))) };
+        let Some(url) = one.or_else(|| w.table.list.first().cloned()).filter(|_| wait > 0) else { return Ok(answered(r, Ok(None))) };
         let at = eravon_chain::seam::NodeAt::new(url.clone());
         let mut d = answered(r, waited(w, &at, &r.tx_hex(), wait).map(Some));
         d.endpoint = at;
@@ -371,14 +402,19 @@ pub fn deliver_key_landed(
 ) -> R<Delivered> {
     let value_word = word(value)?;
     a1::gate::sender_current(&w.t, &w.table, who, call)?;
-    let Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need } = cost(w, who, call, value, o)?;
+    let Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need, .. } = cost(w, who, call, value, o)?;
     if !covers(&balance, &need) {
         return Err(fee_short(w.chain_id, &balance, &need));
     }
 
-    let nonce = match o.nonce {
-        Some(n) => n,
-        None => a2send::pending_nonce(&w.t, &w.table, who)?.0,
+    let nonce = match (o.nonce, &o.via) {
+        (Some(n), _) => n,
+        (None, Via::Table) => a2send::pending_nonce(&w.t, &w.table, who)?.0,
+        (None, Via::One(row)) => {
+            let public = a2send::pending_nonce(&w.t, &w.table, who)?.0;
+            let private = a2send::next_nonce_at(&w.t, &eravon_chain::seam::NodeAt::new(row.clone()), who, "pending").unwrap_or(0);
+            public.max(private)
+        }
     };
 
     let tx = a1::tx::assemble(
@@ -401,7 +437,7 @@ pub fn deliver_key_landed(
 
     let carried = eravon_watch::order::Broadcast { nonce, max_fee: max_fee.clone(), priority_fee: priority_fee.clone(), gas_limit };
 
-    let sent = land_then_hand(land, &carried, w, &raw, &tx_hash)?;
+    let sent = land_then_hand(land, &carried, w, &raw, &tx_hash, &o.via)?;
     let receipt = settle(o.wait, w, &sent);
     Ok(Delivered {
         tx_hash: sent.tx_hash,
@@ -416,9 +452,19 @@ pub fn deliver_key_landed(
     })
 }
 
-fn land_then_hand(land: Land<'_>, carried: &eravon_watch::order::Broadcast, w: &Wire, raw: &[u8], tx_hash: &str) -> R<a2send::Sent> {
+fn land_then_hand(land: Land<'_>, carried: &eravon_watch::order::Broadcast, w: &Wire, raw: &[u8], tx_hash: &str, via: &Via) -> R<a2send::Sent> {
     land(carried.nonce, tx_hash, carried).map_err(|e| Fault::Io(format!("签好的 {tx_hash} 没记下,一个字节也没交出去:{}:{}", e.name(), e.detail())))?;
-    a2send::send_everywhere(&w.t, &w.table, raw, tx_hash).map_err(|f| unheard(tx_hash, f))
+    hand_by(w, raw, tx_hash, via)
+}
+
+fn hand_by(w: &Wire, raw: &[u8], tx_hash: &str, via: &Via) -> R<a2send::Sent> {
+    match via {
+        Via::Table => a2send::send_everywhere(&w.t, &w.table, raw, tx_hash).map_err(|f| unheard(tx_hash, f)),
+        Via::One(row) => {
+            let at = eravon_chain::seam::NodeAt::new(row.clone());
+            a2send::send_to_one(&w.t, &at, raw, tx_hash).map_err(|f| Fault::Unheard { tx_hash: tx_hash.to_string(), why: format!("{tx_hash} 只交给 {at},它没收下({}:{});签好的字节已记下,别家一个字节也没收到。同一条命令再跑即再交给它,或给 --via table 照节点表交给各家", f.name(), f.detail()) })
+        }
+    }
 }
 
 fn unheard(tx_hash: &str, f: eravon_chain::fault::Fault) -> Fault {
@@ -434,7 +480,7 @@ pub const REPLACE_BUMP_PERCENT: u128 = eravon_chain::send::REPLACE_BUMP_PERCENT 
 
 pub fn replacing(old: (&str, &str), now: (&str, &str)) -> R<(String, String)> {
     let n = |x: &str| x.parse::<u64>().map_err(|_| Fault::Arg(format!("费率要是十进制整数:{x}")));
-    let fees = |(cap, tip): (&str, &str)| -> R<eravon_chain::send::Fees> { Ok(eravon_chain::send::Fees { max_fee: n(cap)?, priority: n(tip)?, gas_limit: 0, from_chain: true }) };
+    let fees = |(cap, tip): (&str, &str)| -> R<eravon_chain::send::Fees> { Ok(eravon_chain::send::Fees { max_fee: n(cap)?, priority: n(tip)?, gas_limit: 0, from_chain: true, data: 0 }) };
     let r = eravon_chain::send::Fees::replacing(fees(old)?, fees(now)?);
     Ok((r.max_fee.to_string(), r.priority.to_string()))
 }
@@ -454,7 +500,7 @@ pub fn bump(key_of: &dyn Fn() -> R<[u8; 32]>, w: &Wire, who: &str, call: &a1::ca
 pub fn replacement(w: &Wire, at: &Pending) -> R<Opts> {
     let f = eravon_chain::gas::suggested_fees(&w.t, &w.table)?;
     let fees = replacing((&at.max_fee, &at.priority_fee), (&f.cap, &f.tip))?;
-    Ok(Opts { gas_limit: Some(at.gas_limit), fees: Some(fees), wait: None, nonce: Some(at.nonce) })
+    Ok(Opts { gas_limit: Some(at.gas_limit), fees: Some(fees), wait: None, nonce: Some(at.nonce), l1_fee: None, via: Via::Table })
 }
 
 pub fn pinned(o: &Opts, w: &Wire, who: &str, call: &a1::call::Call) -> R<(Opts, String)> {
@@ -464,14 +510,82 @@ pub fn pinned(o: &Opts, w: &Wire, who: &str, call: &a1::call::Call) -> R<(Opts, 
         None => limit_at(w, head, who, call, "0")?,
     };
     let (max_fee, priority_fee, _) = fees(o, w, head)?;
-    let most = most_spent(&max_fee, gas_limit, &[0u8; 32]);
-    Ok((Opts { gas_limit: Some(gas_limit), fees: Some((dec(&max_fee), dec(&priority_fee))), ..o.clone() }, most))
+    let l1 = l1_for(w, &eravon_chain::seam::quantity(head), call, &[0u8; 32], gas_limit, &max_fee, &priority_fee, o)?;
+    let most = most_spent(&max_fee, gas_limit, &[0u8; 32], &l1);
+    Ok((Opts { gas_limit: Some(gas_limit), fees: Some((dec(&max_fee), dec(&priority_fee))), l1_fee: Some(dec(&l1)), ..o.clone() }, most))
 }
 
-fn most_spent(max_fee: &[u8; 32], gas_limit: u64, value: &[u8; 32]) -> String {
+pub const E_L1_FEE: &str = "E_L1_FEE";
+
+fn l1_refused(why: String) -> Fault {
+    Fault::Down { layer: "A2", token: E_L1_FEE.into(), why }
+}
+
+fn l1_asked(w: &Wire, at: &str, method: &str, params: &Value) -> R<Value> {
+    let first = params.as_arr().and_then(|p| p.first());
+    match method {
+        "eth_getCode" => {
+            let addr = first.and_then(Value::as_str).unwrap_or_default();
+            let (code, _) = eravon_chain::read::code(&w.t, &w.table, addr, at).map_err(|f| l1_refused(format!("问不到这一笔的 L1 数据费,一笔也没发:{}:{}", f.name(), f.detail())))?;
+            Ok(Value::Str(eravon::hexfmt::encode(&code)))
+        }
+        "eth_call" => {
+            let field = |k: &str| first.and_then(|o| o.member(k)).and_then(Value::as_str).unwrap_or_default().to_string();
+            let (said, _) = eravon_chain::read::call(&w.t, &w.table, &field("to"), &field("data"), at).map_err(|f| l1_refused(format!("问不到这一笔的 L1 数据费,一笔也没发:{}:{}", f.name(), f.detail())))?;
+            Ok(Value::Str(said.trim().to_string()))
+        }
+        _ => Err(l1_refused(format!("问不到这一笔的 L1 数据费,一笔也没发:{method}"))),
+    }
+}
+
+pub fn l1_fee(w: &Wire, at: &str, tx: &eravon_chain::send::Unsigned) -> R<[u8; 32]> {
+    let shape = |method: &str, said: &Value| l1_refused(format!("L1 数据费的答不是一个数({method}):{said:?},一笔也没发"));
+    let fee = eravon_chain::send::data_fee(tx, &mut |method, params| l1_asked(w, at, method, params), &shape)?;
+    let mut out = [0u8; 32];
+    out[16..].copy_from_slice(&fee.to_be_bytes());
+    Ok(out)
+}
+
+pub fn l1_draft(chain_id: u64, tip: &[u8; 32], max_fee: &[u8; 32], gas: u64, to: &str, value: &[u8; 32], data: &[u8]) -> R<eravon_chain::send::Unsigned> {
+    let low = |w: &[u8; 32], what: &str| -> R<u64> {
+        if w[..24].iter().any(|b| *b != 0) {
+            return Err(l1_refused(format!("{what} 超出一笔交易能写的范围,一笔也没发")));
+        }
+        Ok(u64::from_be_bytes(w[24..].try_into().unwrap_or([0; 8])))
+    };
+    if value[..16].iter().any(|b| *b != 0) {
+        return Err(l1_refused("金额超出一笔交易能写的范围,一笔也没发".to_string()));
+    }
+    let to: [u8; 20] = eravon::hexfmt::decode(to).and_then(|b| b.try_into().ok()).ok_or_else(|| l1_refused(format!("收方不是地址:{to}")))?;
+    Ok(eravon_chain::send::Unsigned {
+        chain_id,
+        nonce: u64::MAX,
+        max_priority_fee: low(tip, "小费")?,
+        max_fee: low(max_fee, "费率上限")?,
+        gas,
+        to,
+        value: u128::from_be_bytes(value[16..].try_into().unwrap_or([0; 16])),
+        data: data.to_vec(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn l1_for(w: &Wire, at: &str, call: &a1::call::Call, value: &[u8; 32], gas: u64, max_fee: &[u8; 32], tip: &[u8; 32], o: &Opts) -> R<[u8; 32]> {
+    if let Some(x) = &o.l1_fee {
+        return word(x);
+    }
+    l1_fee(w, at, &l1_draft(w.chain_id, tip, max_fee, gas, &call.to, value, &call.data)?)
+}
+
+fn add_words(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+    let (sum, over) = eravon_terms::u256::U256::from_be(a).overflowing_add(&eravon_terms::u256::U256::from_be(b));
+    if over { [0xff; 32] } else { sum.to_be() }
+}
+
+fn most_spent(max_fee: &[u8; 32], gas_limit: u64, value: &[u8; 32], l1: &[u8; 32]) -> String {
     let limbs = |w: &[u8; 32]| -> Vec<u128> { (0..8).map(|i| u32::from_be_bytes(w[28 - 4 * i..32 - 4 * i].try_into().unwrap_or([0; 4])) as u128).collect() };
     let mut acc = vec![0u128; 12];
-    let (fee, val) = (limbs(max_fee), limbs(value));
+    let (fee, val, l1) = (limbs(max_fee), limbs(value), limbs(l1));
     let gl = [(gas_limit & 0xffff_ffff) as u128, (gas_limit >> 32) as u128];
     for (i, f) in fee.iter().enumerate() {
         for (j, g) in gl.iter().enumerate() {
@@ -479,6 +593,9 @@ fn most_spent(max_fee: &[u8; 32], gas_limit: u64, value: &[u8; 32]) -> String {
         }
     }
     for (i, v) in val.iter().enumerate() {
+        acc[i] += v;
+    }
+    for (i, v) in l1.iter().enumerate() {
         acc[i] += v;
     }
     for i in 0..acc.len() - 1 {
@@ -506,7 +623,7 @@ fn most_spent(max_fee: &[u8; 32], gas_limit: u64, value: &[u8; 32]) -> String {
 
 const FEE_HAVE: &str = "余额 ";
 const FEE_NEED: &str = " wei 付不起这一笔最多要花的 ";
-const FEE_TAIL: &str = " wei(费率上限 × gas 上限 + 随附金额)";
+const FEE_TAIL: &str = " wei";
 
 fn fee_why(native: Option<&str>, balance: &str, need: &str) -> String {
     let coin = native.map(|n| format!("{n} ")).unwrap_or_default();
@@ -794,9 +911,10 @@ mod tests {
             x[16..].copy_from_slice(&n.to_be_bytes());
             x
         };
-        assert_eq!(most_spent(&w(3_000_000_000), 31_500, &w(0)), "94500000000000");
-        assert_eq!(most_spent(&w(2), 3, &w(4)), "10");
-        assert_eq!(most_spent(&[0xff; 32], u64::MAX, &[0xff; 32]).len(), 97, "不回绕");
+        assert_eq!(most_spent(&w(3_000_000_000), 31_500, &w(0), &w(0)), "94500000000000");
+        assert_eq!(most_spent(&w(2), 3, &w(4), &w(0)), "10");
+        assert_eq!(most_spent(&w(2), 3, &w(4), &w(7)), "17", "victim: a person on OP whose send is refused by the node because the L1 data fee was left out");
+        assert_eq!(most_spent(&[0xff; 32], u64::MAX, &[0xff; 32], &[0xff; 32]).len(), 97, "不回绕");
         assert!(covers("10", "10") && covers("11", "10") && !covers("9", "10") && covers("100", "99") && !covers("0", "1"));
     }
 
@@ -856,6 +974,8 @@ mod tests {
                         ("eth_feeHistory", _) => ok("{\"reward\":[[\"0x1\"]]}"),
                         ("eth_getBalance", _) if params.contains("\"0x20\"") => ok("\"0xffffffffffffffff\""),
                         ("eth_getBalance", _) => ok("\"0x0\""),
+                        ("eth_call", _) => ok("\"0x\""),
+                        ("eth_getCode", _) => ok("\"0x\""),
                         _ => format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",\"error\":{{\"code\":-32000,\"message\":\"insufficient funds for gas * price + value\"}}}}"),
                     };
                     let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}", said.len()).as_bytes());
@@ -878,6 +998,23 @@ mod tests {
 
     fn call() -> a1::call::Call {
         a1::call::Call { to: "0x00000000000000000000000000000000000000d1".into(), data: vec![0xab] }
+    }
+
+    #[test]
+    fn on_base_and_arbitrum_an_all_zero_tip_is_zero_and_an_absent_fee_oracle_is_zero() {
+        for (chain, id) in [(8453u64, "\"0x2105\""), (42_161, "\"0xa4b1\"")] {
+            let (at, asked) = node_with(vec![("eth_chainId", id), ("eth_feeHistory", "{\"reward\":[[\"0x0\"],[\"0x0\"],[\"0x0\"]]}"), ("eth_getCode", "\"0x\""), ("eth_call", "\"0x\"")]);
+            let mut w = wire(&at);
+            w.chain_id = chain;
+            w.table = eravon_chain::endpoints::Table::new(chain, vec![at.clone()]).expect("a table");
+            let (cap, tip, _) = fees(&Opts::default(), &w, 0x20).expect("the fees are read");
+            assert_eq!(tip, [0u8; 32], "victim: a person on chain {chain} whose node suggests no tip and who is made to pay one");
+            assert_ne!(cap, [0u8; 32], "chain {chain}: the cap still covers the base fee");
+            let tx = l1_draft(chain, &[0u8; 32], &cap, 21_000, "0x00000000000000000000000000000000000000d1", &[0u8; 32], &[0xab]).expect("a draft");
+            assert_eq!(l1_fee(&w, "0x20", &tx).expect("no oracle code is no fee"), [0u8; 32], "victim: a person on chain {chain} refused a send because no L1 fee oracle answers");
+            let oracle = eravon::hexfmt::encode(&eravon_chain::send::DATA_FEE_ORACLE);
+            assert!(asked.lock().unwrap().iter().any(|(m, p)| m == "eth_getCode" && p.to_ascii_lowercase().contains(&oracle)), "chain {chain}: the oracle is looked for, not skipped by chain number");
+        }
     }
 
     #[test]
@@ -1084,27 +1221,27 @@ mod tests {
         let sends = |a: &std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>| a.lock().unwrap().iter().filter(|(m, _)| m == "eth_sendRawTransaction").count();
         let d = fresh("reverted");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", r#"{"blockNumber":"0x5","status":"0x0","gasUsed":"0x5208"}"#)]);
-        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0").expect("answered");
+        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).expect("answered");
         assert!(matches!(&got.receipt, Ok(Some(r)) if r.status == 0) && got.tx_hash == tx_hex && sends(&asked) == 0, "said, nothing sent");
         assert!(eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap().is_empty(), "the reverted one done");
         let d = fresh("mined");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", r#"{"blockNumber":"0x5","status":"0x1","gasUsed":"0x5208"}"#)]);
-        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0").expect("answered");
+        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).expect("answered");
         assert!(matches!(&got.receipt, Ok(Some(r)) if r.status == 1 && r.block == 5) && got.tx_hash == tx_hex && sends(&asked) == 0);
         assert!(eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap().is_empty(), "answered: marked done, so the same command later is a send of its own");
         let d = fresh("held");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", "null"), ("eth_getTransactionByHash", r#"{"hash":"0xab"}"#)]);
-        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0").expect("answered");
+        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).expect("answered");
         assert!(matches!(got.receipt, Ok(None)) && got.tx_hash == tx_hex && sends(&asked) == 0);
         let d = fresh("again");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", "null"), ("eth_getTransactionByHash", "null"), ("eth_getTransactionCount", "\"0x0\"")]);
-        let _ = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0");
+        let _ = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()));
         assert_eq!(sends(&asked), 1, "signed again and handed");
         let recs = eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap();
         assert_eq!((recs.len(), recs[0], recs[1].0, recs[1].1 != tx), (2, (0, tx), 0, true), "both asked after, at the same nonce: {recs:?}");
         let d = fresh("void");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", "null"), ("eth_getTransactionByHash", "null"), ("eth_getTransactionCount", "\"0x1\"")]);
-        let e = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0").err().expect("refused");
+        let e = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).err().expect("refused");
         assert_eq!((e.name(), sends(&asked)), ("E_V_SENT_VOID", 0), "{e:?}");
         assert!(!eravon_literals::schema::UNANSWERED.contains(&e.name()), "a refusal, exit 1");
         assert!(eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap().is_empty(), "marked void: the next run sends afresh");

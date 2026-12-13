@@ -1,8 +1,11 @@
 #![forbid(unsafe_code)]
 
 pub mod balance;
+pub mod cross;
 pub mod fault;
+pub mod flows;
 pub mod send;
+pub mod swap;
 pub mod tx;
 pub use eravon_standard::worth;
 

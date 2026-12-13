@@ -8,7 +8,7 @@ pub enum Registration {
 }
 
 pub const NOTE_NOT_REGISTERED: &str = "卖家尚未登记";
-pub const NOTE_UNVERIFIED: &str = "登记未能多端点核实";
+pub const NOTE_UNVERIFIED: &str = "登记信息未能经多个节点核实";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admission {

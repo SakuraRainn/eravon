@@ -20,6 +20,7 @@ pub enum Due {
     Wallet,
     Export,
     Gas,
+    NetGas,
 }
 
 impl Shell {
@@ -47,6 +48,13 @@ impl Shell {
                     self.load_export();
                 }
             }
+            Due::NetGas => {
+                let Some(who) = self.anchor else { return None };
+                let missing = self.settings.chains.iter().any(|c| self.chain_gas.of(c.chain_id, &who).is_none());
+                if missing && !self.tasks.in_flight(Kind::ChainGas) {
+                    let _ = crate::action::apply(self, crate::action::Action::ReadChainGas);
+                }
+            }
             Due::Gas => {
                 let ask = self.unlocked() && !self.page_in_flight(Kind::Settings) && self.desk.sh.seller.settings.as_ref().is_some_and(|s| s.gas.is_none() && !s.gas_asked && !s.me.is_empty());
                 if ask {
@@ -61,7 +69,7 @@ impl Shell {
     }
 
     pub(crate) fn chain_views(&mut self) -> Vec<(u64, String, Option<std::sync::Arc<eravon_chain::recall::Recall>>)> {
-        let chains = crate::house::sync::chains_of(&self.desk.data, &self.desk.addr);
+        let chains = crate::house::sync::chains_of(&self.desk.data, &self.desk.addr, crate::house::sync::TRADE);
         let named = chains.len() > 1;
         chains.into_iter().map(|c| (c, if named { self.house_chain_named(c) } else { String::new() }, Some(self.desk.shown_on(c)))).collect()
     }
@@ -73,9 +81,15 @@ impl Shell {
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
         let views = self.chain_views();
         let from = self.desk.sh.seller.home.clone();
+        let fork = self.desk.session.fork().ok();
         self.house_spawn(Kind::Home, Site::Page, false, move |_| {
             let parts = views.iter().map(|(c, _, v)| crate::house::refresh::draw(std::slice::from_ref(v.as_ref().expect("a view each chain")), || crate::house::home::Home::open_on(&data, &addr, *c))).collect();
-            Landed::Home(Box::new(Pass::new(from, crate::house::home::Home::merge(parts), true)))
+            let mut s = fork;
+            let h = crate::house::home::Home::merge(parts, &crate::house::sync::chains_of(&data, &addr, crate::house::sync::TRADE)).with_claims(s.as_ref(), &data, crate::lang::lang());
+            if let Some(s) = s.as_mut() {
+                s.lock();
+            }
+            Landed::Home(Box::new(Pass::new(from, h, true)))
         });
     }
 
@@ -241,7 +255,7 @@ impl Shell {
     }
 
     pub(crate) fn orders_catch_up(&mut self) {
-        if self.desk.seat() != Seat::Seller || self.desk.addr.is_empty() || self.desk.data.is_empty() || !self.unlocked() {
+        if self.desk.one_act || self.desk.seat() != Seat::Seller || self.desk.addr.is_empty() || self.desk.data.is_empty() || !self.unlocked() {
             return;
         }
         let (data, addr, now) = (self.desk.data.clone(), self.desk.addr.clone(), self.desk.now());
@@ -473,12 +487,12 @@ impl Shell {
         if !self.desk.seat_reads() {
             return;
         }
-        let views: Vec<(u64, Arc<eravon_chain::recall::Recall>)> = crate::house::sync::chains_of(&data, &me).into_iter().map(|c| (c, self.desk.shown_on(c))).collect();
+        let views: Vec<(u64, Arc<eravon_chain::recall::Recall>)> = crate::house::sync::chains_of(&data, &me, crate::house::sync::ALL).into_iter().map(|c| (c, self.desk.shown_on(c))).collect();
         let from = self.desk.sh.buyer_home.clone();
         self.house_spawn(Kind::BHome, Site::Page, false, move |_| {
             let mut s = fork;
             let parts = views.iter().map(|(c, v)| crate::house::refresh::draw(std::slice::from_ref(v), || crate::house::buyer_home::BHome::open_on(&s, &data, &me, *c))).collect();
-            let h = crate::house::buyer_home::BHome::merge(parts);
+            let h = crate::house::buyer_home::BHome::merge(parts, &crate::house::sync::chains_of(&data, &me, crate::house::sync::TRADE)).with_claims(&s, &data, crate::lang::lang());
             s.lock();
             Landed::BHome(Box::new(Pass::new(from, h, true)))
         });

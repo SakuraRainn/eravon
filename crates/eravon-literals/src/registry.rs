@@ -160,6 +160,7 @@ const S_SALT_LOGIC: &[&str] =
     &["eravon-standard-v1.md §11"];
 const S_SALT_PANEL: &[&str] = &["eravon-standard-v1.md §7", "base/eravon-standard/CODEHASH.md"];
 const S_ZIKARON: &[&str] = &["zikaron.kit/1", "chosen by this product: local ZIKARON discovery"];
+const S_UPDATE: &[&str] = &["the update check reads the publisher's release list and its anchor on chain: the release API host, the publisher's ledger root and the standard registry are one host, one ledger and one contract, so the value is ZIKARON's by fact"];
 const S_SALT_VERIFIER: &[&str] =
     &["eravon-standard-v1.md, Shape"];
 const S_SALT_BOARD: &[&str] = &["eravon-standard-v1.md §7b", "base/eravon-standard/CODEHASH.md"];
@@ -251,7 +252,10 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::ZIKARON_LEGACY_DIR, "eravon_literals::literals::ZIKARON_LEGACY_DIR", Role::ZikaronSeam, S_ZIKARON),
     e(lit::ZIKARON_INDEX_PATH, "eravon_literals::literals::ZIKARON_INDEX_PATH", Role::ZikaronSeam, S_ZIKARON),
     e(lit::ZIKARON_INDEX_FORM, "eravon_literals::literals::ZIKARON_INDEX_FORM", Role::ZikaronSeam, S_ZIKARON),
-    e("zikaron-kit-file/1\n", "eravon_glue::container::MAGIC", Role::ZikaronSeam, S_ZIKARON),
+    e("zikaron-kit-file/1\n", "eravon_recordkit::v2::tokens::ONE_FILE_MAGIC", Role::ZikaronSeam, S_ZIKARON),
+    e("https://api.github.com", "app::own::UPDATE_PAGE", Role::ZikaronSeam, S_UPDATE),
+    e("0x3be672658efa08b9820bbebaf7c4f0e77433f878", "app::own::UPDATE_PUBLISHER", Role::ZikaronSeam, S_UPDATE),
+    e("0x36Ea8A857a5FE813429d4D9947000C644A88809A", "eravon_vault::own::STANDARD_REGISTRY", Role::ZikaronSeam, S_UPDATE),
     e(lit::SALT_VERIFIER, "eravon_literals::literals::SALT_VERIFIER", Role::DeploySalt, S_SALT_VERIFIER),
     e(lit::SALT_BOARD, "eravon_literals::literals::SALT_BOARD", Role::DeploySalt, S_SALT_BOARD),
     e_at(lit::URL_SCHEME, "eravon_literals::literals::URL_SCHEME", &["eravon_os::cli_path::NAME", "eravon_vault::backup::EXT", "eravon_cli::verbs_own::PROGRAM"], Role::ProductName, S_LOWER_NAME),
@@ -306,17 +310,20 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::COMPANY_VIEWS[1], "eravon_literals::literals::COMPANY_VIEWS[1]", Role::CompanyView, S_COMPANY_VIEW),
     e(lit::COMPANY_VIEWS[2], "eravon_literals::literals::COMPANY_VIEWS[2]", Role::CompanyView, S_COMPANY_VIEW),
     e(lit::COMPANY_VIEWS[3], "eravon_literals::literals::COMPANY_VIEWS[3]", Role::CompanyView, S_COMPANY_VIEW),
-    e_at("ERAVON", "eravon_os::house::APP_FOLDER", &["eravon_os::house::DATA_FOLDER", "eravon_vault::home::HOME_STEM"], Role::ProductName, S_PRODUCT),
+    e_at("ERAVON", "eravon_os::house::APP_FOLDER", &["eravon_os::house::DATA_FOLDER", "eravon_os::windows::APP_FOLDER", "eravon_vault::home::HOME_STEM"], Role::ProductName, S_PRODUCT),
     e("Eravon", "app::app_name::APP_NAME", Role::ProductName, S_PRODUCT),
     e("eravon-entry-key", "eravon_ui::nav::ENTRY_KEY", Role::ProductName, S_PRODUCT),
     e("eravon-mdedit", "eravon_ui::mdedit::ID_HEAD", Role::ProductName, S_PRODUCT),
     e(".eravon-desk.d", "eravon_os::machine::APP_DIR", Role::ProductName, S_PRODUCT),
     e(".eravon-desk", "eravon_os::machine::POINTER", Role::ProductName, S_PRODUCT),
     e("eravon-desk", "eravon_vault::backup::APP", Role::ProductName, S_PRODUCT),
+    e("kaptonia/eravon", "app::own::UPDATE_REPO", Role::ProductName, S_PRODUCT),
+    e("eravon-handoff.txt", "eravon_glue::names::HANDOFF_NOTE", Role::FileName, S_NAMES),
     e("eravon-key", "eravon_vault::seam::SLOT_BASE", Role::ProductName, S_NAMES),
     e("eravon-key-roster", "eravon_vault::seam::SLOT_ROSTER", Role::ProductName, S_NAMES),
     e("eravon.vault.roster/1", "eravon_vault::seam::V_ROSTER", Role::DocumentForm, S_FORMS),
     e("eravon.goods-refs/1", "eravon_goods::refs::FENCE_INFO", Role::DocumentForm, S_FORMS),
+    e("eravon-desk/update/1", "app::update::FORM", Role::DocumentForm, S_FORMS),
     e("eravon-desk/keybox/3", "eravon_seal::keybox::SHAPE", Role::DocumentForm, S_FORMS),
     e("eravon-desk/keybox/2", "eravon_seal::keybox::SHAPE_V2", Role::DocumentForm, S_FORMS),
     e("eravon-desk/keybox/1", "eravon_seal::keybox::SHAPE_V1", Role::DocumentForm, S_FORMS),
@@ -410,6 +417,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e("ERAVON_TOAST_BODY", "app::notifier::program::TOAST_BODY", Role::Environment, S_ENV),
     e("ERAVON_CLI_LINK_DIR", "eravon_os::cli_path::ENV_DIR", Role::Environment, S_ENV),
     e("ERAVON_REST_KEYS", "eravon_vault::chainx::REST_KEYS_ENV", Role::Environment, S_ENV),
+    e(crate::constants::ATTEST_HOST_VAR, "eravon_literals::constants::ATTEST_HOST_VAR", Role::Environment, S_ENV),
+    e(crate::constants::UPDATE_HOST_VAR, "eravon_literals::constants::UPDATE_HOST_VAR", Role::Environment, S_ENV),
     e(eravon_os::DATA_VAR, "eravon_os::DATA_VAR", Role::Environment, S_ENV),
 ];
 
@@ -532,7 +541,7 @@ mod tests {
         assert_eq!(n(Role::TransportPrefix), 2, "运输两前缀");
         assert_eq!(n(Role::TransactionKind), 23, "卷宗二十三个交易 kind");
         assert_eq!(n(Role::TerminalName), 6, "六终端名");
-        assert_eq!(n(Role::ZikaronSeam), 7, "ZIKARON 接点七条字面(借读,进 foreign 节):六条发现与索引,加单档记录包的首行");
+        assert_eq!(n(Role::ZikaronSeam), 10, "ZIKARON 接点十条字面(借读,进 foreign 节):六条发现与索引,单档记录包的首行,更新读的发布页、发布者根与标准登记处");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
         assert_eq!(n(Role::PlatformIdentifier), 10, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数九条");
         assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");

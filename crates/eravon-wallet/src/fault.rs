@@ -43,6 +43,7 @@ impl From<eravon_store::fault::Fault> for Fault {
 pub fn lift(f: eravon_cli::fault::Fault) -> Fault {
     match f {
         eravon_cli::fault::Fault::Down { token, why, .. } => Fault::new(token, why),
+        eravon_cli::fault::Fault::Waits { stop, .. } => lift(*stop),
         other => other.into(),
     }
 }

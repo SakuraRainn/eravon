@@ -29,15 +29,13 @@ fn an_identity_is_named_in_one_place_everywhere() {
     }
     got.sort();
     assert_eq!(got, vec![("chrome.rs".to_string(), 1), ("identity.rs".to_string(), 1)], "where \"unnamed\" is written");
-    let named = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/house/notice/applied.rs")).expect("the notices");
-    assert_eq!(super::code_only(&named).matches("t(Key::Unnamed)").count(), 3, "the notices name an identity in one place too");
     let chrome = super::code_only(&std::fs::read_to_string(dir.join("chrome.rs")).expect("chrome"));
     assert_eq!(chrome.matches("super::identity::id_name(").count(), 2, "the chip and its menu");
 }
 
 #[test]
-fn the_identity_card_names_the_writing_chain_in_its_middle_cell() {
-    if super::alone_in(module_path!(), "the_identity_card_names_the_writing_chain_in_its_middle_cell") {
+fn the_identity_card_has_no_gas_cell() {
+    if super::alone_in(module_path!(), "the_identity_card_has_no_gas_cell") {
         return;
     }
     let ctx = eravon_ui::egui::Context::default();
@@ -45,10 +43,7 @@ fn the_identity_card_names_the_writing_chain_in_its_middle_cell() {
     s.anchor = app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3");
     let place = app::nav::Place::Settings(app::nav::Section::Keys);
     let (_, g) = app::window::probe_face(&ctx, s, place, 1180.0, 760.0);
-    let at = |w: &str| g.texts.iter().position(|x| x == w);
-    let (Some(address), Some(gas), Some(backup)) = (at(app::lang::t(app::lang::Key::IdAddress)), at(app::lang::t(app::lang::Key::IdGas)), at(app::lang::t(app::lang::Key::IdBackupState))) else {
-        panic!("the identity card's three cells: {:?}", g.texts)
-    };
-    assert!(address < gas && gas < backup, "the gas balance is the middle cell: {:?}", g.texts);
-    assert_eq!(g.texts.iter().filter(|x| *x == app::lang::t(app::lang::Key::IdGas)).count(), 1, "one gas cell");
+    let has = |w: &str| g.texts.iter().any(|x| x == w);
+    assert!(has(app::lang::t(app::lang::Key::IdBackupState)), "the identity card's cells: {:?}", g.texts);
+    assert!(!has(app::lang::t(app::lang::Key::IdGas)), "no gas cell on the identity card");
 }

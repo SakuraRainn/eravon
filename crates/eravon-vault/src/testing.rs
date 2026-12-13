@@ -1,5 +1,15 @@
 use std::path::PathBuf;
 
+static RUN: std::sync::OnceLock<crate::places::Places> = std::sync::OnceLock::new();
+
+pub(crate) fn hold_for_run(p: crate::places::Places) {
+    RUN.get_or_init(|| p);
+}
+
+pub(crate) fn held() -> Option<&'static crate::places::Places> {
+    RUN.get()
+}
+
 fn dir() -> PathBuf {
     std::env::temp_dir().join(format!("eravon-vault-machine-{}", std::process::id()))
 }
@@ -12,7 +22,7 @@ pub fn fresh() -> String {
     crate::glue::take_turn();
     crate::kdf::set_light(None);
     let ours = dir();
-    crate::places::hold_for_run(crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: Some(ours.clone()), user_home: None });
+    hold_for_run(crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: Some(ours.clone()), user_home: None });
     eravon_store::writer::machine_at(Some(store_dir()));
     let d = crate::home::machine_dir().expect("the test machine directory");
     let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());

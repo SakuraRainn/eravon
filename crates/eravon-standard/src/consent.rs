@@ -182,7 +182,7 @@ pub fn slot(
             };
             let what = match state {
                 Registration::NotHeld => format!("{}尚未登记", party.name()),
-                _ => "登记未能多端点核实".to_string(),
+                _ => "登记信息未能经多个节点核实".to_string(),
             };
             Err(Fault::Precheck {
                 gate: GATE_SIG,

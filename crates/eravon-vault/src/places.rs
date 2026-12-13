@@ -28,17 +28,9 @@ pub fn set_provisional(p: Places) -> bool {
     PROVISIONAL.set(p).is_ok()
 }
 
-#[cfg(any(test, feature = "testing"))]
-static RUN: OnceLock<Places> = OnceLock::new();
-
-#[cfg(any(test, feature = "testing"))]
-pub(crate) fn hold_for_run(p: Places) {
-    RUN.get_or_init(|| p);
-}
-
 pub fn get() -> &'static Places {
     #[cfg(any(test, feature = "testing"))]
-    if let Some(p) = RUN.get() {
+    if let Some(p) = crate::testing::held() {
         return p;
     }
     if let Some(p) = PLACES.get() {

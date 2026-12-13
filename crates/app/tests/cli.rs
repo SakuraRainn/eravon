@@ -125,7 +125,7 @@ fn an_answer_is_canonical_json_with_members_in_byte_order() {
 #[test]
 fn the_law_refuses_what_the_shell_hands_it_and_the_token_comes_back_verbatim() {
     let h = common::Home::new("down");
-    let r = h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", "1", "--endpoint", "wss://node.example/", "--chain", "31337", "--address", &h.address, "--passcode", common::PIN], |_| {});
+    let r = h.run(&["buyer-wallet-tx", "--tx", "0xabababababababababababababababababababababababababababababababab", "--data", h.data_s(), "--writer", "t", "--now", "1", "--endpoint", "wss://node.example/", "--chain", "31337", "--address", &h.address, "--passcode", common::PIN], |_| {});
     assert_eq!(r.code, 1, "{}", r.text);
     assert_eq!((r.get("reason"), r.get("layer"), r.get("downToken")), ("E_V_DOWN".into(), "A2".into(), "E_CHAIN_USAGE".into()), "{}", r.text);
 }
@@ -157,7 +157,7 @@ fn a_world_that_cannot_answer_is_not_a_world_that_answers_no() {
         p
     };
     let ep = format!("http://127.0.0.1:{port}");
-    let r = h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", "1", "--endpoint", &ep, "--chain", "31337", "--address", &h.address, "--passcode", common::PIN], |_| {});
+    let r = h.run(&["buyer-wallet-tx", "--tx", "0xabababababababababababababababababababababababababababababababab", "--data", h.data_s(), "--writer", "t", "--now", "1", "--endpoint", &ep, "--chain", "31337", "--address", &h.address, "--passcode", common::PIN], |_| {});
     assert_eq!(r.code, 4, "答不出该走 4:{}", r.text);
 }
 
@@ -169,7 +169,7 @@ fn a_rest_keys_file_is_misuse_by_its_flag_and_its_key_is_never_said_back() {
     let node = format!("http://127.0.0.1:{dead}");
     let run = |keys: &Path| {
         let keys = keys.to_str().expect("a path").to_string();
-        h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", "1", "--endpoint", &node, "--chain", "31337", "--address", &h.address, "--passcode", common::PIN, "--rest-keys", &keys], |_| {})
+        h.run(&["buyer-wallet-tx", "--tx", "0xabababababababababababababababababababababababababababababababab", "--data", h.data_s(), "--writer", "t", "--now", "1", "--endpoint", &node, "--chain", "31337", "--address", &h.address, "--passcode", common::PIN, "--rest-keys", &keys], |_| {})
     };
     let at = std::env::temp_dir().join(format!("eravon-cli-rest-keys-{}", std::process::id()));
     std::fs::create_dir_all(&at).expect("a folder");
@@ -218,7 +218,7 @@ fn every_verb_the_shell_runs_marks_the_trace_and_the_bases_it_leans_on_mark_thei
     let w = scratch("trace");
     let trace = w.join("trace.log");
     let o = Command::new(BIN)
-        .args(["buyer-vault-init", "--data", "d", "--writer", "t", "--now", "1758412800", "--passcode", common::PIN, "--phrase", common::PHRASE])
+        .args(["buyer-vault-init", "--chain", "1", "--data", "d", "--writer", "t", "--now", "1758412800", "--passcode", common::PIN, "--phrase", common::PHRASE])
         .current_dir(&*w)
         .env(eravon_os::HOME_VAR, w.join("home"))
         .env("ERAVON_TRACE", &trace)
@@ -318,7 +318,7 @@ fn every_flag_a_verb_asks_for_lives_in_the_flag_table() {
 #[test]
 fn the_verbs_are_counted_and_each_one_answers() {
     let names = eravon_cli::verbs::VERBS;
-    assert_eq!(names.len(), 198);
+    assert_eq!(names.len(), 244);
     let text = src("verbs_own.rs");
     for v in names {
         assert!(text.contains(&format!("\"{v}\" =>")), "{v} 没有分发的落点");

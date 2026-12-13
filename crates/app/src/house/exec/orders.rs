@@ -48,8 +48,25 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             Ok(said)
         })(),
         Step::OrderPaste => {
-            let (v, now) = (a.arg("v"), sh.desk.now());
-            v.and_then(|v| orders_do(sh, a, s, "贴入".into(), move |o, d, ad, _k| o.paste(d, ad, now, &v)))
+            let now = sh.desk.now();
+            let opt = |n: &str| a.opt(n).map(str::to_string).filter(|v| !v.is_empty());
+            let int = |n: &str| opt(n).map(|v| v.parse::<u64>().map_err(|_| format!("--{n} 要整数:{v}"))).transpose();
+            let opts = (|| {
+                let fees = match (opt("max-fee"), opt("priority-fee")) {
+                    (Some(m), Some(p)) => Some((m, p)),
+                    (None, None) => None,
+                    _ => return Err("--max-fee 与 --priority-fee 要两个一起给".to_string()),
+                };
+                Ok(eravon_cli::send::Opts { gas_limit: int("gas-limit")?, fees, wait: int("wait")?, nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table })
+            })();
+            let ask = opts.and_then(|opts| a.arg("v").and_then(|text| match (opt("listing"), opt("terms")) {
+                (Some(l), Some(t)) => Ok(crate::house::orders::PasteAsk { text, docs: Some((l, t)), id: opt("id"), opts }),
+                (None, None) => Ok(crate::house::orders::PasteAsk { text, docs: None, id: opt("id"), opts }),
+                _ => Err("清单与条款要一起给".to_string()),
+            }));
+            ask.and_then(|ask| {
+                orders_do(sh, a, s, "贴入".into(), move |o, d, ad, k| o.paste(d, ad, now, &ask, k, &crate::house::orders::shown_now))
+            })
         }
         Step::OrderOpen => {
             let (id, now) = (a.arg("id"), sh.desk.now());
@@ -58,13 +75,6 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         Step::OrderRow => {
             let (i, now) = (a.arg("instance"), sh.desk.now());
             i.and_then(|i| orders_do(sh, a, s, i.clone(), move |o, d, ad, _k| o.open_row(d, ad, now, &i)))
-        }
-        Step::OrderLabel => {
-            let now = sh.desk.now();
-            match (a.arg("buyer"), a.arg("v")) {
-                (Ok(b), Ok(v)) => orders_do(sh, a, s, v.clone(), move |o, d, ad, _k| o.set_label(d, ad, now, &b, &v)),
-                (Err(e), _) | (_, Err(e)) => Err(e),
-            }
         }
         Step::OrderPoll => {
             let now = sh.desk.now();

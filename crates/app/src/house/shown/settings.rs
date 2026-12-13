@@ -8,7 +8,7 @@ fn w(lang: Lang, k: Key) -> String {
     get(lang, k).0
 }
 
-pub const PHONE_GROUPS: [&[&str]; 2] = [&["security", "network", "tokens", "notify", "data"], &["general", "look", "about"]];
+pub const PHONE_GROUPS: [&[&str]; 2] = [&["security", "network", "tokens", "addrbook", "notify", "data"], &["general", "look", "about"]];
 
 pub fn section_word(lang: Lang, id: &str) -> String {
     w(
@@ -17,6 +17,7 @@ pub fn section_word(lang: Lang, id: &str) -> String {
             "security" => Key::PhoneSecSecurity,
             "network" => Key::SetNetwork,
             "tokens" => Key::SetSecTokens,
+            "addrbook" => Key::NavAddrbook,
             "notify" => Key::NavAlerts,
             "data" => Key::SetSecData,
             "general" => Key::SetSecGeneral,
@@ -61,18 +62,6 @@ pub fn backed_word(lang: Lang, r: &crate::identity::Row) -> (String, bool) {
 
 pub fn created_word(lang: Lang, r: &crate::identity::Row) -> String {
     if r.created == crate::identity::NO_CREATED { w(lang, Key::IdCreatedNone) } else { r.created.get(0..10).unwrap_or(&r.created).to_string() }
-}
-
-fn gas_lines(sh: &crate::shell::Shell, lang: Lang) -> Vec<String> {
-    let Some(st) = sh.desk.sh.seller.settings.as_ref() else { return Vec::new() };
-    let name = |c: u64| crate::house::coin::chain_name(c, sh.settings.chain(c).and_then(|x| x.name.as_deref()));
-    st.gas_chains
-        .iter()
-        .map(|(c, g)| match g {
-            Ok((wei, ..)) => format!("{} · {}", crate::house::coin::native(*c, lang, wei, crate::house::coin::Form::Full), name(*c)),
-            Err(e) => format!("{} · {}", name(*c), crate::house::refusal::line(lang, &e.name, &e.detail)),
-        })
-        .collect()
 }
 
 pub fn ledger_say(lang: Lang, seats: &[crate::roles::Role]) -> Option<String> {
@@ -128,7 +117,6 @@ pub fn identities(sh: &crate::shell::Shell, lang: Lang) -> Out {
         ("count", Out::N(reg.rows.len() as u64)),
         ("countWord", s(if reg.rows.len() > 1 { filln_in(lang, Key::CountN, &[&reg.rows.len().to_string()]) } else { w(lang, Key::IdOnlyOne) })),
         ("details", details.map_or(Out::Null, |d| pairs(&d))),
-        ("gas", Out::A(gas_lines(sh, lang).into_iter().map(s).collect())),
         ("ledgerSay", s(ledger_say(lang, &ledgers).unwrap_or_else(|| w(lang, Key::IdDeleteLedgerNone)))),
         ("ledgers", if ledgers.is_empty() { Out::Null } else { s(w(lang, Key::IdDeleteLedgers)) }),
         ("primaryName", s(primary_name)),
@@ -227,9 +215,84 @@ pub fn chains_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
     )
 }
 
+pub fn chain_tags(s: &eravon_vault::settings::Settings, chain: u64) -> Vec<(Key, eravon_ui::palette::Tone)> {
+    use eravon_ui::palette::Tone;
+    let mut tags = Vec::new();
+    if s.test_mode() {
+        tags.push((Key::ChainTagTest, Tone::Warn));
+    }
+    let trade = eravon_vault::chains::trade_chains(s);
+    if eravon_vault::chains::is_wallet(s, chain) {
+        tags.push((Key::ChainTagWallet, Tone::Grey));
+    }
+    if trade.first() == Some(&chain) {
+        tags.push((Key::ChainTagHome, Tone::Blue));
+    }
+    if trade.len() > 1 && eravon_vault::chains::publish_chain(s) == chain {
+        tags.push((Key::ChainTagPublish, Tone::Grey));
+    }
+    tags
+}
+
+pub fn gas_say(sh: &crate::shell::Shell, lang: Lang, chain: u64) -> String {
+    let Some(who) = sh.anchor else { return String::new() };
+    match sh.chain_gas.of(chain, &who) {
+        Some(crate::chainpages::Gas::Held(wei)) => {
+            let shown = crate::house::coin::figure_tip(lang, &wei.to_string(), Some(u64::from(eravon_literals::constants::NATIVE_DECIMALS))).shown;
+            match eravon_literals::constants::native_of(chain) {
+                Some(unit) => format!("{shown} {unit}"),
+                None => shown,
+            }
+        }
+        Some(crate::chainpages::Gas::Failed(why)) => filln_in(lang, Key::SetReadFailedNow, &[why]),
+        None => w(lang, Key::SetNotRead),
+    }
+}
+
+pub fn chain_says(sh: &crate::shell::Shell, lang: Lang, chain: u64) -> Vec<(&'static str, Out)> {
+    let kept = crate::action::chain::removable(sh, chain).err().and_then(crate::action::chain::kept_word).unwrap_or_default();
+    let trade = eravon_vault::chains::trade_chains(&sh.settings);
+    let home = trade.first() == Some(&chain);
+    let next = trade.get(1).filter(|_| home).map(|c| crate::house::coin::chain_name_in(lang, *c, sh.settings.chain(*c).and_then(|x| x.name.as_deref())));
+    let bridge = crate::house::flows::bridge_at(sh, chain).map_or(Out::Null, |b| {
+        let mut o = vec![("word", s(w(lang, crate::house::flows::to_word(&crate::house::flows::home_of(sh), chain))))];
+        if let Out::O(rows) = crate::house::flows::bridge_out(&b) {
+            o.extend(rows);
+        }
+        o.sort_by(|a, b| a.0.cmp(b.0));
+        Out::O(o)
+    });
+    let flows = sh.desk.sh.flows.as_ref().map(|f| f.on(&sh.desk.addr, chain).into_iter().map(|r| {
+        let (head, sub) = crate::house::flows::row_words(r);
+        obj(vec![("explorer", r.explorer.clone().map_or(Out::Null, s)), ("head", s(head)), ("id", s(r.flow.id.clone())), ("state", s(r.state.word())), ("sub", s(sub))])
+    }).collect()).unwrap_or_default();
+    vec![
+        ("bridge", bridge),
+        ("bridgeSheet", crate::house::flows::sheet_out(sh, lang, chain)),
+        ("flows", Out::A(flows)),
+        ("gasSay", s(gas_say(sh, lang, chain))),
+        ("home", Out::B(home)),
+        ("keptSay", s(kept)),
+        ("removeSay", s(next.map(|n| filln_in(lang, Key::ChainRemoveMoves, &[&n])).unwrap_or_default())),
+        ("tags", Out::A(chain_tags(&sh.settings, chain).into_iter().map(|(k, tone)| obj(vec![("tone", s(format!("{tone:?}").to_ascii_lowercase())), ("word", s(w(lang, k)))])).collect())),
+    ]
+}
+
 pub fn zone_example(lang: Lang, now: u64) -> String {
     let _ = lang;
     eravon_orders::when::minute(now)
+}
+
+fn update_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
+    use crate::update_phone::Seen;
+    let (state, line, url) = match &sh.update_phone.seen {
+        Seen::Current if sh.update_phone.by_hand => ("current", w(lang, Key::UpdateCurrent), Out::Null),
+        Seen::Unasked | Seen::Current => ("none", String::new(), Out::Null),
+        Seen::Asking => ("asking", w(lang, Key::UpdateChecking), Out::Null),
+        Seen::Newer { name, url } => ("newer", filln_in(lang, Key::UpdateFound, &[name.as_str()]), s(url)),
+        Seen::Unchecked(_) => ("unchecked", w(lang, Key::PhoneUpdateUnchecked), Out::Null),
+    };
+    obj(vec![("autoCheck", Out::B(sh.machine.update_check)), ("go", s(&w(lang, Key::PhoneUpdateGo))), ("line", s(&line)), ("state", s(state)), ("url", url)])
 }
 
 pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
@@ -244,6 +307,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     m.push(("archive", sh.archive.as_ref().map_or(Out::Null, |a| obj(vec![("records", Out::N(a.records as u64)), ("size", s(super::figure::size_say(a.bytes)))]))));
     m.push(("now", s(zone_example(lang, sh.desk.now()))));
     m.push(("selfCheck", s(sh.last.as_ref().map_or_else(|| w(lang, Key::PhoneSelfCheckNone), |r| crate::house::notice::landed::self_checked(r).head))));
+    m.push(("update", update_out(sh, lang)));
     m.push(("said", st_said(sh, lang)));
     m.push(("chainAdd", super::pay::chain_add_out(sh, lang)));
     m.sort_by(|a, b| a.0.cmp(b.0));
@@ -268,7 +332,7 @@ mod tests {
         for g in super::PHONE_GROUPS {
             for id in g {
                 assert!(!["company", "zikaron", "opening", "cli"].contains(id), "victim: a phone buyer offered a section the phone refuses: {id}");
-                if *id != "security" {
+                if !["security", "addrbook"].contains(id) {
                     assert!(super::section_of(id).is_some(), "{id} opens a house section");
                 }
                 for lang in [crate::house::i18n::Lang::Zh, crate::house::i18n::Lang::En] {

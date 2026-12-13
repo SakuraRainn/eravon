@@ -95,6 +95,10 @@ pub fn figure(lang: Lang, raw: &str, decimals: Option<u64>, form: Form) -> Strin
     tokens::figure(raw, known(decimals), form, words(lang))
 }
 
+pub fn short(lang: Lang, raw: &str, decimals: Option<u64>) -> String {
+    eravon_literals::units::pair(raw, known(decimals), None, words(lang)).0
+}
+
 pub fn figure_tip(lang: Lang, raw: &str, decimals: Option<u64>) -> eravon_ui::layer::Amount {
     let (shown, whole) = eravon_literals::units::pair(raw, known(decimals), None, words(lang));
     eravon_ui::layer::Amount::new(shown, whole)

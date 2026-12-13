@@ -124,15 +124,6 @@ pub(super) fn fund_setup(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(rows))
 }
 
-pub(super) fn wallet_send(c: &Ctx, f: &Flags) -> R<Out> {
-    let to = f.opt("--to").ok_or_else(|| Fault::Arg("要 --to".into()))?;
-    let again = f.opt("--to-again").ok_or_else(|| Fault::Arg("要 --to-again(再填一遍转入地址)".into()))?;
-    if !again.trim().eq_ignore_ascii_case(to.trim()) {
-        return Err(Fault::Down { layer: "P7", token: E_P7_AGAIN.into(), why: "两遍地址不一样".into() });
-    }
-    crate::buyer::withdraw_to(c, f)
-}
-
 pub const E_P7_AGAIN: &str = "E_P7_AGAIN";
 
 fn fund_setup_company(c: &Ctx, f: &Flags, path: &str) -> R<Out> {

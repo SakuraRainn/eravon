@@ -47,6 +47,7 @@ impl NameKey {
     }
 
     pub fn name(&self, l: Logical) -> String {
+        #[allow(unreachable_code)]
         let mut msg = Vec::with_capacity(64);
         msg.extend_from_slice(l.tag());
         msg.push(0);
@@ -55,7 +56,6 @@ impl NameKey {
         let hex = eravon::hexfmt::encode(&mac);
         hex.trim_start_matches("0x")[..l.width()].to_string()
     }
-
 }
 
 impl Drop for NameKey {

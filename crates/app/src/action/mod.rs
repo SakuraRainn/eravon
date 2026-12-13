@@ -98,6 +98,13 @@ pub enum Action {
     SetCliAnchor { to: crate::machine::CliAnchor },
     SetRefreshEvery { typed: String },
     SetCliDesktop { on: bool },
+    CheckUpdate,
+    FetchUpdate,
+    CancelUpdate,
+    OpenUpdate,
+    SetUpdateCheck { on: bool },
+    SetUpdateFetch { on: bool },
+    CheckPhoneUpdate { code: u64, auto: bool },
     SetCliAlone { lasts: crate::machine::Lasts, pin: crate::secret::Secret },
     CliAloneOff,
     FaceConsent { identity: String, role: String, pin: crate::secret::Secret },
@@ -211,12 +218,15 @@ impl Action {
             | Action::DeleteIdentity { .. }
             | Action::BackupKey { .. }
             | Action::SetCliDesktop { .. }
+            | Action::SetUpdateCheck { .. }
+            | Action::SetUpdateFetch { .. }
             | Action::SetCliAlone { .. }
             | Action::CliAloneOff
             | Action::CliPassAdd { .. }
             | Action::CliPassDrop { .. }
             | Action::FaceConsent { .. }
             | Action::AddRest { .. } => true,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::CheckPhoneUpdate { .. } => false,
             Action::RevealWords { .. } => false,
             Action::NameIdentity { .. } => false,
             Action::Show(_)
@@ -303,6 +313,7 @@ impl Action {
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H5,
             Action::SetCliAnchor { .. } => Feature::S4,
             Action::SetAppearance { .. } => Feature::H0,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::CheckPhoneUpdate { .. } => Feature::H1,
             Action::House(_) => Feature::H1,
         }
     }
@@ -365,6 +376,7 @@ pub enum Applied {
     RefreshEvery(u64),
     CliAnchorSet(crate::machine::CliAnchor),
     CliDesktopSet(bool),
+    Update(crate::update::Did),
     CliAloneSet(Option<Option<u64>>),
     CliPassAdded { pass: crate::secret::Secret, row: eravon_seal::credential::Row },
     CliPassDropped { tag: String },
@@ -556,6 +568,85 @@ fn said_settled(shell: &mut Shell, k: Kind) -> Applied {
     }
 }
 
+fn update_dir() -> Result<std::path::PathBuf, crate::fault::Fault> {
+    Ok(crate::update::dir_in(&crate::home::machine_dir()?))
+}
+
+fn update_check(shell: &mut Shell) -> Applied {
+    if !crate::update::may_go(shell.update.auto) {
+        return Applied::Update(crate::update::Did::Nothing);
+    }
+    if shell.tasks.in_flight(Kind::UpdateFetch) {
+        return Applied::Refused(Kind::UpdateCheck);
+    }
+    let dir = match update_dir() {
+        Ok(d) => d,
+        Err(f) => return shell.trouble(f),
+    };
+    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.stop.clone());
+    match shell.tasks.spawn(Kind::UpdateCheck, move || {
+        let got = crate::update::check(&src, here, &stop, &crate::update::name_here);
+        let at = crate::when::wall_secs();
+        crate::update::note_checked(&dir, at);
+        Ok(Done::Updated(Box::new(crate::update::Landed::Checked { at, got })))
+    }) {
+        Spawned::Started => {
+            if !matches!(shell.update.phase, crate::update::Phase::Ready(_)) {
+                shell.update.phase = crate::update::Phase::Checking;
+            }
+            Applied::Started(Kind::UpdateCheck)
+        }
+        Spawned::InFlight => Applied::Refused(Kind::UpdateCheck),
+    }
+}
+
+pub fn update_fetch_of(shell: &mut Shell, release: crate::update::Release) -> Applied {
+    if !crate::update::may_go(shell.update.auto) {
+        return Applied::Update(crate::update::Did::Nothing);
+    }
+    let dir = match update_dir() {
+        Ok(d) => d,
+        Err(f) => return shell.trouble(f),
+    };
+    shell.update.stop.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (src, stop, rel) = (crate::update::source(), shell.update.stop.clone(), release.clone());
+    match shell.tasks.spawn(Kind::UpdateFetch, move || {
+        let count = |done: u64, total: u64| crate::task::count(Kind::UpdateFetch, done >> 10, total >> 10);
+        let stage = |at: u8| crate::task::stage_at(Kind::UpdateFetch, at);
+        let got = crate::update::fetch(&src, &rel, &dir, &stop, &count, &stage);
+        Ok(Done::Updated(Box::new(crate::update::Landed::Fetched { release: rel, got })))
+    }) {
+        Spawned::Started => {
+            shell.update.phase = crate::update::Phase::Fetching(release);
+            Applied::Started(Kind::UpdateFetch)
+        }
+        Spawned::InFlight => Applied::Refused(Kind::UpdateFetch),
+    }
+}
+
+fn update_fetch(shell: &mut Shell) -> Applied {
+    match shell.update.release().cloned() {
+        Some(r) if !matches!(shell.update.phase, crate::update::Phase::Fetching(_)) => update_fetch_of(shell, r),
+        _ => Applied::Update(crate::update::Did::Nothing),
+    }
+}
+
+fn update_open(shell: &mut Shell) -> Applied {
+    let crate::update::Phase::Ready(r) = shell.update.phase.clone() else { return Applied::Update(crate::update::Did::Nothing) };
+    let did = crate::update::open_checked(&r, &crate::update::opener());
+    match &did {
+        crate::update::Did::Unmatched(_) => {
+            if let Some(dir) = r.path.parent() {
+                crate::update::clear(dir);
+            }
+            shell.update.phase = crate::update::Phase::Unknown;
+        }
+        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(r.path.display().to_string())),
+        _ => {}
+    }
+    Applied::Update(did)
+}
+
 pub fn behind(shell: &mut Shell, kind: Kind, work: impl FnOnce() -> Result<Done, crate::fault::Fault> + Send + 'static) -> Spawned {
     shell.tasks.spawn(kind, work)
 }
@@ -572,18 +663,11 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Spawned::InFlight => Applied::Refused(Kind::SelfCheck),
             }
         }
-        Action::Measure => {
-            let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else {
-                return shell.trouble(crate::fault::Fault::known(
-                    crate::fault::Known::NoHome,
-                    crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail001).to_string()),
-                ));
-            };
-            match shell.tasks.spawn(Kind::Archive, move || crate::house::measure(&root)) {
-                Spawned::Started => Applied::Started(Kind::Archive),
-                Spawned::InFlight => Applied::Refused(Kind::Archive),
-            }
-        }
+        Action::Measure => match remeasure(shell) {
+            None => shell.trouble(crate::fault::Fault::known(crate::fault::Known::NoHome, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail001).to_string()))),
+            Some(Spawned::Started) => Applied::Started(Kind::Archive),
+            Some(Spawned::InFlight) => Applied::Refused(Kind::Archive),
+        },
         Action::Quit => {
             for w in shell.words.iter_mut().flatten() {
                 w.clear();
@@ -607,7 +691,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             }
             Err(f) => shell.trouble(f),
         },
-        Action::NewIdentity => match crate::identity::fresh() {
+        Action::NewIdentity => match crate::identity::fresh().map(crate::house::forms::picks_kept) {
             Ok(f) => {
                 shell.new_words = Some(f);
                 Applied::FreshWords
@@ -873,6 +957,36 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Err(f) => shell.trouble(f),
             }
         }
+        Action::CheckUpdate => update_check(shell),
+        Action::FetchUpdate => update_fetch(shell),
+        Action::CancelUpdate => {
+            shell.update.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            Applied::Update(crate::update::Did::Cancelled)
+        }
+        Action::OpenUpdate => update_open(shell),
+        Action::CheckPhoneUpdate { code, auto } => {
+            if crate::update_phone::wanted(shell, auto) {
+                let (src, stop) = (crate::update::source(), shell.update.stop.clone());
+                let got = shell.tasks.spawn(Kind::UpdateCheck, move || Ok(Done::PhoneUpdate(crate::update_phone::check(&src, code, &stop), crate::when::wall_secs())));
+                crate::update_phone::began(shell, got, auto)
+            } else {
+                Applied::Update(crate::update::Did::Nothing)
+            }
+        }
+        Action::SetUpdateCheck { on } => match crate::machine::update(|m| m.update_check = on) {
+            Ok(m) => {
+                shell.machine = m;
+                Applied::Update(crate::update::Did::CheckSet(on))
+            }
+            Err(f) => shell.trouble(f),
+        },
+        Action::SetUpdateFetch { on } => match crate::machine::update(|m| m.update_fetch = on) {
+            Ok(m) => {
+                shell.machine = m;
+                Applied::Update(crate::update::Did::FetchSet(on))
+            }
+            Err(f) => shell.trouble(f),
+        },
         Action::SetCliAlone { lasts, .. } => match cli_alone_on(shell, lasts) {
             Ok(expires) => Applied::CliAloneSet(Some(expires)),
             Err(f) => shell.trouble(f),
@@ -938,7 +1052,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 return shell.trouble(crate::fault::Fault::known(crate::fault::Known::KeychainMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail002).to_string())));
             };
             let chains: Vec<(u64, Vec<String>)> = shell.settings.chains.iter().map(|c| (c.chain_id, chain::check_nodes(shell, c))).collect();
-            match shell.tasks.spawn(Kind::ChainGas, move || Ok(crate::chainpages::read_gas(chains, who))) {
+            let turn = shell.chain_gas.begin();
+            match shell.tasks.spawn(Kind::ChainGas, move || Ok(crate::chainpages::read_gas(chains, who, turn))) {
                 Spawned::Started => Applied::Started(Kind::ChainGas),
                 Spawned::InFlight => Applied::Refused(Kind::ChainGas),
             }
@@ -967,6 +1082,7 @@ pub struct Enqueued {
 
 
 mod archive;
+use self::archive::remeasure;
 pub mod chain;
 mod face;
 mod rest;
@@ -974,7 +1090,7 @@ mod home;
 mod identity;
 pub use self::identity::seats_with_entries;
 mod keys;
-mod office;
+pub(crate) mod office;
 
 fn set_zone(shell: &mut Shell, zone: crate::when::Zone) -> Result<crate::when::Zone, crate::fault::Fault> {
     shell.may_save_settings()?;

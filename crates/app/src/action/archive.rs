@@ -50,3 +50,8 @@ pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, cra
     shell.desk.nodes_touched = touched;
     Ok(shell.settings.endpoints().len())
 }
+
+pub(super) fn remeasure(shell: &mut Shell) -> Option<crate::task::Spawned> {
+    let root = shell.home.as_ref().map(|h| h.root().to_path_buf())?;
+    Some(crate::action::spawn_for(shell, Kind::Archive, move || crate::house::measure(&root)))
+}

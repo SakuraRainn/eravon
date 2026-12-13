@@ -37,6 +37,7 @@ fn main() -> ExitCode {
     eravon_literals::trace::entry(BIN, app::house::mark::FEATURE, args.first().map(String::as_str).unwrap_or(""));
     eravon_scan::evidence::keep_blocks_on_machine();
     eravon_scan::judged::keep_by(|| app::chainx::sealed_room().map(|r| r as std::sync::Arc<eravon_scan::judged::Room>));
+    app::own::update_host_taken();
     let verb = args.first().map(String::as_str);
     if verb != Some(seam::V_DRIVE) {
         return misuse(&Misuse::verb(verb));

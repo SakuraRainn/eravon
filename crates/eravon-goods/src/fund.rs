@@ -146,7 +146,7 @@ impl Hint {
     }
     pub fn say(&self) -> String {
         match self {
-            Hint::LargeDeposit { deposit, amount } => format!("每单押金 {} 不小于货款 {}:开着「允许买家自付 gas 开案」,任一买家开案都从金库拉这笔押金", deposit.to_dec(), amount.to_dec()),
+            Hint::LargeDeposit { deposit, amount } => format!("每单押金 {} 不小于货款 {}:开着「允许买家自付 Gas 开案」,任一买家开案都从金库拉这笔押金", deposit.to_dec(), amount.to_dec()),
             Hint::NewStandard { logic } => format!("标准已换代(现行逻辑合约 {logic}):金库要对新合约重新授权、重新登记"),
         }
     }

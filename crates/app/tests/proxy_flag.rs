@@ -113,7 +113,7 @@ struct Ran {
 
 fn read(h: &Home, node: u16, proxy: Option<&str>, env: &[(&str, String)]) -> Ran {
     let endpoint = format!("http://node.invalid:{node}");
-    let mut args = vec!["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--endpoint", &endpoint, "--chain", "31337", "--address", &h.address, "--passcode", PIN];
+    let mut args = vec!["buyer-wallet-tx", "--tx", "0xabababababababababababababababababababababababababababababababab", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--endpoint", &endpoint, "--chain", "31337", "--address", &h.address, "--passcode", PIN];
     if let Some(p) = proxy {
         args.extend(["--proxy", p]);
     }

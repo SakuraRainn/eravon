@@ -19,6 +19,8 @@ pub enum Fault {
     TxNotYet { tx_hash: String, waited: u64 },
     Named { name: &'static str, why: String },
     Group { stop: Box<Fault>, chains: Rows },
+    Waits { stop: Box<Fault>, flow: String, state: String, at: Option<u64> },
+    Told { stop: Box<Fault>, why: String },
 }
 
 impl Fault {
@@ -33,7 +35,7 @@ impl Fault {
             Fault::NotYet { .. } => "E_V_NOT_YET",
             Fault::Reverted { .. } => "E_V_REVERTED",
             Fault::Unconfirmed { .. } => "E_V_UNCONFIRMED",
-            Fault::Series { stop, .. } | Fault::Group { stop, .. } => stop.name(),
+            Fault::Series { stop, .. } | Fault::Group { stop, .. } | Fault::Waits { stop, .. } | Fault::Told { stop, .. } => stop.name(),
             Fault::Arg(_) => "E_V_ARG",
             Fault::SentVoid { .. } => "E_V_SENT_VOID",
             Fault::Unheard { .. } => "E_UNREACHABLE",
@@ -60,9 +62,9 @@ impl Fault {
                 format!("连发 {} 笔之后停下:{};已发出的是 {}", sent.len(), stop.detail(), list.join("、"))
             }
             Fault::SentVoid { tx_hash, nonce } => format!("本机先前直发的这一笔 {tx_hash}(nonce {nonce})没有节点持有、那一个 nonce 已被用掉,再也上不了链;这一次什么也没发,已记为作废,再跑同一条命令即重新发出"),
-            Fault::Unheard { why, .. } | Fault::Named { why, .. } => why.clone(),
+            Fault::Unheard { why, .. } | Fault::Named { why, .. } | Fault::Told { why, .. } => why.clone(),
             Fault::TxNotYet { tx_hash, waited } => format!("{tx_hash} 发出去了,等了 {waited} 秒还没上块;别再发这一笔,再跑同一条命令即先按哈希问它"),
-            Fault::Group { stop, .. } => stop.detail(),
+            Fault::Group { stop, .. } | Fault::Waits { stop, .. } => stop.detail(),
         }
     }
 
@@ -90,6 +92,14 @@ impl Fault {
                 m.push(("chains", Out::A(chains.0.clone())));
                 m
             }
+            Fault::Waits { stop, flow, state, at } => {
+                let mut m: Vec<(&'static str, Out)> = stop.extra();
+                m.push(("flow", Out::S(flow.clone())));
+                m.push(("nextAt", at.map_or(Out::Null, Out::N)));
+                m.push(("state", Out::S(state.clone())));
+                m
+            }
+            Fault::Told { stop, .. } => stop.extra(),
             Fault::Series { sent, stop } => {
                 let mut m: Vec<(&'static str, Out)> = stop.extra().into_iter().filter(|(k, _)| *k != "txs").collect();
                 m.push(("txs", Out::A(sent.iter().map(|(tx, word)| Out::O(vec![("chain", Out::S((*word).to_string())), ("tx", Out::S(tx.clone()))])).collect())));

@@ -17,6 +17,7 @@ pub struct Checked {
     pub presence: Presence,
     pub then: Then,
     pub former_on: Option<Vec<String>>,
+    pub wallet: Option<eravon_cli::deskops::chain::WalletCheck>,
 }
 
 pub fn open_here(shell: &mut Shell, root: &str) -> Result<crate::lock::Mode, crate::fault::Fault> {
@@ -88,6 +89,7 @@ pub(super) fn check_chain(shell: &mut Shell, cells: &[String], then: Then) -> Re
     let nodes = check_nodes(shell, &asked.chain);
     let cells = cells.to_vec();
     shell.desk.chain_check = None;
+    shell.desk.wallet_check = None;
     shell.desk.chain_saved = None;
     shell.desk.chain_last = None;
     let chain = asked.chain.chain_id;
@@ -95,10 +97,22 @@ pub(super) fn check_chain(shell: &mut Shell, cells: &[String], then: Then) -> Re
     let (data, me) = (shell.desk.data.clone(), shell.desk.addr.clone());
     let at = shell.desk.chain_at.clone();
     at.store(0, std::sync::atomic::Ordering::SeqCst);
+    if asked.kind == cs::Kind::Wallet {
+        if then == Then::Home {
+            return Err(Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::ErrEWALLETCHAIN).to_string())));
+        }
+        let coins = asked.coins.clone();
+        let started = shell.house_spawn(Kind::ChainCheck, crate::house::desk::Site::Page, crate::house::flow::Ask::Act, move |_| {
+            let wallet = eravon_cli::deskops::chain::wallet_check(chain, nodes, &coins, &|n| at.store(n, std::sync::atomic::Ordering::SeqCst));
+            let presence = Presence { verdicts: Vec::new(), guild_lane: None, block_ms: wallet.block_ms, decimals: wallet.decimals() };
+            crate::house::landed::Landed::ChainChecked(Box::new(Checked { cells, asked, presence, then, former_on: None, wallet: Some(wallet) }))
+        });
+        return Ok(if started { Spawned::Started } else { Spawned::InFlight });
+    }
     let started = shell.house_spawn(Kind::ChainCheck, crate::house::desk::Site::Page, crate::house::flow::Ask::Act, move |_| {
         let presence = eravon_cli::deskops::chain::presence_each(chain, nodes.clone(), &token, &|n| at.store(n, std::sync::atomic::Ordering::SeqCst));
         let former_on = (then == Then::Add && !me.is_empty() && eravon_cli::deskops::chain::passed(&presence)).then(|| eravon_cli::vaultverbs::rotate::former_on_ask(&data, &me, chain, Some(&nodes)).ok()).flatten();
-        crate::house::landed::Landed::ChainChecked(Box::new(Checked { cells, asked, presence, then, former_on }))
+        crate::house::landed::Landed::ChainChecked(Box::new(Checked { cells, asked, presence, then, former_on, wallet: None }))
     });
     Ok(if started { Spawned::Started } else { Spawned::InFlight })
 }
@@ -107,7 +121,74 @@ pub fn may_home(shell: &Shell) -> Result<(), Fault> {
     shell.may_save_settings()
 }
 
-pub fn checked(shell: &mut Shell, c: Checked) {
+pub fn wallet_banner(lang: crate::house::i18n::Lang, w: &eravon_cli::deskops::chain::WalletCheck) -> Option<String> {
+    use crate::house::i18n::{filln_in, get, Key};
+    use eravon_cli::deskops::chain::WalletRow as R;
+    Some(match w.first_failed()? {
+        R::Chain => get(lang, Key::WcChainMismatch).0,
+        R::Reach => get(lang, Key::ErrECHAINTRANSPORT).0,
+        R::Agree => get(lang, Key::SetCoSingle).0,
+        R::BaseFee => get(lang, Key::WcNoBaseFee).0,
+        R::Coins => {
+            let preset = eravon_literals::constants::network_of(w.chain);
+            let named: Vec<String> = w
+                .unread_coins()
+                .iter()
+                .map(|a| preset.and_then(|n| n.tokens.iter().find(|t| t.address.eq_ignore_ascii_case(a))).map_or_else(|| eravon_literals::units::short(a), |t| t.symbol.to_string()))
+                .collect();
+            filln_in(lang, Key::WcCoinsUnread, &[&named.join("\u{3001}")])
+        }
+    })
+}
+
+pub fn wallet_fault(w: &eravon_cli::deskops::chain::WalletCheck) -> Fault {
+    use eravon_cli::deskops::chain::WalletRow as R;
+    use crate::lang::{fill1, t, Key};
+    let said = || wallet_banner(crate::house::i18n::current(), w).unwrap_or_else(|| t(Key::ErrECHAINTRANSPORT).to_string());
+    match w.first_failed() {
+        Some(R::Chain) => Fault::known(Known::ChainShape, crate::lang::both_of(|| format!("{} · {}", said(), fill1(Key::WcChainAnswered, &w.other.unwrap_or_default().to_string())))),
+        Some(R::Reach | R::Agree) | None => Fault::known(Known::Unreachable, crate::lang::both_of(said)),
+        Some(R::BaseFee | R::Coins) => Fault::known(Known::ChainShape, crate::lang::both_of(said)),
+    }
+}
+
+fn wallet_checked(shell: &mut Shell, c: Checked, w: eravon_cli::deskops::chain::WalletCheck) {
+    shell.desk.wallet_check = Some((c.cells.clone(), w.clone()));
+    shell.desk.chain_last = Some((c.asked.chain.chain_id, c.presence.clone()));
+    shell.desk.chain_saved = None;
+    if !w.passed() {
+        shell.faults.push(wallet_fault(&w));
+        return;
+    }
+    if c.then != Then::Add {
+        return;
+    }
+    let saved = add_wallet(shell, &c, &w);
+    if let Err(f) = &saved {
+        shell.faults.push(f.clone());
+    }
+    shell.desk.chain_saved = Some(saved.as_ref().map(|_| c.asked.chain.chain_id).map_err(|f| crate::house::said_fault(f)));
+    if saved.is_ok() {
+        shell.settings_written();
+        shell.moved();
+        shell.endpoints_landed();
+        shell.chains_moved();
+    }
+}
+
+fn add_wallet(shell: &mut Shell, c: &Checked, w: &eravon_cli::deskops::chain::WalletCheck) -> Result<(), Fault> {
+    cs::may_add(&shell.settings, c.asked.chain.chain_id).map_err(|r| fault_of(&r))?;
+    eravon_cli::deskops::tokens::put_rows(&shell.desk.data, crate::house::seam::WRITER, crate::house::desk::wall_now(), &eravon_cli::deskops::chain::wallet_token_rows(&c.asked, w)).map_err(|n| token_fault(&n))?;
+    let (record, m) = (c.asked.chain.clone(), eravon_cli::deskops::chain::wallet_measured(w));
+    shell.commit_settings(|s| cs::put(s, record, m))?;
+    Ok(())
+}
+
+pub fn checked(shell: &mut Shell, mut c: Checked) {
+    if let Some(w) = c.wallet.take() {
+        wallet_checked(shell, c, w);
+        return;
+    }
     let judged = crate::chainpages::Judged { cells: c.cells.clone(), each: c.presence.verdicts.clone() };
     shell.desk.chain_check = Some(judged);
     shell.desk.chain_last = Some((c.asked.chain.chain_id, c.presence.clone()));
@@ -163,7 +244,7 @@ fn home(shell: &mut Shell, c: &Checked) -> Result<(), Fault> {
         cs::settle_one(s, record.chain_id, m);
         s.testing = false;
     })?;
-    shell.desk.wiz_chain = Some(c.asked.chain.chain_id);
+    shell.desk.wiz_chain = Some(eravon_vault::chains::Ground::On(c.asked.chain.chain_id));
     shell.desk.wiz_test = false;
     Ok(())
 }
@@ -229,23 +310,28 @@ pub fn kept_word(k: Kept) -> Option<String> {
         Kept::Owed => Some(t(Key::ChainKeptOwed).to_string()),
         Kept::Unread => Some(t(Key::ChainKeptUnread).to_string()),
         Kept::Rotating => Some(t(Key::ChainKeptRotating).to_string()),
-        Kept::NotAdded | Kept::Main | Kept::Only => None,
+        Kept::Records => Some(t(Key::ChainKeptRecords).to_string()),
+        Kept::Flowing => Some(t(Key::ChainKeptFlowing).to_string()),
+        Kept::Approved => Some(t(Key::ChainKeptApproved).to_string()),
+        Kept::Only => Some(t(Key::ChainKeptOnly).to_string()),
+        Kept::NotAdded => None,
     }
 }
 
 pub fn removable(shell: &Shell, chain: u64) -> Result<(), Kept> {
-    cs::removable(&shell.settings, chain, shell.desk.sh.left_on(chain))
+    cs::removable(&shell.settings, chain, shell.desk.sh.here_on(&shell.desk.addr, chain), shell.desk.sh.left_on(chain))
 }
 
 pub(super) fn remove_chain(shell: &mut Shell, chain: &str) -> Result<u64, Fault> {
     shell.may_save_settings()?;
     let c = chain.trim().parse::<u64>().map_err(|_| fault_of(&Refused::Whole(cs::CELL_CHAIN)))?;
-    if let Err(k) = removable(shell, c) {
+    if let Err(k) = cs::removable(&shell.settings, c, cs::here_on(&shell.desk.data, &shell.desk.addr, c), shell.desk.sh.left_on(c)) {
         return Err(match k {
             Kept::NotAdded => Fault::known(Known::ChainNotAdded, c.to_string()),
             k => Fault::known(Known::ChainKept, crate::lang::both_of(|| format!("{} {}", k.word(), kept_word(k).unwrap_or_default()).trim().to_string())),
         });
     }
+    eravon_cli::vaultverbs::rotate::chain_leaving(&shell.desk.data, &shell.desk.addr, c).map_err(|f| Fault::known(Known::ChainKept, f.detail()))?;
     let mut services: Vec<String> = Vec::new();
     shell.commit_settings(|s| services = cs::take_out(s, c))?;
     for service in services {

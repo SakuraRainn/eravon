@@ -159,6 +159,8 @@ pub struct Shell {
     pub wallet: Option<crate::house::wallet::Wallet>,
     pub buyer_home: Option<crate::house::buyer_home::BHome>,
     pub export: Option<crate::house::export::Export>,
+    pub addrbook: Option<crate::house::addrbook::Book>,
+    pub flows: Option<crate::house::flows::Flows>,
     pub queue: Option<crate::house::queue::View>,
     pub refreshes: Vec<crate::house::refresh::Seen>,
     pub refresh_at: Option<u64>,
@@ -178,6 +180,7 @@ pub struct Stash {
     pub bo: Option<Option<(String, crate::house::buyer_orders::Tab)>>,
     pub wallet: bool,
     pub export: Option<(bool, Option<String>)>,
+    pub addrbook: bool,
 }
 
 impl Shell {
@@ -188,6 +191,16 @@ impl Shell {
     }
 
 
+    pub fn here_on(&self, me: &str, chain: u64) -> eravon_vault::chains::Here {
+        let Some(f) = &self.flows else { return eravon_vault::chains::Here::default() };
+        let on = |swap: bool| f.mine(me).iter().any(|r| (r.flow.from == chain || r.flow.to == chain) && (r.flow.kind == eravon_literals::constants::FLOW_SWAP) == swap);
+        eravon_vault::chains::Here {
+            flowing: on(false),
+            unread: matches!(&f.rows, Some(Err(s)) if s.name == eravon_wallet::flows::E_FLOW_UNREAD),
+            approved: on(true),
+        }
+    }
+
     pub fn drop_reads(&mut self) {
         let mut s = std::mem::take(&mut self.stash);
         if self.seller.home.take().is_some() {
@@ -196,7 +209,7 @@ impl Shell {
         if let Some(o) = self.seller.orders.take() {
             s.orders = Some(o.order.map(|x| x.id));
         }
-        if let Some(c) = self.seller.cands.as_ref() {
+        if let Some(c) = self.seller.cands.take() {
             s.cands = Some(c.tab);
         }
         if self.buyer_home.take().is_some() {
@@ -206,10 +219,15 @@ impl Shell {
             s.bo = Some(b.open.map(|o| (o.instance, o.tab)));
         }
         if let Some(w) = self.wallet.as_mut() {
-            w.balances = None;
-            w.txs = None;
+            w.drop_data();
+            w.said = None;
+            w.sent_out = None;
             s.wallet = true;
         }
+        if self.addrbook.take().is_some() {
+            s.addrbook = true;
+        }
+        self.flows = None;
         if let Some(e) = self.export.take() {
             s.export = Some((e.buyer, e.sel));
         }
@@ -259,6 +277,8 @@ impl Default for Shell {
             wallet: None,
             buyer_home: None,
             export: None,
+            addrbook: None,
+            flows: None,
             queue: None,
             refreshes: Vec::new(),
             refresh_at: None,
@@ -358,7 +378,7 @@ impl Shell {
                 self.seat = s;
                 let page = self.seller.page();
                 let keep = match s {
-                    Seat::Buyer => matches!(page, None | Some(Page::Settings) | Some(Page::PayLink) | Some(Page::Orders) | Some(Page::Alerts) | Some(Page::Export) | Some(Page::Queue)),
+                    Seat::Buyer => matches!(page, None | Some(Page::Settings) | Some(Page::PayLink) | Some(Page::Orders) | Some(Page::Alerts) | Some(Page::Export) | Some(Page::Queue) | Some(Page::Addrbook)),
                     Seat::Seller => !matches!(page, Some(Page::PayLink) | Some(Page::Wallet)),
                 };
                 if !keep {
@@ -484,6 +504,7 @@ impl Shell {
             ("buyerOrders", self.buyer_orders.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())),
             ("buyerHome", self.buyer_home.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())),
             ("wallet", self.wallet.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())),
+            ("flows", self.flows.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())),
             ("export", self.export.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())),
             ("seat", Out::S(self.seat.name().to_string())),
             ("sheetOpen", Out::B(self.sheet_open)),
@@ -750,7 +771,7 @@ mod tests {
     #[test]
     fn the_same_error_neither_bumps_nor_lives_past_six_seconds() {
         let mut s = Shell::default();
-        let bad = || Toast { tone: crate::house::seller::Tone::Bad, head: "端点表还没配".into(), next: String::new(), detail: None };
+        let bad = || Toast { tone: crate::house::seller::Tone::Bad, head: "尚未配置节点".into(), next: String::new(), detail: None };
         s.at(100_000);
         s.toast(bad());
         s.at(103_000);

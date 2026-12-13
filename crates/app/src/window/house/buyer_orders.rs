@@ -7,6 +7,23 @@ use crate::house::shown::order::{judge_named, pick};
 
 const TRAIL_SHARE: f32 = 0.62;
 
+
+pub(super) fn buyer_list_cols(heads: &[String; 7], no: table::Col, co_col: bool) -> Vec<table::Column<'_>> {
+    let auto = |min: f32| table::Col::Auto { min, max: f32::MAX };
+    let mut cols = vec![
+        table::col(&heads[6], no),
+        table::col(&heads[0], super::who_col(eravon_ui::house::COL_WHO)),
+        table::col(&heads[1], eravon_ui::house::REST),
+        table::col_c(&heads[2], table::Col::Px(eravon_ui::house::COL_DEADLINE)),
+        table::col_c(&heads[5], super::STATE_COL),
+        table::col_r(&heads[3], auto(eravon_ui::house::COL_AMOUNT)),
+    ];
+    if co_col {
+        cols.push(table::col_r(&heads[4], auto(eravon_ui::house::COL_AMOUNT)));
+    }
+    cols.push(table::CHEV);
+    cols
+}
 impl Win {
     pub(super) fn buyer_orders_page(&mut self, ui: &mut egui::Ui) {
         let lang = crate::lang::lang();
@@ -54,27 +71,17 @@ impl Win {
                 let rows = shown.shown();
                 let mut open: Option<String> = None;
                 let co_col = rows.iter().any(|r| r.lf_gap.is_some());
-                let heads = [t(crate::house::i18n::Key::IdSeatAuthor), t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::OrdersColDeadline), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::BoColLfGap), t(crate::house::i18n::Key::SetZkState)];
+                let heads = [t(crate::house::i18n::Key::IdSeatAuthor), t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::OrdersColDeadline), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::BoColLfGap), t(crate::house::i18n::Key::SetZkState), t(crate::house::i18n::Key::OrdersColNo)];
                 let tip = |v: &str, r: &crate::house::buyer_orders::BRow| crate::house::coin::amount_tip(r.row.chain_id, lang, v, r.row.decimals, &r.row.token);
-                let auto = |min: f32| table::Col::Auto { min, max: f32::MAX };
-                let mut cols = vec![
-                    table::col(&heads[0], auto(eravon_ui::house::COL_WHO)),
-                    table::col(&heads[1], eravon_ui::house::REST),
-                    table::col_c(&heads[2], table::Col::Px(eravon_ui::house::COL_DEADLINE)),
-                    table::col_c(&heads[5], super::STATE_COL),
-                    table::col_r(&heads[3], auto(eravon_ui::house::COL_AMOUNT)),
-                ];
-                if co_col {
-                    cols.push(table::col_r(&heads[4], auto(eravon_ui::house::COL_AMOUNT)));
-                }
-                cols.push(table::CHEV);
-                let make = |i: usize| {
+                let cols_of = |lean: bool| buyer_list_cols(&heads, super::number_col(ui, rows.iter().map(|r| super::no_shown(lean, &r.row.number))), co_col);
+                let row_of = |lean: bool, i: usize| {
                         let r = &rows[i];
                         let name = crate::house::shown::bo::list_name(r, lang);
                         let (say, shade) = crate::house::shown::order::row_pill(r, lang, crate::house::shown::order::Past::Said);
                         let tone = super::tone(shade);
                         let mut cells = vec![
-                            table::Cell::Text(eravon_orders::table::short(&r.seller)),
+                            table::Cell::Mono(super::no_shown(lean, &r.row.number)),
+                            super::party_cell(&r.row.label, &r.seller),
                             table::Cell::Text(name),
                             table::Cell::Mono(super::day_or(r.row.deadline)),
                             table::Cell::Pill(say, tone),
@@ -90,8 +97,10 @@ impl Win {
                         cells.push(table::Cell::Chev);
                         table::Row { cells, click: true, gone: false, on: false }
                 };
+                let lean = super::squeezed(ui, "bo-list", self.shell.desk.rows_gen, &cols_of(false), rows.len(), |i| row_of(false, i));
+                let cols = cols_of(lean);
                 let none = t(crate::house::i18n::Key::OrdersNone);
-                if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Bo, rows.len())).then(|| table::table_with(ui, "bo-list", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), rows.len(), make)).and_then(|h| h.clicked) {
+                if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Bo, rows.len())).then(|| table::table_with(ui, "bo-list", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&none), rows.len(), |i| row_of(lean, i))).and_then(|h| h.clicked) {
                     open = Some(rows[i].row.instance.clone());
                 }
                 if let Some(i) = open {
@@ -471,7 +480,7 @@ impl Win {
                 });
                 super::casepages::bench_page(ui, tab, o.bench.as_ref(), o.judge.as_ref(), guild.as_deref(), &fees, r.row.chain.as_ref())
             }
-            Inner::Docs(tab) => super::casepages::papers_page(ui, tab, o.papers.as_ref(), &goods, &crate::house::orders::row_label(&r.row), &coin, &names),
+            Inner::Docs(tab) => super::casepages::papers_page(ui, tab, o.papers.as_ref(), &goods, &r.row.number, &coin, &names),
             Inner::History => {
                 super::history::page(ui, lang, "bo-history", &r.seller, &o.history, self.shell.house_in_flight(crate::task::Kind::History));
                 None
@@ -558,10 +567,14 @@ impl Win {
         let held = r.pack.is_some();
         let (mut bench, mut goods_doc, mut history) = (false, false, false);
         let (mut receipt_copy, mut receipt_qr) = (false, false);
+        let (mut party, mut browse) = (false, false);
+        let explorer = eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance);
         let mut seller_copied = None;
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
-                seller_copied = if r.seller.is_empty() { f.info(ui, &t(crate::house::i18n::Key::IdSeatAuthor), card::Show::Text("·")) } else { f.info(ui, &t(crate::house::i18n::Key::IdSeatAuthor), card::Show::Short(&r.seller)) };
+                seller_copied = f.info(ui, &t(crate::house::i18n::Key::OrdersColNo), card::Show::CopyAs(&r.row.number, &r.row.instance));
+                let seller_word = t(crate::house::i18n::Key::IdSeatAuthor);
+                party = if r.seller.is_empty() { f.info(ui, &seller_word, card::Show::Text("·")); party } else { Self::party_row(ui, f, &t(crate::house::i18n::Key::IdSeatAuthor), &r.seller, &r.row.label) };
                 history = f.go(ui, &t(crate::house::i18n::Key::PlHistory), "", !r.seller.is_empty(), "").clicked();
                 match crate::house::shown::bo::lf_gap_line(r, lang) {
                     Some((x, false)) => f.info(ui, &t(crate::house::i18n::Key::BoColLfGap), card::Show::Text(&x)),
@@ -590,6 +603,9 @@ impl Win {
             });
         });
         tell_copied(ui.ctx(), seller_copied);
+        if party {
+            self.party_open(&r.seller, &r.row.label);
+        }
         if let (true, Some(rc)) = (receipt_copy, &r.receipt) {
             ui.ctx().copy_text(rc.clone());
             tell_copied(ui.ctx(), Some(rc.clone()));
@@ -609,7 +625,7 @@ impl Win {
         let ops: Vec<&'static str> = acts.iter().copied().filter(|a| !used.contains(a)).collect();
         let seated = crate::house::complaint::buyer_may(r).is_ok();
         let mut complain = false;
-        if !ops.is_empty() || seated {
+        if !ops.is_empty() || seated || explorer.is_some() {
             card::section(ui, &t(crate::house::i18n::Key::OrdersOps), "", |ui| {
                 card::form(ui, |ui, f| {
                     for a in &ops {
@@ -620,11 +636,17 @@ impl Win {
                     if seated && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
                         complain = true;
                     }
+                    if explorer.is_some() {
+                        browse = super::orders::explorer_last(ui, f);
+                    }
                 });
             });
         }
         if complain {
             self.complaint_start();
+        }
+        if browse {
+            self.open_foreign(crate::house::opens::EXPLORER);
         }
         let mono = [t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvStateRaw)];
         let det = crate::house::shown::bo::detail_rows(r, &judge, lang);

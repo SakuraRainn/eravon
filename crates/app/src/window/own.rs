@@ -31,7 +31,7 @@ pub(super) fn no_amount(words: impl Into<String>) -> eravon_ui::layer::Amount {
 
 impl Win {
     pub(super) fn own_turn(&mut self, ctx: &egui::Context, now: f64) {
-        let _ = now;
+        self.update_turn(ctx, now);
         if !self.hx.woke {
             self.hx.woke = true;
             let wake = ctx.clone();
@@ -56,9 +56,31 @@ impl Win {
         }
     }
 
+    pub(super) fn own_update_go(&mut self, p: super::update::Press, now: f64, quiet: bool) {
+        use super::update::Press as P;
+        let a = match p {
+            P::Check => Action::CheckUpdate,
+            P::Fetch => Action::FetchUpdate,
+            P::Open => Action::OpenUpdate,
+            P::Cancel => Action::CancelUpdate,
+            P::AutoCheck(on) => Action::SetUpdateCheck { on },
+            P::AutoFetch(on) => Action::SetUpdateFetch { on },
+        };
+        if quiet {
+            let _ = apply(&mut self.shell, a);
+        } else {
+            let _ = self.act(a, now);
+        }
+    }
+
     pub(super) fn own_tag(&self, row: &crate::identity::Row) -> Option<&'static str> {
-        let _ = row;
-        None
+        const COUNT: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "9+"];
+        let others = match self.shell.desk.seat() {
+            crate::house::shell::Seat::Seller => &self.shell.desk.sh.seller.home.as_ref()?.others,
+            crate::house::shell::Seat::Buyer => &self.shell.desk.sh.buyer_home.as_ref()?.others,
+        };
+        let n = others.iter().find(|(id, _, _)| *id == row.id)?.2;
+        COUNT.get(n.saturating_sub(1).min(9) as usize).copied()
     }
 }
 
@@ -66,7 +88,7 @@ impl Win {
 
     pub(super) fn own_card_more(&self, seat: crate::roles::Role) -> Option<String> {
         let _ = seat;
-        self.house_gas_line()
+        None
     }
 
 }
@@ -93,6 +115,7 @@ impl Win {
 
     pub(super) fn own_net_go(&mut self, now: f64) {
         let _ = self.house(crate::house::act::Act::with(crate::house::action::Action::Refresh, &[]));
+        let _ = self.house(crate::house::act::Act::with(crate::house::action::Action::FlowList, &[("scan", "true")]));
         if self.own_gas_payer().is_some() {
             self.act(Action::ReadChainGas, now);
         }
@@ -102,6 +125,15 @@ impl Win {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum OwnChainPress {
     PastCases(bool),
+    Bridge(u64, u64),
+    Explorer(u64, usize),
+}
+
+pub(super) struct GasTail {
+    pub word: String,
+    pub lit: bool,
+    pub why: String,
+    pub press: OwnChainPress,
 }
 
 fn refused_words(r: &eravon_vault::chains::Refused) -> String {
@@ -138,9 +170,8 @@ impl Win {
         self.shell.settings.test_mode()
     }
 
-    pub(super) fn own_chain_tag(&self, chain: u64) -> Option<(String, PillTone)> {
-        let _ = chain;
-        self.shell.settings.test_mode().then(|| (t(Key::ChainTagTest).to_string(), PillTone::Warn))
+    pub(super) fn own_chain_tags(&self, chain: u64) -> Vec<(String, PillTone)> {
+        crate::house::shown::settings::chain_tags(&self.shell.settings, chain).into_iter().map(|(k, tone)| (t(k).to_string(), tone)).collect()
     }
 
     pub(super) fn own_chain_online(&self, chain: u64) -> Option<(String, PillTone, bool)> {
@@ -169,6 +200,27 @@ impl Win {
 
     pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
         self.house_chain_more(ui, f, chain)
+    }
+
+    pub(super) fn own_gas_row(&self, ui: &mut egui::Ui, f: &mut card::Form, title: &str, m: Mark, said: &eravon_ui::layer::Amount, tail: &GasTail) -> Option<OwnChainPress> {
+        let (_, hit) = f.line(ui, None, title, "", false, false, c(C::Ink), |ui| {
+            let hit = key::show(ui, key::Key::new(&tail.word, Role::Secondary).enabled(tail.lit).why(&tail.why)).clicked();
+            let (r, _) = ui.allocate_exact_size(egui::vec2(eravon_ui::tokens::MARK, eravon_ui::tokens::MARK), egui::Sense::hover());
+            eravon_ui::mark::paint_mark(ui.ctx(), ui.painter(), r.center(), m, eravon_ui::tokens::MARK);
+            let shown = ui.label(egui::RichText::new(&said.shown).font(Type::Note.font()).color(c(C::Ink2)));
+            let _ = eravon_ui::layer::amount_tip(shown, said);
+            hit
+        });
+        hit.then_some(tail.press)
+    }
+
+    pub(super) fn own_chain_gas_tail(&self, chain: u64) -> Option<GasTail> {
+        self.house_gas_tail(chain)
+    }
+
+    pub(super) fn own_net_frame(&mut self, ctx: &egui::Context, now: f64) {
+        let _ = self.shell.ensure(crate::house::run::Due::NetGas);
+        self.house_net_frame(ctx, now);
     }
 
     pub(super) fn own_net_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<OwnChainPress> {
@@ -241,11 +293,8 @@ impl Win {
     }
 
     pub(super) fn own_chain_presets(&self) -> Vec<(String, Vec<String>)> {
-        if self.shell.settings.test_mode() {
-            return Vec::new();
-        }
-        eravon_literals::constants::presets_of(eravon_literals::constants::PresetKind::Sheet)
-            .filter(|n| self.shell.settings.chain(n.chain_id).is_none())
+        eravon_vault::chains::presets_left(&self.shell.settings)
+            .into_iter()
             .map(|n| {
                 let mut cells = eravon_vault::chains::of_preset_cells(&n);
                 let name = crate::house::i18n::get_named(crate::lang::lang(), n.word).0;
@@ -253,6 +302,27 @@ impl Win {
                 (name, cells)
             })
             .collect()
+    }
+
+    pub(super) fn own_wallet_presets(&self) -> Vec<(String, Vec<String>, Vec<String>)> {
+        eravon_vault::chains::wallet_presets_left(&self.shell.settings)
+            .into_iter()
+            .map(|n| {
+                let mut cells = eravon_vault::chains::of_wallet_cells(&n);
+                let name = crate::house::i18n::get_named(crate::lang::lang(), n.word).0;
+                cells[eravon_vault::chains::CELL_NAME] = name.clone();
+                (name, cells, n.tokens.iter().map(|t| t.symbol.to_string()).collect())
+            })
+            .collect()
+    }
+
+    pub(super) fn own_wallet_check(&self, cells: &[String]) -> Option<eravon_cli::deskops::chain::WalletCheck> {
+        self.shell.desk.wallet_check.as_ref().filter(|(c, _)| c.as_slice() == cells).map(|(_, w)| w.clone())
+    }
+
+    pub(super) fn own_wallet_listed(&self, cells: &[String]) -> Option<String> {
+        let chain = cells.get(eravon_vault::chains::CELL_CHAIN)?.trim().parse::<u64>().ok()?;
+        self.shell.settings.chain(chain).map(|_| self.house_chain_name(chain))
     }
 
     pub(super) fn own_chain_judged(&self, cells: &[String]) -> Option<Vec<Option<String>>> {
@@ -275,6 +345,11 @@ impl Win {
         passed && chain.is_some_and(|c| self.shell.settings.chain(c).is_some())
     }
 
+    pub(super) fn own_chain_landed_wallet(&self) -> bool {
+        let cells = &self.typed.chain_cells;
+        self.own_wallet_check(cells).is_some_and(|w| w.passed()) && cells.get(eravon_vault::chains::CELL_CHAIN).and_then(|c| c.trim().parse::<u64>().ok()).is_some_and(|c| self.shell.settings.chain(c).is_some())
+    }
+
     pub(super) fn own_chain_wanted(&self, cells: &[String]) -> Vec<usize> {
         eravon_vault::chains::wanted(cells)
     }
@@ -289,6 +364,10 @@ impl Win {
 
     pub(super) fn own_chain_add(&self, cells: &[String]) -> Action {
         Action::AddChain { cells: cells.to_vec() }
+    }
+
+    pub(super) fn own_chain_check(&self, cells: &[String]) -> Action {
+        Action::CheckChain { cells: cells.to_vec() }
     }
 }
 
@@ -308,17 +387,11 @@ impl Win {
 
     pub(super) fn own_backup_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<OwnBk> {
         let last = self.shell.machine.backup.as_ref();
-        let behind = self.backup_behind();
         let backup_say = match last {
             Some(b) => crate::when::when(b.at),
             None => t(Key::DataBackupNever).to_string(),
         };
         let _ = f.info(ui, t(Key::DataBackupLast), if last.is_some() { card::Show::Text(&backup_say) } else { card::Show::Empty(&backup_say) });
-        let _ = match (last, behind) {
-            (Some(_), Some(n)) if n > 0 => f.info(ui, t(Key::IdNotBacked), card::Show::Mark(Mark::Warn, &fill1(Key::U3EntriesCount, &n.to_string()))),
-            (Some(_), Some(_)) => f.info(ui, t(Key::IdNotBacked), card::Show::Text(t(Key::Nothing))),
-            _ => f.info(ui, t(Key::IdNotBacked), card::Show::Empty("\u{2014}")),
-        };
         None
     }
 
@@ -378,26 +451,24 @@ impl Win {
     }
 
     pub(super) fn own_network_row(&mut self, f: &mut card::Form, ui: &mut egui::Ui, salt: &str) {
-        let main = eravon_literals::constants::NETWORK_MAINNET.chain_id;
-        let custom = self.shell.settings.chains.first().filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !self.shell.settings.test_mode()).map(|c| c.chain_id);
+        let custom = eravon_vault::chains::home_record(&self.shell.settings).filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !self.shell.settings.test_mode()).map(|c| c.chain_id);
         let test = self.shell.desk.new_test;
-        let on = self.shell.desk.new_chain.unwrap_or(main);
-        let on_custom = custom.is_some_and(|c| c == on);
+        let on_custom = custom.is_some() && self.shell.desk.new_chain == custom;
         let mut chose = None;
         fields::off(ui, test, |ui| {
-            if super::house::first_run::choice_row(ui, f, &format!("{salt}-main"), t(Key::DeployMainnet), "", !test && !on_custom) {
-                chose = Some(main);
+            if super::house::first_run::choice_row(ui, f, &format!("{salt}-main"), t(Key::ChainFactoryPick), "", !test && !on_custom) {
+                chose = Some(None);
             }
             if let Some(c) = custom {
                 if super::house::first_run::choice_row(ui, f, &format!("{salt}-custom"), t(Key::SetTokensCustom), &self.house_chain_name(c), !test && on_custom) {
-                    chose = Some(c);
+                    chose = Some(Some(c));
                 }
             }
         });
         if let Some(c) = chose.filter(|_| !test) {
-            self.shell.desk.new_chain = Some(c);
+            self.shell.desk.new_chain = c;
         }
-        if f.switch(ui, t(Key::ChainTagTest), "", test, true) {
+        if f.switch(ui, t(Key::ChainTagTest), if test { t(Key::ChainSepoliaFull) } else { "" }, test, true) {
             self.shell.desk.new_test = !test;
         }
     }
@@ -413,9 +484,13 @@ impl Win {
         }
     }
 
+    pub(super) fn own_id_address(&self, row: Option<&crate::identity::Row>, seat: crate::roles::Role) -> Option<crate::key::Address> {
+        let _ = (row, seat);
+        self.shell.anchor
+    }
+
     pub(super) fn own_id_middle(&self) -> Option<(&'static str, Mark, String)> {
-        let (m, said) = self.house_gas_fact().map(|(m, a)| (m, a.shown)).unwrap_or_else(|| (Mark::Todo, t(Key::SetNotRead).to_string()));
-        Some((t(Key::IdGas), m, said))
+        None
     }
 
     pub(super) fn own_primary_how(&self, primary: Option<&crate::identity::Row>) -> Option<(String, String)> {
@@ -511,5 +586,35 @@ mod gate_word_tests {
         assert_eq!(w.word_of(Kind::Archive), task_key(Kind::Archive));
         asked(&mut w, &Action::Unlock { pin: Default::default() }, Kind::Vault);
         assert_eq!(w.word_of(Kind::Vault), task_key(Kind::Vault), "the gate itself is still named as the passcode work");
+    }
+}
+
+impl Win {
+    pub(super) fn own_book(&self) -> Option<crate::house::addrbook::Book> {
+        self.shell.desk.sh.addrbook.clone()
+    }
+
+    pub(super) fn own_book_none_yet(&self, ui: &mut egui::Ui, n: usize) -> bool {
+        self.none_yet(ui, crate::task::Kind::Addrbook, n)
+    }
+
+    pub(super) fn own_book_party(&self) -> Option<String> {
+        let d = &self.shell.desk.sh;
+        match self.shell.desk.seat() {
+            crate::house::shell::Seat::Seller => d.seller.orders.as_ref().and_then(|o| o.sel.clone()),
+            crate::house::shell::Seat::Buyer => d.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).map(|o| o.instance.clone()),
+        }
+    }
+
+    pub(super) fn own_book_write(&mut self, w: house::addrbook::BookWrite) {
+        use crate::house::action::Action as Step;
+        use house::addrbook::BookWrite as W;
+        match w {
+            W::Add { to, label } => self.step(Step::BookAdd, &[("to", to.as_str()), ("label", label.as_str())]),
+            W::Readdress { was, to } => self.step(Step::BookReaddress, &[("was", was.as_str()), ("to", to.as_str())]),
+            W::Rename { to, label } => self.step(Step::BookRename, &[("to", to.as_str()), ("label", label.as_str())]),
+            W::Remove { to } => self.step(Step::BookRemove, &[("to", to.as_str())]),
+            W::Party { instance, label } => self.step(Step::OrderLabel, &[("instance", instance.as_str()), ("label", label.as_str())]),
+        }
     }
 }

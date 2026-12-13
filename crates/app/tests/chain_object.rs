@@ -30,13 +30,19 @@ fn a_coin_on_one_chain_reads_that_chain_and_a_chain_never_added_is_refused_by_na
     eravon_vault::store::write_global(h.data_s(), &g).expect("the coin is listed on the added chain");
 
     let one = h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--token", common::TOKEN], |_| {});
-    assert!(one.out.member("chains").is_none(), "victim: one who asks a coin's balance in a home of two chains; it is read on the chain that lists it, not on every chain: {}", one.text);
-    assert!(!one.text.contains("E_UNCHECKED"), "the chain that does not list the coin is not read and fails nothing: {}", one.text);
-    assert_eq!(asked(&first), 0, "the chain that does not list the coin is never asked");
+    let coins_on = |c: u64| match one.out.member("chains") {
+        Some(eravon::json::Value::Arr(a)) => a.iter().filter(|p| p.member("chainId").and_then(|x| x.as_int()) == Some(c)).filter_map(|p| match p.member("coins") {
+            Some(eravon::json::Value::Arr(cs)) => Some(cs.iter().filter_map(|x| x.member("token").and_then(|t| t.as_str()).map(str::to_ascii_lowercase)).collect::<Vec<_>>()),
+            _ => None,
+        }).next(),
+        _ => None,
+    };
+    assert_eq!(coins_on(ADDED), Some(vec![common::TOKEN.to_ascii_lowercase()]), "victim: one who asks a coin's balance in a home of two chains; it is the row of the chain that lists it: {}", one.text);
+    assert_eq!(coins_on(own), Some(Vec::new()), "the chain that does not list the coin shows no coin row: {}", one.text);
     assert!(asked(&added) > 0, "the coin's own chain is asked");
 
     let stray = h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--token", common::TO], |_| {});
-    assert!(stray.text.contains("E_CHAIN_PICK"), "a coin no chain of the home lists asks for --chain by name: {}", stray.text);
+    assert!(stray.code != 0 && stray.text.contains("E_CHAIN_PICK"), "victim: one who asks a coin no chain of the home lists; refused by name, not an empty list: {}", stray.text);
 
     for c in ["10", "777"] {
         let off = h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--chain", c], |_| {});

@@ -43,6 +43,10 @@ pub mod task {
         TICKET.with(|x| *x.borrow_mut() = t);
     }
 
+    pub fn take_ticket() -> Option<(u64, Arc<AtomicU64>)> {
+        TICKET.with(|x| x.borrow_mut().take())
+    }
+
     pub fn ticket_void() -> bool {
         TICKET.with(|t| t.borrow().as_ref().map(|(at, now)| *at != now.load(Ordering::SeqCst)).unwrap_or(false))
     }

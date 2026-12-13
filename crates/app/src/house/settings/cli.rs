@@ -17,6 +17,7 @@ pub fn cli_word(s: &State) -> (&'static str, String) {
         State::Off => ("off", String::new()),
         State::Taken(what) => ("taken", what.clone()),
         State::Provided => ("provided", String::new()),
+        State::InstalledWithoutPath => ("unsupported", cli_path::WITHOUT_PATH.to_string()),
         State::Unsupported(why) => ("unsupported", why.clone()),
     }
 }

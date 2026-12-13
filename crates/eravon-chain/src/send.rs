@@ -1,7 +1,14 @@
+use crate::rlp;
 use crate::rpc::{Broke, Endpoint, Trouble};
 use crate::tx;
+use eravon::cryptox;
 use eravon::hexfmt;
 use eravon::json::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Form {
+    Registry,
+}
 
 pub const PRIORITY_FEE: u64 = 1_000_000_000;
 pub const MAX_FEE: u64 = 3_000_000_000;
@@ -23,6 +30,14 @@ pub enum NoGas<E> {
     NotText(Value),
     Unreadable(String),
     OverCap(u128),
+}
+
+pub fn estimate_call(from: &[u8; 20], to: &[u8; 20], data: &[u8]) -> Value {
+    Value::Obj(vec![
+        ("data".into(), Value::Str(hexfmt::encode(data))),
+        ("from".into(), Value::Str(hexfmt::encode(from))),
+        ("to".into(), Value::Str(hexfmt::encode(to))),
+    ])
 }
 
 pub fn estimate_gas<E>(
@@ -77,24 +92,25 @@ pub struct Fees {
     pub priority: u64,
     pub gas_limit: u64,
     pub from_chain: bool,
+    pub data: u128,
 }
 
 impl Fees {
     pub fn fallback() -> Fees {
-        Fees { max_fee: MAX_FEE, priority: PRIORITY_FEE, gas_limit: GAS_LIMIT, from_chain: false }
+        Fees { max_fee: MAX_FEE, priority: PRIORITY_FEE, gas_limit: GAS_LIMIT, from_chain: false, data: 0 }
     }
 
     pub fn of(base_fee: Option<u64>, tip: Option<u64>) -> Fees {
         let Some(base) = base_fee else { return Fees::fallback() };
         let priority = tip.map(|t| t.min(PRIORITY_FEE)).unwrap_or(PRIORITY_FEE);
-        Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true }
+        Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }
     }
 
     pub fn replacing(old: Fees, now: Fees) -> Fees {
         let up = |x: u64| x.saturating_mul(100 + REPLACE_BUMP_PERCENT).div_ceil(100).max(x.saturating_add(1));
         let max_fee = now.max_fee.max(up(old.max_fee));
         let priority = now.priority.max(up(old.priority)).min(max_fee);
-        Fees { max_fee, priority, gas_limit: old.gas_limit, from_chain: now.from_chain }
+        Fees { max_fee, priority, gas_limit: old.gas_limit, from_chain: now.from_chain, data: now.data }
     }
 
     pub fn with_estimate(self, estimate: u64) -> Fees {
@@ -105,9 +121,46 @@ impl Fees {
         Fees { gas_limit: plain_limit_for(estimate), ..self }
     }
 
-    pub fn cap_wei(self) -> u128 {
-        self.max_fee as u128 * self.gas_limit as u128
+    pub fn with_data(self, data: u128) -> Fees {
+        Fees { data, ..self }
     }
+
+    pub fn at_gas(self, gas: u64) -> u128 {
+        (self.max_fee as u128 * gas as u128).saturating_add(self.data)
+    }
+
+    pub fn cap_wei(self) -> u128 {
+        self.at_gas(self.gas_limit)
+    }
+
+    pub fn draft(self, chain_id: u64, to: [u8; 20], value: u128, data: &[u8]) -> Unsigned {
+        Unsigned { chain_id, nonce: u64::MAX, max_priority_fee: self.priority, max_fee: self.max_fee, gas: self.gas_limit, to, value, data: data.to_vec() }
+    }
+}
+
+pub const DATA_FEE_ORACLE: [u8; 20] = [0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f];
+
+pub fn data_fee<T>(tx: &Unsigned, ask: &mut dyn FnMut(&str, &Value) -> Result<Value, T>, shape: &dyn Fn(&str, &Value) -> T) -> Result<u128, T> {
+    let at = eravon::hexfmt::encode(&DATA_FEE_ORACLE);
+    let code = ask("eth_getCode", &Value::Arr(vec![Value::Str(at), Value::Str("latest".into())]))?;
+    let code = code.as_str().and_then(eravon::hexfmt::decode).ok_or_else(|| shape("eth_getCode", &code))?;
+    if code.is_empty() {
+        return Ok(0);
+    }
+    let bytes = tx.payload();
+    let word = |n: usize| {
+        let mut w = [0u8; 32];
+        w[24..].copy_from_slice(&(n as u64).to_be_bytes());
+        w
+    };
+    let mut data = eravon::cryptox::keccak256(b"getL1Fee(bytes)")[..4].to_vec();
+    data.extend_from_slice(&word(32));
+    data.extend_from_slice(&word(bytes.len()));
+    data.extend_from_slice(&bytes);
+    data.resize(4 + 64 + bytes.len().div_ceil(32) * 32, 0);
+    let fee = ask("eth_call", &crate::book::call_params(&DATA_FEE_ORACLE, &data, "latest"))?;
+    let answered = fee.as_str().and_then(eravon::hexfmt::decode).filter(|w| w.len() == 32 && w[..16].iter().all(|b| *b == 0));
+    answered.map(|w| u128::from_be_bytes(w[16..].try_into().unwrap_or([0; 16]))).ok_or_else(|| shape("eth_call", &fee))
 }
 
 pub fn tip_params(block: u64) -> Value {
@@ -143,6 +196,32 @@ pub fn base_fee_of(block: &Value) -> Option<u64> {
     u128::from_str_radix(body, 16).ok().and_then(|n| u64::try_from(n).ok())
 }
 
+pub fn read_fees(ep: &mut dyn Endpoint) -> Fees {
+    crate::seam();
+    let mut ask = |method: &str, params: &Value| crate::patience::ask(ep, method, params).ok().and_then(|w| crate::judge::read_as_decided(method, params, &w));
+    let Some(head) = ask("eth_blockNumber", &Value::Arr(vec![])).as_ref().and_then(|v| v.as_str().and_then(quantity)) else {
+        return Fees::fallback();
+    };
+    let block = Value::Arr(vec![Value::Str(format!("0x{head:x}")), Value::Bool(false)]);
+    let base = ask("eth_getBlockByNumber", &block).and_then(|b| base_fee_of(&b));
+    let tip = ask("eth_feeHistory", &tip_params(head)).and_then(|h| tip_of(&h));
+    Fees::of(base, tip)
+}
+
+pub fn read_head(ep: &mut dyn Endpoint) -> Option<u64> {
+    head_of(ep).ok()
+}
+
+pub fn head_of(ep: &mut dyn Endpoint) -> Result<u64, Trouble> {
+    crate::seam();
+    let params = Value::Arr(vec![]);
+    let w = crate::patience::ask(ep, "eth_blockNumber", &params)?;
+    crate::judge::read_as_decided("eth_blockNumber", &params, &w)
+        .as_ref()
+        .and_then(|v| v.as_str().and_then(quantity))
+        .ok_or_else(|| Trouble::Transport(Broke::Unread { method: "eth_blockNumber".into() }))
+}
+
 pub(crate) fn quantity(x: &str) -> Option<u64> {
     let body = x.strip_prefix("0x")?;
     if body.is_empty() || body.len() > 16 || !body.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -151,12 +230,204 @@ pub(crate) fn quantity(x: &str) -> Option<u64> {
     u64::from_str_radix(body, 16).ok()
 }
 
+pub fn fee_cap_wei() -> u128 {
+    Fees::fallback().cap_wei()
+}
+
+pub fn selector_anchor() -> [u8; 4] {
+    selector("anchor(bytes32)")
+}
+
+pub fn selector_anchor_many() -> [u8; 4] {
+    selector("anchorMany(bytes32[])")
+}
+
+fn selector(sig: &str) -> [u8; 4] {
+    let h = cryptox::keccak256(sig.as_bytes());
+    [h[0], h[1], h[2], h[3]]
+}
+
+pub fn registry_calldata(hashes: &[[u8; 32]]) -> Vec<u8> {
+    if hashes.len() == 1 {
+        let mut out = selector_anchor().to_vec();
+        out.extend_from_slice(&hashes[0]);
+        return out;
+    }
+    let mut out = selector_anchor_many().to_vec();
+    let mut head = [0u8; 32];
+    head[24..].copy_from_slice(&32u64.to_be_bytes());
+    out.extend_from_slice(&head);
+    let mut len = [0u8; 32];
+    len[24..].copy_from_slice(&(hashes.len() as u64).to_be_bytes());
+    out.extend_from_slice(&len);
+    for h in hashes {
+        out.extend_from_slice(h);
+    }
+    out
+}
+
+pub fn carried_calldata(entry: &[u8]) -> Vec<u8> {
+    let mut out = registry_calldata(&[cryptox::sha256(entry)]);
+    out.extend_from_slice(entry);
+    out
+}
+
+pub struct Unsigned {
+    pub chain_id: u64,
+    pub nonce: u64,
+    pub max_priority_fee: u64,
+    pub max_fee: u64,
+    pub gas: u64,
+    pub to: [u8; 20],
+    pub value: u128,
+    pub data: Vec<u8>,
+}
+
+impl Unsigned {
+    fn fields(&self) -> Vec<Vec<u8>> {
+        vec![
+            rlp::quantity(self.chain_id),
+            rlp::quantity(self.nonce),
+            rlp::quantity(self.max_priority_fee),
+            rlp::quantity(self.max_fee),
+            rlp::quantity(self.gas),
+            rlp::bytes(&self.to),
+            rlp::scalar(&self.value.to_be_bytes()),
+            rlp::bytes(&self.data),
+            rlp::list(&[]),
+        ]
+    }
+
+    pub fn payload(&self) -> Vec<u8> {
+        let mut p = vec![2u8];
+        p.extend_from_slice(&rlp::list(&self.fields()));
+        p
+    }
+
+    pub fn sign(&self, key: &[u8; 32]) -> Option<(Vec<u8>, [u8; 32])> {
+        let digest = cryptox::keccak256(&self.payload());
+        let (r, s, v) = cryptox::sign_digest(key, &digest)?;
+        let y = v.checked_sub(27)?;
+        let mut full = self.fields();
+        full.push(rlp::scalar(&[y]));
+        full.push(rlp::scalar(&r));
+        full.push(rlp::scalar(&s));
+        let mut raw = vec![2u8];
+        raw.extend_from_slice(&rlp::list(&full));
+        let hash = cryptox::keccak256(&raw);
+        Some((raw, hash))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Confirm {
     Included { status: u64, block_number: u64 },
     NotYet,
     Unreachable(String),
     Split { has: Vec<String>, not_yet: Vec<String> },
+}
+
+pub struct Sent {
+    pub tx: [u8; 32],
+    pub form: Form,
+    pub confirm: Confirm,
+}
+
+impl Sent {
+    pub fn anchored(&self) -> bool {
+        matches!(self.confirm, Confirm::Included { status: 1, .. })
+    }
+}
+
+pub fn anchor(
+    ep: &mut dyn Endpoint,
+    key: &[u8; 32],
+    chain_id: u64,
+    form: Form,
+    registry: Option<[u8; 20]>,
+    hashes: &[[u8; 32]],
+    calldata_override: Option<Vec<u8>>,
+    wait: std::time::Duration,
+) -> Result<Sent, Trouble> {
+    crate::seam();
+    let fees = read_fees(ep);
+    let hash = broadcast(ep, key, chain_id, form, registry, hashes, calldata_override, fees)?;
+    let confirm = confirm(ep, &hash, wait);
+    Ok(Sent { tx: hash, form, confirm })
+}
+
+#[derive(Debug)]
+pub enum NotSent {
+    Gas(NoGas<Trouble>),
+    Send(Trouble),
+    Nonce(Option<Value>),
+    Land(String),
+    Funds,
+    Broadcast([u8; 32], Trouble),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn anchor_estimated(
+    ep: &mut dyn Endpoint,
+    key: &[u8; 32],
+    chain_id: u64,
+    form: Form,
+    registry: Option<[u8; 20]>,
+    hashes: &[[u8; 32]],
+    calldata_override: Option<Vec<u8>>,
+    wait: std::time::Duration,
+) -> Result<(Sent, u64), NotSent> {
+    anchor_landed(ep, key, chain_id, form, registry, hashes, calldata_override, wait, None, &mut |_, _| Ok(()), &mut |_, _, _| Ok(()))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn anchor_landed(
+    ep: &mut dyn Endpoint,
+    key: &[u8; 32],
+    chain_id: u64,
+    form: Form,
+    registry: Option<[u8; 20]>,
+    hashes: &[[u8; 32]],
+    calldata_override: Option<Vec<u8>>,
+    wait: std::time::Duration,
+    nonce: Option<u64>,
+    land: &mut dyn FnMut(u64, &[u8; 32]) -> Result<(), String>,
+    funds: &mut dyn FnMut(&mut dyn Endpoint, u128, &[u8; 20]) -> Result<(), ()>,
+) -> Result<(Sent, u64), NotSent> {
+    crate::seam();
+    let fees = read_fees(ep);
+    let from = cryptox::address_of_privkey(key).ok_or(NotSent::Send(Trouble::Transport(Broke::KeyRange)))?;
+    let (to, data) = target(form, registry, hashes, calldata_override.clone(), from).map_err(NotSent::Send)?;
+    let call = estimate_call(&from, &to, &data);
+    let mut ask = |method: &str, params: &Value| -> Result<Value, Trouble> {
+        let w = crate::patience::ask(ep, method, params)?;
+        crate::judge::read_as_decided(method, params, &w).ok_or_else(|| Trouble::Transport(Broke::Unread { method: method.to_string() }))
+    };
+    let gas = {
+        let head = match ask("eth_blockNumber", &Value::Arr(vec![])) {
+            Ok(v) => v.as_str().and_then(quantity).ok_or_else(|| Trouble::Transport(Broke::Unread { method: "eth_blockNumber".into() })),
+            Err(Trouble::Node(m)) => Err(Trouble::Transport(Broke::Said(m))),
+            Err(t) => Err(t),
+        };
+        estimate_gas(|| head, |params| ask("eth_estimateGas", params), call, |t| !crate::said::refuses_the_call(t))
+    }
+    .map_err(NotSent::Gas)?;
+    let fees = fees.with_estimate(gas);
+    let shape = |method: &str, _: &Value| Trouble::Transport(Broke::Unread { method: method.to_string() });
+    let fees = fees.with_data(data_fee(&fees.draft(chain_id, to, 0, &data), &mut ask, &shape).map_err(NotSent::Send)?);
+    funds(&mut *ep, fees.cap_wei(), &from).map_err(|_| NotSent::Funds)?;
+    let nonce = match nonce {
+        Some(n) => n,
+        None => {
+            let v = crate::patience::ask(ep, "eth_getTransactionCount", &nonce_params(&from)).map_err(NotSent::Send)?;
+            tx::hex_qty(&v).ok_or_else(|| NotSent::Nonce(crate::wire::to_core(&v)))?
+        }
+    };
+    let (raw, hash) = sign_at(key, chain_id, form, registry, hashes, calldata_override, fees, nonce).map_err(NotSent::Send)?;
+    land(nonce, &hash).map_err(NotSent::Land)?;
+    submit(ep, &raw, &hash).map_err(|t| NotSent::Broadcast(hash, t))?;
+    let confirm = confirm(ep, &hash, wait);
+    Ok((Sent { tx: hash, form, confirm }, fees.gas_limit))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,6 +448,158 @@ pub fn unheld(on_chain: Option<u64>, mine: u64, none_included: impl FnOnce() -> 
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Earlier {
+    Included { tx: [u8; 32], status: u64, block_number: u64 },
+    Held { tx: [u8; 32] },
+    Void,
+    Unused { nonce: u64 },
+    Unread { tx: [u8; 32], said: String },
+}
+
+pub fn earlier(ep: &mut dyn Endpoint, from: &[u8; 20], sent: &[(u64, [u8; 32])]) -> Earlier {
+    crate::seam();
+    let last = sent.last().map(|(_, h)| *h).unwrap_or([0u8; 32]);
+    let unread = |said: String| Earlier::Unread { tx: last, said };
+    let by_hash = |h: &[u8; 32]| Value::Arr(vec![Value::Str(hexfmt::encode(h))]);
+    let receipt = |ep: &mut dyn Endpoint, h: &[u8; 32]| -> Result<Option<(u64, u64)>, String> {
+        let w = crate::patience::ask(ep, "eth_getTransactionReceipt", &by_hash(h)).map_err(|t| format!("eth_getTransactionReceipt {t:?}"))?;
+        if w.is_null() {
+            return Ok(None);
+        }
+        match (tx::qty_u64(&w, "status"), tx::qty_u64(&w, "blockNumber")) {
+            (Some(s), Some(b)) => Ok(Some((s, b))),
+            _ => Err(Broke::Unread { method: "eth_getTransactionReceipt".into() }.evidence()),
+        }
+    };
+    for (_, h) in sent {
+        match receipt(ep, h) {
+            Ok(Some((status, block_number))) => return Earlier::Included { tx: *h, status, block_number },
+            Ok(None) => {}
+            Err(said) => return unread(said),
+        }
+    }
+    for (_, h) in sent {
+        match crate::patience::ask(ep, "eth_getTransactionByHash", &by_hash(h)) {
+            Ok(w) if w.is_null() => {}
+            Ok(w) if w.member("hash").is_some() => return Earlier::Held { tx: *h },
+            Ok(w) => return unread(format!("eth_getTransactionByHash {}", crate::wire::write(&w))),
+            Err(t) => return unread(format!("eth_getTransactionByHash {t:?}")),
+        }
+    }
+    let latest = Value::Arr(vec![Value::Str(hexfmt::encode(from)), Value::Str("latest".into())]);
+    let on_chain = match crate::patience::ask(ep, "eth_getTransactionCount", &latest) {
+        Ok(w) => match tx::hex_qty(&w) {
+            Some(n) => n,
+            None => return unread(format!("eth_getTransactionCount {}", crate::wire::write(&w))),
+        },
+        Err(t) => return unread(format!("eth_getTransactionCount {t:?}")),
+    };
+    let mine = sent.iter().map(|(n, _)| *n).max().unwrap_or(0);
+    let mut heard: Option<Earlier> = None;
+    let judged = unheld(Some(on_chain), mine, || {
+        for (_, h) in sent {
+            match receipt(ep, h) {
+                Ok(None) => {}
+                Ok(Some((status, block_number))) => {
+                    heard = Some(Earlier::Included { tx: *h, status, block_number });
+                    return false;
+                }
+                Err(said) => {
+                    heard = Some(unread(said));
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    match judged {
+        Unheld::Void => Earlier::Void,
+        Unheld::Unused => Earlier::Unused { nonce: mine },
+        Unheld::Wait => heard.unwrap_or_else(|| unread("eth_getTransactionCount".into())),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn broadcast(
+    ep: &mut dyn Endpoint,
+    key: &[u8; 32],
+    chain_id: u64,
+    form: Form,
+    registry: Option<[u8; 20]>,
+    hashes: &[[u8; 32]],
+    calldata_override: Option<Vec<u8>>,
+    fees: Fees,
+) -> Result<[u8; 32], Trouble> {
+    crate::seam();
+    let (raw, hash) = sign_for(ep, key, chain_id, form, registry, hashes, calldata_override, fees)?;
+    submit(ep, &raw, &hash)?;
+    Ok(hash)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sign_for(
+    ep: &mut dyn Endpoint,
+    key: &[u8; 32],
+    chain_id: u64,
+    form: Form,
+    registry: Option<[u8; 20]>,
+    hashes: &[[u8; 32]],
+    calldata_override: Option<Vec<u8>>,
+    fees: Fees,
+) -> Result<(Vec<u8>, [u8; 32]), Trouble> {
+    crate::seam();
+    let from = cryptox::address_of_privkey(key).ok_or(Trouble::Transport(Broke::KeyRange))?;
+    let v = crate::patience::ask(ep, "eth_getTransactionCount", &nonce_params(&from))?;
+    let nonce = tx::hex_qty(&v).ok_or(Trouble::Transport(Broke::Unread { method: "eth_getTransactionCount".into() }))?;
+    sign_at(key, chain_id, form, registry, hashes, calldata_override, fees, nonce)
+}
+
+pub fn nonce_params(from: &[u8; 20]) -> Value {
+    Value::Arr(vec![Value::Str(hexfmt::encode(from)), Value::Str("pending".into())])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sign_at(
+    key: &[u8; 32],
+    chain_id: u64,
+    form: Form,
+    registry: Option<[u8; 20]>,
+    hashes: &[[u8; 32]],
+    calldata_override: Option<Vec<u8>>,
+    fees: Fees,
+    nonce: u64,
+) -> Result<(Vec<u8>, [u8; 32]), Trouble> {
+    let from = cryptox::address_of_privkey(key).ok_or(Trouble::Transport(Broke::KeyRange))?;
+    let (to, data) = target(form, registry, hashes, calldata_override, from)?;
+    let unsigned = Unsigned {
+        chain_id,
+        nonce,
+        max_priority_fee: fees.priority,
+        max_fee: fees.max_fee,
+        gas: fees.gas_limit,
+        to,
+        value: 0,
+        data,
+    };
+    unsigned.sign(key).ok_or(Trouble::Transport(Broke::Unsigned))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sign_plain(key: &[u8; 32], chain_id: u64, to: [u8; 20], value: u128, data: &[u8], fees: Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), Trouble> {
+    let unsigned = Unsigned { chain_id, nonce, max_priority_fee: fees.priority, max_fee: fees.max_fee, gas: fees.gas_limit, to, value, data: data.to_vec() };
+    unsigned.sign(key).ok_or(Trouble::Transport(Broke::Unsigned))
+}
+
+pub fn target(form: Form, registry: Option<[u8; 20]>, hashes: &[[u8; 32]], calldata_override: Option<Vec<u8>>, _from: [u8; 20]) -> Result<([u8; 20], Vec<u8>), Trouble> {
+    Ok(match form {
+        Form::Registry => {
+            let r = registry.ok_or(Trouble::Transport(Broke::NoRegistry))?;
+            (r, calldata_override.unwrap_or_else(|| registry_calldata(hashes)))
+        }
+    })
+}
+
 pub fn submit(ep: &mut dyn Endpoint, raw: &[u8], hash: &[u8; 32]) -> Result<(), Trouble> {
     crate::seam();
     let sent = ep.call("eth_sendRawTransaction", &Value::Arr(vec![Value::Str(hexfmt::encode(raw))]))?;
@@ -187,6 +610,10 @@ pub fn submit(ep: &mut dyn Endpoint, raw: &[u8], hash: &[u8; 32]) -> Result<(), 
     Ok(())
 }
 
+pub fn confirm(ep: &mut dyn Endpoint, hash: &[u8; 32], wait: std::time::Duration) -> Confirm {
+    confirm_each(&mut [ep], hash, wait, &RECEIPT_BACKOFF)
+}
+
 pub const RECEIPT_BACKOFF: [std::time::Duration; 4] = [
     std::time::Duration::from_millis(250),
     std::time::Duration::from_millis(500),
@@ -194,18 +621,177 @@ pub const RECEIPT_BACKOFF: [std::time::Duration; 4] = [
     std::time::Duration::from_millis(2000),
 ];
 
+#[derive(Clone)]
+enum Said {
+    Has((u64, u64)),
+    NotYet,
+    Odd,
+    Failed(String),
+    Lost,
+}
+
+fn said_of(asked: &Option<Result<crate::wire::W, Trouble>>) -> Said {
+    match asked {
+        None => Said::Lost,
+        Some(Err(e)) => Said::Failed(format!("{e:?}")),
+        Some(Ok(r)) if r.is_null() => Said::NotYet,
+        Some(Ok(r)) => match (tx::qty_u64(r, "status"), tx::qty_u64(r, "blockNumber")) {
+            (Some(status), Some(block_number)) => Said::Has((status, block_number)),
+            _ => Said::Odd,
+        },
+    }
+}
+
+fn still_open(said: &[(usize, Said)], pending: &[usize], places: &[String]) -> bool {
+    let mut has: Vec<((u64, u64), Vec<&str>)> = Vec::new();
+    for (i, s) in said {
+        if let Said::Has(r) = s {
+            match has.iter_mut().find(|(g, _)| g == r) {
+                Some((_, at)) => at.push(places[*i].as_str()),
+                None => has.push((*r, vec![places[*i].as_str()])),
+            }
+        }
+    }
+    let waiting = pending.iter().map(|i| places[*i].as_str());
+    has.iter().any(|(_, at)| crate::endpoints::distinct_places(at.iter().copied().chain(waiting.clone())) >= 2) || crate::endpoints::distinct_places(waiting) >= 2
+}
+
+fn two_alike(said: &[(usize, Said)], places: &[String]) -> bool {
+    said.iter().any(|(_, s)| matches!(s, Said::Has(r) if crate::endpoints::distinct_places(said.iter().filter(|(_, x)| matches!(x, Said::Has(y) if y == r)).map(|(j, _)| places[*j].as_str())) >= 2))
+}
+
+type Mail<R> = std::sync::Arc<std::sync::Mutex<Option<R>>>;
+
+fn mailboxes<R>(n: usize) -> Vec<Mail<R>> {
+    (0..n).map(|_| std::sync::Arc::new(std::sync::Mutex::new(None))).collect()
+}
+
+fn busy<R>(m: &Mail<R>) -> bool {
+    std::sync::Arc::strong_count(m) > 1
+}
+
+fn carried<R>(mail: &[Mail<R>]) -> Vec<(usize, R)> {
+    mail.iter().enumerate().filter(|(_, m)| !busy(m)).filter_map(|(i, m)| m.lock().unwrap_or_else(|e| e.into_inner()).take().map(|r| (i, r))).collect()
+}
+
+fn settled<R>(mail: &[Mail<R>], until: std::time::Instant) -> Vec<(usize, R)> {
+    while mail.iter().any(busy) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    carried(mail)
+}
+
+fn with_carried(came: Vec<(usize, Said)>, before: &[(usize, Said)]) -> Vec<(usize, Said)> {
+    let mut all = came;
+    let late: Vec<(usize, Said)> = before.iter().filter(|(i, _)| !all.iter().any(|(j, _)| j == i)).cloned().collect();
+    all.extend(late);
+    all
+}
+
+fn at_once<R: Clone + Send + 'static>(
+    eps: &mut [&mut dyn Endpoint],
+    mail: &[Mail<R>],
+    ask: impl Fn(&mut dyn Endpoint) -> R + Send + Sync + 'static,
+    lost: impl Fn() -> R,
+    mut enough: impl FnMut(&[(usize, &R)], &[usize]) -> bool,
+    answered: impl Fn(&R) -> bool,
+    kept: impl Fn(&R) -> bool,
+) -> Vec<(usize, R)> {
+    let ask = std::sync::Arc::new(ask);
+    let many = eps.len() > 1;
+    let mut at: Vec<usize> = Vec::new();
+    let mut items: Vec<crate::endpoints::Where<(Box<dyn Endpoint + Send>, Mail<R>), &mut dyn Endpoint>> = Vec::new();
+    for (i, ep) in eps.iter_mut().enumerate() {
+        if busy(&mail[i]) {
+            continue;
+        }
+        at.push(i);
+        let copy = if many { ep.another() } else { None };
+        items.push(match copy {
+            Some(c) => crate::endpoints::Where::Away((c, mail[i].clone())),
+            None => crate::endpoints::Where::Here(&mut **ep),
+        });
+    }
+    let away = ask.clone();
+    let seen = at.clone();
+    let got = crate::endpoints::until_enough_here(
+        items,
+        move |(mut ep, m): (Box<dyn Endpoint + Send>, Mail<R>)| {
+            let r = away(ep.as_mut());
+            *m.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.clone());
+            r
+        },
+        |ep: &mut dyn Endpoint| ask(ep),
+        lost,
+        |slots| {
+            let came: Vec<(usize, &R)> = seen.iter().zip(slots).filter_map(|(i, s)| s.as_ref().map(|r| (*i, r))).collect();
+            let pending: Vec<usize> = seen.iter().zip(slots).filter(|(_, s)| s.is_none()).map(|(i, _)| *i).collect();
+            enough(&came, &pending)
+        },
+        answered,
+    );
+    let came: Vec<(usize, R)> = at.into_iter().zip(got).filter_map(|(i, g)| g.filter(&kept).map(|g| (i, g))).collect();
+    for (i, _) in &came {
+        mail[*i].lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+    came
+}
+
+struct Heard {
+    latest: Vec<Option<Said>>,
+    ever_answered: bool,
+    last: Option<String>,
+}
+
+impl Heard {
+    fn take(&mut self, i: usize, s: &Said) {
+        match s {
+            Said::Lost => return,
+            Said::Has(_) | Said::NotYet => self.ever_answered = true,
+            Said::Odd => {
+                self.ever_answered = true;
+                self.last = Some(Broke::Unread { method: "eth_getTransactionReceipt".into() }.evidence());
+            }
+            Said::Failed(e) => self.last = Some(e.clone()),
+        }
+        self.latest[i] = Some(s.clone());
+    }
+
+    fn verdict(self, places: &[String], names: &[String]) -> Confirm {
+        let has: Vec<(String, (u64, u64))> = self.latest.iter().enumerate().filter_map(|(i, s)| match s {
+            Some(Said::Has(r)) => Some((places[i].clone(), *r)),
+            _ => None,
+        }).collect();
+        let has_names: Vec<String> = self.latest.iter().enumerate().filter(|(_, s)| matches!(s, Some(Said::Has(_)))).map(|(i, _)| names[i].clone()).collect();
+        let not_yet: Vec<String> = self.latest.iter().enumerate().filter(|(_, s)| matches!(s, Some(Said::NotYet))).map(|(i, _)| names[i].clone()).collect();
+        if !has.is_empty() {
+            match taken(&has, not_yet.len()) {
+                Taken::Counts((status, block_number)) => return Confirm::Included { status, block_number },
+                Taken::Split => return Confirm::Split { has: has_names, not_yet },
+                Taken::Differ => {}
+            }
+        }
+        match self.ever_answered {
+            true => Confirm::NotYet,
+            false => Confirm::Unreachable(self.last.unwrap_or_else(|| Broke::NoEndpoint.evidence())),
+        }
+    }
+}
+
 pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::time::Duration, backoff: &[std::time::Duration]) -> Confirm {
     if eps.is_empty() {
         return Confirm::Unreachable(Broke::NoEndpoint.evidence());
     }
     let deadline = std::time::Instant::now() + wait;
     let q = Value::Arr(vec![Value::Str(hexfmt::encode(hash))]);
-    let mut last: Option<String> = None;
-    let mut ever_answered = false;
+    let places: Vec<String> = eps.iter().map(|e| e.place()).collect();
+    let names: Vec<String> = eps.iter().map(|e| e.name()).collect();
+    let mail: Vec<Mail<Option<Result<crate::wire::W, Trouble>>>> = mailboxes(eps.len());
+    let heads_mail: Vec<Mail<Option<u64>>> = mailboxes(eps.len());
+    let mut heard = Heard { latest: vec![None; eps.len()], ever_answered: false, last: None };
     let mut round = 0usize;
     let split_pauses = crate::judge::not_yet_pauses();
     let mut split_rounds = 0usize;
-    let mut split: Option<(Vec<String>, Vec<String>)> = None;
     let mut seen = false;
     let mut base: Option<u64> = None;
     let mut watched = false;
@@ -214,54 +800,58 @@ pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::t
         let mut has: Vec<(String, (u64, u64))> = Vec::new();
         let mut has_names: Vec<String> = Vec::new();
         let mut not_yet: Vec<String> = Vec::new();
+        let mut odd = false;
         let mut cut = false;
-        let mut first_not_yet = false;
-        for (at, ep) in eps.iter_mut().enumerate() {
-            if !ask_receipt {
-                break;
+        if ask_receipt {
+            let before: Vec<(usize, Said)> = carried(&mail).into_iter().map(|(i, r)| (i, said_of(&r))).collect();
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if !wait.is_zero() && left.is_zero() {
+                cut = true;
             }
-            if at == 1 && !wait.is_zero() && !seen && has.is_empty() && not_yet.len() == 1 {
-                break;
-            }
-            let asked = if wait.is_zero() {
-                ep.call("eth_getTransactionReceipt", &q)
+            let within = (!wait.is_zero()).then(|| left.min(ONE_ASK));
+            let asked = if cut {
+                Vec::new()
             } else {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() {
-                    cut = true;
-                    break;
-                }
-                let left = left.min(ONE_ASK);
-                ep.call_within("eth_getTransactionReceipt", &q, left)
+                let q = q.clone();
+                let places = &places;
+                let before = &before;
+                at_once(
+                    eps,
+                    &mail,
+                    move |ep| Some(match within {
+                        None => ep.call("eth_getTransactionReceipt", &q),
+                        Some(left) => ep.call_within("eth_getTransactionReceipt", &q, left),
+                    }),
+                    || None,
+                    |came, pending| {
+                        let said = with_carried(came.iter().map(|(i, r)| (*i, said_of(r))).collect(), before);
+                        two_alike(&said, places)
+                            || (!wait.is_zero() && said.iter().any(|(_, s)| matches!(s, Said::NotYet)) && !still_open(&said, pending, places))
+                    },
+                    |r| matches!(r, Some(Ok(_))),
+                    Option::is_some,
+                )
             };
-            match asked {
-                Ok(r) if !r.is_null() => match (tx::qty_u64(&r, "status"), tx::qty_u64(&r, "blockNumber")) {
-                    (Some(status), Some(block_number)) => {
-                        ever_answered = true;
+            let beat = with_carried(asked.iter().map(|(i, r)| (*i, said_of(r))).collect(), &before);
+            for (i, s) in &beat {
+                heard.take(*i, s);
+                match s {
+                    Said::Has(receipt) => {
                         if !seen {
                             round = 0;
                         }
                         seen = true;
-                        has.push((ep.place(), (status, block_number)));
-                        has_names.push(ep.name());
+                        has.push((places[*i].clone(), *receipt));
+                        has_names.push(names[*i].clone());
                     }
-                    _ => {
-                        ever_answered = true;
-                        last = Some(Broke::Unread { method: "eth_getTransactionReceipt".into() }.evidence());
-                    }
-                },
-                Ok(_) => {
-                    ever_answered = true;
-                    first_not_yet |= at == 0;
-                    not_yet.push(ep.name());
+                    Said::Odd => odd = true,
+                    Said::NotYet => not_yet.push(names[*i].clone()),
+                    Said::Failed(_) | Said::Lost => {}
                 }
-                Err(e) => last = Some(format!("{e:?}")),
             }
         }
-        if !cut {
-            split = None;
-        }
         let none_had = has.is_empty();
+        let all_not_yet = ask_receipt && none_had && !odd && !not_yet.is_empty();
         if !has.is_empty() && !cut {
             match taken(&has, not_yet.len()) {
                 Taken::Counts((status, block_number)) => return Confirm::Included { status, block_number },
@@ -275,31 +865,27 @@ pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::t
                     }
                     None => return Confirm::Split { has: has_names, not_yet },
                 },
-                Taken::Split => split = Some((has_names, not_yet)),
-                Taken::Differ => {}
+                Taken::Split | Taken::Differ => {}
             }
         }
         let now = std::time::Instant::now();
         if now >= deadline {
-            if let Some((has, not_yet)) = split {
-                return Confirm::Split { has, not_yet };
+            for (i, r) in settled(&mail, deadline + ONE_ASK) {
+                heard.take(i, &said_of(&r));
             }
-            return match ever_answered {
-                true => Confirm::NotYet,
-                false => Confirm::Unreachable(last.unwrap_or_else(|| Broke::NoEndpoint.evidence())),
-            };
+            return heard.verdict(&places, &names);
         }
         let pause = backoff.get(round.min(backoff.len().saturating_sub(1))).map_or(std::time::Duration::ZERO, |p| (*p).min(deadline - now));
         round += 1;
-        if !watched && !wait.is_zero() && !seen && none_had && first_not_yet && !cut {
+        if !watched && !wait.is_zero() && !seen && all_not_yet && !cut {
             watched = true;
             base = crate::action::head_at_broadcast(hash);
             ask_receipt = base.is_none();
         }
         if !ask_receipt {
-            let head = crate::action::after_a_beat(pause, || head_within(&mut *eps[0], deadline));
-            match (head, base) {
-                (Some(h), Some(b)) if h <= b => continue,
+            let heads = crate::action::after_a_beat(pause, || heads_within(eps, &heads_mail, deadline, base));
+            match (heads.iter().flatten().max(), base) {
+                (Some(h), Some(b)) if *h <= b => continue,
                 _ => {
                     base = None;
                     ask_receipt = true;
@@ -341,13 +927,26 @@ pub fn counts(given: usize, not_yet: usize) -> bool {
     given >= 2 || (given == 1 && not_yet == 0)
 }
 
-fn head_within(ep: &mut dyn Endpoint, deadline: std::time::Instant) -> Option<u64> {
+fn heads_within(eps: &mut [&mut dyn Endpoint], mail: &[Mail<Option<u64>>], deadline: std::time::Instant, base: Option<u64>) -> Vec<Option<u64>> {
+    let _ = carried(mail);
     let left = deadline.saturating_duration_since(std::time::Instant::now());
     if left.is_zero() {
-        return None;
+        return Vec::new();
     }
     let left = left.min(ONE_ASK);
-    ep.call_within("eth_blockNumber", &Value::Arr(Vec::new()), left).ok().as_ref().and_then(crate::action::height)
+    let past = |h: &Option<u64>| matches!((h, base), (Some(h), Some(b)) if *h > b);
+    at_once(
+        eps,
+        mail,
+        move |ep| ep.call_within("eth_blockNumber", &Value::Arr(Vec::new()), left).ok().as_ref().and_then(crate::action::height),
+        || None,
+        |came, _| came.iter().any(|(_, h)| past(h)),
+        Option::is_some,
+        Option::is_some,
+    )
+    .into_iter()
+    .map(|(_, h)| h)
+    .collect()
 }
 
 pub const ONE_ASK: std::time::Duration = std::time::Duration::from_secs(5);
@@ -355,6 +954,17 @@ pub const ONE_ASK: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(test)]
 mod fee_tests {
     use super::*;
+
+    #[test]
+    fn a_transfer_value_is_written_whole_and_as_before_where_it_fit() {
+        let tx = |value: u128| Unsigned { chain_id: 1, nonce: 2, max_priority_fee: 3, max_fee: 4, gas: 21_000, to: [0x22; 20], value, data: Vec::new() };
+        for v in [0u64, 1, 0x7f, 0x80, 0xff, 0x100, u64::MAX] {
+            assert_eq!(tx(u128::from(v)).fields()[6], crate::rlp::quantity(v), "{v}");
+        }
+        let wide = u128::from(u64::MAX) + 1;
+        assert_eq!(tx(wide).fields()[6], [&[0x89u8, 1][..], &[0u8; 8]].concat(), "nine bytes, the leading one first");
+        assert_eq!(tx(u128::MAX).fields()[6], [&[0x90u8][..], &[0xffu8; 16]].concat());
+    }
 
     fn history(tips: &[u64]) -> Value {
         Value::Obj(vec![(
@@ -370,16 +980,32 @@ mod fee_tests {
         assert_eq!(tip_of(&history(&[])), None);
         assert_eq!(tip_of(&Value::Null), None);
         assert_eq!(tip_of(&Value::Obj(vec![("reward".into(), Value::Arr(vec![Value::Arr(vec![Value::Str("0xzz".into())])]))])), None);
-        assert_eq!(Fees::of(Some(10), Some(3)), Fees { max_fee: 23, priority: 3, gas_limit: GAS_LIMIT, from_chain: true });
+        assert_eq!(Fees::of(Some(10), Some(3)), Fees { max_fee: 23, priority: 3, gas_limit: GAS_LIMIT, from_chain: true, data: 0 });
         assert_eq!(Fees::of(Some(10), Some(PRIORITY_FEE * 3)).priority, PRIORITY_FEE);
         assert_eq!(Fees::of(Some(10), None).priority, PRIORITY_FEE);
-        assert_eq!(Fees::of(Some(0), Some(0)), Fees { max_fee: 0, priority: 0, gas_limit: GAS_LIMIT, from_chain: true });
+        assert_eq!(Fees::of(Some(0), Some(0)), Fees { max_fee: 0, priority: 0, gas_limit: GAS_LIMIT, from_chain: true, data: 0 });
         assert_eq!(Fees::of(Some(u64::MAX), Some(1)).max_fee, u64::MAX);
         assert_eq!(Fees::of(None, Some(1)), Fees::fallback());
         assert!(!Fees::fallback().from_chain);
         let even = Fees::of(Some(PRIORITY_FEE), Some(PRIORITY_FEE * 5));
         assert_eq!((even.max_fee, even.priority), (MAX_FEE, PRIORITY_FEE));
         assert!(even.from_chain);
+    }
+
+    #[test]
+    fn the_cap_is_the_gas_cap_and_the_data_charge_and_nothing_else_adds_it() {
+        let f = Fees { max_fee: 23, priority: 3, gas_limit: 45_000, from_chain: true, data: 0 };
+        assert_eq!(f.cap_wei(), 23 * 45_000, "a chain that charges no data: the gas cap alone");
+        let op = f.with_data(7_000);
+        assert_eq!(op.cap_wei(), 23 * 45_000 + 7_000, "a chain that charges for data: both");
+        assert_eq!(op.at_gas(30_000), 23 * 30_000 + 7_000, "an amount at a gas count carries the data charge once");
+        assert_eq!(Fees { max_fee: u64::MAX, gas_limit: u64::MAX, ..op.with_data(u128::MAX) }.cap_wei(), u128::MAX, "the widest never wraps");
+        assert_eq!(Fees::fallback().data, 0);
+        assert_eq!(Fees::of(Some(10), Some(3)).data, 0);
+        assert_eq!(op.with_estimate(30_000).data, 7_000, "a new limit keeps the charge");
+        assert_eq!(Fees::replacing(op, f.with_data(9_000)).data, 9_000, "a resend carries the charge read now");
+        let d = op.draft(10, [0x22; 20], 5, &[1, 2]);
+        assert_eq!((d.chain_id, d.nonce, d.max_priority_fee, d.max_fee, d.gas, d.to, d.value, d.data.as_slice()), (10, u64::MAX, 3, 23, 45_000, [0x22; 20], 5, &[1u8, 2][..]), "the transaction priced is the one sent, its nonce at the widest");
     }
 
     #[test]
@@ -425,6 +1051,170 @@ mod fee_tests {
         assert_eq!(base_fee_of(&Value::Obj(Vec::new())), None);
         assert_eq!(Fees::of(base_fee_of(&b("0x8000000000000000")), Some(1)).max_fee, u64::MAX, "doubled saturates");
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnChain {
+    pub hash: [u8; 32],
+    pub tx: [u8; 32],
+    pub block: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotSaid {
+    Head(Trouble),
+    Logs(crate::scan::Refusal),
+}
+
+impl NotSaid {
+    pub fn trouble(&self) -> Option<Trouble> {
+        use crate::scan::{Asked, Refusal};
+        match self {
+            NotSaid::Head(t) => Some(t.clone()),
+            NotSaid::Logs(Refusal::Unanswered { asked: Asked::Declined { said, .. }, .. }) => Some(Trouble::Node(said.clone())),
+            NotSaid::Logs(Refusal::Unanswered { asked: Asked::Broke { broke, .. }, .. }) => Some(Trouble::Transport(broke.clone())),
+            NotSaid::Logs(_) => None,
+        }
+    }
+
+    pub fn cut(&self) -> bool {
+        match self {
+            NotSaid::Logs(r) => r.cut(),
+            NotSaid::Head(_) => false,
+        }
+    }
+
+    pub fn evidence(&self) -> String {
+        match self {
+            NotSaid::Head(t) => format!("eth_blockNumber {t:?}"),
+            NotSaid::Logs(r) => format!("{}:{}", r.code(), r.detail()),
+        }
+    }
+}
+
+pub fn on_chain(ep: &mut dyn Endpoint, chain: u64, registries: &[[u8; 20]], from: &[u8; 20], hashes: &[[u8; 32]], start: u64) -> Result<Vec<OnChain>, NotSaid> {
+    if hashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    held(ep, chain, registries, from, hashes, start).map(|h| h.found)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub found: Vec<OnChain>,
+    pub latest: Option<u64>,
+}
+
+pub fn held(ep: &mut dyn Endpoint, chain: u64, registries: &[[u8; 20]], from: &[u8; 20], hashes: &[[u8; 32]], start: u64) -> Result<Held, NotSaid> {
+    crate::seam();
+    let head = head_of(ep).map_err(NotSaid::Head)?;
+    let t0 = crate::scan::topic0();
+    let filter = crate::scan::LogFilter { addresses: registries.to_vec(), topics: vec![crate::scan::Topic::One(t0), crate::scan::Topic::One(word_of(from)), crate::scan::Topic::Any] };
+    let logs = crate::scan::logs_over_window(ep, chain, &filter, start.min(head), head).map_err(NotSaid::Logs)?;
+    Ok(held_in(&logs, registries, from, hashes))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn held_among(ep: &mut dyn Endpoint, chain: u64, registries: &[[u8; 20]], lineage: &[[u8; 20]], from: &[u8; 20], hashes: &[[u8; 32]], start: u64, head: Option<u64>, nodes: &str) -> Result<Held, NotSaid> {
+    crate::seam();
+    let head = match head {
+        Some(h) => h,
+        None => head_of(ep).map_err(NotSaid::Head)?,
+    };
+    let filter = crate::scan::lineage_filter(registries, lineage);
+    let logs = crate::scan::logs_judged_over(ep, chain, &filter, start.min(head), head.max(start), nodes).map_err(NotSaid::Logs)?;
+    Ok(held_in(&logs, registries, from, hashes))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn held_among_asks(ep: &dyn Endpoint, chain: u64, registries: &[[u8; 20]], lineage: &[[u8; 20]], start: u64, head: u64, nodes: &str) -> Vec<crate::rpc::Ask<'static>> {
+    let filter = crate::scan::lineage_filter(registries, lineage);
+    crate::scan::log_asks(ep, chain, &filter, start.min(head), head.max(start), Some(nodes))
+}
+
+fn word_of(a: &[u8; 20]) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[12..].copy_from_slice(a);
+    w
+}
+
+fn anchors_of<'a>(logs: &'a [crate::wire::W], registries: &'a [[u8; 20]], senders: &'a [[u8; 32]]) -> impl Iterator<Item = ([u8; 32], Option<[u8; 32]>, u64)> + 'a {
+    let t0 = crate::scan::topic0();
+    let h32 = |w: Option<&crate::wire::W>| -> Option<[u8; 32]> { hexfmt::decode(w?.as_str()?)?.try_into().ok() };
+    logs.iter().filter_map(move |log| {
+        let address = log.member("address").and_then(|a| a.as_str()).and_then(hexfmt::decode);
+        let topics = log.member("topics").and_then(|t| t.as_arr()).unwrap_or(&[]);
+        let (Some(t), Some(s), Some(hash)) = (h32(topics.first()), h32(topics.get(1)), h32(topics.get(2))) else { return None };
+        if !address.is_some_and(|a| registries.iter().any(|r| a[..] == r[..])) || t != t0 || !senders.contains(&s) {
+            return None;
+        }
+        let block = log.member("blockNumber").and_then(|b| b.as_str()).and_then(quantity)?;
+        Some((hash, h32(log.member("transactionHash")), block))
+    })
+}
+
+fn held_in(logs: &[crate::wire::W], registries: &[[u8; 20]], from: &[u8; 20], hashes: &[[u8; 32]]) -> Held {
+    let mut out = Held::default();
+    let me = [word_of(from)];
+    for (hash, tx, block) in anchors_of(logs, registries, &me) {
+        let Some(tx) = tx else { continue };
+        out.latest = Some(out.latest.map_or(block, |l| l.max(block)));
+        if !hashes.contains(&hash) {
+            continue;
+        }
+        match out.found.iter_mut().find(|f| f.hash == hash) {
+            Some(f) if f.block <= block => {}
+            Some(f) => *f = OnChain { hash, tx, block },
+            None => out.found.push(OnChain { hash, tx, block }),
+        }
+    }
+    out.found.sort_by_key(|f| (f.block, f.hash));
+    out
+}
+
+pub fn latest_of(ep: &mut dyn Endpoint, chain: u64, registries: &[[u8; 20]], senders: &[[u8; 20]], hashes: &[[u8; 32]], start: u64) -> Result<Option<u64>, NotSaid> {
+    crate::seam();
+    if senders.is_empty() || hashes.is_empty() {
+        return Ok(None);
+    }
+    let head = head_of(ep).map_err(NotSaid::Head)?;
+    let words: Vec<[u8; 32]> = senders.iter().map(word_of).collect();
+    let t0 = crate::scan::topic0();
+    let filter = crate::scan::LogFilter { addresses: registries.to_vec(), topics: vec![crate::scan::Topic::One(t0), crate::scan::Topic::AnyOf(words.clone()), crate::scan::Topic::Any] };
+    let logs = crate::scan::logs_over_window(ep, chain, &filter, start.min(head), head).map_err(NotSaid::Logs)?;
+    Ok(latest_in(&logs, registries, &words, hashes))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn latest_among(ep: &mut dyn Endpoint, chain: u64, registries: &[[u8; 20]], lineage: &[[u8; 20]], senders: &[[u8; 20]], hashes: &[[u8; 32]], start: u64, head: Option<u64>, nodes: &str) -> Result<Option<u64>, NotSaid> {
+    crate::seam();
+    if senders.is_empty() || hashes.is_empty() {
+        return Ok(None);
+    }
+    let head = match head {
+        Some(h) => h,
+        None => head_of(ep).map_err(NotSaid::Head)?,
+    };
+    let filter = crate::scan::lineage_filter(registries, lineage);
+    let logs = crate::scan::logs_judged_over(ep, chain, &filter, start.min(head), head.max(start), nodes).map_err(NotSaid::Logs)?;
+    let words: Vec<[u8; 32]> = senders.iter().map(word_of).collect();
+    Ok(latest_in(&logs, registries, &words, hashes))
+}
+
+fn latest_in(logs: &[crate::wire::W], registries: &[[u8; 20]], words: &[[u8; 32]], hashes: &[[u8; 32]]) -> Option<u64> {
+    anchors_of(logs, registries, words).filter(|(hash, _, _)| hashes.contains(hash)).map(|(_, _, block)| block).max()
+}
+
+pub fn block_time(ep: &mut dyn Endpoint, number: u64) -> Result<u64, Trouble> {
+    crate::seam();
+    let w = crate::patience::ask(ep, "eth_getBlockByNumber", &block_time_params(number))?;
+    crate::wire::to_core(&crate::wire::project(&w, &["timestamp"]))
+        .and_then(|v| v.member("timestamp").and_then(|t| t.as_str()).and_then(quantity))
+        .ok_or_else(|| Trouble::Transport(Broke::Unread { method: "eth_getBlockByNumber".into() }))
+}
+
+pub fn block_time_params(number: u64) -> Value {
+    Value::Arr(vec![Value::Str(format!("0x{number:x}")), Value::Bool(false)])
 }
 
 #[cfg(test)]

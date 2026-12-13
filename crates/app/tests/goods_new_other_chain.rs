@@ -17,7 +17,7 @@ fn missing(r: &common::Ran) -> Vec<String> {
 #[test]
 fn a_new_id_on_a_chain_other_than_the_first_keeps_that_chains_token() {
     let mut h = Home::bare("goods-other");
-    let made = h.run(&["seller-vault-init", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
     assert_eq!(made.code, 0, "{} {}", made.text, made.err);
     h.address = made.get("address").to_ascii_lowercase();
     // SAFETY: this test binary holds one test; nothing else reads the environment meanwhile.

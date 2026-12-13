@@ -4,6 +4,19 @@ use crate::house::shell::{Shell, Toast};
 
 pub type Opener<'a> = &'a dyn Fn(&str) -> Result<(), String>;
 
+pub const EXPLORER: &str = "order-explorer";
+pub const FLOW_EXPLORER: &str = "flow-explorer";
+pub const DIRECT_EXPLORER: &str = "direct-explorer";
+pub const UPDATE_PAGE: &str = "update-page";
+
+pub fn opened_head(k: &str, full: &str) -> String {
+    match k {
+        "goods-page" => t(Key::UrlPageOpened),
+        EXPLORER | FLOW_EXPLORER | DIRECT_EXPLORER | UPDATE_PAGE => crate::fill!(Key::UrlExplorerOpened; full.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(full).to_string()),
+        _ => t(Key::UrlHomeOpened),
+    }
+}
+
 impl Shell {
     pub fn open_asked(&mut self, k: &str, open: Opener) {
         let Some((u, verdict)) = self.url_asked.take() else { return };
@@ -12,7 +25,7 @@ impl Shell {
         }
         let went = crate::house::platform::foreign_ok(&u).map_err(str::to_string).and_then(|full| open(&full).map(|()| full));
         let said = match went {
-            Ok(full) => Toast { tone: Tone::Ok, head: t(if k == "goods-page" { Key::UrlPageOpened } else { Key::UrlHomeOpened }), next: full, detail: None },
+            Ok(full) => Toast { tone: Tone::Ok, head: opened_head(k, &full), next: full, detail: None },
             Err(e) => Toast { tone: Tone::Bad, head: t(Key::UrlNotOpened), next: String::new(), detail: Some(e) },
         };
         self.toast(said);

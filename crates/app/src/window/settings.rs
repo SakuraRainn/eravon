@@ -70,18 +70,11 @@ impl Win {
         let all = crate::machine::CliAnchor::ALL;
         let cur = all.iter().position(|x| *x == self.shell.machine.cli_anchor).unwrap_or(0);
         let cells: Vec<seg::Cell> = all.iter().map(|x| seg::Cell::from(t(cli_anchor_label(*x)))).collect();
-        let live = eravon_cli::home::anchor_live(&self.shell.machine);
         let mut pick = None;
         stagger(ui, 2, |ui| {
             card::section(ui, t(Key::SetCliAnchoring), "", |ui| {
                 card::form(ui, |ui, f| {
-                    pick = f.with(ui, t(Key::SetCliAnchor), "", |ui| {
-                        let r = ui.add_enabled_ui(live, |ui| seg::seg(ui, "set-cli-anchor", &cells, cur));
-                        if !live {
-                            r.response.on_disabled_hover_text(t(Key::SetCliAnchorGrey));
-                        }
-                        r.inner.filter(|_| live)
-                    });
+                    pick = f.with(ui, t(Key::SetCliAnchor), "", |ui| house::cli_anchor_seg(ui, &self.shell.machine, &cells, cur));
                 });
             });
         });
@@ -103,6 +96,7 @@ impl Win {
             State::Off => (false, true, String::new()),
             State::Taken(what) => (false, true, fill1(Key::CliPathTakenSay, what)),
             State::Provided => (true, false, t(Key::CliPathProvidedSay).to_string()),
+            State::InstalledWithoutPath => (false, false, t(Key::CliPathWithoutPathSay).to_string()),
             State::Unsupported(_) => (false, false, t(Key::CliPathUnsupportedSay).to_string()),
         };
         let config = self.shell.ai_config.clone();
@@ -394,11 +388,14 @@ impl Win {
     }
 
     pub(super) fn net_sheet_open(&self) -> bool {
-        self.ux.chain_sheet
+        self.ux.chain_sheet || self.ux.chain_rm.is_some() || self.ux.find_from.is_some()
     }
 
     pub(super) fn net_sheets_clear(&mut self) {
         self.ux.chain_sheet = false;
+        self.ux.chain_rm = None;
+        self.ux.find_from = None;
+        self.ux.find_asked = false;
         self.ux.chain_asked = false;
         self.ux.chain_trouble = None;
     }
@@ -538,16 +535,11 @@ impl Win {
         }
     }
 
-    pub(super) fn backup_behind(&self) -> Option<u64> {
-        crate::machine::backup_behind(self.shell.machine.backup.as_ref(), self.shell.items_now)
-    }
-
     pub(super) fn backup_point(&self) -> (Mark, String) {
         let last = self.shell.machine.backup.as_ref();
         match (crate::firstrun::backup_point(last, self.shell.items_now, self.shell.machine.backup_failed), last) {
             (crate::firstrun::Shade::Red, _) => (Mark::Bad, t(Key::GapBackupFailed).to_string()),
-            (crate::firstrun::Shade::Amber, _) => (Mark::Warn, fill1(Key::GapBackupBehind, &self.backup_behind().unwrap_or(0).to_string())),
-            (crate::firstrun::Shade::Green, Some(b)) => (Mark::Ok, crate::when::when(b.at)),
+            (crate::firstrun::Shade::Amber | crate::firstrun::Shade::Green, Some(b)) => (Mark::Ok, crate::when::when(b.at)),
             (crate::firstrun::Shade::Grey, Some(b)) => (Mark::Todo, crate::when::when(b.at)),
             _ => (Mark::Todo, t(Key::GapBackupNever).to_string()),
         }
@@ -561,6 +553,7 @@ impl Win {
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| f.summary(ui, Glyph::Info, card::Tint::Blue, &title, None, build_kind(), |_| ()));
         });
+        self.update_card(ui, now);
         let points = self.checklist();
         let goes: Vec<Point> = vec![Point::Step(crate::nav::Step::Key), Point::Step(crate::nav::Step::Pin), Point::Backup];
         let mut go = None;

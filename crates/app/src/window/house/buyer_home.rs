@@ -63,14 +63,7 @@ impl Win {
         });
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 1)), since.to_bits(), 1, |ui| {
             let heads = [t(crate::house::i18n::Key::IdSeatAuthor), t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::OrdersColDeadline), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::SetZkState)];
-            let auto = |min: f32| table::Col::Auto { min, max: f32::MAX };
-            let cols = [
-                table::col(&heads[0], auto(eravon_ui::house::COL_HOME_WHO)),
-                table::col(&heads[1], eravon_ui::house::REST),
-                table::col_c(&heads[2], auto(eravon_ui::house::COL_HOME_DEADLINE)),
-                table::col_c(&heads[4], super::STATE_COL),
-                table::col_r(&heads[3], auto(eravon_ui::house::COL_HOME_AMOUNT)),
-            ];
+            let cols = buyer_home_cols(&heads);
             let generation = self.shell.desk.rows_gen;
             let make = |i: usize| {
                     let r = &h.orders[i];
@@ -78,7 +71,7 @@ impl Win {
                     let (say, shade) = crate::house::shown::order::row_pill(r, lang, crate::house::shown::order::Past::Unsaid);
                     let tone = super::tone(shade);
                     let cells = vec![
-                        table::Cell::Text(eravon_orders::table::short(&r.seller)),
+                        table::Cell::Short(eravon_orders::table::short(&r.seller)),
                         table::Cell::Text(name),
                         table::Cell::Mono(super::day_or(r.row.deadline)),
                         table::Cell::Pill(say, tone),
@@ -164,7 +157,7 @@ impl Win {
             None => eravon_ui::states::skeleton_lines(ui, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
         });
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 1)), since.to_bits(), 1, |ui| self.buyer_activity(ui, &h));
-        if let Some(g @ (super::NoteGo::Goods | super::NoteGo::Account)) = jump {
+        if let Some(g @ (super::NoteGo::Goods | super::NoteGo::Identity(_) | super::NoteGo::Flow(_))) = jump {
             self.note_jump(g);
         } else if let Some(super::NoteGo::Order(i)) = jump {
             self.step(Step::HomeOrder, &[("i", &i)]);
@@ -191,6 +184,7 @@ impl Win {
         let mut receive = false;
         let mut send_at: Option<(u64, Option<String>)> = None;
         let mut open_tx: Option<String> = None;
+        let mut txs_open = false;
         let key_name = match self.shell.identities.as_ref().and_then(|r| r.now().map(|(x, _)| x.label.clone())).filter(|l| !l.trim().is_empty()) {
             Some(l) => l,
             None => short(&w.me),
@@ -205,7 +199,13 @@ impl Win {
             }
         } else {
             let sums = w.sums();
-            receive |= worth_card(ui, &sums, &t(crate::house::i18n::Key::PlStepBalance), &format!("{} · {key_name}", t(crate::house::i18n::Key::WlCurrent)), &t(crate::house::i18n::Key::WlTokensTotal), &chain_said, &t(crate::house::i18n::Key::WlReceive), None);
+            let mut small: Vec<(String, String)> = sums.top.iter().filter_map(|c| sums.chains.iter().find(|x| x.0 == *c).and_then(|x| x.1.as_ref()).map(|u| (chain_said(*c), crate::house::coin::usd(u)))).collect();
+            if sums.unpriced > 0 {
+                small.push((String::new(), crate::house::i18n::filln(crate::house::i18n::Key::WlUnpricedN, &[&sums.unpriced.to_string()])));
+            }
+            let m = super::seller_wallet::Money { title: t(crate::house::i18n::Key::WlTokensTotal), sub: format!("{} · {key_name}", t(crate::house::i18n::Key::WlCurrent)), key: Some(t(crate::house::i18n::Key::WlReceive)), figure: crate::house::coin::usd(&sums.total), small, note: None };
+            receive |= super::seller_wallet::money_card(ui, &m, m.lines());
+            self.swap_flows(ui);
             let generation = self.shell.desk.rows_gen;
             for (chain, _, _) in &sums.chains {
                 let Some(p) = w.purse(*chain) else { continue };
@@ -236,27 +236,35 @@ impl Win {
         let heads = [t(crate::house::i18n::Key::WlColTime), t(crate::house::i18n::Key::OrdersOrder), t(crate::house::i18n::Key::WlColKind), t(crate::house::i18n::Key::OrdersAmount)];
         let generation = self.shell.desk.rows_gen;
         card::section(ui, &t(crate::house::i18n::Key::ExRows), "", |ui| match &w.txs {
-            Some(Ok(v)) => {
-                let amount = |x: &eravon_wallet::tx::Tx| {
-                    let dec = w.decimals_of(x.chain, &x.token);
-                    if x.amount.is_empty() { eravon_ui::layer::Amount::new("—", "—") } else if x.token.is_empty() { crate::house::coin::native_tip(x.chain, lang, &x.amount) } else { crate::house::coin::amount_tip(x.chain, lang, &x.amount, dec, &x.token) }
-                };
+            Some(Ok(all)) => {
+                let v = crate::house::wallet::txs_top(all);
+                let more = crate::house::wallet::txs_more(all);
+                let amount = |x: &eravon_wallet::tx::Tx| crate::house::shown::wallet::tx_amount_cell(&w, x, lang);
                 let cols = [table::col(&heads[0], table::Col::Px(eravon_ui::house::COL_TIME)), table::col(&heads[1], eravon_ui::house::REST), table::col(&heads[2], table::Col::Px(eravon_ui::house::COL_KIND)), table::col_r(&heads[3], table::Col::Auto { min: eravon_ui::house::COL_AMOUNT, max: f32::MAX }), table::CHEV];
                 let make = |i: usize| {
-                    let x = &v[i];
+                    let Some(x) = v.get(i) else { return table::Row { cells: vec![table::Cell::Empty, table::Cell::Text(t(crate::house::i18n::Key::WlTxMore)), table::Cell::Empty, table::Cell::Empty, table::Cell::Chev], click: true, gone: false, on: false } };
                     let kind = crate::house::wallet::kind_words(lang, &x.kind);
-                    let order = if x.order.is_empty() { "—".to_string() } else { super::short(&x.order) };
+                    let order = if x.order.is_empty() { "—".to_string() } else { eravon_literals::constants::order_number(x.chain, &x.order) };
                     table::Row { cells: vec![table::Cell::Mono(super::short_at(x.at)), table::Cell::Text(order), table::Cell::Text(kind), table::Cell::Amount(amount(x)), table::Cell::Chev], click: true, gone: false, on: false }
                 };
                 let none = t(crate::house::i18n::Key::HomeNone);
-                if let Some(i) = table::table_with(ui, "wl-txs", table::Spec::new(&cols, generation).head(true).empty(&none), v.len(), make).clicked {
-                    open_tx = Some(v[i].hash.clone());
+                if let Some(i) = table::table_with(ui, "wl-txs", table::Spec::new(&cols, generation).head(true).empty(&none), v.len() + usize::from(more), make).clicked {
+                    match v.get(i) {
+                        Some(x) => open_tx = Some(x.hash.clone()),
+                        None => txs_open = true,
+                    }
                 }
             }
             Some(Err(e)) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
             Some(Err(e)) => states::err_box(ui, "wl-txs", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
             None => eravon_ui::states::skeleton_lines(ui, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
         });
+        if txs_open {
+            self.step(Step::WlTxs, &[("open", "true")]);
+        }
+        if self.shell.desk.wl_txs.is_some() {
+            self.wallet_txs_sheet(ui.ctx(), &w);
+        }
         if w.open_tx.is_some() {
             self.tx_sheet(ui.ctx(), &w);
         }
@@ -267,6 +275,7 @@ impl Win {
         if w.sheet {
             self.wallet_sheet(ui.ctx(), &w, false);
         }
+        self.open_sheet(ui.ctx());
         if let Some((chain, token)) = send_at {
             self.open_send(chain, token.as_deref());
         }
@@ -312,13 +321,54 @@ impl Win {
         }
     }
 
+    fn wallet_txs_sheet(&mut self, ctx: &egui::Context, w: &crate::house::wallet::Wallet) {
+        let Some(f) = self.shell.desk.wl_txs.clone() else { return };
+        let lang = crate::lang::lang();
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let (mut q, mut range) = (f.q.clone(), (f.from.clone(), f.to.clone()));
+        let all: &[eravon_wallet::tx::Tx] = match &w.txs {
+            Some(Ok(v)) => v,
+            _ => &[],
+        };
+        let found = crate::house::wallet::txs_found(lang, all, &f);
+        let cols = [table::col("", table::Col::Px(eravon_ui::house::COL_TIME)), table::col("", eravon_ui::house::REST), table::col_r("", table::Col::Auto { min: eravon_ui::house::COL_AMOUNT, max: f32::MAX }), table::CHEV];
+        let generation = self.shell.desk.rows_gen;
+        let mut open: Option<String> = None;
+        let out = eravon_ui::sheet::show(ctx, eravon_ui::sheet::Spec::new("wl-txs-more", PICK_WIDE_W), &mut (), |ui, _| {
+            eravon_ui::sheet::title(ui, &t(crate::house::i18n::Key::WlTxMore), "");
+            search_row(ui, "wl-txs-search", &mut q, &t(crate::house::i18n::Key::WlTxHint), &mut range, crate::house::desk::wall_now());
+            match &found {
+                Ok(v) => {
+                    let make = |i: usize| {
+                        let x = v[i];
+                        let amount = crate::house::shown::wallet::tx_amount_cell(w, x, lang);
+                        table::Row { cells: vec![table::Cell::Mono(super::short_at(x.at)), table::Cell::Text(crate::house::shown::wallet::tx_title(x, lang)), table::Cell::Amount(amount), table::Cell::Chev], click: true, gone: false, on: false }
+                    };
+                    let none = t(crate::house::i18n::Key::HomeNone);
+                    if let Some(i) = table::table_with(ui, "wl-txs-more-rows", table::Spec::new(&cols, generation).empty(&none), v.len(), make).clicked {
+                        open = Some(v[i].hash.clone());
+                    }
+                }
+                Err(e) => states::err_box(ui, "wl-txs-more-said", &crate::house::refusal::line(lang, &e.name, &e.detail), "", &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+            }
+        }, |ui, _| key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked());
+        if let Some(h) = open {
+            self.step(Step::WlTx, &[("hash", &h)]);
+        }
+        if out.foot || out.esc {
+            self.step(Step::WlTxs, &[("open", "false")]);
+        } else if (q.as_str(), range.0.as_str(), range.1.as_str()) != (f.q.as_str(), f.from.as_str(), f.to.as_str()) {
+            self.step(Step::WlTxs, &[("q", &q), ("from", &range.0), ("to", &range.1)]);
+        }
+    }
+
     fn tx_sheet(&mut self, ctx: &egui::Context, w: &crate::house::wallet::Wallet) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let Some(x) = w.open_tx.as_ref().and_then(|h| w.tx(h)).cloned() else { return };
         let out = eravon_ui::sheet::show(ctx, eravon_ui::sheet::Spec::new("wl-tx", eravon_ui::metrics::MODAL_W), &mut (), |ui, _| {
             let kind = crate::house::wallet::kind_words(lang, &x.kind);
-            let order = if x.order.is_empty() { "—".to_string() } else { super::short(&x.order) };
+            let order = if x.order.is_empty() { "—".to_string() } else { eravon_literals::constants::order_number(x.chain, &x.order) };
             eravon_ui::sheet::title(ui, &format!("{kind} · {order}"), "");
             paint::text(ui, &eravon_orders::when::minute(x.at), eravon_ui::tokens::Type::Mono, c(C::Ink2));
             let st = crate::house::shown::wallet::status_word(lang, &x.status);
@@ -376,18 +426,13 @@ impl Win {
         let (on, token) = form.on.clone().unwrap_or_else(|| (w.chains().first().copied().unwrap_or_default(), None));
         let (mut amount, mut to) = (form.amount.clone(), form.to.clone());
         let mut again = self.shell.desk.wl_again.clone();
-        let differ = seller && !again.trim().is_empty() && !again.trim().eq_ignore_ascii_case(to.trim());
-        let mut again_focus = false;
-        if seller && self.shell.desk.wl_again_focus {
-            let pasted = ctx.input_mut(|i| {
-                let had = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
-                i.events.retain(|e| !matches!(e, egui::Event::Paste(_)));
-                had
-            });
-            if pasted {
-                self.shell.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Bad, head: t(crate::house::i18n::Key::WlNoPaste), next: String::new(), detail: None });
-            }
-        }
+        let book = self.shell.desk.sh.addrbook.clone().unwrap_or_default();
+        let mut from = self.shell.desk.wl_from.clone().filter(|(a, _)| eravon_addrbook::same(a, &to));
+        let vouched = book.vouches(&to);
+        let twice = seller && !vouched;
+        let differ = twice && !again.trim().is_empty() && !eravon_addrbook::same(&again, &to);
+        let seats: Vec<(String, String)> = book.others().iter().map(|h| (h.address.clone(), crate::house::shown::wallet::seat_label(lang, &h.label, h.role))).collect();
+        let saved: Vec<(String, String)> = book.list().iter().map(|e| (e.address.clone(), e.label.clone())).collect();
         let on_wallet = |s: crate::house::action::Action| self.shell.key_busy(crate::task::Kind::Wallet, s);
         let (all_busy, send_busy) = (on_wallet(crate::house::action::Action::WlAll), on_wallet(crate::house::action::Action::WlSend));
         let decimals = match &token {
@@ -418,31 +463,51 @@ impl Win {
         let empty = have.as_deref().is_none_or(|h| h == "0");
         let mut all_pressed = false;
         let all_word = t(crate::house::i18n::Key::WlMax);
+        let (seats_word, book_word, common_word, differ_word) = (t(crate::house::i18n::Key::WlSegSeats), t(crate::house::i18n::Key::NavAddrbook), t(crate::house::i18n::Key::WlCommon), t(crate::house::i18n::Key::ErrEP7AGAIN));
+        let picks: Vec<(String, String, String, bool)> = seats.iter().map(|(a, n)| (a.clone(), n.clone(), crate::fill!(crate::house::i18n::Key::WlFromSeat; n.clone()), true)).chain(saved.iter().map(|(a, n)| (a.clone(), n.clone(), crate::fill!(crate::house::i18n::Key::WlFromBook; n.clone()), false))).collect();
+        let shorts: Vec<String> = picks.iter().map(|(a, ..)| eravon_orders::table::short(a)).collect();
         let (_, send, close) = Self::sheet_with(ctx, "wl-send", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &crate::house::i18n::filln(crate::house::i18n::Key::WlSendCoin, &[&coin]), &chain_word);
-            field(ui, &t(crate::house::i18n::Key::OrdersAmount), None, |ui| {
-                let (_, all) = width::then(
-                    ui,
-                    |ui| {
-                        let all = key::key(ui, &all_word, Role::Secondary, !all_busy).clicked();
-                        paint::text(ui, &coin, Type::Note, c(C::Ink2));
-                        all
-                    },
-                    |ui, room| input::line_w(ui, &mut amount, "0", room),
-                );
-                all_pressed |= all;
-            });
-            field(ui, &t(crate::house::i18n::Key::WlTo), None, |ui| {
-                input::field(ui, &mut to, "0x…", ui.available_width(), input::Look { mono: true, ..input::Look::default() });
-            });
-            if seller {
-                field(ui, &t(crate::house::i18n::Key::WlToAgain), None, |ui| {
-                    again_focus = input::field(ui, &mut again, "0x…", ui.available_width(), input::Look { mono: true, bad: differ, ..input::Look::default() }).has_focus();
-                    if differ {
-                        states::hint_ex(ui, &t(crate::house::i18n::Key::ErrEP7AGAIN), true);
-                    }
+            eravon_ui::fields::stack(ui, |ui, st| {
+                st.field(ui, &t(crate::house::i18n::Key::OrdersAmount), None, None, |ui, _| {
+                    let (_, all) = width::then(
+                        ui,
+                        |ui| {
+                            let all = key::key(ui, &all_word, Role::Secondary, !all_busy).clicked();
+                            paint::text(ui, &coin, Type::Note, c(C::Ink2));
+                            all
+                        },
+                        |ui, room| input::line_w(ui, &mut amount, "0", room),
+                    );
+                    all_pressed |= all;
                 });
-            }
+                let side = from.as_ref().map(|(_, said)| said.clone()).unwrap_or_default();
+                let mut items: Vec<eravon_ui::menu::Item> = Vec::new();
+                for (i, (_, name, _, seat)) in picks.iter().enumerate() {
+                    let first = i == 0 || picks[i - 1].3 != *seat;
+                    if first && !*seat && !items.is_empty() {
+                        items.push(eravon_ui::menu::Item::Sep);
+                    }
+                    if first {
+                        items.push(eravon_ui::menu::Item::Head(if *seat { &seats_word } else { &book_word }));
+                    }
+                    items.push(eravon_ui::menu::Item::Row(if *seat { eravon_ui::menu::Row { label: name, sub: &shorts[i], ..Default::default() } } else { eravon_ui::menu::Row { label: name, trail: &shorts[i], ..Default::default() } }));
+                }
+                let rows: Vec<usize> = items.iter().enumerate().filter(|(_, it)| matches!(it, eravon_ui::menu::Item::Row(_))).map(|(k, _)| k).collect();
+                let (_, hit) = st.field(ui, &t(crate::house::i18n::Key::WlTo), None, Some((&side, false)), |ui, w| {
+                    eravon_ui::fields::joined(ui, &mut to, "0x…", w, eravon_ui::fields::Look { mono: true, ..Default::default() }, (!picks.is_empty()).then_some(|ui: &mut egui::Ui| eravon_ui::menu::inner_menu_key(ui, "wl-common", &common_word, eravon_ui::house::MENU_PICK_W, &items)))
+                });
+                if let Some((a, _, said, _)) = hit.flatten().and_then(|k| rows.iter().position(|r| *r == k)).and_then(|n| picks.get(n)) {
+                    to = a.clone();
+                    from = Some((a.clone(), said.clone()));
+                }
+                if twice {
+                    let told = differ.then_some((differ_word.as_str(), true));
+                    st.field(ui, &t(crate::house::i18n::Key::WlToAgain), None, told, |ui, w| {
+                        eravon_ui::fields::joined(ui, &mut again, "0x…", w, eravon_ui::fields::Look { mono: true, bad: differ, ..Default::default() }, None::<fn(&mut egui::Ui)>);
+                    });
+                }
+            });
             let mut rows: Vec<(String, kv::Val)> = Vec::new();
             if let Some(h) = &have {
                 rows.push((t(crate::house::i18n::Key::WlHave), kv::Val::Amount(tip(h))));
@@ -454,25 +519,27 @@ impl Win {
             }
             if !rows.is_empty() {
                 let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                kv::kv(ui, &refs);
+                eravon_ui::house::notes(ui, |ui| kv::kv(ui, &refs));
             }
             if let Some(Err(e)) = &can {
-                said_hint(ui, "buyer_home-said-2", lang, &e.name, &e.detail, false);
+                let (said, next) = crate::house::shown::wallet::all_refused(lang, e);
+                states::hint(ui, &said);
+                states::hint(ui, &next);
             }
             Self::sheet_said(ui, "wl-send-said", w.said.as_ref());
-            let ready = !send_busy && !empty && !amount.trim().is_empty() && !to.trim().is_empty() && (!seller || (!again.trim().is_empty() && !differ));
+            let ready = !send_busy && !empty && !amount.trim().is_empty() && !to.trim().is_empty() && (!twice || (!again.trim().is_empty() && !differ));
             Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::WlSend), Role::Commit, ready)));
         });
         self.shell.desk.wl_form = crate::house::desk::WlForm { on: Some((on, token.clone())), amount: amount.clone(), to: to.clone() };
         self.shell.desk.wl_again = again.clone();
-        self.shell.desk.wl_again_focus = again_focus;
+        self.shell.desk.wl_from = from;
         let token = token.unwrap_or_default();
         let ch = on.to_string();
         if close {
             self.step(Step::WlSheet, &[("open", "false")]);
         } else if all_pressed {
             self.step(Step::WlAll, &[("token", &token), ("to", to.trim()), ("chain", &ch)]);
-        } else if send && seller {
+        } else if send && twice {
             self.step(Step::WlSend, &[("token", &token), ("amount", amount.trim()), ("to", to.trim()), ("again", again.trim()), ("chain", &ch)]);
         } else if send {
             self.step(Step::WlSend, &[("token", &token), ("amount", amount.trim()), ("to", to.trim()), ("chain", &ch)]);
@@ -480,29 +547,15 @@ impl Win {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn worth_card(ui: &mut egui::Ui, sums: &crate::house::wallet::Sums, title: &str, sub: &str, total_word: &str, chain_said: &dyn Fn(u64) -> String, key_word: &str, extra: Option<(&str, String)>) -> bool {
-    let mut hit = false;
-    card::form(ui, |ui, f| {
-        f.summary(ui, Glyph::Vault, card::Tint::Blue, title, None, sub, |ui| {
-            hit = key::key(ui, key_word, Role::Secondary, true).clicked();
-        });
-        let mut facts: Vec<(String, String)> = vec![(total_word.to_string(), crate::house::coin::usd(&sums.total))];
-        for c in &sums.top {
-            if let Some(u) = sums.chains.iter().find(|x| x.0 == *c).and_then(|x| x.1.as_ref()) {
-                facts.push((chain_said(*c), crate::house::coin::usd(u)));
-            }
-        }
-        let refs: Vec<(&str, card::Fact)> = facts.iter().map(|(k, v)| (k.as_str(), card::Fact::Text(v.as_str()))).collect();
-        f.facts(ui, &refs);
-        if let Some((k, v)) = &extra {
-            f.info(ui, k, card::Show::Text(v));
-        }
-        if sums.unpriced > 0 {
-            f.note(ui, &crate::house::i18n::filln(crate::house::i18n::Key::WlUnpricedN, &[&sums.unpriced.to_string()]));
-        }
-    });
-    hit
+pub(super) fn buyer_home_cols(heads: &[String; 5]) -> [table::Column<'_>; 5] {
+    let auto = |min: f32| table::Col::Auto { min, max: f32::MAX };
+    [
+        table::col(&heads[0], super::who_col(eravon_ui::house::COL_HOME_WHO)),
+        table::col(&heads[1], eravon_ui::house::REST),
+        table::col_c(&heads[2], auto(eravon_ui::house::COL_HOME_DEADLINE)),
+        table::col_c(&heads[4], super::STATE_COL),
+        table::col_r(&heads[3], auto(eravon_ui::house::COL_HOME_AMOUNT)),
+    ]
 }
 
 fn coin_table(ui: &mut egui::Ui, id: &str, generation: u64, chain: u64, held: &[&eravon_wallet::balance::Coin], pressable: bool) -> Option<(usize, String)> {
@@ -580,3 +633,4 @@ impl HomeCard {
         }
     }
 }
+

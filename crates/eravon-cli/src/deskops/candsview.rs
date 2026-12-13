@@ -362,7 +362,7 @@ mod page_tests {
             (brief(a, Ok(summary(true, false, true, a)), None), "choosable"),
             (brief(a, Ok(summary(true, true, true, a)), None), "resign"),
             (brief(a, Ok(summary(false, false, true, a)), None), "closed"),
-            (brief(a, Err(Absent::Unreachable("端点表还没配".into())), None), "absent"),
+            (brief(a, Err(Absent::Unreachable("尚未配置节点".into())), None), "absent"),
             (brief(a, Ok(summary(true, false, false, a)), None), "noQuote"),
             (brief(a, Err(Absent::Succeeded { to: "0x00000000000000000000000000000000000000b2".into(), block: 7 }), None), "succeeded"),
             (brief(a, Ok(summary(true, false, true, a)), Some("kind".into())), "flawed"),

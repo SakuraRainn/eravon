@@ -15,6 +15,7 @@ pub struct Global {
     pub past_cases: bool,
     pub first_seats: Vec<(String, String)>,
     pub notify_all: bool,
+    pub others_off: bool,
     pub extra: Vec<(String, In)>,
 }
 
@@ -66,14 +67,15 @@ impl Default for Global {
             past_cases: false,
             first_seats: Vec::new(),
             notify_all: false,
+            others_off: false,
             extra: Vec::new(),
         }
     }
 }
 
-const GLOBAL_MEMBERS: [&str; 10] = ["buyerReady", "exportDir", "firstSeats", "lastWriter", "notifyAll", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
+const GLOBAL_MEMBERS: [&str; 11] = ["buyerReady", "exportDir", "firstSeats", "lastWriter", "notifyAll", "notifyOthers", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
 
-const IDENTITY_MEMBERS: [&str; 13] = ["company", "companyMode", "companyPast", "former", "formerOn", "handOn", "payout", "rotation", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
+const IDENTITY_MEMBERS: [&str; 14] = ["company", "companyMode", "companyPast", "flows", "former", "formerOn", "handOn", "payout", "rotation", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
 
 fn unknown_members(v: &In, known: &[&str]) -> Vec<(String, In)> {
     match v {
@@ -117,6 +119,9 @@ impl Global {
         if self.notify_all {
             m.push(("notifyAll", Out::B(true)));
         }
+        if self.others_off {
+            m.push(("notifyOthers", Out::B(false)));
+        }
         if !self.first_seats.is_empty() {
             m.push(("firstSeats", Out::A(self.first_seats.iter().map(|(id, seat)| Out::O(vec![("id", Out::S(id.clone())), ("seat", Out::S(seat.clone()))])).collect())));
         }
@@ -156,6 +161,10 @@ impl Global {
                 None => false,
                 Some(_) => need_bool(v, "notifyAll")?,
             },
+            others_off: match v.get("notifyOthers") {
+                None => false,
+                Some(_) => !need_bool(v, "notifyOthers")?,
+            },
             extra: unknown_members(v, &GLOBAL_MEMBERS),
         })
     }
@@ -185,6 +194,7 @@ pub struct Identity {
     pub hand_on: Vec<HandOn>,
     pub rotation: Vec<Passed>,
     pub former_on: Vec<(u64, String)>,
+    pub flows: Vec<Flow>,
     pub extra: Vec<(String, In)>,
 }
 
@@ -288,7 +298,147 @@ impl HandOn {
     }
 }
 
+pub use eravon_literals::ethbridge::FlowStep;
+
+pub type Flow = eravon_literals::ethbridge::Flow<In>;
+
+const FLOW_MEMBERS: [&str; 13] = ["amount", "began", "coin", "from", "handed", "hands", "id", "keep", "key", "kind", "nextAt", "steps", "to"];
+
+fn int(n: u64) -> In {
+    In::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+pub trait FlowClaim {
+    fn proof_kept(&self) -> bool;
+    fn claim_unsent(&self) -> bool;
+    fn claim_due(&self) -> bool;
+    fn ring_at(&self) -> Option<u64>;
+}
+
+impl FlowClaim for Flow {
+    fn proof_kept(&self) -> bool {
+        use eravon_literals::constants as k7;
+        self.kind == k7::FLOW_CCTP && self.kept(k7::FLOW_KEEP_MESSAGE).is_some_and(|x| !x.is_empty()) && self.kept(k7::FLOW_KEEP_ATTESTATION).is_some_and(|x| !x.is_empty())
+    }
+
+    fn claim_unsent(&self) -> bool {
+        use eravon_literals::constants as k7;
+        self.steps.iter().find(|s| s.step == k7::FLOW_STEP_CLAIM).is_none_or(|s| s.tx.is_empty() || s.state == k7::FLOW_STEP_FAILED)
+    }
+
+    fn claim_due(&self) -> bool {
+        self.proof_kept() && self.claim_unsent()
+    }
+
+    fn ring_at(&self) -> Option<u64> {
+        use eravon_literals::constants as k7;
+        if self.kind != k7::FLOW_CCTP || !self.claim_unsent() {
+            return None;
+        }
+        if self.proof_kept() {
+            return Some(0);
+        }
+        self.next_at
+    }
+}
+
+struct FlowDoc;
+
+impl FlowDoc {
+    fn to_in(f: &Flow) -> In {
+        let s = |v: &str| In::Str(v.to_string());
+        let steps = f.steps.iter().map(|x| In::Obj(vec![("chain".into(), int(x.chain)), ("state".into(), s(&x.state)), ("step".into(), s(&x.step)), ("tx".into(), s(&x.tx))])).collect();
+        let mut m: Vec<(String, In)> = vec![
+            ("amount".into(), s(&f.amount)),
+            ("began".into(), int(f.began)),
+            ("coin".into(), s(&f.coin)),
+            ("from".into(), int(f.from)),
+            ("handed".into(), In::Bool(f.handed)),
+            ("hands".into(), In::Bool(f.hands)),
+            ("id".into(), s(&f.id)),
+            ("keep".into(), In::Obj(f.keep.iter().map(|(k, v)| (k.clone(), s(v))).collect())),
+            ("key".into(), s(&f.key)),
+            ("kind".into(), s(&f.kind)),
+            ("steps".into(), In::Arr(steps)),
+            ("to".into(), int(f.to)),
+        ];
+        if let Some(t) = f.next_at {
+            m.push(("nextAt".into(), int(t)));
+        }
+        for (k, v) in &f.extra {
+            if !m.iter().any(|(n, _)| n == k) {
+                m.push((k.clone(), v.clone()));
+            }
+        }
+        In::Obj(m)
+    }
+
+    fn open(x: &In) -> R<Flow> {
+        let bad = |why: String| crate::fault::Fault::Form(format!("flows 的一项{why}"));
+        let In::Obj(m) = x else { return Err(bad(format!("要是对象,档上是 {x:?}"))) };
+        let get = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        let text = |v: Option<&In>, k: &str| -> R<String> {
+            match v {
+                Some(In::Str(s)) => Ok(s.clone()),
+                None => Ok(String::new()),
+                other => Err(bad(format!("的 {k} 要是字符串,档上是 {other:?}"))),
+            }
+        };
+        let num = |v: Option<&In>, k: &str| -> R<u64> {
+            match v {
+                Some(In::Int(n)) if *n >= 0 => Ok(*n as u64),
+                None => Ok(0),
+                other => Err(bad(format!("的 {k} 要是非负整数,档上是 {other:?}"))),
+            }
+        };
+        let flag = |k: &str| -> R<bool> {
+            match get(k) {
+                Some(In::Bool(b)) => Ok(*b),
+                None => Ok(false),
+                other => Err(bad(format!("的 {k} 要是真假,档上是 {other:?}"))),
+            }
+        };
+        let id = text(get("id"), "id")?;
+        if id.trim().is_empty() {
+            return Err(bad("缺 id".to_string()));
+        }
+        let steps = match get("steps") {
+            None => Vec::new(),
+            Some(In::Arr(a)) => a.iter().map(|y| Ok(FlowStep { step: text(y.get("step"), "steps.step")?, chain: num(y.get("chain"), "steps.chain")?, state: text(y.get("state"), "steps.state")?, tx: text(y.get("tx"), "steps.tx")? })).collect::<R<Vec<_>>>()?,
+            Some(other) => return Err(bad(format!("的 steps 要是数组,档上是 {other:?}"))),
+        };
+        let keep = match get("keep") {
+            None => Vec::new(),
+            Some(In::Obj(kv)) => kv.iter().map(|(k, v)| Ok((k.clone(), text(Some(v), k)?))).collect::<R<Vec<_>>>()?,
+            Some(other) => return Err(bad(format!("的 keep 要是对象,档上是 {other:?}"))),
+        };
+        Ok(Flow {
+            id,
+            kind: text(get("kind"), "kind")?,
+            from: num(get("from"), "from")?,
+            to: num(get("to"), "to")?,
+            coin: text(get("coin"), "coin")?,
+            amount: text(get("amount"), "amount")?,
+            key: text(get("key"), "key")?,
+            steps,
+            keep,
+            next_at: match get("nextAt") {
+                None => None,
+                v => Some(num(v, "nextAt")?),
+            },
+            hands: flag("hands")?,
+            began: num(get("began"), "began")?,
+            handed: flag("handed")?,
+            extra: unknown_members(x, &FLOW_MEMBERS),
+        })
+    }
+}
+
 impl Identity {
+    pub fn live_flows(&self) -> impl Iterator<Item = &Flow> {
+        self.flows.iter().filter(|f| !f.handed)
+    }
+
     pub fn zikaron_on(&self) -> bool {
         self.zikaron_link.unwrap_or(eravon_literals::constants::ZIKARON_LINK_DEFAULT_ON)
     }
@@ -359,6 +509,17 @@ impl Identity {
             if !self.former_on.contains(x) {
                 self.former_on.push(x.clone());
             }
+        }
+        for f in old.live_flows() {
+            if !self.flows.iter().any(|m| m.id == f.id) {
+                self.flows.push(f.clone());
+            }
+        }
+    }
+
+    pub fn hand_flows_on(&mut self) {
+        for f in &mut self.flows {
+            f.handed = true;
         }
     }
 }
@@ -433,7 +594,11 @@ impl Identity {
         if !self.former_on.is_empty() {
             members.push(("formerOn", Out::A(self.former_on.iter().map(|(c, k)| Out::O(vec![("chain", Out::N(*c)), ("key", Out::S(k.clone()))])).collect())));
         }
-        with_extra(doc::seal(seam::V_IDENTITY_SETTINGS, members), &self.extra)
+        let mut extra = self.extra.clone();
+        if !self.flows.is_empty() {
+            extra.push(("flows".to_string(), In::Arr(self.flows.iter().map(FlowDoc::to_in).collect())));
+        }
+        with_extra(doc::seal(seam::V_IDENTITY_SETTINGS, members), &extra)
     }
 
     pub fn open(bytes: &[u8]) -> R<Identity> {
@@ -486,6 +651,10 @@ impl Identity {
             former_on: match v.get("formerOn") {
                 None => Vec::new(),
                 Some(_) => doc::need_arr(&v, "formerOn")?.iter().map(|x| Ok((doc::need_u64(x, "chain")?, doc::need_str(x, "key")?))).collect::<R<Vec<_>>>()?,
+            },
+            flows: match v.get("flows") {
+                None => Vec::new(),
+                Some(_) => doc::need_arr(&v, "flows")?.iter().map(FlowDoc::open).collect::<R<Vec<_>>>()?,
             },
             extra: unknown_members(&v, &IDENTITY_MEMBERS),
         })
@@ -547,6 +716,33 @@ mod zikaron_link_tests {
         assert!(text.contains("\"rotation\"") && text.contains("\"formerOn\""), "{text}");
         assert_eq!(Identity::open(&bytes).unwrap(), t);
         assert!(!String::from_utf8(Identity::default().seal()).unwrap().contains("rotation"), "written only once a rotation ran");
+    }
+
+    #[test]
+    fn a_flow_reads_back_whole_and_keeps_what_another_writer_put_in_it() {
+        let written = r#"{"flows":[{"amount":"50000000000000000","began":7,"coin":"native","from":1,"handed":false,"hands":false,"id":"f-1","keep":{"l2Tx":"0xab","note":"其他"},"key":"0x00000000000000000000000000000000000000a1","kind":"eth-deposit","later":{"deep":[1,null]},"nextAt":9,"steps":[{"chain":1,"state":"sent","step":"deposit","tx":"0xcd"}],"to":10}],"payout":"","v":"eravon.store.identity-settings/2"}"#;
+        let t = Identity::open(written.as_bytes()).expect("a flow another writer wrote reads");
+        assert_eq!(t.flows.len(), 1);
+        assert_eq!(t.flows[0].kept("note"), Some("其他"));
+        assert_eq!(String::from_utf8(t.seal()).unwrap(), written, "victim: someone whose in-flight move loses the member a newer build put in it the first time this build writes the file");
+        assert!(!String::from_utf8(Identity::default().seal()).unwrap().contains("flows"), "no flows, no member");
+        let bare = r#"{"flows":[{"id":"f-2"}],"payout":"","v":"eravon.store.identity-settings/2"}"#;
+        assert_eq!(Identity::open(bare.as_bytes()).expect("a flow missing our own members reads").flows[0].id, "f-2");
+        assert!(Identity::open(br#"{"flows":[{"kind":"x"}],"payout":"","v":"eravon.store.identity-settings/2"}"#).is_err(), "a flow without an id is refused by name");
+    }
+
+    #[test]
+    fn a_flow_goes_with_the_rotation_once_and_the_old_copy_is_marked_handed() {
+        let f = |id: &str| Flow { id: id.into(), kind: "eth-deposit".into(), from: 1, to: 10, ..Flow::default() };
+        let mut old = Identity { flows: vec![f("a"), f("b")], ..Identity::default() };
+        let mut next = Identity { flows: vec![f("b")], ..Identity::default() };
+        next.take_over("0xold", &old);
+        assert_eq!(next.flows.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"], "victim: a person who rotates mid-move and loses the move, or sees it twice");
+        old.hand_flows_on();
+        assert_eq!(old.live_flows().count(), 0, "the old home no longer shows the move as in flight");
+        let mut again = Identity::default();
+        again.take_over("0xold", &old);
+        assert!(again.flows.is_empty(), "a handed copy is not taken over a second time");
     }
 
     #[test]
@@ -633,6 +829,9 @@ mod generation_tests {
 mod notify_tests {
     #[test]
     fn the_notification_kind_is_kept_and_an_old_file_reads_as_only_what_needs_me() {
+        let quiet = super::Global { others_off: true, ..Default::default() };
+        assert!(super::Global::open(&quiet.seal()).expect("reads").others_off, "victim: a person who turned other identities' notifications off and gets them back");
+        assert!(!String::from_utf8(super::Global::default().seal()).expect("text").contains("notifyOthers"), "a home that never touched the switch keeps its file unchanged");
         let g = super::Global { notify_all: true, ..Default::default() };
         assert!(super::Global::open(&g.seal()).expect("reads").notify_all, "victim: a buyer who asked for all activity and gets only the two that need them");
         let plain = super::Global::default().seal();

@@ -461,6 +461,8 @@ fn a_save_on_the_window_after_the_door_wrote_the_settings_keeps_what_the_door_wr
     }
     let (b, mut shell) = Bench::new("n4");
     settle(&mut shell);
+    shell.desk.data = b.machine.display().to_string();
+    shell.refresh_addr();
     let node = "http://127.0.0.1:9";
     let ask = b.ask("seller-settings-endpoints", &[("now", "1800000000"), ("address", &b.address), ("chain", "1"), ("nodes", node)]);
     assert!(answered(&served(&mut shell, send(&b.place(), ask.to_bytes()))), "the door wrote the nodes");

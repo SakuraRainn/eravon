@@ -122,7 +122,7 @@ fn node(book: Answers) -> String {
 
 fn seller(tag: &str) -> Home {
     let mut h = Home::bare(tag);
-    let made = h.run(&["seller-vault-init", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", common::PHRASE], |_| {});
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", common::PHRASE], |_| {});
     assert_eq!(made.code, 0, "the vault is made: {} {}", made.text, made.err);
     h.address = made.get("address").to_ascii_lowercase();
     h

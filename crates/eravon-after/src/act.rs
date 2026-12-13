@@ -54,7 +54,7 @@ fn post(w: &Wire, b: &By<'_>, from: &str, call: &a1::call::Call, tag: &Tag) -> R
 
 fn post_with(w: &Wire, b: &By<'_>, from: &str, call: &a1::call::Call, tag: &Tag, o: &eravon_cli::send::Opts) -> R<String> {
     if !(b.still)() {
-        return Err(Fault::new("E_P6_STALE", "情况已变,这一手没有执行"));
+        return Err(Fault::new("E_P6_STALE", "状态已变化,操作未执行"));
     }
     let key = || b.s.own_key(b.me, from).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
     let k = Keep { data: b.s.data(), writer: b.writer, owner: b.me };
@@ -141,7 +141,7 @@ pub fn confirm_hand_out(w: &Wire, b: &By<'_>, c: &Case, now: u64) -> R<Handed> {
     guard(c)?;
     chain(c)?;
     if !(b.still)() {
-        return Err(Fault::new("E_P6_STALE", "情况已变,这一手没有执行"));
+        return Err(Fault::new("E_P6_STALE", "状态已变化,操作未执行"));
     }
     let d = k2::derive::digest(w.chain_id, &c.instance, &k2::derive::Action::Confirm.struct_hash());
     acting(w, b, c)?;
@@ -402,7 +402,7 @@ pub fn redraw(w: &Wire, b: &By<'_>, c: &Case) -> R<Option<String>> {
     let ww = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let Some(call) = eravon_watch::pool::draw_due(&ww, &c.instance).map_err(|(n, d)| Fault::new(n, d))? else { return Ok(None) };
     if !(b.still)() {
-        return Err(Fault::new("E_P6_STALE", "情况已变,这一手没有执行"));
+        return Err(Fault::new("E_P6_STALE", "状态已变化,操作未执行"));
     }
     let key = || b.s.own_key(b.me, b.me).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
     let sent = eravon_cli::send::deliver_key(&key, &eravon_cli::send::Opts::default(), w, b.me, &call, "0").map_err(|f| Fault::new(f.name(), f.detail())).and_then(|d| d.outcome().map_err(|(n, dd)| Fault::new(n, dd)));
@@ -579,7 +579,7 @@ pub fn expire(w: &Wire, b: &By<'_>, c: &Case) -> R<Expired> {
     past_gate(c)?;
     company_proposes(c)?;
     if c.chain.as_ref().is_some_and(|v| v.phase != 0) {
-        return Err(Fault::new("E_P6_OPENED", "订单已开启,不能过期退款"));
+        return Err(Fault::new("E_P6_OPENED", "订单已开案,不能过期退款"));
     }
     let pk = k3::pack::pack(c.pack.as_ref().ok_or_else(|| Fault::new("E_P6_NO_PACK", "请先导入订单文件"))?)?;
     let held = a1::chain::erc20_balance(&w.t, &w.table, &c.token, &c.instance)?.value;

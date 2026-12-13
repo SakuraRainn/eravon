@@ -12,10 +12,10 @@ pub fn seg_name(lang: crate::lang::Lang, seg: &str) -> String {
     get(lang, if seg == "goods" { Key::PlSegGoods } else { Key::GoodsDeliveryNote }).0
 }
 
-pub fn step_why(lang: crate::lang::Lang, step: &str, name: &str, detail: &str, held: Option<&str>) -> String {
+pub fn step_why(lang: crate::lang::Lang, step: &str, name: &str, detail: &str, held: Option<(u64, &str)>) -> String {
     let words = crate::house::refusal::line(lang, name, detail);
     match held.filter(|_| step == crate::house::seam::PL_STEP_SERIES) {
-        Some(i) => format!("{words} · {}", crate::house::orders::order_label(i)),
+        Some((chain, i)) => format!("{words} · {}", eravon_literals::constants::order_number(chain, i)),
         None => words,
     }
 }
@@ -62,8 +62,8 @@ pub fn undecided_word(lang: crate::lang::Lang, u: &eravon_cands::judge::Undecide
     use eravon_cands::judge::Undecided;
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     match u {
-        Undecided::Unadded(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnadded), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join("、")),
-        Undecided::Unread(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnread), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join("、")),
+        Undecided::Unadded(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnadded), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join(&t(crate::house::i18n::Key::ListJoin))),
+        Undecided::Unread(cs) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUnread), cs.iter().map(|c| crate::house::coin::chain_name_in(lang, *c, None)).collect::<Vec<_>>().join(&t(crate::house::i18n::Key::ListJoin))),
         Undecided::Unproved(n) => crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerUnproved, &[&n.to_string()]),
         Undecided::Stopped(n) => crate::house::i18n::filln_in(lang, crate::house::i18n::Key::LedgerStopped, &[&n.to_string()]),
         Undecided::Absent => t(crate::house::i18n::Key::LedgerAbsent),
@@ -358,14 +358,14 @@ mod step_tests {
         let held = "0x5e1e5000000000000000000000000000000000b7";
         let detail = format!("这个系列的第 2 段已有订单 {held}:接着办那一单,不另付一单");
         for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
-            let why = super::step_why(lang, crate::house::seam::PL_STEP_SERIES, eravon_cli::buyer::E_SERIES_SAME, &detail, Some(held));
+            let why = super::step_why(lang, crate::house::seam::PL_STEP_SERIES, eravon_cli::buyer::E_SERIES_SAME, &detail, Some((10, held)));
             assert!(why.starts_with(&crate::house::refusal::line(lang, eravon_cli::buyer::E_SERIES_SAME, &detail)), "{lang:?}: {why}");
-            assert!(why.ends_with(&eravon_orders::table::short(held)) && !why.contains(held), "{lang:?}: {why}");
+            assert!(why.ends_with(&eravon_literals::constants::order_number(10, held)) && why.ends_with("OP \u{b7} 0x5e1e5000\u{2026}00b7"), "{lang:?}: {why}");
             if lang == crate::lang::Lang::En {
                 assert!(!why.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{why}");
             }
         }
-        let book = super::step_why(crate::lang::Lang::En, crate::house::seam::PL_STEP_BOOK, "E_V_DOWN", "下层拒了", None);
+        let book = super::step_why(crate::lang::Lang::En, crate::house::seam::PL_STEP_BOOK, "E_V_DOWN", "底层服务拒绝了请求", None);
         assert!(!book.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{book}");
     }
 }
@@ -385,6 +385,7 @@ mod bench_pill_tests {
             record: String::new(),
             number: String::new(),
             buyer: String::new(),
+            party: String::new(),
             label: String::new(),
             product: String::new(),
             amount: String::new(),
@@ -397,6 +398,7 @@ mod bench_pill_tests {
             local: None,
             handed: false,
             note: String::new(),
+            seen: Default::default(),
             terms_hash: String::new(),
             decimals: None,
             past: false,

@@ -49,10 +49,17 @@ pub fn set(data: &str, who: &str, address: &str, again: &str) -> R<String> {
         return Err(Fault::Address("两次输入不一致".into()));
     }
     let ok = accept(address)?;
-    let mut s = crate::store::read_identity(data, who).map_err(Fault::from)?;
-    s.payout = ok.clone();
-    crate::store::write_identity(data, who, &s).map_err(Fault::from)?;
+    crate::store::identity_turn(data, who, crate::store::read_identity, |s| {
+        given(s, &ok);
+        (true, Ok(()))
+    })
+    .map_err(Fault::from)?;
     Ok(ok)
+}
+
+pub fn given(t: &mut eravon_store::settings::Identity, address: &str) {
+    t.payout = address.to_string();
+    t.extra.retain(|(n, _)| n != OWN);
 }
 
 pub fn get(data: &str, who: &str) -> R<String> {
@@ -142,6 +149,17 @@ mod tests {
         let mut next = eravon_store::settings::Identity::default();
         next.take_over(me, &t);
         assert_eq!(effective_of(&next, "0x00000000000000000000000000000000000000c3"), "0x00000000000000000000000000000000000000c3", "after a key change the switch follows and so the payout is the new key");
+    }
+
+    #[test]
+    fn an_address_given_wins_over_the_switch_left_on() {
+        let me = "0x00000000000000000000000000000000000000a1";
+        let given_to = "0x00000000000000000000000000000000000000d4";
+        let mut t = eravon_store::settings::Identity::default();
+        t.extra.push((OWN.into(), eravon_literals::json::In::Bool(true)));
+        given(&mut t, given_to);
+        assert_eq!(effective_of(&t, me), given_to, "victim: a seller who set a payout address from the command line and is paid to the key instead");
+        assert!(!own_of(&t));
     }
 
     #[test]

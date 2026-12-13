@@ -211,7 +211,9 @@ pub fn kinds_of(w: &Why) -> Vec<(String, NodeKind)> {
         Why::Scheme { node } | Why::Port { node } | Why::NotAddress { node } | Why::NotSpec { node } => vec![(node.clone(), NodeKind::BadAddress)],
         Why::Behind { node, .. } => vec![(node.clone(), NodeKind::Behind)],
         Why::WrongChainNode { node, .. } => vec![(node.clone(), NodeKind::OtherChain)],
+        Why::AtChain { why, .. } => kinds_of(why),
         Why::Each(all) => all.iter().flat_map(kinds_of).collect(),
+        Why::Scan { unanswered, .. } => unanswered.iter().flat_map(kinds_of).collect(),
         _ => Vec::new(),
     }
 }
@@ -235,7 +237,7 @@ fn plain_lines(w: &Why) -> Vec<String> {
 }
 
 pub fn said_of(w: &Why) -> String {
-    use crate::lang::{filln, Key};
+    use crate::lang::{filln, t, Key};
     match w {
         Why::Text(s) => s.clone(),
         Why::Each(all) => all.iter().map(said_of).collect::<Vec<_>>().join(" · "),
@@ -246,6 +248,7 @@ pub fn said_of(w: &Why) -> String {
         Why::Port { node } => filln(Key::TailNodePort, &[node]),
         Why::NotAddress { node } => filln(Key::TailNodeAddress, &[node]),
         Why::NotSpec { node } => filln(Key::Tail008, &[node]),
+        Why::AtChain { chain, why } => format!("{chain}={}", said_of(why)),
         Why::NoHeadNode { chain } => filln(Key::Tail095, &[&chain.to_string()]),
         Why::NoTimeNode { chain } => filln(Key::Tail097, &[&chain.to_string()]),
         Why::NotHeight { node, text } => filln(Key::Tail096, &[node, text]),
@@ -253,10 +256,13 @@ pub fn said_of(w: &Why) -> String {
         Why::NoTime { node } => filln(Key::Tail098, &[node]),
         Why::NotYetAt { has, not_yet } => filln(Key::TailNotYetAt, &[has, not_yet]),
         Why::Differ { count, sources } => filln(Key::Tail086, &[&count.to_string(), sources]),
+        Why::NoHistory { nodes } => filln(Key::TailNoHistory, &[nodes]),
         Why::WrongChainNode { node, serves, chain } => filln(Key::TailWrongChainNode, &[node, &serves.to_string(), &chain.to_string()]),
         Why::BalanceNotText(s) => filln(Key::Tail099, &[s]),
         Why::BalanceNotQty(s) => filln(Key::Tail100, &[s]),
         Why::Funds { need, have } => funds_tail(*need, *have),
+        Why::NoNodes => t(Key::Tail084).to_string(),
+        Why::Scan { unanswered, .. } => unanswered.iter().map(said_of).collect::<Vec<_>>().join(" · "),
     }
 }
 

@@ -21,7 +21,7 @@ fn a_home_of_two_chains_without_a_chain_named_lists_each_refuses_a_send_and_take
     let r = h.run(&["buyer-settings-endpoints", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--chain", &own.to_string(), "--nodes", &first.url], |_| {});
     assert_eq!(r.code, 0, "{} {}", r.text, r.err);
     let one = h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN], |_| {});
-    assert!(one.out.member("chains").is_none(), "a home of one chain answers as before: {}", one.text);
+    assert!(matches!(one.out.member("chains"), Some(eravon::json::Value::Arr(_))), "a home answers one part per chain, as the window does: {}", one.text);
     eravon_vault::store::change_home(h.data_s(), &h.address, |s| {
         let c = eravon_seal::ground::Chain { nodes: vec![added.url.clone()], ..eravon_seal::ground::Chain::new(ADDED, eravon_seal::ground::Standing::Earlier, [7; 20], 0) };
         eravon_vault::chains::put(s, c, eravon_vault::chains::Measured::default());
@@ -36,7 +36,7 @@ fn a_home_of_two_chains_without_a_chain_named_lists_each_refuses_a_send_and_take
     assert_eq!(parts, vec![own, ADDED], "a list answers one part per chain, each with its chain: {}", list.text);
     assert!(asked(&first) > 0 && asked(&added) > 0, "each part is read by its own chain's nodes");
     if !matches!(list.out.member("ok"), Some(eravon::json::Value::Bool(true))) {
-        assert_eq!((list.get("token"), list.code), ("E_UNCHECKED".to_string(), 4), "a chain not read leaves the whole unchecked: {}", list.text);
+        assert_eq!((list.get("reason"), list.code), ("E_UNCHECKED".to_string(), 4), "a chain not read leaves the whole unchecked: {}", list.text);
     }
 
     let before = (asked(&first), asked(&added));

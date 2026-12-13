@@ -36,6 +36,10 @@ pub enum CliPath {
     Closed,
 }
 
+pub const UPDATE_CHECK_DEFAULT: bool = true;
+
+pub const UPDATE_FETCH_DEFAULT: bool = false;
+
 pub mod member {
     pub const SHAPE: &str = "shape";
     pub const AUTO_LOCK: &str = "auto_lock";
@@ -46,6 +50,8 @@ pub mod member {
     pub const LANG: &str = "lang";
     pub use eravon_seal::machine::member::{CLI_ALONE, CLI_ANCHOR, PROXY};
     pub const CLI_DESKTOP: &str = "cli_desktop";
+    pub const UPDATE_CHECK: &str = "update_check";
+    pub const UPDATE_FETCH: &str = "update_fetch";
     pub const BACKUP_FAILED: &str = "backup_failed";
     pub const AT: &str = "at";
     pub const COUNT: &str = "count";
@@ -69,6 +75,8 @@ pub struct Machine {
     pub cli_desktop: bool,
     pub cli_alone: Option<Lasts>,
     pub rest_keys: eravon_seal::machine::RestKeys,
+    pub update_check: bool,
+    pub update_fetch: bool,
     extra: Vec<(String, Value)>,
     held: bool,
 }
@@ -89,7 +97,7 @@ impl Machine {
 
 impl Default for Machine {
     fn default() -> Self {
-        Machine { auto_lock: LOCK_ON_DEFAULT, auto_lock_secs: LOCK_DEFAULT, backup: None, backup_failed: None, network: None, appearance: None, lang: None, homes: Vec::new(), aside_at: Vec::new(), proxy: None, cli_anchor: CliAnchor::Send, cli_desktop: true, cli_alone: None, rest_keys: eravon_seal::machine::RestKeys::default(), extra: Vec::new(), held: false }
+        Machine { auto_lock: LOCK_ON_DEFAULT, auto_lock_secs: LOCK_DEFAULT, backup: None, backup_failed: None, network: None, appearance: None, lang: None, homes: Vec::new(), aside_at: Vec::new(), proxy: None, cli_anchor: CliAnchor::Send, cli_desktop: true, cli_alone: None, rest_keys: eravon_seal::machine::RestKeys::default(), update_check: UPDATE_CHECK_DEFAULT, update_fetch: UPDATE_FETCH_DEFAULT, extra: Vec::new(), held: false }
     }
 }
 
@@ -277,6 +285,10 @@ fn parse(bytes: &[u8], p: &std::path::Path) -> Result<Machine, Fault> {
             ("aside", _) => return Err(Fault::known(Known::MachineShape, "aside".to_string())),
             (member::CLI_DESKTOP, Value::Bool(b)) => out.cli_desktop = *b,
             (member::CLI_DESKTOP, _) => return Err(Fault::known(Known::MachineShape, member::CLI_DESKTOP.to_string())),
+            (member::UPDATE_CHECK, Value::Bool(b)) => out.update_check = *b,
+            (member::UPDATE_CHECK, _) => return Err(Fault::known(Known::MachineShape, member::UPDATE_CHECK.to_string())),
+            (member::UPDATE_FETCH, Value::Bool(b)) => out.update_fetch = *b,
+            (member::UPDATE_FETCH, _) => return Err(Fault::known(Known::MachineShape, member::UPDATE_FETCH.to_string())),
             _ if eravon_seal::machine::take(&mut cli, &k, &val)? => {}
             _ => out.extra.push((k, val)),
         }
@@ -347,6 +359,12 @@ pub fn to_bytes(m: &Machine) -> Result<Vec<u8>, Fault> {
     if !m.cli_desktop {
         members.push((member::CLI_DESKTOP.into(), Value::Bool(false)));
     }
+    if m.update_check != UPDATE_CHECK_DEFAULT {
+        members.push((member::UPDATE_CHECK.into(), Value::Bool(m.update_check)));
+    }
+    if m.update_fetch != UPDATE_FETCH_DEFAULT {
+        members.push((member::UPDATE_FETCH.into(), Value::Bool(m.update_fetch)));
+    }
     match m.cli_alone {
         Some(l) if !l.ok() => return Err(Fault::known(Known::MachineShape, member::CLI_ALONE.to_string())),
         Some(Lasts::Secs(n)) => members.push((member::CLI_ALONE.into(), Value::Int(n))),
@@ -402,42 +420,7 @@ pub fn to_bytes(m: &Machine) -> Result<Vec<u8>, Fault> {
     Ok(bytes)
 }
 
-pub mod proxy {
-    pub use eravon_seal::machine::proxy::{NONE, SYSTEM};
-
-    pub fn choose(choice: &str, saved: Option<&str>) -> Result<String, crate::fault::Fault> {
-        use crate::fault::{Fault, Known};
-        let c = choice.trim();
-        let shown_typed = eravon_net::proxy_text_shown(c).0;
-        Ok(match c {
-            SYSTEM | NONE => c.to_string(),
-            typed => match eravon_net::proxy_of(typed) {
-                Ok(mut p) => {
-                    let before = saved.and_then(|w| eravon_net::proxy_of(w).ok()).filter(|b| password_stays(b, &p));
-                    if let (Some(a), Some(b)) = (p.auth.as_mut(), before.and_then(|b| b.auth)) {
-                        a.pass = b.pass;
-                    }
-                    p.written()
-                }
-                Err(eravon_net::NotAProxy::Credentials) => return Err(Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::TailProxyCredentials, &[&shown_typed])))),
-                Err(eravon_net::NotAProxy::Shape) => return Err(Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::TailProxyShape, &[&shown_typed])))),
-            },
-        })
-    }
-
-    pub fn password_stays(saved: &eravon_net::Proxy, typed: &eravon_net::Proxy) -> bool {
-        let same_proxy = (saved.kind, &saved.host, saved.port) == (typed.kind, &typed.host, typed.port);
-        let same_user = match (&saved.auth, &typed.auth) {
-            (Some(s), Some(t)) => s.user == t.user && s.pass.is_some() && t.pass.is_none(),
-            _ => false,
-        };
-        typed.kind != eravon_net::Kind::Socks4 && same_proxy && same_user
-    }
-
-    pub fn shown(written: &str) -> String {
-        eravon_net::proxy_text_shown(written).0
-    }
-}
+pub use crate::proxychoice as proxy;
 
 pub fn cli_path(cli: &std::path::Path, on: bool) -> Result<eravon_os::cli_path::State, Fault> {
     use eravon_os::cli_path::{disable, enable, Refused};

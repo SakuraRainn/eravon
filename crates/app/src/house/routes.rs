@@ -13,10 +13,11 @@ pub enum View {
     Alerts,
     PayLink,
     Wallet,
+    Addrbook,
 }
 
 impl View {
-    pub const ALL: [View; 9] = [View::Orders, View::Queue, View::Goods, View::Cands, View::Export, View::Payways, View::Alerts, View::PayLink, View::Wallet];
+    pub const ALL: [View; 10] = [View::Orders, View::Queue, View::Goods, View::Cands, View::Export, View::Payways, View::Alerts, View::PayLink, View::Wallet, View::Addrbook];
 
     pub fn key(self) -> Key {
         match self {
@@ -29,6 +30,7 @@ impl View {
             View::Alerts => Key::NavAlerts,
             View::PayLink => Key::TaskPaylink,
             View::Wallet => Key::TaskWallet,
+            View::Addrbook => Key::NavAddrbook,
         }
     }
 
@@ -43,12 +45,14 @@ impl View {
             View::Alerts => crate::house::seam::PAGE_ALERTS,
             View::PayLink => crate::house::seam::PAGE_PAYLINK,
             View::Wallet => crate::house::seam::PAGE_WALLET,
+            View::Addrbook => crate::house::seam::PAGE_ADDRBOOK,
         }
     }
 }
 
 const ORDERS: Item = it(Place::View(View::Orders, 0), Key::NavOrders, Glyph::Receipt);
 const QUEUE: Item = it(Place::View(View::Queue, 0), Key::NavQueue, Glyph::Ledger);
+const ADDRBOOK: Item = it(Place::View(View::Addrbook, 0), Key::NavAddrbook, Glyph::House(eravon_ui::page_marks::PageMark::People));
 const EXPORT: Item = it(Place::View(View::Export, 0), Key::IdExportGroup, Glyph::House(eravon_ui::page_marks::PageMark::Upload));
 
 pub const AUTHOR: [Group; 1] = [Group {
@@ -59,16 +63,17 @@ pub const AUTHOR: [Group; 1] = [Group {
         QUEUE,
         it(Place::View(View::Goods, 0), Key::NavGoods, Glyph::Kit),
         it(Place::View(View::Cands, 0), Key::NavCands, Glyph::House(eravon_ui::page_marks::PageMark::Scale)),
-        EXPORT,
         it(Place::View(View::Wallet, 0), Key::TaskWallet, Glyph::Vault),
         it(Place::View(View::Payways, 0), Key::NavPayways, Glyph::House(eravon_ui::page_marks::PageMark::Card)),
+        ADDRBOOK,
+        EXPORT,
         ALERTS,
     ],
 }];
 
 pub const GRANTEE: [Group; 1] = [Group {
     title: None,
-    items: &[HOME, ORDERS, QUEUE, it(Place::View(View::PayLink, 0), Key::TaskPaylink, Glyph::Inbox), it(Place::View(View::Wallet, 0), Key::TaskWallet, Glyph::Vault), ALERTS, EXPORT],
+    items: &[HOME, ORDERS, QUEUE, it(Place::View(View::PayLink, 0), Key::TaskPaylink, Glyph::Inbox), it(Place::View(View::Wallet, 0), Key::TaskWallet, Glyph::Vault), ADDRBOOK, EXPORT, ALERTS],
 }];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

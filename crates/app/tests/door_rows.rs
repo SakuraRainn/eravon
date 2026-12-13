@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Home, PIN};
+use common::{Home, PHRASE, PIN};
 
 const NOW: &str = "1758412900";
 const NODES: [&str; 4] = ["--chain", "11155111", "--endpoint", "http://127.0.0.1:9"];
@@ -35,7 +35,8 @@ fn both_seats(tag: &str) -> Home {
 
 fn run_locked(h: &Home, verb: &str, file: &str) -> (i32, String, String, String) {
     let mut args: Vec<String> = vec![verb.to_string(), "--data".into(), h.data_s().to_string(), "--now".into(), NOW.into()];
-    args.extend(NODES.iter().map(|x| x.to_string()));
+    let on_home_nodes = verb.ends_with("-wallet-balance");
+    args.extend(NODES.iter().take(if on_home_nodes { 2 } else { NODES.len() }).map(|x| x.to_string()));
     args.extend(given(verb, file));
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let r = h.run(&refs, |_| {});
@@ -67,5 +68,70 @@ fn a_verb_off_the_door_answers_locked_and_one_on_it_needs_the_vault() {
             sealed += 1;
         }
     }
-    assert_eq!((here, sealed), (11, 36), "eleven run here; the reads of sealed data, the chain list and check, the countersignatures, the complaints and the rotations need the vault");
+    assert_eq!((here, sealed), (11, 46), "eleven run here; the reads of sealed data, the chain list and check, the wallet, quote, notice and address book reads, the countersignatures, the complaints and the rotations need the vault");
+}
+
+fn chains_of(h: &Home, seat: &str) -> (Vec<u64>, bool) {
+    let l = h.run(&[&format!("{seat}-chain-list"), "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN], |_| {});
+    assert_eq!(l.code, 0, "{} {}", l.text, l.err);
+    let ids = l.out.member("chains").and_then(|v| v.as_arr()).map(|a| a.iter().filter_map(|c| c.member("chainId").and_then(|x| x.as_int())).collect()).unwrap_or_default();
+    (ids, l.text.contains("\"testMode\":true"))
+}
+
+fn born(tag: &str, seat: &str, chain: Option<&str>) -> Home {
+    let h = Home::bare(tag);
+    let mut a = vec![format!("{seat}-vault-init"), "--data".into(), h.data_s().to_string(), "--writer".into(), "t".into(), "--now".into(), NOW.into(), "--passcode".into(), PIN.into(), "--phrase".into(), PHRASE.into()];
+    if let Some(c) = chain {
+        a.extend(["--chain".to_string(), c.to_string()]);
+    }
+    let r = h.run(&a.iter().map(String::as_str).collect::<Vec<_>>(), |_| {});
+    assert_eq!(r.code, 0, "vault-init {chain:?}: {} {}", r.text, r.err);
+    h
+}
+
+#[test]
+fn a_home_founded_on_a_named_chain_stands_on_that_chain_alone_at_every_door() {
+    for chain in [1u64, 10, 11_155_111] {
+        let named = chain.to_string();
+        let by_verb = born(&format!("named-verb-{chain}"), "seller", Some(&named));
+        let by_step = born(&format!("named-step-{chain}"), "seller", None);
+        assert_eq!(chains_of(&by_step, "seller"), (vec![1, 10, 8453], false), "the home made with no chain named stands on the factory set");
+        let script = by_step.root.join("network.json");
+        std::fs::write(&script, format!(r#"{{"steps":[{{"do":"network","chain":"{named}"}}]}}"#)).expect("the script");
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_eravon-app"))
+            .args(["drive", "--data", by_step.data_s(), "--now", NOW, "--passcode", PIN, "--script", script.to_str().expect("utf-8")])
+            .env(eravon_os::HOME_VAR, &by_step.home)
+            .output()
+            .expect("the drive door runs");
+        let said = String::from_utf8_lossy(&o.stdout);
+        assert!(o.status.success() && said.contains("\"ok\":true"), "the network step: {said}");
+        assert_eq!(chains_of(&by_verb, "seller"), (vec![chain], false), "vault-init --chain {chain}");
+        assert_eq!(chains_of(&by_step, "seller"), chains_of(&by_verb, "seller"), "victim: one naming chain {chain} at the network step who gets the factory wallet chain the command line does not lay");
+    }
+}
+
+#[test]
+fn a_chain_named_on_a_home_already_there_is_refused_by_name_and_the_same_chain_or_none_lays_the_seat_as_before() {
+    let factory = born("seat-set-factory", "buyer", None);
+    let with = |h: &Home, verb: &str, more: &[&str]| {
+        let mut a: Vec<&str> = vec![verb];
+        a.extend(["--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN]);
+        a.extend(more);
+        h.run(&a, |_| {})
+    };
+    for (verb, more) in [("buyer-seat-set", vec!["--chain", "1"]), ("buyer-seat-set", vec!["--chain", "10"]), ("buyer-vault-init", vec!["--chain", "1", "--phrase", PHRASE])] {
+        let r = with(&factory, verb, &more);
+        assert!(r.code != 0 && r.get("downToken") == "E_CHAIN_PICK" && r.text.contains("buyer-chain-add") && r.text.contains("buyer-chain-remove"), "victim: a script that asks for one chain on a home of three and reads success while the home stays on three: {verb} {more:?} {} {}", r.text, r.err);
+    }
+    assert_eq!(chains_of(&factory, "buyer"), (vec![1, 10, 8453], false), "a refused seat-set leaves the home as it stood");
+    let r = with(&factory, "buyer-seat-set", &[]);
+    assert_eq!(r.code, 0, "no chain named lays the seat as before: {} {}", r.text, r.err);
+    let one = Home::new("seat-set-one");
+    for more in [vec![], vec!["--chain", "1"]] {
+        let r = with(&one, "buyer-seat-set", &more);
+        assert_eq!(r.code, 0, "the home's own chain or no chain lays the seat as before: {more:?} {} {}", r.text, r.err);
+        assert_eq!(r.get("address"), one.address, "{}", r.text);
+    }
+    let r = with(&one, "buyer-seat-set", &["--chain", "10"]);
+    assert!(r.code != 0 && !r.get("downToken").is_empty(), "a chain the home has not added is refused by name: {}", r.text);
 }

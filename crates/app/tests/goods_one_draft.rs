@@ -44,7 +44,7 @@ fn one_editing_of_a_product_lands_on_one_product_however_saves_and_leaving_inter
     std::fs::create_dir_all(&home).expect("home");
     eravon_store::writer::machine_at(Some(root.join("machine")));
     let data_s = data.display().to_string();
-    let argv: Vec<String> = ["--data", &data_s, "--writer", "j", "--now", NOW, "--passcode", PIN, "--phrase", "test test test test test test test test test test test junk"].iter().map(|x| x.to_string()).collect();
+    let argv: Vec<String> = ["--chain", "1", "--data", &data_s, "--writer", "j", "--now", NOW, "--passcode", PIN, "--phrase", "test test test test test test test test test test test junk"].iter().map(|x| x.to_string()).collect();
     let flags = eravon_cli::shared::Flags::read(&argv).expect("the init's flags");
     let made = eravon_cli::seller::run("vault-init", &flags).expect("vault-init runs");
     let made = String::from_utf8_lossy(&eravon_literals::json::write(&made)).into_owned();

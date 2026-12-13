@@ -8,7 +8,7 @@ pub fn row_cells(r: &Row) -> Vec<(&'static str, Out)> {
         Err((n, d)) => ("", d.clone(), n.clone()),
     };
     let s = |x: &str| Out::S(x.to_string());
-    vec![
+    let mut v = vec![
         ("acts", Out::A(acts(r).iter().map(|x| s(x.word())).collect())),
         ("amount", s(&r.amount)),
         ("bad", Out::S(bad)),
@@ -25,7 +25,12 @@ pub fn row_cells(r: &Row) -> Vec<(&'static str, Out)> {
         ("record", s(&r.record)),
         ("series", series_out(&r.series)),
         ("state", s(state)),
-    ]
+    ];
+    if let Some(u) = eravon_literals::constants::explorer_of(r.chain_id, &r.instance) {
+        v.push(("explorer", Out::S(u)));
+        v.sort_by(|a, b| a.0.cmp(b.0));
+    }
+    v
 }
 
 pub fn ended_out(r: &eravon_orders::table::Row) -> Out {
@@ -287,6 +292,7 @@ mod unrecorded_tests {
             record: String::new(),
             number: String::new(),
             buyer: String::new(),
+            party: String::new(),
             label: String::new(),
             product: String::new(),
             amount: String::new(),
@@ -299,6 +305,7 @@ mod unrecorded_tests {
             local: None,
             handed: false,
             note: String::new(),
+            seen: Default::default(),
             terms_hash: String::new(),
             decimals: None,
             past: false,

@@ -160,16 +160,6 @@ impl Drop for Shell {
     }
 }
 
-fn machine_unread(e: eravon_os::machine::Unread) -> Fault {
-    use eravon_os::machine::Unread;
-    match e {
-        Unread::NoHome => Fault::known(Known::NoHomeDir, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail161).to_string())),
-        Unread::PointerShape(p) => Fault::known(Known::MachineShape, p.display().to_string()),
-        Unread::NotAbsolute(p) => Fault::known(Known::MachineShape, format!("{}={}", eravon_os::DATA_VAR, p.display())),
-        Unread::Pointer(p, e) => crate::fault::classify(&e, &p.display().to_string()),
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorWhy {
     TooLong,
@@ -186,6 +176,7 @@ impl Shell {
     }
 
     fn door_wanted(&self) -> Option<PathBuf> {
+        #[allow(unreachable_code)]
         let writer = self.lock.as_ref().map(|l| l.mode() == crate::lock::Mode::Writer).unwrap_or(false);
         let through = self.machine.cli_path() == crate::machine::CliPath::Desktop;
         if self.door_off || !self.unlocked() || !writer || !through || self.home.is_none() {
@@ -193,7 +184,6 @@ impl Shell {
         }
         crate::house::seam::door_machine()
     }
-
 
     pub fn door_sync(&mut self) {
         let want = self.door_wanted();
@@ -233,7 +223,7 @@ impl Shell {
                 return Ok(place.clone());
             }
         }
-        let (machine, _) = eravon_os::machine::here().map_err(machine_unread)?;
+        let (machine, _) = eravon_os::machine::here().map_err(crate::own::machine_unread)?;
         let place = eravon_cli::door::place(&machine, home);
         self.door_place = Some((home.to_path_buf(), place.clone()));
         Ok(place)
@@ -290,26 +280,11 @@ impl Shell {
             self.door_send(&answer, refused(&Fault::known(Known::Locked, String::new())));
             return;
         }
+        let Some(Asked { req, answer }) = crate::house::approve::gate(self, Asked { req, answer }) else { return };
         if crate::cli_port::at_desk(self, &req, &answer) {
             return;
         }
-        let Some(Asked { req, answer }) = crate::house::approve::gate(self, Asked { req, answer }) else { return };
-        let data = req.home.clone();
-        let started = crate::action::spawn_for(self, Kind::Door, move || {
-            let session = eravon_vault::session::Session::borrowed(&data).map_err(Fault::from)?;
-            let lent = eravon_cli::deskwire::Lent { session };
-            Ok(Done::Door(match eravon_cli::deskwire::run_for_desktop(&req, lent) {
-                Some(body) => Reply::Answered { body },
-                None => refused(&Fault::known(Known::DoorUnread, req.verb.clone())),
-            }))
-        });
-        match started {
-            crate::task::Spawned::Started => match self.tasks.serial_of(Kind::Door) {
-                Some(serial) => self.door_doing = Some(Doing::Verb { answer, serial }),
-                None => self.door_send(&answer, refused(&Fault::known(Known::OutcomeLost, Kind::Door.as_str().to_string()))),
-            },
-            crate::task::Spawned::InFlight => self.door_send(&answer, refused(&Fault::known(Known::InFlight, Kind::Door.as_str().to_string()))),
-        }
+        crate::cli_port::run(self, req, answer);
     }
 
     pub(crate) fn door_send(&mut self, answer: &Sender<Reply>, r: Reply) {

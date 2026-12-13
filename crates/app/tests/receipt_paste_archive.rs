@@ -1,10 +1,18 @@
 mod common;
 
-use common::{Home, PIN, Ran};
+use common::{Home, PHRASE, PIN, Ran};
 use eravon_galeed as k1;
 use k1::Value;
 
 const NOW: &str = "1758412800";
+
+fn seller_home(tag: &str) -> Home {
+    let mut h = Home::bare(tag);
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
+    assert_eq!(made.code, 0, "the vault is made: {} {}", made.text, made.err);
+    h.address = made.get("address");
+    h
+}
 
 fn obj(members: &[(&str, Value)]) -> Value {
     let mut m: Vec<(String, Value)> = members.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect();
@@ -99,7 +107,7 @@ fn face(r: &Ran) -> Vec<(String, String)> {
 
 #[test]
 fn a_receipt_pasted_without_the_files_takes_them_from_the_archive() {
-    let h = Home::new("paste-archive");
+    let h = seller_home("paste-archive");
     let (listing, terms) = archived(&h);
     let r = receipt(&h, &listing);
     let with = paste(&h, &r, "with", &[("--listing", &listing), ("--terms", &terms)]);
@@ -112,9 +120,9 @@ fn a_receipt_pasted_without_the_files_takes_them_from_the_archive() {
 
 #[test]
 fn a_receipt_whose_product_this_machine_never_saved_is_refused_naming_the_verbs_flags() {
-    let maker = Home::new("paste-maker");
+    let maker = seller_home("paste-maker");
     let (listing, _) = archived(&maker);
-    let h = Home::new("paste-elsewhere");
+    let h = seller_home("paste-elsewhere");
     let r = receipt(&maker, &listing);
     let out = paste(&h, &r, "x", &[]);
     assert_ne!(out.code, 0, "{}", out.text);
@@ -126,7 +134,7 @@ fn a_receipt_whose_product_this_machine_never_saved_is_refused_naming_the_verbs_
 
 #[test]
 fn one_file_alone_is_refused_naming_the_other() {
-    let h = Home::new("paste-one");
+    let h = seller_home("paste-one");
     let (listing, terms) = archived(&h);
     let r = receipt(&h, &listing);
     for (given, path, missing) in [("--listing", &listing, "--terms"), ("--terms", &terms, "--listing")] {

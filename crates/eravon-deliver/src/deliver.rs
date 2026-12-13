@@ -94,7 +94,7 @@ pub fn items(path: &str) -> Result<Items, Why> {
 
 pub fn told(items: &Items, note: Option<&str>) -> Result<(), Why> {
     if items.is_empty() && note.is_none_or(|n| n.trim().is_empty()) {
-        return Err(why(E_DELIVER_EMPTY, "没有交付物:拖入文件或写备注"));
+        return Err(why(E_DELIVER_EMPTY, "没有交付物"));
     }
     Ok(())
 }

@@ -198,12 +198,12 @@ fn edit(sh: &mut Shell, a: &Act) -> Said {
         };
         return publish(sh, a.step, board);
     }
-    let home = crate::house::seller::goods::chains_of(&data, &addr);
+    let home = crate::house::sync::chains_of(&data, &addr, crate::house::sync::TRADE);
     let gd = goods(sh)?;
     let need_edit = |gd: &Goods| -> Result<(), String> { if gd.edit.is_some() { Ok(()) } else { Err("编辑页没开".to_string()) } };
     let say = match a.step {
         Step::PeNew => {
-            gd.new_one(home.first().copied().unwrap_or_else(|| crate::house::coin::here(&data, &addr)));
+            gd.new_one(crate::house::seller::goods::publish_chain(&data, &addr));
             if let Some(e) = gd.edit.as_mut() {
                 e.home = crate::house::seller::goods::home_opening(&data, &addr);
             }

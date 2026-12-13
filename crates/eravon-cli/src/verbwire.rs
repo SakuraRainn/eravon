@@ -20,6 +20,7 @@ pub fn split(name: &str) -> Option<(&'static str, &'static str)> {
 pub const SHARED: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
 pub const SENDING: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
 pub const LOCAL: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic"];
+pub const HOME_NODES: &[&str] = &["data", "now", "writer", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
 
 pub fn run(a: &Args) -> Answer {
     let (seat, verb) = split(a.verb()).unwrap_or_else(|| out::misuse(Reason::Args, Subject::Placed { at: 1, bytes: a.verb().len() }, out::Said::NotAVerb));
@@ -35,6 +36,7 @@ pub fn run(a: &Args) -> Answer {
     let mut f = Flags::read(argv.get(1..).unwrap_or_default()).unwrap_or_else(|m| misused(m, &argv));
     f.own_chain = crate::schema::chain_is_own(verb);
     f.pick = crate::schema::pick_of(seat, verb);
+    f.all_kinds = crate::schema::all_kinds(verb);
     unsaid_secrets(&f);
     judge(seat, verb, &f).unwrap_or_else(|m| misused(m, &argv));
     crate::home::run_signs(crate::schema::signs(seat, verb, f.pairs()));
@@ -123,7 +125,7 @@ pub fn answer_bytes(bytes: &[u8], code: u8) -> Answer {
         _ => Exit::Denied,
     };
     match eravon::json::parse(bytes) {
-        Ok(value) if exit == Exit::Unanswered => out::unanswered_as_is(family_form(value)),
+        Ok(value) if exit == Exit::Unanswered => unanswered_as_is(family_form(value)),
         Ok(value) => out::verbatim(exit, family_form(value)),
         Err(_) => out::unanswered(Reason::Desktop, vec![(crate::codes::Key::Detail, out::s(crate::codes::Door::Broken.as_str()))]),
     }
@@ -185,5 +187,26 @@ mod tests {
         let other = super::answer_bytes(br#"{"ok":false,"token":"E_CHAIN_TRANSPORT","detail":"connect refused"}"#, 4);
         assert_eq!(other.exit.code(), 4);
         assert_ne!(other.told.as_deref(), Some(line.as_str()), "another refusal does not say the limit");
+    }
+}
+
+fn over_asks_in(value: &eravon::json::Value) -> bool {
+    let over = eravon_chain::fault::Fault::OverAsks(String::new()).name();
+    let named = [crate::codes::Key::Reason, crate::codes::Key::Token].iter().any(|k| value.member(k.as_str()).and_then(eravon::json::Value::as_str) == Some(over));
+    named || value.member(crate::codes::Key::Detail.as_str()).and_then(eravon::json::Value::as_str).and_then(crate::fault::down_of).is_some_and(|(_, token, _)| token == over)
+}
+
+pub(crate) fn unanswered_as_is(value: eravon::json::Value) -> crate::out::Answer {
+    let asked = value.member(crate::codes::Key::Detail.as_str()).and_then(eravon::json::Value::as_str).and_then(eravon_chain::rpc::proxy_credentials_of);
+    let over = over_asks_in(&value);
+    let a = crate::out::verbatim(crate::codes::Exit::Unanswered, value);
+    match asked {
+        Some(true) => a.telling(crate::out::Said::ProxyCredentialsRefused.text().to_string()),
+        Some(false) => a.telling(crate::out::Said::ProxyCredentialsMissing.text().to_string()),
+        None if over => a.telling(crate::out::over_asks_line()),
+        None => match eravon_chain::rpc::script_trouble_last() {
+            Some(x) => a.telling(crate::out::script_line(x)),
+            None => a,
+        },
     }
 }

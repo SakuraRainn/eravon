@@ -92,15 +92,7 @@ pub fn of(folder: &Path) -> Result<(PathBuf, Layer), Unread> {
 }
 
 pub fn default_dir(folder: &Path) -> PathBuf {
-    default_for(folder, crate::data_named().ok().flatten().is_some())
-}
-
-pub fn default_for(folder: &Path, named: bool) -> PathBuf {
-    if cfg!(target_os = "macos") && !named {
-        folder.to_path_buf()
-    } else {
-        folder.join(APP_DIR)
-    }
+    crate::own::machine_default(folder, crate::data_named().ok().flatten().is_some())
 }
 
 pub fn here() -> Result<(PathBuf, Layer), Unread> {
@@ -154,6 +146,14 @@ mod tests {
             std::fs::write(pointer_dir(&u).join(POINTER), bad).expect("bad pointer");
             assert!(matches!(of(&pointer_dir(&u)), Err(Unread::PointerShape(_))), "{bad:?}");
         }
+        let _ = std::fs::remove_dir_all(&u);
+    }
+
+    #[test]
+    fn with_no_pointer_the_machine_directory_is_the_one_the_product_answers() {
+        let u = scratch("default-dir");
+        let folder = pointer_dir(&u);
+        assert_eq!(of(&folder).expect("default"), (default_dir(&folder), Layer::Default));
         let _ = std::fs::remove_dir_all(&u);
     }
 

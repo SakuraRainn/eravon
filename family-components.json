@@ -1,17 +1,14 @@
 {
  "schema": 1,
  "product": "ERAVON",
- "release": "0.1.3",
+ "release": "0.1.4",
  "components": [
   {
    "id": "transport",
-   "familyVersion": 16,
+   "familyVersion": 17,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 15
-    }
+    "previous": 16
    },
    "home": [
     "crates/app/src/proxycells.rs",
@@ -510,13 +507,10 @@
   },
   {
    "id": "node-answer",
-   "familyVersion": 20,
+   "familyVersion": 21,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 19
-    }
+    "previous": 20
    },
    "home": [
     "crates/app/tests/asking.rs",
@@ -1239,19 +1233,17 @@
   },
   {
    "id": "log-scan",
-   "familyVersion": 23,
+   "familyVersion": 24,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 22
-    }
+    "previous": 23
    },
    "home": [
     "crates/app/tests/checks_more/foreign_home.rs",
     "crates/app/tests/checks_more/settled_kept.rs",
     "crates/eravon-chain/src/scan.rs",
     "crates/eravon-chain/src/scan/ahead_logs_tests.rs",
+    "crates/eravon-chain/src/scan/notice_tests.rs",
     "crates/eravon-chain/src/scan/width_tests.rs",
     "crates/eravon-chain/src/settled.rs",
     "crates/eravon-chain/src/tx.rs",
@@ -1278,6 +1270,22 @@
      "name": "a_part_the_desktop_cannot_write_for_the_store_locked_is_told_apart"
     },
     {
+     "path": "crates/app/tests/checks_more/settled_kept.rs",
+     "name": "a_read_whose_source_moved_on_keeps_its_part_in_the_machines_room_and_writes_nothing_home"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_basis_whose_writing_chain_has_the_larger_id_reaches_the_core_in_its_order"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_face_reading_asks_its_accessions_receipts_and_blocks_in_one_batch"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_kept_reads_check_and_tail_go_together_and_a_replaced_block_reads_as_a_whole_read"
+    },
+    {
      "path": "crates/eravon-chain/src/scan.rs",
      "name": "a_log_filter_is_written_position_by_position"
     },
@@ -1287,7 +1295,15 @@
     },
     {
      "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_notice_whose_transaction_is_not_given_is_no_notice_input"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
      "name": "a_rate_limited_node_is_waited_out_and_its_range_kept"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_receipt_is_each_nodes_own_word"
     },
     {
      "path": "crates/eravon-chain/src/scan.rs",
@@ -1299,11 +1315,35 @@
     },
     {
      "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_stretch_two_endpoints_bore_alike_is_served_to_a_table_of_three"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_transaction_that_is_not_the_one_asked_is_refused_as_not_itself"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "a_transaction_the_node_does_not_have_is_no_anchor"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
      "name": "a_window_to_the_last_block_is_one_question"
     },
     {
      "path": "crates/eravon-chain/src/scan.rs",
      "name": "an_answer_that_is_not_a_log_list_is_refused_never_empty"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "any_logs_are_read_in_one_agreed_round_and_kept_once_alike"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "the_accessions_under_a_root_carry_nine_members_and_are_read_whole"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan.rs",
+     "name": "the_scans_other_questions_are_asked_once_when_refused"
     },
     {
      "path": "crates/eravon-chain/src/scan/ahead_logs_tests.rs",
@@ -1328,6 +1368,38 @@
     {
      "path": "crates/eravon-chain/src/scan/ahead_logs_tests.rs",
      "name": "an_entry_kept_with_no_log_asks_its_tail"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "a_homes_second_read_asks_a_constant_and_new_records_add_their_own"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "a_node_that_refuses_the_range_holds_nothing_back_and_one_left_reads_single_source"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "a_record_in_the_clear_names_no_node_and_serves_alike"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "a_second_read_in_one_action_asks_only_after_the_first"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "an_undecided_notice_is_read_again_next_time"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "kept_and_whole_reads_are_one_through_new_blocks_and_a_replaced_tip"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "one_nodes_reading_serves_only_itself_and_a_split_or_silent_read_keeps_nothing"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/notice_tests.rs",
+     "name": "the_two_forms_log_questions_go_to_a_node_in_one_post"
     },
     {
      "path": "crates/eravon-chain/src/scan/width_tests.rs",
@@ -1474,13 +1546,10 @@
   },
   {
    "id": "tx-send",
-   "familyVersion": 30,
+   "familyVersion": 31,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 29
-    }
+    "previous": 30
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -1919,6 +1988,10 @@
     },
     {
      "path": "crates/eravon-chain/src/send.rs",
+     "name": "a_transfer_value_is_written_whole_and_as_before_where_it_fit"
+    },
+    {
+     "path": "crates/eravon-chain/src/send.rs",
      "name": "a_wait_asks_the_head_until_it_moves_and_then_the_receipt"
     },
     {
@@ -1944,6 +2017,10 @@
     {
      "path": "crates/eravon-chain/src/send.rs",
      "name": "one_place_written_twice_is_one_place_for_a_receipt"
+    },
+    {
+     "path": "crates/eravon-chain/src/send.rs",
+     "name": "the_cap_is_the_gas_cap_and_the_data_charge_and_nothing_else_adds_it"
     },
     {
      "path": "crates/eravon-chain/src/send.rs",
@@ -2155,6 +2232,18 @@
     },
     {
      "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "a_first_node_stuck_below_the_broadcast_keeps_none_of_the_others_unasked"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "a_first_node_that_always_says_not_yet_keeps_none_of_the_others_unasked"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "a_late_receipt_beside_two_quick_not_yets_is_named_at_the_deadline"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
      "name": "a_node_hung_on_the_head_costs_one_ask_and_the_receipt_is_asked_next"
     },
     {
@@ -2164,6 +2253,30 @@
     {
      "path": "crates/eravon-chain/tests/one_ask.rs",
      "name": "a_question_is_never_given_more_than_the_wait_left"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "a_wait_spent_asks_nothing_more_and_a_silent_first_beside_a_not_yet_is_not_yet"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "once_no_two_can_agree_a_beat_does_not_wait_for_the_hung_node"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "one_receipt_with_no_other_answer_counts_and_a_hung_node_costs_at_most_the_grace"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "the_answer_at_the_deadline_does_not_hang_on_which_node_answered_first"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "the_head_is_watched_once_every_node_that_answered_says_not_yet"
+    },
+    {
+     "path": "crates/eravon-chain/tests/one_ask.rs",
+     "name": "two_alike_receipts_answer_at_once_beside_a_node_hung_on_its_question"
     },
     {
      "path": "crates/eravon-chain/tests/rerun.rs",
@@ -2187,6 +2300,10 @@
     },
     {
      "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "name": "a_receipts_data_fee_is_kept_only_when_more_than_one_place_gives_it_alike_and_never_unreads_the_receipt"
+    },
+    {
+     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
      "name": "two_nodes_whose_fee_histories_differ_give_the_lower_number"
     },
     {
@@ -2198,13 +2315,10 @@
   },
   {
    "id": "node-agreement",
-   "familyVersion": 25,
+   "familyVersion": 26,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 24
-    }
+    "previous": 25
    },
    "home": [
     "crates/app/src/shell.rs",
@@ -2289,6 +2403,10 @@
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -2432,7 +2550,15 @@
     },
     {
      "path": "crates/eravon-chain/src/action.rs",
+     "name": "a_broadcast_answered_with_another_hash_leaves_every_later_read_asking_the_head"
+    },
+    {
+     "path": "crates/eravon-chain/src/action.rs",
      "name": "a_chains_floor_is_its_own_nodes_receipts"
+    },
+    {
+     "path": "crates/eravon-chain/src/action.rs",
+     "name": "a_head_heard_after_a_broadcast_is_not_kept_until_its_receipt"
     },
     {
      "path": "crates/eravon-chain/src/action.rs",
@@ -2468,11 +2594,19 @@
     },
     {
      "path": "crates/eravon-chain/src/action.rs",
+     "name": "only_a_transaction_rebuilt_to_the_asked_hash_is_every_rounds"
+    },
+    {
+     "path": "crates/eravon-chain/src/action.rs",
      "name": "the_cap_on_questions_is_one_to_a_thousand_and_an_action_may_hold_its_own"
     },
     {
      "path": "crates/eravon-chain/src/action.rs",
      "name": "the_head_a_broadcast_went_out_on_is_its_transactions"
+    },
+    {
+     "path": "crates/eravon-chain/src/action.rs",
+     "name": "two_sends_out_keep_the_head_asked_again_until_both_receipts"
     },
     {
      "path": "crates/eravon-chain/src/endpoints.rs",
@@ -2780,6 +2914,10 @@
     },
     {
      "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
+     "name": "a_receipts_data_fee_is_kept_only_when_more_than_one_place_gives_it_alike_and_never_unreads_the_receipt"
+    },
+    {
+     "path": "crates/eravon-send/tests/r30b1_send_nodes.rs",
      "name": "two_nodes_whose_fee_histories_differ_give_the_lower_number"
     },
     {
@@ -2795,13 +2933,10 @@
   },
   {
    "id": "os-platform",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 10
-    }
+    "previous": 11
    },
    "home": [
     "crates/app/tests/checks_more/node_cell_locks.rs",
@@ -3017,6 +3152,10 @@
     },
     {
      "path": "crates/eravon-os/src/unix.rs",
+     "name": "a_file_made_runnable_runs_for_its_owner_alone"
+    },
+    {
+     "path": "crates/eravon-os/src/unix.rs",
      "name": "a_file_others_may_read_is_not_owner_only"
     },
     {
@@ -3061,6 +3200,10 @@
     },
     {
      "path": "crates/eravon-os/src/windows.rs",
+     "name": "a_command_line_in_a_folder_an_install_record_names_is_provided_and_never_switched"
+    },
+    {
+     "path": "crates/eravon-os/src/windows.rs",
      "name": "a_move_held_past_the_wait_is_refused_as_before"
     },
     {
@@ -3096,13 +3239,10 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 20,
+   "familyVersion": 21,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 19
-    }
+    "by": "ZIKARON",
+    "previous": 20
    },
    "home": [
     "crates/app/tests/checks_more/gaps.rs",
@@ -3144,6 +3284,10 @@
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -3674,13 +3818,10 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 21
-    }
+    "by": "ZIKARON",
+    "previous": 22
    },
    "home": [
     "crates/app/src/action/home.rs",
@@ -3747,6 +3888,10 @@
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -3918,6 +4063,10 @@
     },
     {
      "path": "crates/eravon-os/src/unix.rs",
+     "name": "a_file_made_runnable_runs_for_its_owner_alone"
+    },
+    {
+     "path": "crates/eravon-os/src/unix.rs",
      "name": "a_file_others_may_read_is_not_owner_only"
     },
     {
@@ -3962,6 +4111,10 @@
     },
     {
      "path": "crates/eravon-os/src/windows.rs",
+     "name": "a_command_line_in_a_folder_an_install_record_names_is_provided_and_never_switched"
+    },
+    {
+     "path": "crates/eravon-os/src/windows.rs",
      "name": "a_move_held_past_the_wait_is_refused_as_before"
     },
     {
@@ -4001,13 +4154,10 @@
   },
   {
    "id": "local-seal",
-   "familyVersion": 12,
+   "familyVersion": 13,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 11
-    }
+    "previous": 12
    },
    "home": [
     "crates/app/local-data-standard.md",
@@ -4028,6 +4178,10 @@
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -4194,13 +4348,10 @@
   },
   {
    "id": "passcode-gate",
-   "familyVersion": 16,
+   "familyVersion": 17,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 15
-    }
+    "previous": 16
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -4418,6 +4569,10 @@
     },
     {
      "path": "crates/app/tests/family_literals.rs",
+     "name": "the_installers_names_are_this_products_and_its_definition_names_none"
+    },
+    {
+     "path": "crates/app/tests/family_literals.rs",
      "name": "the_register_is_the_codes_literals_both_ways"
     }
    ],
@@ -4428,10 +4583,7 @@
    "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 9
-    }
+    "previous": 9
    },
    "home": [
     "crates/app/src/action/identity.rs",
@@ -4604,13 +4756,10 @@
   },
   {
    "id": "machine-backup",
-   "familyVersion": 17,
+   "familyVersion": 18,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 16
-    }
+    "previous": 17
    },
    "home": [
     "crates/app/src/action/identity.rs",
@@ -4674,6 +4823,10 @@
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_double_click_on_the_handle_of_a_maximized_window_puts_it_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -4892,13 +5045,10 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 29,
+   "familyVersion": 30,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 28
-    }
+    "by": "ZIKARON",
+    "previous": 29
    },
    "home": [
     "crates/app/Cargo.toml",
@@ -5110,6 +5260,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
+     "name": "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gaps.rs",
      "name": "a_relabelled_home_on_a_coarse_time_volume_reads_by_its_new_number"
     },
     {
@@ -5227,6 +5381,10 @@
     {
      "path": "crates/app/tests/checks_more/window_habits.rs",
      "name": "the_passcode_cells_sit_in_the_middle_of_the_gates_group"
+    },
+    {
+     "path": "crates/app/tests/checks_more/window_habits.rs",
+     "name": "the_status_line_adds_the_familys_work_and_this_products_own"
     },
     {
      "path": "crates/app/tests/checks_more/window_habits.rs",
@@ -5966,6 +6124,10 @@
     },
     {
      "path": "crates/eravon-ui/tests/setting_rows.rs",
+     "name": "a_status_with_a_small_line_keeps_both_lines_inside_its_row_and_a_one_line_row_keeps_its_height"
+    },
+    {
+     "path": "crates/eravon-ui/tests/setting_rows.rs",
      "name": "the_words_beside_a_setting_box_stand_off_it"
     },
     {
@@ -6077,13 +6239,10 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 21
-    }
+    "by": "ZIKARON",
+    "previous": 22
    },
    "home": [
     "crates/app/tests/checks_more/identity_secrets.rs",
@@ -6145,6 +6304,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/window_habits.rs",
+     "name": "the_status_line_adds_the_familys_work_and_this_products_own"
+    },
+    {
+     "path": "crates/app/tests/checks_more/window_habits.rs",
      "name": "the_ui_kit_files_name_no_page_of_this_product"
     },
     {
@@ -6156,13 +6319,10 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 23
-    }
+    "by": "ZIKARON",
+    "previous": 24
    },
    "home": [
     ".cargo/config.toml",
@@ -6472,13 +6632,10 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 23
-    }
+    "by": "ZIKARON",
+    "previous": 24
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -6758,13 +6915,10 @@
   },
   {
    "id": "packaging-release",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ERAVON",
-     "familyVersion": 6
-    }
+    "by": "ZIKARON",
+    "previous": 7
    },
    "home": [
     "LICENSE",
@@ -6773,10 +6927,13 @@
     "crates/app/macos_sdk.rs",
     "crates/app/src/about.rs",
     "crates/eravon-pack/Cargo.toml",
+    "crates/eravon-pack/src/art.rs",
     "crates/eravon-pack/src/elf.rs",
     "crates/eravon-pack/src/hfs.rs",
+    "crates/eravon-pack/src/installcheck.rs",
     "crates/eravon-pack/src/lib.rs",
     "crates/eravon-pack/src/main.rs",
+    "crates/eravon-pack/src/msidb.rs",
     "crates/eravon-pack/src/notices.rs",
     "crates/eravon-pack/src/runtime.rs",
     "crates/eravon-pack/src/sha256.rs",
@@ -6870,13 +7027,10 @@
   },
   {
    "id": "ci-toolchain",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 5
-    }
+    "previous": 7
    },
    "home": [
     ".github/workflows/package-windows.yml",
@@ -6913,13 +7067,10 @@
   },
   {
    "id": "family-literals",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 8
-    }
+    "previous": 9
    },
    "home": [
     "crates/app/family-literals.json",
@@ -6937,6 +7088,10 @@
     },
     {
      "path": "crates/app/tests/family_literals.rs",
+     "name": "the_installers_names_are_this_products_and_its_definition_names_none"
+    },
+    {
+     "path": "crates/app/tests/family_literals.rs",
      "name": "the_register_is_the_codes_literals_both_ways"
     }
    ],
@@ -6944,13 +7099,10 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 18
-    }
+    "previous": 19
    },
    "home": [
     "crates/app/tests/checks.rs"
@@ -6963,6 +7115,10 @@
     {
      "path": "crates/app/tests/checks.rs",
      "name": "a_broken_way_is_said_in_the_desktops_words_with_machine_evidence"
+    },
+    {
+     "path": "crates/app/tests/checks.rs",
+     "name": "a_components_number_moves_once_a_release_and_each_move_has_its_line"
     },
     {
      "path": "crates/app/tests/checks.rs",
@@ -7055,6 +7211,10 @@
     {
      "path": "crates/app/tests/checks.rs",
      "name": "an_earlier_envelope_is_refused_and_never_written_over"
+    },
+    {
+     "path": "crates/app/tests/checks.rs",
+     "name": "an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula"
     },
     {
      "path": "crates/app/tests/checks.rs",
@@ -7317,13 +7477,10 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 29,
+   "familyVersion": 30,
    "origin": {
-    "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 28
-    }
+    "by": "ZIKARON",
+    "previous": 29
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -7663,6 +7820,14 @@
      "name": "requests_and_replies_read_back_as_written"
     },
     {
+     "path": "crates/eravon-os/src/cli_path.rs",
+     "name": "a_program_is_installed_where_an_install_record_names_its_folder"
+    },
+    {
+     "path": "crates/eravon-os/src/cli_path.rs",
+     "name": "the_installer_provides_the_command_line_only_where_it_wrote_its_folder_into_its_own_path"
+    },
+    {
      "path": "crates/eravon-os/src/door.rs",
      "name": "a_client_gone_before_it_is_judged"
     },
@@ -7787,8 +7952,16 @@
      "name": "the_machine_directory_is_read_level_by_level"
     },
     {
+     "path": "crates/eravon-os/src/machine.rs",
+     "name": "with_no_pointer_the_machine_directory_is_the_one_the_product_answers"
+    },
+    {
      "path": "crates/eravon-os/src/unix.rs",
      "name": "a_command_line_on_the_path_where_it_ships_is_provided"
+    },
+    {
+     "path": "crates/eravon-os/src/unix.rs",
+     "name": "a_file_made_runnable_runs_for_its_owner_alone"
     },
     {
      "path": "crates/eravon-os/src/unix.rs",
@@ -7833,6 +8006,10 @@
     {
      "path": "crates/eravon-os/src/unix.rs",
      "name": "what_another_install_put_there_is_never_touched"
+    },
+    {
+     "path": "crates/eravon-os/src/windows.rs",
+     "name": "a_command_line_in_a_folder_an_install_record_names_is_provided_and_never_switched"
     },
     {
      "path": "crates/eravon-os/src/windows.rs",
@@ -7954,10 +8131,7 @@
    "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 2
-    }
+    "previous": 2
    },
    "home": [
     "crates/app/tests/checks_more/shell_skeleton.rs",
@@ -8009,10 +8183,7 @@
    "familyVersion": 14,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 13
-    }
+    "previous": 13
    },
    "home": [
     "crates/app/tests/checks_more/chain_set.rs",
@@ -8160,13 +8331,10 @@
   },
   {
    "id": "md-editor",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "GALEED",
-    "previous": {
-     "by": "GALEED",
-     "familyVersion": 4
-    }
+    "previous": 5
    },
    "home": [
     "crates/app/src/md.rs",
@@ -8251,13 +8419,10 @@
   },
   {
    "id": "one-file",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 4
-    }
+    "previous": 5
    },
    "home": [
     "crates/eravon-glue/src/container.rs",
@@ -8290,10 +8455,7 @@
    "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 1
-    }
+    "previous": 1
    },
    "home": [
     "crates/eravon-face/Cargo.toml",
@@ -8340,10 +8502,7 @@
    "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 5
-    }
+    "previous": 5
    },
    "home": [
     "crates/eravon-glue/src/face.rs"
@@ -8361,10 +8520,7 @@
    "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 1
-    }
+    "previous": 1
    },
    "home": [
     "crates/eravon-send/src/behind.rs",
@@ -8454,10 +8610,7 @@
    "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 1
-    }
+    "previous": 1
    },
    "home": [
     "crates/app/src/action/office.rs",
@@ -8493,13 +8646,10 @@
   },
   {
    "id": "identity-page",
-   "familyVersion": 3,
+   "familyVersion": 4,
    "origin": {
     "by": "ERAVON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 2
-    }
+    "previous": 3
    },
    "home": [
     "crates/app/src/window/identity.rs",
@@ -8524,7 +8674,7 @@
     },
     {
      "path": "crates/app/tests/checks_more/identity_page.rs",
-     "name": "the_identity_card_names_the_writing_chain_in_its_middle_cell"
+     "name": "the_identity_card_has_no_gas_cell"
     }
    ],
    "nameZh": "身份页"
@@ -8534,10 +8684,7 @@
    "familyVersion": 4,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 3
-    }
+    "previous": 3
    },
    "home": [
     "crates/app/src/steps.rs",
@@ -8558,13 +8705,10 @@
   },
   {
    "id": "deploy-table",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 1
-    }
+    "previous": 2
    },
    "home": [
     "crates/eravon-vault/src/deploy.rs"
@@ -8573,6 +8717,10 @@
     {
      "path": "crates/eravon-vault/src/deploy.rs",
      "name": "a_network_equal_to_a_row_is_that_row"
+    },
+    {
+     "path": "crates/eravon-vault/src/deploy.rs",
+     "name": "a_row_of_three_nodes_is_read_by_all_three"
     },
     {
      "path": "crates/eravon-vault/src/deploy.rs",
@@ -8591,24 +8739,26 @@
   },
   {
    "id": "chain-pages",
-   "familyVersion": 2,
+   "familyVersion": 5,
    "origin": {
-    "by": "ZIKARON",
-    "previous": {
-     "by": "ZIKARON",
-     "familyVersion": 1
-    }
+    "by": "ERAVON",
+    "previous": 2
    },
    "home": [
     "crates/app/src/chainpages.rs",
     "crates/app/src/window/chainpages.rs",
     "crates/app/tests/checks_more/chain_pages.rs",
+    "crates/eravon-literals/src/factory.rs",
     "crates/eravon-send/src/fingerprint.rs"
    ],
    "tests": [
     {
      "path": "crates/app/tests/checks_more/chain_pages.rs",
      "name": "a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_are_read_through"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_gas_read_begun_before_a_chain_was_voided_does_not_write_that_chain_back"
     },
     {
      "path": "crates/app/tests/checks_more/chain_pages.rs",
@@ -8629,6 +8779,10 @@
     {
      "path": "crates/app/tests/checks_more/chain_pages.rs",
      "name": "the_count_online_takes_only_chains_read_and_up"
+    },
+    {
+     "path": "crates/eravon-literals/src/factory.rs",
+     "name": "each_factory_row_names_its_chain_once_with_three_nodes_of_three_hosts"
     }
    ],
    "nameZh": "网络页、添加网络与向导选网络"
@@ -8726,6 +8880,290 @@
     }
    ],
    "nameZh": "金额单位:最小单位与整币的换算与写法"
+  },
+  {
+   "id": "address-book",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ERAVON",
+    "previous": null
+   },
+   "home": [
+    "crates/app/src/window/house/addrbook.rs",
+    "crates/app/tests/checks_more/address_book.rs",
+    "crates/eravon-addrbook/Cargo.toml",
+    "crates/eravon-addrbook/src/lib.rs",
+    "crates/eravon-addrbook/tests/addrbook.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/app/tests/checks_more/address_book.rs",
+     "name": "the_address_book_window_names_no_seat_and_no_sidebar_place"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "a_name_cleared_under_the_current_key_hides_the_same_address_kept_under_an_older_key"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "a_name_given_from_an_order_saves_and_an_empty_one_removes_only_what_is_there"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "adding_an_address_already_in_the_book_is_refused_by_its_name_not_turned_into_a_rename"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "adding_takes_the_address_once_and_needs_a_name"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "addresses_compare_trimmed_and_without_case"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "an_address_in_the_book_or_a_seat_of_this_machine_skips_the_second_pass"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "an_address_must_be_forty_hex_after_0x_and_a_mixed_case_one_must_carry_its_checksum"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "changing_an_address_clears_the_old_and_writes_the_new_in_one_list"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "renaming_keeps_a_name_and_removing_writes_an_empty_one"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "search_finds_names_and_addresses_and_from_four_characters_on_an_order_number_finds_its_party"
+    },
+    {
+     "path": "crates/eravon-addrbook/tests/addrbook.rs",
+     "name": "the_first_record_of_an_address_wins_and_addresses_compare_without_case"
+    }
+   ],
+   "nameZh": "地址簿"
+  },
+  {
+   "id": "record-anchor",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "home": [
+    "crates/eravon-chain/src/input.rs",
+    "crates/eravon-recordkit/src/kitdir.rs",
+    "crates/eravon-recordkit/src/reading.rs",
+    "crates/eravon-recordkit/src/v2/dispatch.rs",
+    "crates/eravon-recordkit/src/v2/doc.rs",
+    "crates/eravon-recordkit/src/v2/kit.rs",
+    "crates/eravon-recordkit/src/v2/mod.rs",
+    "crates/eravon-recordkit/src/v2/read.rs",
+    "crates/eravon-recordkit/src/v2/tokens.rs",
+    "crates/eravon-record/src/book.rs",
+    "crates/eravon-record/src/recordanchor.rs",
+    "crates/eravon-record/src/recordcheck.rs",
+    "crates/eravon-record/tests/record_anchor.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/eravon-record/src/book.rs",
+     "name": "the_office_moves_once_per_position_and_a_migration_closes_it"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "a_cut_kit_is_unreadable_under_the_kit_laws_own_word"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "a_fragment_without_the_records_anchor_is_said_as_not_anchored"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "a_record_is_named_by_its_note_then_its_short_digest"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "a_release_package_named_and_digested_as_the_publisher_recorded_it_is_held_with_its_anchor"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "a_right_digest_under_another_name_is_said_as_no_such_name"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "a_right_name_with_another_digest_is_said_as_another_digest"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "an_anchor_on_another_chain_or_another_registry_is_said_as_elsewhere"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "an_anchor_sent_by_a_key_outside_the_lineage_is_said_as_sender_outside"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "the_kits_own_anchor_rows_name_the_transaction_to_read"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "the_same_name_and_digest_in_another_ledger_is_not_the_publishers"
+    },
+    {
+     "path": "crates/eravon-record/tests/record_anchor.rs",
+     "name": "when_two_records_share_a_digest_the_one_carrying_the_name_answers"
+    },
+    {
+     "path": "crates/eravon-recordkit/src/kitdir.rs",
+     "name": "each_part_of_the_kit_path_rule_is_named_with_where"
+    }
+   ],
+   "nameZh": "核验记录包"
+  },
+  {
+   "id": "update-check",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "home": [
+    "crates/app/src/update.rs",
+    "crates/app/src/window/update.rs",
+    "crates/app/tests/update_check.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_found_release_is_told_once_a_run_or_fetched_when_downloading_is_on"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_restart_restores_only_a_verified_higher_package_whose_digest_still_matches"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_sums_line_names_the_file_exactly"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "an_installed_windows_machine_is_offered_only_a_release_carrying_the_installer"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "each_machine_takes_its_one_package_form"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "install_opens_through_the_platform_unless_a_stand_in_is_set_and_then_through_the_stand_in"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "only_a_higher_published_release_with_this_machines_package_its_sums_and_one_record_package_is_offered"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "only_a_window_or_a_source_set_for_a_test_goes_online"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "opening_hashes_the_package_again_first"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "the_package_is_opened_as_its_own_form"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "the_state_file_keeps_only_its_own_form_and_a_bare_package_name"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "versions_read_three_numbers_and_nothing_else"
+    }
+   ],
+   "nameZh": "检查更新"
+  },
+  {
+   "id": "eth-bridge",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ERAVON",
+    "previous": null
+   },
+   "home": [
+    "crates/app/src/ethbridge.rs",
+    "crates/app/src/window/ethbridge.rs",
+    "crates/eravon-ethbridge/Cargo.toml",
+    "crates/eravon-ethbridge/src/abi.rs",
+    "crates/eravon-ethbridge/src/deposit.rs",
+    "crates/eravon-ethbridge/src/find.rs",
+    "crates/eravon-ethbridge/src/host.rs",
+    "crates/eravon-ethbridge/src/judge.rs",
+    "crates/eravon-ethbridge/src/lib.rs",
+    "crates/eravon-ethbridge/tests/ethbridge.rs",
+    "crates/eravon-literals/src/ethbridge.rs"
+   ],
+   "tests": [
+    {
+     "path": "crates/app/src/ethbridge.rs",
+     "name": "the_entry_points_at_a_chain_in_the_home_first_and_lists_only_chains_in_the_home"
+    },
+    {
+     "path": "crates/eravon-ethbridge/src/abi.rs",
+     "name": "a_log_that_is_not_a_deposit_or_is_cut_short_is_refused_by_name"
+    },
+    {
+     "path": "crates/eravon-ethbridge/src/abi.rs",
+     "name": "the_arrival_hash_of_a_real_arbitrum_deposit_is_the_one_arbitrum_holds"
+    },
+    {
+     "path": "crates/eravon-ethbridge/src/abi.rs",
+     "name": "the_arrival_hash_of_a_real_deposit_is_the_one_the_target_chain_holds"
+    },
+    {
+     "path": "crates/eravon-ethbridge/src/abi.rs",
+     "name": "the_protocol_selectors_and_topics_are_the_ones_the_chain_answers_to"
+    },
+    {
+     "path": "crates/eravon-ethbridge/tests/ethbridge.rs",
+     "name": "a_deposit_is_judged_from_signing_through_sent_to_gone_once_the_l2_finalizes_it"
+    },
+    {
+     "path": "crates/eravon-ethbridge/tests/ethbridge.rs",
+     "name": "a_deposit_is_taken_back_from_the_chain_by_scan_and_by_hash_into_the_same_record"
+    },
+    {
+     "path": "crates/eravon-ethbridge/tests/ethbridge.rs",
+     "name": "a_reverted_deposit_leaves_the_book_and_a_lane_not_in_the_table_is_said_as_such"
+    },
+    {
+     "path": "crates/eravon-ethbridge/tests/ethbridge.rs",
+     "name": "a_send_keeps_the_record_with_its_hash_and_an_unsent_failure_leaves_no_record"
+    },
+    {
+     "path": "crates/eravon-ethbridge/tests/ethbridge.rs",
+     "name": "the_eth_bridge_files_name_no_wallet_standard_or_cli_crate_no_cctp_or_swap_and_no_network_page_hook"
+    },
+    {
+     "path": "crates/eravon-literals/src/ethbridge.rs",
+     "name": "a_deposit_record_starts_signing_and_moves_to_sent_only_once_its_hash_is_known"
+    },
+    {
+     "path": "crates/eravon-literals/src/ethbridge.rs",
+     "name": "a_kept_member_is_replaced_in_place_and_the_list_stays_sorted"
+    },
+    {
+     "path": "crates/eravon-literals/src/ethbridge.rs",
+     "name": "every_eth_lane_starts_and_ends_on_two_chains_and_is_found_by_its_two_ends_only"
+    }
+   ],
+   "nameZh": "ETH 跨链"
   }
  ]
 }

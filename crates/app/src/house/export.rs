@@ -61,6 +61,30 @@ pub struct Export {
     pub dir: String,
     pub said: Option<Said>,
     pub done: Option<Result<Outcome, Said>>,
+    pub short: Vec<u64>,
+}
+
+pub fn gather(chains: &[u64], mut read: impl FnMut(u64) -> Result<Vec<Pick>, Said>) -> (Result<Vec<Pick>, Said>, Vec<u64>) {
+    let mut picks = Vec::new();
+    let mut first: Option<Said> = None;
+    let mut parts = Vec::new();
+    for &chain in chains {
+        match read(chain) {
+            Ok(p) => {
+                picks.extend(p);
+                parts.push((chain, true));
+            }
+            Err(e) => {
+                first.get_or_insert(e);
+                parts.push((chain, false));
+            }
+        }
+    }
+    let short = crate::house::home::short_of(&parts, chains);
+    match first {
+        Some(e) if picks.is_empty() => (Err(e), short),
+        _ => (Ok(picks), short),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -104,20 +128,11 @@ impl Export {
             };
             self.owners = owners.clone();
             self.keys = keys.clone();
-            let mut picks = Vec::new();
-            let mut first: Option<Said> = None;
-            for chain in crate::house::seller::goods::chains_of(data, me) {
-                let got = crate::house::orders::wire_on(data, me, chain).and_then(|w| eravon_export::pick::picks(data, &owners, &keys, self.side(), &crate::house::orders::sw(&w)).map_err(said));
-                match got {
-                    Ok(p) => picks.extend(p),
-                    Err(e) => {
-                        first.get_or_insert(e);
-                    }
-                }
-            }
-            if let (true, Some(e)) = (picks.is_empty(), first) {
-                return Err(e);
-            }
+            let side = self.side();
+            let chains = crate::house::sync::chains_of(data, me, crate::house::sync::TRADE);
+            let (got, short) = gather(&chains, |chain| crate::house::orders::wire_on(data, me, chain).and_then(|w| eravon_export::pick::picks(data, &owners, &keys, side, &crate::house::orders::sw(&w)).map_err(said)));
+            self.short = short;
+            let mut picks = got?;
             if self.buyer {
                 for p in picks.iter_mut() {
                     let (product, seller) = crate::house::buyer_orders::product_and_seller(data, &owners, &p.row.instance);
@@ -213,6 +228,7 @@ impl Export {
             ("picker", Out::B(self.picker)),
             ("q", s(&self.q)),
             ("seat", s(if self.buyer { "buyer" } else { "seller" })),
+            ("short", Out::A(self.short.iter().map(|c| Out::N(*c)).collect())),
             ("tab", s(self.tab.name())),
             ("to", s(&self.to)),
         ];
@@ -380,7 +396,7 @@ mod tests {
 
 crate::house::merge::lands!(Export {
     whole: [me, buyer],
-    data: [owners, keys, picks, shown, done, dir],
+    data: [owners, keys, picks, short, shown, done, dir],
     page: [tab, picker, q, from, to, sel, sel_chain],
     keyed(|_: &Export| ()): [],
     nested: [],
@@ -389,7 +405,7 @@ crate::house::merge::lands!(Export {
 
 #[cfg(test)]
 mod once_tests {
-    fn pick() -> eravon_export::pick::Pick {
+    pub(super) fn pick() -> eravon_export::pick::Pick {
         let row = eravon_orders::table::Row {
             chain_id: 1,
             instance: format!("0x{:040x}", 9),
@@ -397,6 +413,7 @@ mod once_tests {
             record: "r".into(),
             number: "9".into(),
             buyer: String::new(),
+            party: String::new(),
             label: String::new(),
             product: String::new(),
             amount: "1".into(),
@@ -409,6 +426,7 @@ mod once_tests {
             local: None,
             handed: false,
             note: String::new(),
+            seen: Default::default(),
             terms_hash: String::new(),
             decimals: None,
             past: false,
@@ -426,5 +444,20 @@ mod once_tests {
         assert_eq!(job.dir, "/scratch/outbox/1-0");
         assert_eq!(e.dir, "", "victim: a phone backup restored on the desktop carrying the phone's scratch folder as the export place");
         assert_eq!(e.plan_at(None, "/data", &[], 1).map(|_| ()).expect_err("no place").name, "E_S7_NO_DIR");
+    }
+}
+
+#[cfg(test)]
+mod short_tests {
+    #[test]
+    fn a_chain_that_could_not_be_read_is_named_beside_the_orders_the_others_gave() {
+        let down = || crate::house::seller::Said::bad("E_NODE", "down".to_string());
+        let (got, short) = super::gather(&[1, 10], |c| if c == 10 { Err(down()) } else { Ok(vec![super::once_tests::pick()]) });
+        assert_eq!(got.map(|p| p.len()).ok(), Some(1), "the orders of the chain read are offered");
+        assert_eq!(short, vec![10], "victim: one exporting while one chain's node is down, handed a dossier short of that chain's orders without a word");
+        let (got, short) = super::gather(&[1, 10], |_| Ok(Vec::new()));
+        assert!(got.is_ok() && short.is_empty(), "every chain read: no line");
+        let (got, short) = super::gather(&[1, 10], |_| Err(down()));
+        assert!(got.is_err() && short.is_empty(), "nothing read: the page names the failure itself");
     }
 }

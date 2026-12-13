@@ -162,7 +162,7 @@ pub fn sender_current<T: Transport>(t: &T, table: &Table, sender: &str, call: &C
     let name = sol::ACTIONS.iter().chain(sol::REGISTRY_ACTIONS.iter()).chain(sol::EXPORTED.iter()).chain(sol::JUDGE_FACE.iter())
         .chain([sol::INIT, sol::CANCEL].iter())
         .find(|f| is(&call.data, f))
-        .map_or("这一笔", |f| f.name);
+        .map_or("该交易", |f| f.name);
     Err(Fault::Precheck {
         gate: GATE_CURRENT,
         why: format!("NotCurrent:{name} 只收 {} 的现行钥,发送钥 {sender} 不是;一笔也没发", seen.join("、")),

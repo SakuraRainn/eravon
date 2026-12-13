@@ -32,22 +32,21 @@ fn skip(sh: &mut Shell, a: &Act) -> Said {
 }
 
 fn network(sh: &mut Shell, a: &Act) -> Said {
+    use eravon_vault::chains::Ground;
     let test = a.opt("test").is_some_and(|v| v == "on");
-    let chain = if test {
-        eravon_literals::constants::NETWORK_SEPOLIA.chain_id
-    } else {
-        match a.opt("chain") {
-            Some(c) => c.trim().parse::<u64>().map_err(|_| format!("链号不是整数:{c}"))?,
-            None => crate::house::first::chain_on(sh.desk.wiz_chain, sh.home.as_ref().map(|_| &sh.settings)),
-        }
+    let asked = match a.opt("chain").filter(|_| !test) {
+        Some(c) => Some(c.trim().parse::<u64>().map_err(|_| format!("链号不是整数:{c}"))?),
+        None => None,
     };
-    let made = match eravon_literals::constants::network_of(chain) {
-        None => Err(crate::house::seller::Said::bad(eravon_cli::deskops::network::NETWORK_UNKNOWN, format!("链 {chain} 不是已知的网"))),
-        Some(_) if sh.home.is_none() => Ok(()),
-        Some(_) if sh.settings.chains.len() == 1 && eravon_vault::chains::home_chain(&sh.settings) == chain && sh.settings.testing == test => Ok(()),
-        Some(_) => {
+    let born = eravon_cli::home::birth_ground(asked);
+    let ground = born.clone().unwrap_or(Ground::Factory);
+    let made = match born {
+        Err((name, why)) => Err(crate::house::seller::Said::bad(name, why)),
+        _ if sh.home.is_none() => Ok(()),
+        _ if eravon_vault::onboard::stands_on(&sh.settings, ground, test) => Ok(()),
+        _ => {
             sh.settings_written();
-            sh.commit_settings(|s| eravon_vault::store::found(s, chain, test)).map_err(|f| crate::house::said_fault(&f))
+            sh.commit_settings(|s| eravon_vault::store::found_on(s, ground, test)).map_err(|f| crate::house::said_fault(&f))
         }
     };
     let (data, me) = (sh.desk.data.clone(), sh.desk.addr.clone());
@@ -55,7 +54,7 @@ fn network(sh: &mut Shell, a: &Act) -> Said {
         if sh.home.is_none() || me.is_empty() {
             return Ok(());
         }
-        eravon_vault::onboard::found_row(&data, &me, chain, test, None).map_err(|e| crate::house::seller::Said::bad(e.name(), e.detail()))
+        eravon_vault::onboard::found_row(&data, &me, ground, test, None).map_err(|e| crate::house::seller::Said::bad(e.name(), e.detail()))
     });
     if let Err(said) = made {
         let line = format!("{} · {}", said.name, said.detail);
@@ -65,7 +64,7 @@ fn network(sh: &mut Shell, a: &Act) -> Said {
         return Err(line);
     }
     crate::chainx::forget_serving();
-    sh.desk.wiz_chain = Some(chain);
+    sh.desk.wiz_chain = Some(ground);
     sh.desk.wiz_test = test;
     sh.desk.wiz_chain_done = true;
     if let Some(f) = sh.desk.first.as_mut() {
@@ -73,7 +72,11 @@ fn network(sh: &mut Shell, a: &Act) -> Said {
     }
     sh.endpoints_landed();
     sh.chains_moved();
-    let say = format!("网络 · {chain}{}", if test { " · test" } else { "" });
+    let on = match ground {
+        Ground::Factory => eravon_vault::chains::factory_ids(test).iter().map(u64::to_string).collect::<Vec<_>>().join(","),
+        Ground::On(chain) => chain.to_string(),
+    };
+    let say = format!("网络 · {on}{}", if test { " · test" } else { "" });
     sh.desk.tr.push(a.step, crate::house::mark::FEATURE, say.clone());
     sh.desk.flush();
     Ok(say)
@@ -114,7 +117,7 @@ pub(crate) fn role_landed(sh: &mut Shell) {
 fn lay_role(sh: &mut Shell, to: &str) -> Said {
     let seat = Seat::of(to).ok_or_else(|| format!("认不出这一席:{to}"))?;
     let (data, me, now) = (sh.desk.data.clone(), sh.desk.addr.clone(), sh.desk.now());
-    let chain = crate::house::first::chain_on(sh.desk.wiz_chain, sh.home.as_ref().map(|_| &sh.settings));
+    let chain = crate::house::first::ground_on(sh.desk.wiz_chain, sh.home.as_ref().map(|_| &sh.settings));
     if me.is_empty() {
         return Err(crate::house::i18n::t(crate::house::i18n::Key::ChipNoKey));
     }

@@ -47,7 +47,7 @@ No verb is misuse, except a macOS LaunchServices launch or a Windows start with 
 - `form`: interface form constants as settled and as read back, frame readings; `floorOk`, `form`, `frames`, `installed`.
 - `skin`: light and dark color tables, inks, tints, button role keys, fonts; `fonts`, `inks`, `keys`, `looks`, `tints`.
 - `i18n`: key sets of the Chinese and English word tables and their self-checks; `--lang` adds that language's words; `byKind`, `checker`, `count`, `keysEn`, `keysZh`, `keysetChecker`, `onlyEn`, `onlyZh`, `wording`, `words`.
-- `drive`: runs the shell headless from a step script; needs `--data`, `--script`; the interface state blocks, `first`, `steps`, `trace`, `tracePath`, `write`, `door`.
+- `drive`: runs the shell headless from a step script; needs `--data`, `--script`; option `--roots`, exactly one PEM root certificate the run's TLS also trusts; the interface state blocks, `first`, `steps`, `trace`, `tracePath`, `write`, `door`.
 - `page-frames`: a drive script, then each `--page` painted at `--width` and `--look` (`here` the state as left); needs `--data`, `--script`, `--page`; `look`, `pages`, `width`.
 - `trace`: reads back the trace file the last run with `ERAVON_TRACE` set left; needs `--data`; `bytes`, `path`, `steps`.
 - `bundle`: lays out a macOS `.app` at `--at` from this executable (or `--from`) with `eravon` beside it, `--data` written in; needs `--at`; `app`, `bundleId`, `cli`, `executable`, `launch`, `plist`, `scheme`, `urlDelivery`.
@@ -168,7 +168,6 @@ Reads the chain only; every verb needs `--endpoint` (`rebuild`: `--endpoint` or 
 - `ledger`: a judge ledger read and audited whole, the command line's one audit (the releasing verbs decide on the entries that decide them); needs `--root`, `--basis-file`; `discarded`, `entries`, `head`, `label`, `lineage`, `narrow`, `notAnchors`, `records`, `root`, `unchecked`.
 - `board-key`: board posts under a key; needs `--key`; `count`, `posts` (each `block`, `document`, `hash`, `key`, `logIndex`, `poster`, `tx`).
 - `board-tx`: one transaction's board posts matching `--hash`; needs `--tx`, `--hash`; `count`, `posts`.
-- `order-no`: a party's cases numbered by month; needs `--key`, `--side`; `count`, `orders` (each `caseId`, `month`, `no`, `seq`).
 - Refusals: `E_A3_FORM` 1 (an input does not read as its form); `E_A3_REBUILD` 1 (`rebuild`: the rebuilt terms give another case id than the chain's).
 
 ## 13 · `erc`

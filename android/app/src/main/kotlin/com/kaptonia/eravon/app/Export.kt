@@ -92,7 +92,7 @@ fun ExportPage(host: Host, act: MainActivity) {
                                 Kv(b.optString("chainWord"), c.optString("say"))
                                 c.text("why")?.let { Item(it, wrap = true) }
                             }
-                            for (x in b.arr("items").objects()) Item(x.optString("title"), sub = x.optString("detail"), wrap = true, trailing = { Pill(x.optString("say"), x.optString("shade")) })
+                            for (x in b.arr("items").objects()) Item(x.optString("title"), sub = x.optString("detail"), wrap = true, trailing = { Tag(x.optString("say"), x.optString("shade")) })
                             b.text("selfcheck")?.let { Kv(w("TaskSelfCheck"), it) }
                             for (x in (0 until d.arr("faults").length()).map { d.arr("faults").optString(it) }) Note(x, Sym.warning, bad = true)
                             Gap(16)

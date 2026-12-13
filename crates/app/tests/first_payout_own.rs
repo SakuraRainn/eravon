@@ -90,7 +90,7 @@ fn a_new_identity_takes_the_seller_key_as_payout_and_an_old_one_is_left_as_it_wa
     let data = b.data.to_str().expect("utf-8");
     let old_words = "test test test test test test test test test test test junk";
     let new_words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-    let (code, made) = b.cli(&["seller-vault-init", "--data", data, "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", old_words]);
+    let (code, made) = b.cli(&["seller-vault-init", "--chain", "1", "--data", data, "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", old_words]);
     assert_eq!(code, 0, "{made}");
     let old = member(&made, "address");
     let shown = |who: &str| {

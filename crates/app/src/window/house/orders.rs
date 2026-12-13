@@ -10,6 +10,71 @@ pub(super) fn state_tone(r: &eravon_orders::table::Row) -> eravon_ui::palette::T
 
 pub(super) const STATE_COL: table::Col = table::Col::Auto { min: eravon_ui::house::COL_STATE, max: f32::MAX };
 
+pub(super) const fn who_col(min: f32) -> table::Col {
+    table::Col::Auto { min, max: eravon_ui::house::COL_WHO_MAX }
+}
+
+pub(super) fn party_cell(label: &str, party: &str) -> table::Cell {
+    if label.is_empty() { table::Cell::Short(eravon_orders::table::short(party)) } else { table::Cell::Text(label.to_string()) }
+}
+
+pub(super) fn number_col(ui: &egui::Ui, numbers: impl Iterator<Item = String>) -> table::Col {
+    let widest = numbers.map(|n| eravon_ui::paint::galley(ui, &n, eravon_ui::tokens::Type::MonoSmall, c(C::Ink)).size().x).fold(0.0, f32::max);
+    table::Col::Px(table::fit_width(widest, eravon_ui::house::COL_ORDER_NO, f32::MAX))
+}
+
+const HEAD_KEPT: usize = 4;
+
+pub(super) fn no_shown(lean: bool, n: &str) -> String {
+    if lean { n.rsplit(" \u{b7} ").next().unwrap_or(n).to_string() } else { n.to_string() }
+}
+
+pub(super) fn squeezed(ui: &egui::Ui, salt: &str, generation: u64, cols: &[table::Column], n: usize, row: impl Fn(usize) -> table::Row) -> bool {
+    let room = ui.available_width() - 2.0 * (tk::LIST_PAD_X + tk::ROW_INSET) - tk::CELL_GAP * cols.len().saturating_sub(1) as f32;
+    let id = egui::Id::new(("eravon-squeezed", salt, generation, n, room.to_bits()));
+    if let Some(x) = ui.ctx().data(|d| d.get_temp::<bool>(id)) {
+        return x;
+    }
+    let words = cols.iter().position(|col| matches!(col.width, table::Col::Fr(_)));
+    let g = |s: &str, ty: eravon_ui::tokens::Type| eravon_ui::paint::galley(ui, s, ty, c(C::Ink)).size().x;
+    let mut need: Vec<f32> = cols.iter().map(|col| if !col.head.is_empty() && col.head.trim().chars().count() <= HEAD_KEPT { g(col.head, eravon_ui::tokens::Type::Small) } else { 0.0 }).collect();
+    let mut floor = 0.0_f32;
+    for i in 0..n {
+        for (j, (cell, col)) in row(i).cells.iter().zip(cols).enumerate() {
+            let w = match cell {
+                table::Cell::Mono(s) => g(s, eravon_ui::tokens::Type::MonoSmall),
+                table::Cell::Amount(a) => g(&a.shown, eravon_ui::tokens::Type::MonoSmall),
+                table::Cell::Short(s) => g(s, eravon_ui::tokens::Type::Body),
+                table::Cell::Text(s) if Some(j) == words => g(s, eravon_ui::tokens::Type::Body),
+                table::Cell::Pill(s, _) => eravon_ui::mark::pill_w(ui, s, false),
+                table::Cell::PillLive(s, _) => eravon_ui::mark::pill_w(ui, s, true),
+                table::Cell::Chev => if let table::Col::Px(p) = col.width { p } else { 0.0 },
+                _ => 0.0,
+            };
+            if Some(j) == words {
+                floor = floor.max(w);
+            } else {
+                need[j] = need[j].max(w);
+            }
+        }
+    }
+    let x = need.iter().sum::<f32>() + floor.min(tk::BODY_MIN_W) > room;
+    ui.ctx().data_mut(|d| d.insert_temp(id, x));
+    x
+}
+
+pub(super) fn seller_list_cols(heads: &[String; 6], no: table::Col) -> [table::Column<'_>; 7] {
+    [
+        table::col(&heads[0], no),
+        table::col(&heads[1], who_col(eravon_ui::house::COL_WHO)),
+        table::col(&heads[2], eravon_ui::house::REST),
+        table::col_c(&heads[3], table::Col::Px(eravon_ui::house::COL_DEADLINE)),
+        table::col_c(&heads[5], STATE_COL),
+        table::col_r(&heads[4], table::Col::Auto { min: eravon_ui::house::COL_AMOUNT, max: f32::MAX }),
+        table::CHEV,
+    ]
+}
+
 pub(super) fn pct_of(bps: u64) -> String {
     crate::house::shown::figure::pct(bps)
 }
@@ -96,37 +161,29 @@ impl Win {
             Some(Ok(_)) => {
                 let shown = os.shown();
                 let heads = [t(crate::house::i18n::Key::OrdersColNo), t(crate::house::i18n::Key::IdSeatGrantee), t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::OrdersColDeadline), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::SetZkState)];
-                let widest = shown.iter().map(|r| eravon_ui::paint::galley(ui, &r.number, eravon_ui::tokens::Type::MonoSmall, c(C::Ink)).size().x).fold(0.0, f32::max);
-                let cols = [
-                    table::col(&heads[0], table::Col::Px(table::fit_width(widest, eravon_ui::house::COL_ORDER_NO, f32::MAX))),
-                    table::col(&heads[1], table::Col::Px(eravon_ui::house::COL_WHO)),
-                    table::col(&heads[2], eravon_ui::house::REST),
-                    table::col_c(&heads[3], table::Col::Px(eravon_ui::house::COL_DEADLINE)),
-                    table::col_c(&heads[5], STATE_COL),
-                    table::col_r(&heads[4], table::Col::Auto { min: eravon_ui::house::COL_AMOUNT, max: f32::MAX }),
-                    table::CHEV,
-                ];
-                let make = |i: usize| {
+                let cols_of = |lean: bool| seller_list_cols(&heads, number_col(ui, shown.iter().map(|r| no_shown(lean, &r.number))));
+                let row_of = |lean: bool, i: usize| {
                         let r = &shown[i];
-                        let buyer = if r.label.is_empty() { "—".to_string() } else { r.label.clone() };
                         let product = crate::house::shown::order::product_name(r, lang);
                         let product = match &r.series {
                             Some(x) => crate::fill_in!(lang, crate::house::i18n::Key::OrdersSeriesStage; product, x.stage.to_string(), x.stages.to_string()),
                             None => product,
                         };
                         let cells = vec![
-                            table::Cell::Mono(if r.number.is_empty() { "·".into() } else { r.number.clone() }),
-                            table::Cell::Text(buyer),
+                            table::Cell::Mono(no_shown(lean, &r.number)),
+                            party_cell(&r.label, &r.party),
                             table::Cell::Text(product),
                             table::Cell::Mono(day_or(r.deadline)),
-                            state_cell(r, lang),
+                            if self.shell.opening_now(r) { state_cell(&self.shell.seen_now((*r).clone()), lang) } else { state_cell(r, lang) },
                             table::Cell::Amount(crate::house::coin::amount_tip(r.chain_id, lang, &r.amount, r.decimals, &r.token)),
                             table::Cell::Chev,
                         ];
                         table::Row { cells, click: true, gone: false, on: false }
                 };
+                let lean = squeezed(ui, "orders", self.shell.desk.rows_gen, &cols_of(false), shown.len(), |i| row_of(false, i));
+                let cols = cols_of(lean);
                 let empty = if os.search.on { t(crate::house::i18n::Key::OrdersNoHit) } else { t(crate::house::i18n::Key::HomeNone) };
-                if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Orders, shown.len())).then(|| table::table_with(ui, "orders", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&empty), shown.len(), make)).and_then(|h| h.clicked) {
+                if let Some(i) = (!self.none_yet(ui, crate::task::Kind::Orders, shown.len())).then(|| table::table_with(ui, "orders", table::Spec::new(&cols, self.shell.desk.rows_gen).head(true).empty(&empty), shown.len(), |i| row_of(lean, i))).and_then(|h| h.clicked) {
                     open = Some(shown[i].instance.clone());
                 }
             }
@@ -153,7 +210,7 @@ impl Win {
                 return;
             }
             Some(Ok(rows)) => match rows.iter().find(|r| r.instance.eq_ignore_ascii_case(&sel)) {
-                Some(r) => r.clone(),
+                Some(r) => self.shell.seen_now(r.clone()),
                 None => {
                     states::err_box(ui, "order-none", &t(crate::house::i18n::Key::OrdersNotInTable), &t(crate::house::i18n::Key::OrdersNoneNext), &t(crate::house::i18n::Key::U3RawError), &format!("E_ORDERS_NONE · {sel}"));
                     return;
@@ -166,12 +223,12 @@ impl Win {
         }
         {
             let goods = crate::house::shown::order::product_name(&r, lang);
-            let number = crate::house::orders::row_label(&r);
+            let number = r.number.clone();
             let mut sub = format!("{number} · {}", crate::house::coin::pair(r.chain_id, lang, &r.amount, r.decimals, &r.token).0);
             if let Some(w) = state_why(&r, lang) {
                 sub = format!("{sub} · {w}");
             }
-            Self::hero(ui, &goods, &sub, &[hero_pill(&state_say(&r, lang), state_tone(&r))]);
+            Self::hero(ui, &goods, &sub, &[card::HeroPill { live: crate::house::shown::order::state_busy(&r), ..hero_pill(&state_say(&r, lang), state_tone(&r)) }]);
         }
         let has_dispute = os.open.detail.as_ref().is_some_and(|d| d.dispute.is_some());
         let tabs: Vec<crate::house::orders::Tab> = crate::house::orders::Tab::ALL.into_iter().filter(|x| *x != crate::house::orders::Tab::Dispute || has_dispute).collect();
@@ -211,7 +268,7 @@ impl Win {
             }
             Inner::Docs(tab) => {
                 let goods = crate::house::shown::order::product_name(r, crate::lang::lang());
-                let number = crate::house::orders::row_label(r);
+                let number = r.number.clone();
                 super::casepages::papers_page(ui, tab, os.open.papers.as_ref(), &goods, &number, &coin, &names)
             }
             Inner::History => {
@@ -311,7 +368,10 @@ impl Win {
         let mut main_hit = false;
         let watch = order.as_ref().map(|o| crate::house::orders::line(r.chain_id, o));
         card::form(ui, |ui, f| {
-            f.summary(ui, glyph, tint, &state_say(r, lang), past_pill(r, lang).as_deref().map(|p| (Mark::Todo, p)), &deadline, |ui| {
+            let opening = r.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::Opening);
+            let sent = order.as_ref().and_then(|o| o.pending()).filter(|_| opening).map(|(_, tx)| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersSentWaiting, &[&eravon_orders::table::short(&tx)]));
+            let head_sub = sent.or_else(|| (!opened(r)).then(|| state_why(r, lang)).flatten()).unwrap_or_else(|| deadline.clone());
+            f.summary(ui, glyph, tint, &crate::house::shown::order::state_head(r, lang), past_pill(r, lang).as_deref().map(|p| (Mark::Todo, p)), &head_sub, |ui| {
                 let (label, role, on) = match main {
                     Main::Deliver => (t(crate::house::i18n::Key::OrdersDeliverKey), Role::Guide, can),
                     Main::Evidence => (t(crate::house::i18n::Key::OrdersEvidenceKey), Role::Guide, can && os.order.is_some()),
@@ -346,24 +406,28 @@ impl Win {
                 Main::Nothing => {}
             }
         }
-        let who = if r.label.is_empty() { t(crate::house::i18n::Key::OrdersNoLabel) } else { r.label.clone() };
-        let (mut rename, mut goods_doc, mut bench, mut history) = (false, false, false, false);
+        let explorer = eravon_literals::constants::explorer_of(r.chain_id, &r.instance);
+        let (mut rename, mut goods_doc, mut bench, mut history, mut browse) = (false, false, false, false, false);
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
-            card::form(ui, |ui, f| {
+            let copied = card::form(ui, |ui, f| {
+                let copied = f.info(ui, &t(crate::house::i18n::Key::OrdersColNo), card::Show::CopyAs(&r.number, &r.instance));
                 let product = crate::house::shown::order::product_name(r, lang);
                 f.info(ui, &t(crate::house::i18n::Key::PlTitle), card::Show::Text(&product));
                 if watch.is_some() && !opened(r) {
                     let say = state_why(r, lang).unwrap_or_else(|| state_say(r, lang));
-                    f.info(ui, &t(crate::house::i18n::Key::SetZkState), card::Show::Mark(tone_mark(state_tone(r)), &say));
+                    let lead = if crate::house::shown::order::state_busy(r) { Mark::Busy } else { tone_mark(state_tone(r)) };
+                    f.info(ui, &t(crate::house::i18n::Key::SetZkState), card::Show::Mark(lead, &say));
                 }
-                rename = f.go(ui, &t(crate::house::i18n::Key::IdSeatGrantee), &who, true, "").clicked();
+                rename = Self::party_row(ui, f, &t(crate::house::i18n::Key::IdSeatGrantee), &r.party, &r.label);
                 history = f.go(ui, &t(crate::house::i18n::Key::PlHistory), "", !r.buyer.is_empty(), "").clicked();
                 goods_doc = f.go(ui, &t(crate::house::i18n::Key::OrdersGoodsDetail), &t(crate::house::i18n::Key::CaseFrozen), os.order.is_some(), "").clicked();
                 bench = f.go(ui, &t(crate::house::i18n::Key::PlCands), &judge, os.order.is_some(), "").clicked();
+                copied
             });
+            tell_copied(ui.ctx(), copied);
         });
         if rename {
-            self.shell.desk.order_label = Some(r.label.clone());
+            self.party_open(&r.party, &r.label);
         }
         if history {
             self.step(Step::OrderHistory, &[]);
@@ -374,9 +438,14 @@ impl Win {
         if bench {
             self.step(Step::CaseJudge, &[("tab", "0")]);
         }
-        self.label_sheet(ui.ctx(), r);
         let Some(o) = order else {
             states::banner(ui, states::Banner::Note, &t(crate::house::i18n::Key::OrdersNoRecord), |_| ());
+            if explorer.is_some() {
+                card::section(ui, &t(crate::house::i18n::Key::OrdersOps), "", |ui| card::form(ui, |ui, f| browse = explorer_last(ui, f)));
+            }
+            if browse {
+                self.open_foreign(crate::house::opens::EXPLORER);
+            }
             self.overview_tail(ui, os, r);
             return;
         };
@@ -445,7 +514,7 @@ impl Win {
                         tell_copied(ui.ctx(), copied);
                     }
                     if let Some(((what, tx), _)) = &pend {
-                        let title = if what.is_empty() { t(crate::house::i18n::Key::SendTx) } else { crate::house::i18n::library(lang, what) };
+                        let title = crate::house::shown::queue::what_word(lang, what);
                         let sub = crate::house::i18n::filln(crate::house::i18n::Key::OrdersNoteSentWaiting, &[&eravon_orders::table::short(tx)]);
                         let _ = f.line(ui, Some(card::Lead::Mark(Mark::Busy)), &title, &sub, false, false, c(C::Ink), |ui| {
                             let (bump, void) = (crate::house::action::Action::PendingBump, crate::house::action::Action::PendingVoid);
@@ -481,7 +550,7 @@ impl Win {
             }
             if let Some(tx) = view_tx {
                 let at = self.shell.desk.sh.seller.home.as_ref().and_then(|h| h.activity.as_ref().ok()).and_then(|v| v.iter().find(|a| a.tx.eq_ignore_ascii_case(&tx))).map_or(0, |a| a.at);
-                let number = crate::house::orders::row_label(r);
+                let number = r.number.clone();
                 self.shell.desk.act_open = Some((format!("{number} {}", t(crate::house::i18n::Key::OrdersDrew)), at, tx));
             }
         }
@@ -511,8 +580,14 @@ impl Win {
                 if crate::house::complaint::seller_may(r, signed).is_ok() && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
                     go = Some(Step::ComplaintOpen);
                 }
+                if explorer.is_some() {
+                    browse = explorer_last(ui, f);
+                }
             });
         });
+        if browse {
+            self.open_foreign(crate::house::opens::EXPLORER);
+        }
         match go {
             Some(Step::ComplaintOpen) => self.complaint_start(),
             Some(s) => self.step(s, &[]),
@@ -525,28 +600,6 @@ impl Win {
             self.entries_area(ui, os);
         }
         self.overview_tail(ui, os, r);
-    }
-
-    fn label_sheet(&mut self, ctx: &egui::Context, r: &eravon_orders::table::Row) {
-        let lang = crate::lang::lang();
-        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let Some(mut label) = self.shell.desk.order_label.clone() else { return };
-        let (_, save, back) = Self::sheet_with(ctx, "order-label", eravon_ui::metrics::MODAL_W, |ui, keys| {
-            eravon_ui::sheet::title(ui, &t(crate::house::i18n::Key::CandsRename), "");
-            eravon_ui::fields::stack(ui, |ui, st| {
-                st.field(ui, &t(crate::house::i18n::Key::OrdersLabelHint), None, None, |ui, w| input::field(ui, &mut label, "", w, input::Look::default()));
-            });
-            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::ReadNetSave), Role::Primary, true)));
-        });
-        if save {
-            let (b, v) = (r.buyer.clone(), label.clone());
-            self.shell.desk.order_label = None;
-            self.step(Step::OrderLabel, &[("buyer", &b), ("v", &v)]);
-        } else if back {
-            self.shell.desk.order_label = None;
-        } else {
-            self.shell.desk.order_label = Some(label);
-        }
     }
 
     fn pending_sheet(&mut self, ctx: &egui::Context, os: &crate::house::orders::Orders, can: bool) {
@@ -584,7 +637,6 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let keys = [t(crate::house::i18n::Key::OrdersColNo), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvCase), t(crate::house::i18n::Key::SetContractAddr), t(crate::house::i18n::Key::OrdersKvBuyerAddr), t(crate::house::i18n::Key::OrdersKvJudgeAddr), t(crate::house::i18n::Key::PlToken), t(crate::house::i18n::Key::OrdersKvStateRaw)];
         let mut rows = vec![
-            (keys[0].as_str(), kv::Val::Figure(if r.number.is_empty() { "·".into() } else { r.number.clone() })),
             (keys[1].as_str(), kv::Val::Text(crate::house::coin::amount(r.chain_id, crate::lang::lang(), &r.amount, r.decimals, &r.token, crate::house::coin::Form::Full))),
             (keys[2].as_str(), kv::Val::Mono(r.case_id.clone())),
             (keys[3].as_str(), kv::Val::Mono(r.instance.clone())),
@@ -871,7 +923,7 @@ impl Win {
                         card::form(ui, |ui, f| {
                             let _ = f.line(ui, None, &t(crate::house::i18n::Key::LedgerUndecided), &said, false, false, c(C::Ink), |_| ());
                             for s in &es.seated {
-                                if let Some(go) = super::cands::audit_row(ui, f, lang, &s.judge, &crate::house::audits::key_of(&s.root, &s.basis, &self.shell.settings.chains.iter().map(|x| x.chain_id).collect::<Vec<_>>())) {
+                                if let Some(go) = super::cands::audit_row(ui, f, lang, &s.judge, &crate::house::audits::key_of(&s.root, &s.basis, &eravon_vault::chains::trade_chains(&self.shell.settings))) {
                                     audit = Some(go);
                                 }
                             }
@@ -994,7 +1046,7 @@ impl Win {
 
 pub(super) fn state_cell(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> eravon_ui::table::Cell {
     let (said, shade) = crate::house::shown::order::state_pill(r, lang);
-    eravon_ui::table::Cell::Pill(said, tone(shade))
+    if crate::house::shown::order::state_busy(r) { eravon_ui::table::Cell::PillLive(said, tone(shade)) } else { eravon_ui::table::Cell::Pill(said, tone(shade)) }
 }
 
 #[cfg(test)]
@@ -1010,4 +1062,148 @@ mod past_tests {
         r.past = false;
         assert!(matches!(state_cell(&r, lang), eravon_ui::table::Cell::Pill(s, t) if s == state_say(&r, lang) && t == state_tone(&r)));
     }
+}
+#[cfg(test)]
+mod who_column_tests {
+    use super::*;
+    use crate::house::i18n::{get, Key, Lang};
+
+    const PARTY: &str = "0x55f6a1b2c3d4e5f60718293a4b5c6d7e8f90df86";
+    const NUMBER: &str = "Ethereum · 0x6cadcf93…42c5";
+
+    fn flat(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|x| flat(x, out)),
+            egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+            _ => {}
+        }
+    }
+
+    fn page_w() -> f32 {
+        crate::window::W - eravon_ui::metrics::rail_panel_w() - 2.0 * tk::PAGE_PAD
+    }
+
+    fn drawn<'a>(w: f32, cols: impl Fn(&egui::Ui) -> Vec<table::Column<'a>>, row: &table::Row) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::window::W, crate::window::H));
+        let mut out = None;
+        for _ in 0..3 {
+            out = Some(ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |root| {
+                root.allocate_ui(egui::vec2(w, crate::window::H), |ui| {
+                    ui.set_width(w);
+                    let cols = cols(ui);
+                    let _ = table::table_with(ui, "who", table::Spec::new(&cols, 1).head(true), 1, |_| row.clone());
+                });
+            }));
+        }
+        let mut texts = Vec::new();
+        for c in &out.expect("a frame was drawn").shapes {
+            flat(&c.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn whole(texts: &[String], table: &str) {
+        let short = eravon_orders::table::short(PARTY);
+        let seen: Vec<&String> = texts.iter().filter(|x| x.starts_with(&PARTY[..6])).collect();
+        assert_eq!(seen, vec![&short], "victim: someone telling unnamed parties apart by the short form's last four, cut off in the {table} table at the default window width");
+    }
+
+    fn row(home: bool) -> table::Row {
+        let mut cells = vec![table::Cell::Mono(NUMBER.into()), party_cell("", PARTY), table::Cell::Text("品牌标识设计(含源文件)".into()), table::Cell::Mono("12-14".into()), table::Cell::Pill("待接单".into(), eravon_ui::palette::Tone::Blue)];
+        if !home {
+            cells.push(table::Cell::Amount(eravon_ui::layer::Amount::new("12.5 USDC", "12.5 USDC")));
+            cells.push(table::Cell::Chev);
+        }
+        table::Row { cells, click: true, gone: false, on: false }
+    }
+
+    #[test]
+    fn an_unnamed_party_is_drawn_in_full_short_form_in_every_order_table() {
+        let t = |k: Key| get(Lang::Zh, k).0;
+        let numbers = || std::iter::once(NUMBER.to_string());
+        let seller = [t(Key::OrdersColNo), t(Key::IdSeatGrantee), t(Key::PlTitle), t(Key::OrdersColDeadline), t(Key::OrdersAmount), t(Key::SetZkState)];
+        whole(&drawn(page_w(), |ui| seller_list_cols(&seller, number_col(ui, numbers())).to_vec(), &row(false)), "seller orders");
+        let buyer = [t(Key::IdSeatAuthor), t(Key::PlTitle), t(Key::OrdersColDeadline), t(Key::OrdersAmount), t(Key::BoColLfGap), t(Key::SetZkState), t(Key::OrdersColNo)];
+        whole(&drawn(page_w(), |ui| super::super::buyer_orders::buyer_list_cols(&buyer, number_col(ui, numbers()), false), &row(false)), "buyer orders");
+        let home = [t(Key::OrdersColNo), t(Key::IdSeatGrantee), t(Key::PlTitle), t(Key::OrdersColDeadline), t(Key::SetZkState)];
+        let main = page_w() - eravon_ui::tokens::SIDE_W - eravon_ui::tokens::CARD_GAP;
+        whole(&drawn(main, |ui| super::super::home::home_cols(&home, number_col(ui, numbers())).to_vec(), &row(true)), "seller home");
+    }
+
+    fn drawn_fit<'a>(w: f32, cols_of: impl Fn(&egui::Ui, bool) -> Vec<table::Column<'a>>, row_of: impl Fn(bool) -> table::Row) -> (Vec<String>, bool) {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::window::W, crate::window::H));
+        let (mut out, mut lean) = (None, false);
+        for _ in 0..3 {
+            out = Some(ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |root| {
+                root.allocate_ui(egui::vec2(w, crate::window::H), |ui| {
+                    ui.set_width(w);
+                    lean = squeezed(ui, "fit", 1, &cols_of(ui, false), 1, |_| row_of(false));
+                    let cols = cols_of(ui, lean);
+                    let _ = table::table_with(ui, "fit", table::Spec::new(&cols, 1).head(true), 1, |_| row_of(lean));
+                });
+            }));
+        }
+        let mut texts = Vec::new();
+        for c in &out.expect("a frame was drawn").shapes {
+            flat(&c.shape, &mut texts);
+        }
+        (texts, lean)
+    }
+
+    fn all_whole(texts: &[String], want: &[String], table: &str) {
+        for w in want {
+            assert!(texts.iter().any(|x| x == w), "victim: one reading the {table} table at the default window width, the cell {w:?} drawn cut: {texts:?}");
+        }
+    }
+
+    #[test]
+    fn every_cell_of_a_row_is_drawn_whole_in_the_four_order_tables_at_the_default_width() {
+        let t = |k: Key| get(Lang::Zh, k).0;
+        let name = "品牌设计";
+        let day = "12-13 18:27";
+        let short = eravon_orders::table::short(PARTY);
+        let main = page_w() - eravon_ui::tokens::SIDE_W - eravon_ui::tokens::CARD_GAP;
+        let full = |lean: bool, chev: bool| {
+            let mut cells = vec![table::Cell::Mono(no_shown(lean, NUMBER)), party_cell("", PARTY), table::Cell::Text(name.into()), table::Cell::Mono(day.into()), table::Cell::Pill("待接单".into(), eravon_ui::palette::Tone::Blue)];
+            if chev {
+                cells.push(table::Cell::Amount(eravon_ui::layer::Amount::new("12.5 USDC", "12.5 USDC")));
+                cells.push(table::Cell::Chev);
+            }
+            table::Row { cells, click: true, gone: false, on: false }
+        };
+        let want = |lean: bool| vec![no_shown(lean, NUMBER), short.clone(), name.to_string(), day.to_string()];
+        let seller = [t(Key::OrdersColNo), t(Key::IdSeatGrantee), t(Key::PlTitle), t(Key::OrdersColDeadline), t(Key::OrdersAmount), t(Key::SetZkState)];
+        let (x, lean) = drawn_fit(page_w(), |ui, lean| seller_list_cols(&seller, number_col(ui, std::iter::once(no_shown(lean, NUMBER)))).to_vec(), |lean| full(lean, true));
+        all_whole(&x, &want(lean), "seller orders");
+        let buyer = [t(Key::IdSeatAuthor), t(Key::PlTitle), t(Key::OrdersColDeadline), t(Key::OrdersAmount), t(Key::BoColLfGap), t(Key::SetZkState), t(Key::OrdersColNo)];
+        let (x, lean) = drawn_fit(page_w(), |ui, lean| super::super::buyer_orders::buyer_list_cols(&buyer, number_col(ui, std::iter::once(no_shown(lean, NUMBER))), false), |lean| full(lean, true));
+        all_whole(&x, &want(lean), "buyer orders");
+        let home = [t(Key::OrdersColNo), t(Key::IdSeatGrantee), t(Key::PlTitle), t(Key::OrdersColDeadline), t(Key::SetZkState)];
+        let (x, lean) = drawn_fit(main, |ui, lean| super::super::home::home_cols(&home, number_col(ui, std::iter::once(no_shown(lean, NUMBER)))).to_vec(), |lean| full(lean, false));
+        all_whole(&x, &want(lean), "seller home");
+        let bheads = [t(Key::IdSeatAuthor), t(Key::PlTitle), t(Key::OrdersColDeadline), t(Key::OrdersAmount), t(Key::SetZkState)];
+        let brow = table::Row { cells: vec![party_cell("", PARTY), table::Cell::Text(name.into()), table::Cell::Mono(day.into()), table::Cell::Pill("待接单".into(), eravon_ui::palette::Tone::Blue), table::Cell::Amount(eravon_ui::layer::Amount::new("12.5 USDC", "12.5 USDC"))], click: true, gone: false, on: false };
+        let (x, _) = drawn_fit(main, |_, _| super::super::buyer_home::buyer_home_cols(&bheads).to_vec(), |_| brow.clone());
+        all_whole(&x, &[short.clone(), name.to_string(), day.to_string()], "buyer home");
+    }
+
+    #[test]
+    fn a_squeezed_table_shows_the_order_number_without_its_chain_word() {
+        assert_eq!(no_shown(true, NUMBER), "0x6cadcf93\u{2026}42c5");
+        assert_eq!(no_shown(false, NUMBER), NUMBER);
+    }
+
+    #[test]
+    fn a_name_takes_the_party_cell_in_words() {
+        assert!(matches!(party_cell("老周", PARTY), table::Cell::Text(s) if s == "老周"));
+        assert!(matches!(party_cell("", PARTY), table::Cell::Short(s) if s == eravon_orders::table::short(PARTY)));
+    }
+}
+
+pub(super) fn explorer_last(ui: &mut egui::Ui, f: &mut card::Form) -> bool {
+    f.go(ui, &crate::house::i18n::t(crate::house::i18n::Key::OrdersExplorer), "", true, "").clicked()
 }

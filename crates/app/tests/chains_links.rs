@@ -12,15 +12,15 @@ fn link_on(chain: u64) -> String {
 #[test]
 fn a_link_stands_on_its_own_chain_and_a_chain_not_added_or_named_otherwise_is_refused_by_name() {
     let mut h = Home::bare("links-chains");
-    let made = h.run(&["buyer-vault-init", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", common::PHRASE], |_| {});
+    let made = h.run(&["buyer-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", common::PHRASE], |_| {});
     assert_eq!(made.code, 0, "the vault is made: {} {}", made.text, made.err);
     h.address = made.get("address");
     let n = common::node();
     n.set(common::Scene { logs: Some("[]".into()), ..common::Scene::default() });
-    for verb in ["buyer-list", "buyer-wallet-balance"] {
-        let r = h.run(&[verb, "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--endpoint", &n.url, "--chain", "31337"], |_| {});
-        assert_eq!((r.code, r.out.member("chainId").and_then(|c| c.as_int())), (0, Some(31_337)), "{verb} answers the chain it read: {} {}", r.text, r.err);
-    }
+    let r = h.run(&["buyer-list", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--endpoint", &n.url, "--chain", "31337"], |_| {});
+    assert_eq!((r.code, r.out.member("chainId").and_then(|c| c.as_int())), (0, Some(31_337)), "buyer-list answers the chain it read: {} {}", r.text, r.err);
+    let r = h.run(&["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--endpoint", &n.url, "--chain", "31337"], |_| {});
+    assert!(r.code != 0 && format!("{}{}", r.text, r.err).contains("--endpoint"), "the balance reads the home's own nodes; a node given inline is refused by name: {} {}", r.text, r.err);
     let open = |link: &str, chain: Option<&str>| {
         let mut a = vec!["buyer-open", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--link", link];
         if let Some(c) = chain {

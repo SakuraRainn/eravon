@@ -14,26 +14,7 @@ pub fn endpoint_specs(chain: u64, list: &[String]) -> Result<String, No> {
     if !list.is_empty() {
         eravon_chain::endpoints::Table::new(chain, list.clone()).map_err(|e| No::new(e.name(), vec![e.detail()]))?;
     }
-    Ok(eravon_vault::store::specs_on(chain, &list).join(" "))
-}
-
-pub fn endpoints(data: &str, me: &str, chain: Option<u64>, typed: &str) -> Result<usize, No> {
-    let home = eravon_vault::store::home_settings(data, me).map_err(No::store)?.unwrap_or_default();
-    let on = eravon_vault::store::nodes_chain(&home, chain).map_err(No::store)?;
-    let specs = eravon_vault::chainx::typed_all(&endpoint_specs(on, &nodes_of(typed))?).map_err(vault)?;
-    let n = specs.len();
-    if home.chain(on).is_none() {
-        return Err(No::new(super::chain::E_CHAIN_NOT_ADDED, vec![on.to_string()]));
-    }
-    eravon_vault::store::change_home(data, me, |s| {
-        if let Some(c) = s.chain_mut(on) {
-            let kept = eravon_vault::store::specs_on(on, &c.nodes);
-            c.nodes = eravon_vault::store::urls_on(&eravon_vault::store::typed_on(&kept, on, specs), on);
-        }
-        s.network = None;
-    })
-    .map_err(No::store)?;
-    Ok(n)
+    Ok(if list.is_empty() { format!("{chain}=") } else { eravon_vault::store::specs_on(chain, &list).join(" ") })
 }
 
 pub fn zone(data: &str, me: &str, typed: &str) -> Result<eravon_vault::when::Zone, No> {

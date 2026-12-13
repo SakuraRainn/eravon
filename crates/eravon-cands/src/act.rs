@@ -174,7 +174,7 @@ fn named<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat),
         JudgeReading::Judge { document, .. } => document,
         JudgeReading::None => return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_NONE", format!("{} 没有判官资料", r.final_addr))),
         JudgeReading::Unread(t) => return Err(refuse(gate::JUDGE, t, "判官资料读不出")),
-        JudgeReading::Mismatch => return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_MISMATCH", "判官资料写的是别的地址")),
+        JudgeReading::Mismatch => return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_MISMATCH", "判官资料中的地址与该判官不符")),
     };
     let want = offered(&doc.entry_id, r.active, &a1::order::hex_of(&c.amanah_hash))?;
     let f = eravon_scan::fast::read(a.t, a.table, a.ev, a.head, &doc.root, &doc.basis, &eravon_scan::fast::wants_entry(&want)).map_err(|e| refuse(gate::LEDGER, &e.name(), e.detail()))?;

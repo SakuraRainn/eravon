@@ -1,6 +1,12 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 259] = [
+pub const NAMES: [&str; 285] = [
+    "E_NOTE_KEEPS",
+    "E_FLOW_NOT_HELD",
+    "E_FLOW_NOT_YET",
+    "E_FLOW_ATTEST_DOWN",
+    "E_FLOW_NO_FLOW",
+    "E_FLOW_NOTHING_NEXT",
     "E_EVIDENCE_SEATS",
     "E_EVIDENCE_NO_RECIPIENT",
     "E_EVIDENCE_CHANGED",
@@ -57,7 +63,21 @@ pub const NAMES: [&str; 259] = [
     "E_V_DESKTOP",
     "E_V_SENT_VOID",
     "E_UNREACHABLE",
+    "E_SWAP_NO_CONTRACT",
+    "E_SWAP_NO_WETH",
+    "E_SWAP_NO_POOL",
+    "E_SWAP_UNREAD",
+    "E_SWAP_SAME",
+    "E_SWAP_IN_FLIGHT",
+    "E_SWAP_TIER",
+    "E_SWAP_MOVED",
+    "E_SWAP_NO_PERMIT",
+    "E_SWAP_NO_PRIVATE",
+    "E_SWAP_OVER",
+    "E_UNWRAP_FEE",
     "E_TX_NOT_YET",
+    "E_P7_NO_ETH",
+    "E_P7_NO_TOKEN",
     "E_PAYWAYS_CHANNEL",
     "E_PAYWAYS_ID_FORM",
     "E_PAYWAYS_MIRROR_SCHEME",
@@ -260,6 +280,12 @@ pub const NAMES: [&str; 259] = [
     "E_GOODS_COMPANY",
     "E_GOODS_EXPORT",
     "E_S7_TRANSCRIPT",
+    "E_WALLET_CHAIN",
+    "E_FLOW_FIND_OTHER",
+    "E_FLOW_FIND_KIND",
+    "E_FLOW_FIND_PENDING",
+    "E_TX_NOT_LANDED",
+    "E_TX_NO_CALL",
 ];
 
 const TOKENS: [(&str, &str); 2] = [("eravon-terms", include_str!("../../../eravon-terms/src/token.rs")), ("eravon-link", include_str!("../../../eravon-link/src/token.rs"))];
@@ -360,6 +386,8 @@ fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
         "E_V_DOWN" => eravon_cli::fault::down_of(detail).and_then(|(_, token, why)| first(lang, token, why)),
         "E_V_PRECHECK" => fee_line(lang, detail).or_else(|| eravon_cli::send::fee_native(detail).map(|n| fee_gate(lang, n))).or_else(|| eravon_cli::fault::precheck_of(detail).and_then(|(g, _)| gate(lang, g))),
         "E_A1_PRECHECK" => detail.split_once(':').and_then(|(g, _)| gate(lang, g)),
+        eravon_wallet::cross::E_FLOW_NO_LANE => Some(i18n::get(lang, if detail.contains(eravon_wallet::cross::LATER_SAY) { i18n::Key::XLater } else { i18n::Key::XNoLane }).0),
+        "E_P4_FOREIGN_KEY" if detail == eravon_import::import::SAY_OTHER_IDENTITY => Some(i18n::get(lang, i18n::Key::BoImportOtherIdentity).0),
         _ => None,
     };
     by_cause.or_else(|| own(name).map(|k| i18n::get(lang, k).0)).or_else(|| what(lang, name))
@@ -457,7 +485,7 @@ mod tests {
         out
     }
 
-    const NOT_SAID: [(&str, &str); 4] = [("eravon-cli/src/codes.rs", "命令行答面的码表:命令行与 AI 应用从答面读它,不经桌面页"), ("eravon-cli/src/codes_own.rs", "命令行答面码表的本家一份(登记口 ⑥,由 codes.rs 重导出):同上"), ("eravon-literals/src/misuse.rs", "误用:命令行退出码 2、只出 stderr,不成页上的拒因"), ("eravon-chain/src/scan.rs", "件的日志窗之拒:读层 read::sweep 改说成节点或通道的错(Node::fault、Fault::Endpoint),这几个名不上页")];
+    const NOT_SAID: [(&str, &str); 8] = [("eravon-recordkit/src/tokens.rs", "记录包之拒:更新核验读发布者的记录包,读不成即判没通过链上核验,这些名不上页"), ("eravon-recordkit/src/v2/tokens.rs", "同上"), ("eravon-record/src/pack.rs", "同上"), ("eravon-record/src/retraction.rs", "同上"), ("eravon-cli/src/codes.rs", "命令行答面的码表:命令行与 AI 应用从答面读它,不经桌面页"), ("eravon-cli/src/codes_own.rs", "命令行答面码表的本家一份(登记口 ⑥,由 codes.rs 重导出):同上"), ("eravon-literals/src/misuse.rs", "误用:命令行退出码 2、只出 stderr,不成页上的拒因"), ("eravon-chain/src/scan.rs", "件的日志窗之拒:读层 read::sweep 改说成节点或通道的错(Node::fault、Fault::Endpoint),这几个名不上页")];
 
     #[test]
     fn every_refusal_name_has_its_words_and_next_step_in_both_languages() {
@@ -581,7 +609,7 @@ mod tests {
         use eravon_vault::vfault::Fault as F;
         let zh = || "中文的原句".to_string();
         let every = [
-            F::Rule("口令不合规则"),
+            F::Rule("口令不符合规则"),
             F::WrongPasscode { wrong: 2, max: 5 },
             F::Dead { wrong: 5 },
             F::Locked,
@@ -613,8 +641,8 @@ mod tests {
             assert!(!l.is_empty() && !cjk(&l), "{}: {l}", e.name());
         }
         let wrong = F::WrongPasscode { wrong: 2, max: 5 };
-        assert_eq!(line_left(Lang::En, wrong.name(), &wrong.detail(), 3), "Wrong passcode · tries left: 3");
-        assert_eq!(line_left(Lang::Zh, wrong.name(), &wrong.detail(), 3), "口令不对,还可再试 3 次");
+        assert_eq!(line_left(Lang::En, wrong.name(), &wrong.detail(), 3), "Wrong passcode. 3 tries left");
+        assert_eq!(line_left(Lang::Zh, wrong.name(), &wrong.detail(), 3), "口令错误,还可再试 3 次");
         assert_eq!(line(Lang::En, "E_NOT_IN_THE_TABLE", "表外的中文原句"), "E_NOT_IN_THE_TABLE", "a name outside the table is said as its name");
     }
 
@@ -704,7 +732,7 @@ mod tests {
     #[test]
     fn a_short_fee_names_the_coin_and_the_gap_in_one_sentence() {
         let need = 25u128 * 10u128.pow(14);
-        let f = eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: format!("ETH 余额 0 wei 付不起这一笔最多要花的 {need} wei(费率上限 × gas 上限 + 随附金额)") };
+        let f = eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: format!("ETH 余额 0 wei 付不起这一笔最多要花的 {need} wei") };
         let detail = f.detail();
         for lang in [Lang::Zh, Lang::En] {
             let l = line(lang, "E_V_PRECHECK", &detail);

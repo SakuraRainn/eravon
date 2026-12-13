@@ -7,6 +7,8 @@ use super::said::Said;
 pub const CHAIN_ID: &str = "chainId";
 pub const TX_INDEX: &str = "txIndex";
 
+pub const LOST: &str = "lost";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tx {
     pub id: String,
@@ -28,6 +30,10 @@ pub struct Tx {
 }
 
 impl Tx {
+    pub fn lost(&self) -> bool {
+        self.status == LOST
+    }
+
     pub fn settled(&self) -> bool {
         !self.status.is_empty() && !self.fee.is_empty()
     }

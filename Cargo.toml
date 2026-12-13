@@ -23,9 +23,13 @@ members = [
     "crates/eravon-vault",
     "crates/eravon-cli",
     "crates/eravon-glue",
+    "crates/eravon-recordkit",
+    "crates/eravon-record",
     "crates/eravon-seal",
     "crates/eravon-send",
     "crates/eravon-together",
+    "crates/eravon-addrbook",
+    "crates/eravon-ethbridge",
     "crates/eravon-ui",
     "crates/eravon-payways",
     "crates/eravon-cands",
@@ -47,7 +51,7 @@ members = [
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT"

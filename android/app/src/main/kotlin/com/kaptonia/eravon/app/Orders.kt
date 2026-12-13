@@ -108,12 +108,6 @@ fun OrdersPage(host: Host) {
     }
 }
 
-private fun amountOf(ui: Ui, instance: String): String {
-    val lists = listOfNotNull(ui.orders?.obj("shown")?.obj("list")?.arr("rows"), ui.home?.obj("shown")?.arr("orders"))
-    for (l in lists) for (r in l.objects()) if (r.optString("instance").equals(instance, ignoreCase = true)) return r.obj("amount")?.optString("shown") ?: ""
-    return ""
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OrderPage(host: Host, act: MainActivity) {
@@ -231,17 +225,14 @@ private fun PayBar(host: Host, act: MainActivity, o: JSONObject, b: JSONObject, 
 @Composable
 private fun OrderHead(ui: Ui, o: JSONObject, card: JSONObject?, budget: JSONObject?) {
     val h = o.obj("head") ?: return
-    val amount = card?.arr("facts")?.optJSONArray(0)?.optString(1)?.takeIf { it.isNotEmpty() } ?: amountOf(ui, o.optString("instance"))
-    val parts = h.optString("sub").split(" · ")
-    val meta2 = if (amount.isNotEmpty() && parts.firstOrNull() == amount) parts.drop(1).joinToString(" · ") else h.optString("sub")
+    val amount = h.optString("amount")
+    val meta2 = h.optString("placed")
     val meta = budget?.optString("sub") ?: card?.optString("deadline") ?: ""
     val warn = budget?.optString("form") in setOf("lapsed", "short")
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(h.optString("say"), h.optString("shade"), big = true)
-            card?.text("past")?.let { Pill(it, "grey") }
-        }
-        Text(h.optString("title"), fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.padding(top = 12.dp))
+        Text(h.optString("title"), fontSize = 22.sp, lineHeight = 28.sp)
+        TagLine(listOf(h.optString("say") to h.optString("shade"), (card?.text("past") ?: "") to "grey"), Modifier.padding(top = 4.dp))
+        h.text("number")?.let { Text(it, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (amount.isNotEmpty()) Box(Modifier.padding(top = 4.dp)) { BigAmount(amount) }
         if (meta.isNotEmpty()) Text(meta, fontSize = 14.sp, lineHeight = 20.sp, color = if (warn) LocalTones.current.warn else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         if (meta2.isNotEmpty()) Text(meta2, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -275,7 +266,10 @@ private fun Overview(host: Host, act: MainActivity, o: JSONObject) {
     o.obj("budget")?.let { b -> BudgetPart(host, act, o, b) }
     val b = o.obj("basics") ?: JSONObject()
     Head(w("GoodsBasics"))
-    Kv(w("IdSeatAuthor"), b.optString("sellerShort"), mono = true, copy = b.optString("seller").takeIf { it.isNotEmpty() }, act = act)
+    var numberOpen by remember { mutableStateOf(false) }
+    Kv(w("OrdersColNo"), b.optString("number"), mono = true, chevron = true, onClick = { numberOpen = true })
+    if (numberOpen) NumberSheet(host, act, b) { numberOpen = false }
+    PartyRow(host, act, w("IdSeatAuthor"), b.optString("seller"), b.optString("sellerLabel"), b.optString("instance"))
     Kv(w("PlHistory"), "", chevron = true, onClick = if (b.optString("seller").isNotEmpty()) ({ host.step("bo-history") }) else null)
     b.obj("lfGap")?.let { Kv(w("BoColLfGap"), it.optString("text"), quiet = it.optBoolean("bad")) }
     Kv(w("OrdersColDeadline"), b.optString("deadline"))
@@ -531,7 +525,7 @@ private fun OrderInner(host: Host, act: MainActivity, o: JSONObject, x: JSONObje
 
 @Composable
 private fun Bench(host: Host, act: MainActivity, b: JSONObject, tab: Int) {
-    PageHead(b.optString("title"), b.optString("sub")) { Pill(b.optString("pill"), b.optString("shade")) }
+    PageHead(b.optString("title"), b.optString("sub")) { Tag(b.optString("pill"), b.optString("shade")) }
     TabStrip(b.arr("tabs").texts(), tab) { host.step("case-judge", "tab" to "$it") }
     val body = b.obj("body") ?: JSONObject()
     if (body.optBoolean("loading")) Loading()

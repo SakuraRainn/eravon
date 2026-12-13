@@ -7,6 +7,8 @@ pub fn state_shade(r: &eravon_orders::table::Row) -> Shade {
         Err(_) => Shade::Bad,
         Ok(s) if s.word.done() => Shade::Grey,
         Ok(s) if matches!(s.word, eravon_orders::status::Word::Disputed | eravon_orders::status::Word::AwaitRedraw) => Shade::Warn,
+        Ok(s) if matches!(s.word, eravon_orders::status::Word::Reading | eravon_orders::status::Word::AwaitPay) => Shade::Grey,
+        Ok(s) if s.word == eravon_orders::status::Word::Opening => Shade::Blue,
         Ok(_) if !opened(r) => match r.local {
             Some(L::Blocked) => Shade::Bad,
             Some(L::PriceStale | L::DepositShort | L::PendingConsent | L::AwaitPrev) => Shade::Warn,
@@ -43,6 +45,20 @@ pub fn opened(r: &eravon_orders::table::Row) -> bool {
     r.chain.as_ref().is_some_and(|v| v.phase != 0)
 }
 
+pub fn state_busy(r: &eravon_orders::table::Row) -> bool {
+    !r.past && r.status.as_ref().is_ok_and(|s| s.word.busy())
+}
+
+pub fn state_head(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> String {
+    use eravon_orders::status::Word;
+    let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+    match r.status.as_ref().map(|s| s.word) {
+        Ok(Word::Reading) => t(crate::house::i18n::Key::OrdersHeadReading),
+        Ok(Word::Opening) => t(crate::house::i18n::Key::OrdersHeadOpening),
+        _ => state_say(r, lang),
+    }
+}
+
 pub fn state_say(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> String {
     match &r.status {
         Ok(s) => crate::house::i18n::order_word(lang, s.word),
@@ -72,6 +88,7 @@ pub fn state_why(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Opti
     Some(match r.local? {
         L::PriceStale => t(K::OrdersWhyPrice),
         L::DepositShort => t(K::OrdersWhyDeposit),
+        _ if r.status.as_ref().is_ok_and(|s| s.word.busy()) => return None,
         L::PendingConsent => t(K::OrdersWhyConsent),
         L::AwaitPrev => before.map_or_else(|| t(K::OrdersWhyPrevAny), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyPrev, &[&n])),
         L::Blocked if r.note.contains(eravon_watch::poll::STAGE_LAPSED) => before.map_or_else(|| t(K::OrdersStateBlocked), |n| crate::house::i18n::filln_in(lang, K::OrdersWhyStageLapsed, &[&n])),
@@ -81,7 +98,7 @@ pub fn state_why(r: &eravon_orders::table::Row, lang: crate::lang::Lang) -> Opti
             (Some(_), None) => t(K::OrdersWhyStageOff),
             (None, _) => named_in(&r.note).and_then(|n| crate::house::refusal::what(lang, n)).unwrap_or_else(|| t(K::OrdersStateBlocked)),
         },
-        L::Ready if r.note == eravon_watch::send::OPEN_OFF_NOTE => t(K::OrdersAwaitOpen),
+        L::Ready if r.note == eravon_watch::send::OPEN_OFF_NOTE => t(K::OrdersWhyOpenOff),
         L::Ready if r.note == eravon_watch::limit::LIMIT_FULL_SAYS => t(K::OrdersLimitFull),
         _ => return None,
     })
@@ -282,7 +299,7 @@ pub fn title(sh: &crate::house::shell::Shell, route: &crate::nav::Route, lang: c
         Route::Root(Place::View(v, _)) => crate::lang::t(v.key()).to_string(),
         Route::House(Detail::PayLink) => crate::lang::t(crate::nav::View::PayLink.key()).to_string(),
         Route::House(Detail::Order(sel)) => match d.seller.orders.as_ref().and_then(|o| o.table.as_ref()?.as_ref().ok()?.iter().find(|r| r.instance.eq_ignore_ascii_case(sel)).cloned()) {
-            Some(r) => format!("{} {}", t(crate::house::i18n::Key::OrdersOrder), crate::house::orders::row_label(&r)),
+            Some(r) => format!("{} {}", t(crate::house::i18n::Key::OrdersOrder), r.number),
             None => t(crate::house::i18n::Key::NavOrders),
         },
         Route::House(Detail::BuyerOrder(i)) => match d.buyer_orders.as_ref().and_then(|b| b.rows.as_ref()?.as_ref().ok()?.iter().find(|x| x.row.instance == *i).cloned()) {
@@ -359,6 +376,7 @@ mod why_tests {
             record: "r".into(),
             number: String::new(),
             buyer: String::new(),
+            party: String::new(),
             label: String::new(),
             product: String::new(),
             amount: "0".into(),
@@ -371,6 +389,7 @@ mod why_tests {
             local,
             handed: false,
             note: note.into(),
+            seen: Default::default(),
             terms_hash: String::new(),
             decimals: None,
             past: false,
@@ -401,7 +420,7 @@ mod why_tests {
             (row(Some(L::PriceStale), "price:RateStale:feed 0x00000000000000000000000000000000000000e1;恢复后再发", None), crate::house::i18n::Key::OrdersWhyPrice),
             (row(Some(L::DepositShort), "卖家押金不足,开不了案:E_ACT_BOND:差 3", None), crate::house::i18n::Key::OrdersWhyDeposit),
             (row(Some(L::PendingConsent), "等待买家同意:unread", None), crate::house::i18n::Key::OrdersWhyConsent),
-            (row(Some(L::Ready), eravon_watch::send::OPEN_OFF_NOTE, None), crate::house::i18n::Key::OrdersAwaitOpen),
+            (row(Some(L::Ready), eravon_watch::send::OPEN_OFF_NOTE, None), crate::house::i18n::Key::OrdersWhyOpenOff),
             (row(Some(L::Ready), eravon_watch::limit::LIMIT_FULL_SAYS, None), crate::house::i18n::Key::OrdersLimitFull),
             (row(Some(L::AwaitPrev), &prev_note, None), crate::house::i18n::Key::OrdersWhyPrevAny),
             (row(Some(L::Blocked), &half_note, None), crate::house::i18n::Key::OrdersWhyStageOff),
@@ -411,7 +430,8 @@ mod why_tests {
                 let w = state_why(r, lang).expect("a held state has its sentence");
                 assert_eq!(w, crate::house::i18n::get(lang, *k).0, "{:?}", r.local);
                 assert!(!machine(&w), "{w}");
-                assert_eq!(state_say(r, lang), crate::house::i18n::order_word(lang, eravon_orders::status::Word::AwaitDeploy), "the pill is the word alone");
+                let word = if r.local == Some(L::DepositShort) { eravon_orders::status::Word::PaidAwaitOpen } else { eravon_orders::status::Word::AwaitDeploy };
+                assert_eq!(state_say(r, lang), crate::house::i18n::order_word(lang, word), "the pill is the word alone");
             }
             let w = state_why(&row(Some(L::AwaitPrev), &prev_note, Some(3)), lang).unwrap();
             assert_eq!(w, crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersWhyPrev, &["2"]));
@@ -466,6 +486,7 @@ mod past_tests {
             record: String::new(),
             number: String::new(),
             buyer: String::new(),
+            party: String::new(),
             label: String::new(),
             product: String::new(),
             amount: "0".into(),
@@ -478,6 +499,7 @@ mod past_tests {
             local: None,
             handed: false,
             note: String::new(),
+            seen: Default::default(),
             terms_hash: String::new(),
             decimals: None,
             past,
@@ -531,6 +553,7 @@ mod count_tests {
                 record: String::new(),
                 number: n.to_string(),
                 buyer: String::new(),
+                party: String::new(),
                 label: String::new(),
                 product: "月订".into(),
                 amount: "1".into(),
@@ -543,6 +566,7 @@ mod count_tests {
                 local: None,
                 handed: false,
                 note: String::new(),
+                seen: Default::default(),
                 terms_hash: String::new(),
                 decimals: None,
                 past: false,
@@ -623,7 +647,7 @@ mod outcome_tests {
     fn a_seller_without_the_receipt_reads_the_products_name_or_waits_for_the_receipt() {
         let lang = crate::lang::Lang::Zh;
         let mut r = super::past_tests::row(false);
-        assert_eq!(super::product_name(&r, lang), "等买家回执", "victim: a seller reading his own product as \"terms not saved\"");
+        assert_eq!(super::product_name(&r, lang), "等待买家回执", "victim: a seller reading his own product as \"terms not saved\"");
         r.product = "海报".into();
         assert_eq!(super::product_name(&r, lang), "海报");
     }

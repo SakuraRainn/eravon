@@ -20,6 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +54,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val SECTION_ICON = mapOf("security" to Sym.fingerprint, "network" to Sym.dns, "tokens" to Sym.toll, "notify" to Sym.notifications, "data" to Sym.database, "general" to Sym.translate, "look" to Sym.palette, "about" to Sym.info)
+private val SECTION_ICON = mapOf("security" to Sym.fingerprint, "network" to Sym.dns, "tokens" to Sym.toll, "addrbook" to Sym.contacts, "notify" to Sym.notifications, "data" to Sym.database, "general" to Sym.translate, "look" to Sym.palette, "about" to Sym.info)
 
 fun settingsWord(id: String): String = when (id) {
     "network" -> w("SetNetwork")
@@ -139,7 +142,7 @@ private fun SettingsHome(host: Host) {
         for (i in 0 until g.length()) {
             val s = g.optJSONObject(i)
             val id = s.optString("id")
-            Item(s.optString("label"), lead = SECTION_ICON[id], onClick = { if (id == "security") ui.security = true else host.section(id) }, trailing = { Chev() }, maxLines = 1, dense = true)
+            Item(s.optString("label"), lead = SECTION_ICON[id], onClick = { when (id) { "security" -> ui.security = true; "addrbook" -> host.go("addrbook"); else -> host.section(id) } }, trailing = { Chev() }, maxLines = 1, dense = true)
         }
     }
     Item(w("NavLock"), lead = Sym.lock, onClick = { host.family(JSONObject().put("do", "Lock"), "settings") }, dense = true)
@@ -162,9 +165,6 @@ private fun IdentityPage(host: Host, act: MainActivity) {
     }
     Gap(16)
     anchor?.let { Kv(w("IdAddress"), short(it), mono = true, copy = it, act = act) }
-    val gas = ids.arr("gas")
-    Kv(w("IdGas"), (0 until gas.length()).joinToString("\n") { gas.optString(it) }.ifEmpty { w("SetNotRead") }, stacked = true)
-    Gap(8)
     Kv(w("IdBackupState"), me.optString("backed"), quiet = !me.optBoolean("backedOk"))
     Head(w("IdExportGroup"))
     Item(w("IdWordsTitle"), sub = if (me.optBoolean("words")) "" else w("IdNoWordsHint"), lead = Sym.visibility, enabled = me.optBoolean("words"), onClick = { ui.dialog = "reveal" })
@@ -350,6 +350,130 @@ private fun KeySheet(host: Host) {
 }
 
 @Composable
+private fun BridgeKey(host: Host, b: JSONObject) {
+    val ok = b.optBoolean("ok")
+    TextButton(onClick = {
+        if (ok) host.step("flow-deposit", "from-chain" to "${b.optLong("from")}", "to-chain" to "${b.optLong("to")}", "send" to "false", "sheet" to "open")
+        else host.ui.say(b.optString("whySay"))
+    }) { Text(b.optString("word"), color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)) }
+}
+
+@Composable
+private fun BridgeSheet(host: Host, s: JSONObject) {
+    val busy = s.optBoolean("busy")
+    var amount by remember(s.optLong("from")) { mutableStateOf(s.optString("amount")) }
+    val typed = { t: String -> amount = t.trim(); host.step("flow-deposit", "sheet" to "edit", "amount" to amount) }
+    val close = { if (!busy) host.step("flow-deposit", "sheet" to "close") }
+    BottomSheet(close, s.optString("title"), lock = busy) {
+        val targets = s.arr("targets").objects()
+        if (targets.size > 1) {
+            var toOpen by remember { mutableStateOf(false) }
+            Box {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(56.dp).clickable(enabled = !busy) { toOpen = true }) {
+                    Text(w("FlowTo"), fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Text(targets.firstOrNull { it.optBoolean("on") }?.optString("name") ?: "", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Sym.chevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.material3.DropdownMenu(expanded = toOpen, onDismissRequest = { toOpen = false }) {
+                    for (c in targets) androidx.compose.material3.DropdownMenuItem(
+                        text = { Column { Text(c.optString("name")); Text(c.optString("sub"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+                        trailingIcon = if (c.optBoolean("on")) ({ Icon(Sym.check, contentDescription = null) }) else null,
+                        onClick = {
+                            toOpen = false
+                            if (!c.optBoolean("on")) host.step("flow-deposit", "sheet" to "edit", "to-chain" to "${c.optLong("chainId")}")
+                        },
+                    )
+                }
+            }
+        }
+        OutlinedTextField(
+            value = amount,
+            onValueChange = { typed(it) },
+            label = { Text(w("OrdersAmount")) },
+            singleLine = true,
+            supportingText = s.text("have")?.let { h -> { Text(h) } },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+            trailingIcon = { TextButton(onClick = { s.text("all")?.let { typed(it) } }, enabled = !busy && s.text("all") != null) { Text(w("WlMax")) } },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SheetKvList(s.arr("rows"))
+        s.text("dryBad")?.let { Banner(it, Sym.error, "bad", modifier = Modifier.padding(top = 12.dp)) }
+        s.optJSONObject("said")?.takeIf { it.optBoolean("bad") }?.let { Banner("", Sym.error, "bad", head = it.optString("head"), modifier = Modifier.padding(top = 12.dp)) }
+        SheetKeys(w("FlowDepositKey"), { host.step("flow-deposit", "from-chain" to "${s.optLong("from")}", "to-chain" to "${s.optLong("to")}", "amount" to amount, "send" to "true") }, enabled = !busy && s.text("all") != null && amount.isNotBlank(), busy = busy, back = w("CfBack"), onBack = close)
+        if (busy) Busy(true, "DoingDeposit")
+    }
+}
+
+@Composable
+private fun AddWalletDialog(host: Host, v: JSONObject) {
+    val ui = host.ui
+    val presets = v.arr("presets").objects()
+    val blank = v.arr("blank").texts()
+    val coinsAt = v.optInt("coinsAt")
+    var preset by remember { mutableStateOf(if (presets.isNotEmpty()) 0 else -1) }
+    var cells by remember { mutableStateOf(blank) }
+    var asked by remember { mutableStateOf(false) }
+    val face = "add-wallet"
+    val checking = ui.flying("chain-check")
+    val busy = checking || ui.flying("vault")
+    val send = if (preset >= 0 && preset < presets.size) presets[preset].arr("cells").texts() else cells
+    val check = v.obj("check")?.takeIf { it.arr("cells").texts() == send }
+    val passed = check?.optBoolean("passed") == true
+    val chainCell = send.getOrNull(1)?.trim()?.toLongOrNull()
+    val listed = chainCell != null && ui.settings?.arr("homeChains")?.objects().orEmpty().any { it.optLong("chainId") == chainCell }
+    LaunchedEffect(listed, passed, asked) { if (asked && passed && listed) { asked = false; ui.addWallet = false } }
+    AlertDialog(
+        onDismissRequest = { if (!busy) ui.addWallet = false },
+        modifier = Modifier.touches(),
+        title = { Text(w("ChainAddWallet")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(v.optString("says"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
+                if (presets.isNotEmpty()) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                        val n = presets.size + 1
+                        presets.forEachIndexed { i, pr -> SegmentedButton(selected = preset == i, onClick = { preset = i }, shape = SegmentedButtonDefaults.itemShape(i, n)) { Text(pr.optString("label"), maxLines = 1) } }
+                        SegmentedButton(selected = preset < 0, onClick = { preset = -1 }, shape = SegmentedButtonDefaults.itemShape(n - 1, n)) { Text(w("SetTokensCustom")) }
+                    }
+                }
+                val banner = if (listed && !passed) v.optString("listed") else check?.text("banner")
+                banner?.let { Trouble(it, inset = false) }
+                if (preset >= 0 && preset < presets.size) {
+                    val pr = presets[preset]
+                    SheetKv(w("GoodsName"), pr.optString("label"))
+                    SheetKv(w("SetChainId"), "${pr.optLong("chainId")}")
+                    SheetKv(w("NetRpcTitle"), pr.arr("nodes").texts().joinToString("\n"), mono = true)
+                    SheetKv(w("WcPresetCoins"), pr.optString("coins"))
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        for ((label, at, hint) in listOf(Triple("GoodsName", 0, null), Triple("SetChainId", 1, null), Triple("NetRpcTitle", 3, w("WcNodesHint")), Triple("WcCoinAddrs", coinsAt, w("OnePerLine")))) {
+                            Line(w(label), cells[at], { x -> cells = cells.toMutableList().also { it[at] = x } }, hint = hint, enabled = !busy, singleLine = at == 0 || at == 1)
+                        }
+                    }
+                }
+                check?.let { c ->
+                    Column(Modifier.padding(top = 12.dp)) {
+                        for (r in c.arr("rows").objects()) {
+                            val judged = r.optString("judged")
+                            Item(r.optString("word"), lead = if (checking) Sym.hourglassTop else when (judged) { "ok" -> Sym.checkCircle; "warn" -> Sym.warning; "bad" -> Sym.error; else -> Sym.schedule }, enabled = checking || judged != "todo", trailing = r.text("tail")?.takeIf { it.isNotEmpty() }?.let { t -> { Text(t, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } })
+                        }
+                    }
+                }
+                Trouble(ui.troubleOn(face), inset = false)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                asked = passed
+                host.family(JSONObject().put("do", if (passed) "AddChain" else "CheckChain").put("cells", JSONArray(send)), face)
+            }, enabled = !busy && !(listed && !passed) && check?.text("banner") == null) { Text(w(if (passed) "ReadNetAdd" else "WizardNext")) }
+        },
+        dismissButton = { TextButton(onClick = { ui.addWallet = false }, enabled = !busy) { Text(w("CfBack")) } },
+    )
+    FaceOwns(ui, face)
+}
+
+@Composable
 private fun NetworkPage(host: Host) {
     val ui = host.ui
     val st = rows(ui)
@@ -360,20 +484,29 @@ private fun NetworkPage(host: Host) {
     var kept by remember { mutableStateOf(mapOf<Long, String>()) }
     var restFor by remember { mutableStateOf<JSONObject?>(null) }
     val busy = ui.flying("vault")
+    Gap(8)
+    Item(w("LeftRefresh"), lead = Sym.refresh, enabled = !ui.flying("chain-gas"), onClick = { host.family(JSONObject().put("do", "ReadChainGas"), "settings"); host.step("flow-list", "scan" to "true") })
     for (c in homes) {
         val id = c.optLong("chainId")
         val live = net.firstOrNull { it.optLong("chainId") == id }
-        Head(c.optString("name")) { live?.let { Pill(it.optString("say"), it.optString("shade")) } }
+        Head(c.optString("name"), c.arr("tags").objects().filter { it.optString("tone") != "warn" }.map { it.optString("word") to "" } + listOf((live?.optString("say") ?: "") to (live?.optString("shade") ?: "")))
+        val br = c.optJSONObject("bridge")
+        val gasSay = c.optString("gasSay")
+        if (gasSay.isNotEmpty() || br != null) Item(w("IdGas"), sub = gasSay, trailing = br?.let { b -> { BridgeKey(host, b) } })
+        for (f in c.arr("flows").objects()) {
+            val warn = f.optString("state") == "late" || f.optString("state") == "failed"
+            Item(f.optString("head"), sub = f.optString("sub"), lead = if (warn) Sym.error else Sym.schedule, wrap = true, trailing = if (f.text("explorer") != null && f.optString("state") == "late") ({ TextButton(onClick = { host.step("url-open", "k" to "flow-explorer", "a" to f.optString("id")) }) { Text(w("OrdersExplorer")) } }) else null)
+        }
+        c.optJSONObject("bridgeSheet")?.let { BridgeSheet(host, it) }
         val nodes = c.arr("nodes").texts()
         for (n in nodes) Item(n, maxLines = 1, trailing = { IconButton(onClick = { host.family(JSONObject().put("do", "SetEndpoints").put("specs", (nodes - n).joinToString(" ") { "$id=$it" }), "settings") }, enabled = !busy) { Icon(Sym.close, contentDescription = w("KitRemove"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) } })
         var adding by remember(id) { mutableStateOf("") }
+        LaunchedEffect(ui.nodePrefill) { ui.nodePrefill?.takeIf { it.first == id }?.let { adding = it.second; ui.nodePrefill = null } }
         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) { Line(w("NetRpcTitle"), adding, { adding = it.trim() }, hint = "https://…") }
         AddRow(w("NetRpcAdd"), enabled = adding.isNotEmpty() && !busy) { host.family(JSONObject().put("do", "SetEndpoints").put("specs", (nodes + adding).joinToString(" ") { "$id=$it" }), "settings"); adding = "" }
-        kept[id]?.let { Item(it, wrap = true, subTint = null) }
-        when (c.opt("removable")) {
-            true -> if (kept[id] == null) Item(w("CandsRemoveDots"), danger = true, enabled = !busy, onClick = { removing = c })
-            else -> {}
-        }
+        val keptSay = c.optString("keptSay").ifEmpty { null } ?: kept[id]
+        keptSay?.let { Item(it, wrap = true, subTint = null) }
+        if (c.opt("removable") == true && keptSay == null) Item(w("CandsRemoveDots"), danger = true, enabled = !busy, onClick = { removing = c })
         if (st.optBoolean("restOn")) {
             Head(w("NetRestTitle"))
             for (r in c.arr("rest").objects()) Item(r.optString("base"), maxLines = 1, sub = if (r.optBoolean("keyHere")) "•••• " else "", trailing = { IconButton(onClick = { host.family(JSONObject().put("do", "RemoveRest").put("chain", "$id").put("base", r.optString("base")), "settings") }, enabled = !busy) { Icon(Sym.close, contentDescription = w("KitRemove"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) } })
@@ -381,7 +514,10 @@ private fun NetworkPage(host: Host) {
         }
     }
     Gap(16)
-    AddRow(w("ChainAddNetwork"), enabled = !busy) { ui.addChain = 0L }
+    if (!(sh.obj("chainAdd")?.optBoolean("testMode") ?: false)) {
+        AddRow(w("ChainAddNetwork"), enabled = !busy) { ui.addChain = 0L }
+        AddRow(w("ChainAddWallet"), enabled = !busy) { ui.addWallet = true }
+    }
     Item(w("SetProxy"), sub = when (sh.obj("proxy")?.optString("choice")) { "none" -> w("ProxyOff"); "custom" -> sh.obj("proxy")!!.optString("host"); else -> w("ProxySystem") }, onClick = { ui.proxyPage = true }, trailing = { Chev() })
     Item(w("NetRestMode"), enabled = !busy, onClick = { host.family(JSONObject().put("do", "SetRestMode").put("on", !st.optBoolean("restOn")), "settings") }, trailing = { Switch(checked = st.optBoolean("restOn"), enabled = !busy, onCheckedChange = { on -> host.family(JSONObject().put("do", "SetRestMode").put("on", on), "settings") }) })
     if (sh.optBoolean("pastShown")) Item(w("SetPastCases"), onClick = { host.setting("set-past-cases", "v" to if (st.optBoolean("pastCases")) "off" else "on") }, trailing = { Switch(checked = st.optBoolean("pastCases"), onCheckedChange = { on -> host.setting("set-past-cases", "v" to if (on) "on" else "off") }) })
@@ -392,11 +528,17 @@ private fun NetworkPage(host: Host) {
             TextButton(onClick = { host.family(JSONObject().put("do", "SetLogAsks").put("n", asks.toLongOrNull() ?: 0), "settings") }, enabled = asks.isNotEmpty() && asks != "${sh.optLong("logAsks")}" && !busy) { Text(w("ReadNetSave")) }
         }
     }
-    ui.addChain?.let { if (it == 0L) AddChainDialog(host, 0L) }
+    ui.addChain?.let { AddChainDialog(host, it) }
+    if (ui.addWallet) sh.obj("chainAdd")?.obj("wallet")?.let { AddWalletDialog(host, it) }
     removing?.let { c ->
         val id = c.optLong("chainId")
         AlertDialog(onDismissRequest = { if (!busy) removing = null }, modifier = Modifier.touches(), title = { Text(Words.fill("PhoneChainRemoveQ", c.optString("name"))) },
-            text = { Trouble(ui.troubleOn("settings:rm"), inset = false) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    c.optString("removeSay").ifEmpty { null }?.let { Text(it) }
+                    Trouble(ui.troubleOn("settings:rm"), inset = false)
+                }
+            },
             confirmButton = { TextButton(onClick = {
                 host.family(JSONObject().put("do", "RemoveChain").put("chain", "$id"), "settings:rm") { r ->
                     removing = null
@@ -481,7 +623,7 @@ private fun TokensPage(host: Host) {
         val id = c.optLong("chainId")
         Head(c.optString("name"))
         for (r in all.filter { it.optLong("chainId") == id }) Item(r.optString("label"), sub = if (r.optBoolean("builtin")) w("SetTokensBuiltin") else w("SetTokensCustom"), onClick = { host.step("set-token", "c" to "$id", "a" to r.optString("address")) }, trailing = { Chev() })
-        AddRow(w("SetTokensAddNav")) { adding = id }
+        AddRow(w("SetTokensAdd")) { adding = id }
     }
     t.obj("sheet")?.let { s ->
         val row = all.firstOrNull { it.optString("address").equals(s.optString("address"), ignoreCase = true) }
@@ -516,7 +658,7 @@ private fun TokensPage(host: Host) {
         var label by remember { mutableStateOf("") }
         var dec by remember { mutableStateOf("") }
         val busy = ui.flying("settings-token-add")
-        AlertDialog(onDismissRequest = { if (!busy) adding = null }, modifier = Modifier.touches(), title = { Text(w("SetTokensAddNav")) },
+        AlertDialog(onDismissRequest = { if (!busy) adding = null }, modifier = Modifier.touches(), title = { Text(w("SetTokensAdd")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Line(w("ContractToken"), addr, { addr = it.trim() }, hint = "0x…", enabled = !busy)
@@ -525,7 +667,7 @@ private fun TokensPage(host: Host) {
                     StripNote(ui)
                 }
             },
-            confirmButton = { BusyText(w("SetTokensAddNav"), busy, addr.isNotEmpty() && label.isNotBlank()) { host.setting("set-token-add", "c" to "$chain", "a" to addr, "label" to label, "d" to dec) } },
+            confirmButton = { BusyText(w("SetTokensAdd"), busy, addr.isNotEmpty() && label.isNotBlank()) { host.setting("set-token-add", "c" to "$chain", "a" to addr, "label" to label, "d" to dec) } },
             dismissButton = { TextButton(onClick = { adding = null }, enabled = !busy) { Text(w("CfBack")) } })
     }
 }
@@ -567,6 +709,8 @@ private fun NotifyPage(host: Host, act: MainActivity) {
             TextButton(onClick = { host.family(JSONObject().put("do", "SetRefreshEvery").put("typed", every), "settings") }, enabled = every.isNotEmpty() && every != "${st.optLong("refreshEvery")}") { Text(w("ReadNetSave")) }
         }
     }
+    val others = st.optBoolean("notifyOthers", true)
+    Item(w("SetNotifyOthers"), onClick = { host.setting("set-notify-others", "v" to if (others) "off" else "on") }, trailing = { Switch(checked = others, onCheckedChange = { host.setting("set-notify-others", "v" to if (it) "on" else "off") }) })
     Item(w("PhoneNotifySystem"), sub = w(if (act.notifyAllowed()) "On" else "Off"), onClick = { act.notifySettings() }, trailing = { Icon(Sym.openInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
     var watching by remember { mutableStateOf(Watch.on(act)) }
     var turning by remember { mutableStateOf(false) }
@@ -622,7 +766,7 @@ private fun DataPage(host: Host, act: MainActivity) {
             confirmButton = { TextButton(onClick = { sure = true }, enabled = password.isNotEmpty() && pin.length == PIN_LEN) { Text(w("BackupRestoreTitle")) } },
             dismissButton = { TextButton(onClick = close) { Text(w("CfBack")) } })
         else AlertDialog(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), icon = { Icon(Sym.download, contentDescription = null) }, title = { Text(w("BackupConfirmTitle")) },
-            text = { Column { SheetKv(w("BackupConfirmFile"), ui.picked?.name ?: ""); Text(w("BackupConfirmNote"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Trouble(ui.troubleOn("settings"), inset = false) } },
+            text = { Column { SheetKv(w("BackupConfirmFile"), ui.picked?.name ?: ""); Text(w("SetBackupReplaces"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Trouble(ui.troubleOn("settings"), inset = false) } },
             confirmButton = { BusyText(w("BackupRestoreTitle"), busy, true) {
                 val j = JSONObject().put("do", "RestoreBackup").put("path", ui.picked?.file?.path ?: "").put("password", password).put("how", "settings").put("pin", pin)
                 host.family(j, "settings") { r -> if (r.optBoolean("ok")) close() else sure = false }
@@ -657,6 +801,15 @@ private fun AboutPage(host: Host) {
     Gap(8)
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Kv(w("Version"), remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() })
+    val code = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode }
+    val up = sh.obj("update") ?: JSONObject()
+    LaunchedEffect(Unit) { host.family(JSONObject().put("do", "CheckPhoneUpdate").put("code", code).put("auto", true), "") }
+    when (up.optString("state")) {
+        "newer" -> Item(up.optString("line"), sub = up.optString("go"), trailing = { Icon(Sym.openInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = { host.step("url-open", "k" to "update-page") })
+        "asking", "unchecked", "current" -> Item(up.optString("line"), enabled = false)
+    }
+    Item(w("UpdateCheckGo"), enabled = up.optString("state") != "asking", onClick = { host.family(JSONObject().put("do", "CheckPhoneUpdate").put("code", code).put("auto", false), "settings") })
+    Item(w("UpdateAutoCheck"), onClick = { host.family(JSONObject().put("do", "SetUpdateCheck").put("on", !up.optBoolean("autoCheck")), "settings") }, trailing = { Switch(checked = up.optBoolean("autoCheck"), onCheckedChange = { on -> host.family(JSONObject().put("do", "SetUpdateCheck").put("on", on), "settings") }) })
     Kv(w("PhoneLicence"), "MIT")
     Kv(w("SetBaseLock"), sh.optString("base"), mono = true)
     Head(w("SetMissing"))

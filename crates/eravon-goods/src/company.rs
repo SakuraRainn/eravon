@@ -65,7 +65,7 @@ pub fn export(co: &Company, route: &Route, terms_bytes: &[u8], listing: &[u8], n
     crate::mark::mark(crate::mark::FEATURE);
     let t = eravon_terms::doc::terms(terms_bytes).map_err(|f| (f.token.name().to_string(), "无法读取条款".to_string()))?;
     if !t.guilds.is_empty() && !t.buyer_may_open {
-        return Err((E_GOODS_GUILD_OPEN.into(), "行会候选的单,公司不经提案开案:先在商品编辑页打开「允许买家自付 gas 开案」".into()));
+        return Err((E_GOODS_GUILD_OPEN.into(), "行会候选的单,公司不经提案开案:先在商品编辑页打开「允许买家自付 Gas 开案」".into()));
     }
     let mut items: Vec<Item> = vec![Item::Window { name: "t1", who: String::new(), secs: t.delivery_window }];
     items.push(a1::company::resign_lead_item());

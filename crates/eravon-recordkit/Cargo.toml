@@ -1,0 +1,10 @@
+[package]
+name = "eravon-recordkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "ZIKARON's record kit reader, carried word for word: a release's record kit read and checked against the publisher's ledger"
+
+[dependencies]
+eravon = { package = "zikaron", path = "../../vendor/zikaron-crates/crates/zikaron" }

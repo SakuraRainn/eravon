@@ -15,7 +15,7 @@ fn the_home_of_two_chains_keeps_each_chains_income_and_each_chains_note() {
         h.marks = Vec::new();
         parts.push(h);
     }
-    let home = Home::merge(parts);
+    let home = Home::merge(parts, &[1, 10]);
     let income: Vec<(u64, String, String)> = home.cards.income.expect("both chains read").into_iter().map(|i| (i.chain, i.token, i.total)).collect();
     assert_eq!(income, vec![(1, "usdc".to_string(), "5000000".to_string()), (10, "usdc".to_string(), "5000000".to_string())], "victim: a seller whose income on two chains is summed into one coin");
     let notes = home.notes.expect("both chains read");

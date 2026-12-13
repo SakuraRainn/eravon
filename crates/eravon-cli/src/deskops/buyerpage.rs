@@ -345,6 +345,17 @@ pub fn rows_of(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wir
     rows_for(s, data, me, w, p, owners_out, None)
 }
 
+fn named(data: &str, me: &str, mut rows: Vec<BRow>) -> Vec<BRow> {
+    let book = eravon_orders::label::all(data, me).unwrap_or_default();
+    for r in &mut rows {
+        if !r.seller.is_empty() {
+            r.row.party = r.seller.to_ascii_lowercase();
+        }
+        r.row.label = eravon_addrbook::named(&book, &r.row.party).map(|e| e.label.clone()).unwrap_or_default();
+    }
+    rows
+}
+
 pub fn rows_unread(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64, why: (String, String), p: &Page, owners_out: &mut Vec<String>) -> Result<Table, Said> {
     let (owners, keys) = key_set(s, me)?;
     *owners_out = owners.clone();
@@ -364,7 +375,7 @@ pub fn rows_unread(s: &eravon_vault::session::Session, data: &str, me: &str, cha
             r
         })
         .collect();
-    Ok(Table { rows, unscanned })
+    Ok(Table { rows: named(data, me, rows), unscanned })
 }
 
 pub fn row_one(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, p: &Page, owners_out: &mut Vec<String>, instance: &str) -> Result<Table, Said> {
@@ -432,7 +443,7 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
         r.budget = b;
         worded(r);
     }
-    Ok(Table { rows, unscanned })
+    Ok(Table { rows: named(data, me, rows), unscanned })
 }
 
 pub fn shown_of<'a>(rows: &'a [BRow], done: Option<bool>, q: &str, from: &str, to: &str) -> (Vec<&'a BRow>, Option<Said>) {
@@ -448,7 +459,6 @@ pub fn shown_of<'a>(rows: &'a [BRow], done: Option<bool>, q: &str, from: &str, t
             if row.product.is_empty() {
                 row.product = x.product.clone();
             }
-            row.label = x.seller.clone();
             row
         })
         .collect();
@@ -587,9 +597,14 @@ pub fn row_out(r: &BRow, tokens: &[eravon_store::settings::TokenRow], read_only:
         ("product", Out::S(r.product.clone())),
         ("record", Out::S(r.record.clone())),
         ("say", Out::S(say)),
+        ("seller", Out::S(r.seller.clone())),
+        ("sellerLabel", Out::S(r.row.label.clone())),
         ("series", crate::deskops::orderpage::series_out(&r.row.series)),
         ("state", Out::S(word)),
     ];
+    if let Some(u) = eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance) {
+        v.push(("explorer", Out::S(u)));
+    }
     match &r.lf_gap {
         Some(Ok(g)) => v.push(("lfGap", Out::S(g.clone()))),
         Some(Err(s)) => v.push(("lfGap", s.out())),
@@ -636,6 +651,7 @@ pub(crate) mod page_tests {
             record: "kept".into(),
             number: String::new(),
             buyer: String::new(),
+            party: String::new(),
             label: String::new(),
             product: String::new(),
             amount: "10".into(),
@@ -648,6 +664,7 @@ pub(crate) mod page_tests {
             local: None,
             handed: false,
             note: String::new(),
+            seen: Default::default(),
             terms_hash: String::new(),
             decimals: None,
             past: false,

@@ -150,3 +150,47 @@ fn the_cap_on_questions_per_node_is_one_row_taking_one_to_a_thousand_and_kept_wi
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn text_of(row: &[(&'static str, eravon_literals::json::Out)], key: &str) -> String {
+    match row.iter().find(|(k, _)| *k == key) {
+        Some((_, eravon_literals::json::Out::S(x))) => x.clone(),
+        other => panic!("{key} is not a string: {other:?}"),
+    }
+}
+
+#[test]
+fn a_home_left_with_one_chain_says_so_where_the_remove_row_would_be() {
+    let (shell, dir) = shell_with_home("only-one", Some(11155111), &["11155111=http://127.0.0.1:9"]);
+    assert_eq!(app::action::chain::removable(&shell, 11155111), Err(eravon_vault::chains::Kept::Only));
+    let said = app::house::shown::settings::chain_says(&shell, eravon_vault::lang::Lang::Zh, 11155111);
+    assert_eq!(text_of(&said, "keptSay"), t(Key::ChainKeptOnly));
+    assert!(!t(Key::ChainKeptOnly).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn every_reason_an_added_chain_is_kept_has_its_own_words() {
+    use eravon_vault::chains::Kept;
+    for k in [Kept::Only, Kept::Orders(2), Kept::Selling(3), Kept::Owed, Kept::Unread, Kept::Rotating] {
+        let said = app::action::chain::kept_word(k).unwrap_or_default();
+        assert!(!said.trim().is_empty(), "{k:?} has no words");
+    }
+    assert_eq!(app::action::chain::kept_word(Kept::NotAdded), None);
+}
+
+#[test]
+fn each_preset_left_to_add_carries_its_chain_label() {
+    let (shell, dir) = shell_with_home("preset-sub", Some(11155111), &["11155111=http://127.0.0.1:9"]);
+    let out = app::house::shown::pay::chain_add_out(&shell, eravon_vault::lang::Lang::Zh);
+    let eravon_literals::json::Out::O(top) = out else { panic!("not an object") };
+    let Some((_, eravon_literals::json::Out::A(presets))) = top.iter().find(|(k, _)| *k == "presets") else { panic!("no presets") };
+    let left = eravon_vault::chains::presets_left(&shell.settings);
+    assert_eq!(presets.len(), left.len());
+    assert!(!left.is_empty());
+    for (p, n) in presets.iter().zip(&left) {
+        let eravon_literals::json::Out::O(row) = p else { panic!("preset not an object") };
+        assert!(row.iter().all(|(k, _)| *k != "sub"), "the add-chain sheet carries no per-preset line under the segment");
+        assert_eq!(text_of(row, "label"), app::house::coin::chain_name_in(eravon_vault::lang::Lang::Zh, n.chain_id, None));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

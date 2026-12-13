@@ -125,6 +125,22 @@ impl Shell {
         self.act_in_flight(page, step) || self.tasks.in_flight(page)
     }
 
+    pub(crate) fn opening_now(&self, r: &eravon_orders::table::Row) -> bool {
+        let Ok(s) = r.status.as_ref() else { return false };
+        if s.word != eravon_orders::status::Word::PaidAwaitOpen {
+            return false;
+        }
+        let picked = self.desk.sh.seller.orders.as_ref().and_then(|o| o.sel.as_deref()).is_some_and(|i| i.eq_ignore_ascii_case(&r.instance));
+        (picked && self.act_in_flight(Kind::Orders, crate::house::action::Action::OrderDeploy)) || (r.note.is_empty() && (self.tasks.in_flight(Kind::OrdersPaste) || self.house_in_flight(Kind::Sync) || self.house_acting(Kind::Orders)))
+    }
+
+    pub(crate) fn seen_now(&self, mut r: eravon_orders::table::Row) -> eravon_orders::table::Row {
+        if self.opening_now(&r) {
+            r.status = Ok(eravon_orders::status::Status { word: eravon_orders::status::Word::Opening, reason: String::new() });
+        }
+        r
+    }
+
     pub(crate) fn page_in_flight(&self, kind: Kind) -> bool {
         self.house_in_flight(kind) || kind.read_of().is_some_and(|r| self.house_in_flight(r))
     }
@@ -169,6 +185,21 @@ impl Shell {
 
     pub(crate) fn write_why(&self, w: crate::house::shell::Write) -> Option<String> {
         self.write_cause(w).map(|k| crate::house::i18n::get_named(crate::lang::lang(), k).0)
+    }
+
+    pub(crate) fn send_why(&self, chain: u64) -> Option<String> {
+        self.send_cause(chain).map(|k| crate::house::i18n::get_named(crate::lang::lang(), k).0)
+    }
+
+    pub(crate) fn send_why_reached(&self, chain: u64) -> Option<String> {
+        self.write_cause_at(crate::house::shell::Write::Chain(chain), crate::house::shell::Table::Ready).map(|k| crate::house::i18n::get_named(crate::lang::lang(), k).0)
+    }
+
+    pub(crate) fn send_cause(&self, chain: u64) -> Option<&'static str> {
+        if self.desk.one_act {
+            return self.write_cause_at(crate::house::shell::Write::Chain(chain), crate::house::shell::Table::Ready);
+        }
+        self.write_cause(crate::house::shell::Write::Chain(chain))
     }
 
     pub(crate) fn write_cause(&self, w: crate::house::shell::Write) -> Option<&'static str> {
@@ -245,7 +276,7 @@ impl Shell {
         eravon_orders::when::set(crate::house::settings::zone_of(z.as_str()));
     }
 
-    fn take_addr(&mut self) -> bool {
+    pub(crate) fn take_addr(&mut self) -> bool {
         let seat = crate::house::shell::Seat::of_store(eravon_vault::vault::seat_of(self.settings.role));
         self.desk.sh.set_seat(seat);
         let was = std::mem::take(&mut self.desk.addr);
@@ -259,6 +290,7 @@ impl Shell {
             if was_seat.is_some_and(|s| s != seat) {
                 self.desk.sh.export = None;
             }
+            self.desk.bridge_form = None;
             self.load_books();
             let rekeyed = !was.is_empty() && eravon_vault::accounts::same_row(&self.desk.data, &was, &self.desk.addr);
             if self.unlocked() && self.seat_unready() && seat_entered(was_seat, seat, rekeyed) {
@@ -274,6 +306,10 @@ impl Shell {
     }
 
     pub(crate) fn reenter_shown(&mut self) {
+        if self.desk.sh.seller.page() == Some(Page::Addrbook) {
+            self.load_book();
+            return;
+        }
         let d = &self.desk.sh;
         let detail = d.seller.orders.as_ref().is_some_and(|o| o.sel.is_some())
             || d.buyer_orders.as_ref().is_some_and(|b| b.open.is_some())
@@ -291,6 +327,9 @@ impl Shell {
 
     fn page_stale(&self) -> bool {
         let (d, addr) = (&self.desk.sh, &self.desk.addr);
+        if d.seller.page() == Some(Page::Addrbook) {
+            return !addr.is_empty() && d.addrbook.as_ref().is_some_and(|b| !b.me.is_empty() && !b.me.eq_ignore_ascii_case(addr)) && !self.house_in_flight(Kind::Addrbook);
+        }
         if addr.is_empty() || self.desk.seat() != Seat::Seller {
             return false;
         }
@@ -299,6 +338,61 @@ impl Shell {
             Some(Page::Cands) => d.seller.cands.as_ref().is_some_and(|c| !c.me.is_empty() && c.me != *addr && c.detail.is_none()) && !self.page_in_flight(Kind::Cands),
             _ => false,
         }
+    }
+
+    pub(crate) fn load_book(&mut self) {
+        let (data, me, seat) = (self.desk.data.clone(), self.desk.addr.clone(), self.desk.seat());
+        if data.is_empty() || me.is_empty() {
+            return;
+        }
+        let side = if seat == Seat::Buyer { eravon_scan::scan::Side::Buyer } else { eravon_scan::scan::Side::Seller };
+        let owners = crate::house::addrbook::owners(&self.desk.session, &data, &me, side);
+        if self.desk.sh.addrbook.as_ref().is_some_and(|b| !b.me.eq_ignore_ascii_case(&me)) {
+            self.desk.sh.addrbook = None;
+        }
+        self.house_spawn(Kind::Addrbook, Site::Page, Ask::Read, move |_| Landed::Book(Box::new(crate::house::addrbook::Book::kept(&data, &me, &owners, side))));
+    }
+
+    pub(crate) fn reread_after(&mut self, kind: Kind) {
+        let (chains, flows): (Vec<u64>, bool) = match kind {
+            Kind::WalletDeposit => (self.settings.chains.iter().map(|c| c.chain_id).collect(), true),
+            Kind::WalletSwap | Kind::WalletRevoke => (self.settings.chains.iter().map(|c| c.chain_id).collect(), true),
+            Kind::WalletWrap => (self.settings.chains.iter().map(|c| c.chain_id).collect(), false),
+            _ => return,
+        };
+        self.reread_gas(&chains);
+        if flows {
+            self.load_flows(false);
+        }
+    }
+
+    pub(crate) fn reread_gas(&mut self, chains: &[u64]) {
+        for chain in chains {
+            self.chain_gas.void(*chain);
+        }
+        let _ = self.ensure(crate::house::run::Due::NetGas);
+    }
+
+    pub(crate) fn load_flows_finding(&mut self, chain: u64, tx: String) {
+        let data = self.desk.data.clone();
+        let me = crate::house::shell::current_key(&data, self.desk.seat()).unwrap_or_default();
+        if data.is_empty() || me.is_empty() || !self.unlocked() {
+            return;
+        }
+        let now = self.desk.pace_now();
+        let from = self.desk.sh.flows.clone();
+        self.house_spawn(Kind::Flows, Site::Page, Ask::Read, move |_| Landed::Flows(Box::new(crate::house::flows::load_finding(&data, &me, false, true, now, from, Some((chain, tx))))));
+    }
+
+    pub(crate) fn load_flows(&mut self, scan: bool) {
+        let data = self.desk.data.clone();
+        let me = crate::house::shell::current_key(&data, self.desk.seat()).unwrap_or_default();
+        if data.is_empty() || me.is_empty() || !self.unlocked() {
+            return;
+        }
+        let now = self.desk.pace_now();
+        let from = self.desk.sh.flows.clone();
+        self.house_spawn(Kind::Flows, Site::Page, Ask::Read, move |_| Landed::Flows(Box::new(crate::house::flows::load(&data, &me, scan, true, now, from))));
     }
 
     pub(crate) fn open_pay(&mut self) {
@@ -388,8 +482,10 @@ impl Shell {
             self.desk.tr.push(Step::Refresh, crate::house::mark::FEATURE, "这一席还没有钥,不读".into());
             return;
         }
+        self.load_flows(false);
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
-        let chains = crate::house::sync::chains_of(&data, &addr);
+        let chains = crate::house::sync::chains_of(&data, &addr, crate::house::sync::ALL);
+        let wallets = crate::house::sync::wallet_chains_of(&data, &addr);
         self.desk.sh.chains_are(&chains);
         let mut legs: Vec<eravon_chain::endpoints::Table> = Vec::new();
         for chain in chains {
@@ -447,15 +543,17 @@ impl Shell {
             return;
         }
         let mut trip = Vec::new();
-        let many = self.desk.sh.on.len() > 1;
+        let many = self.desk.sh.on.iter().filter(|o| !wallets.contains(&o.chain)).count() > 1;
         self.desk.refresh_cause = None;
         for t in legs {
+            let wallet = wallets.contains(&t.on);
             let plan = crate::house::refresh::plan(&self.desk.session, &data, &addr, self.desk.seat(), cause, only.clone(), self.desk.pace_now(), crate::house::Ticket::standing()).ok().map(|mut p| {
-                p.left = many && t.on != eravon_literals::constants::NETWORK_MAINNET.chain_id;
+                p.left = many && !wallet;
+                p.wallet = wallet;
                 p
             });
             let prior = plan.as_ref().and_then(|_| self.desk.sh.book_on(t.on).cloned().filter(|b| crate::house::book::same_book(b, &addr, t.on)));
-            if self.desk.refresh_cause.is_none() {
+            if !wallet && self.desk.refresh_cause.is_none() {
                 self.desk.refresh_cause = plan.as_ref().map(|p| (p.cause, p.only.clone()));
             }
             let name = self.house_chain_named(t.on);
@@ -511,9 +609,9 @@ impl Shell {
 
     pub(crate) fn load_books(&mut self) {
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
-        let chains = crate::house::sync::chains_of(&data, &addr);
+        let chains = crate::house::sync::chains_of(&data, &addr, crate::house::sync::ALL);
         self.desk.sh.chains_are(&chains);
-        for chain in chains {
+        for chain in crate::house::sync::chains_of(&data, &addr, crate::house::sync::TRADE) {
             self.desk.sh.on_mut(chain).book = if self.unlocked() { crate::house::book::load(&data, &addr, chain) } else { None };
         }
     }
@@ -543,6 +641,21 @@ impl Shell {
 
     pub(crate) fn reshow(&mut self) {
         self.reshow_only(&PAGE_READS);
+    }
+
+    pub(crate) fn reread_home_after_setting(&mut self) {
+        let kind = if self.desk.seat() == Seat::Buyer { Kind::BHome } else { Kind::Home };
+        if self.page_in_flight(kind) {
+            if !self.desk.reshow_owed.contains(&kind) {
+                self.desk.reshow_owed.push(kind);
+            }
+            return;
+        }
+        if kind == Kind::BHome {
+            self.spawn_bhome();
+        } else {
+            self.spawn_home();
+        }
     }
 
     fn reshow_only(&mut self, kinds: &[Kind]) {
@@ -638,6 +751,9 @@ impl Shell {
     }
 
     pub(crate) fn duty(&mut self, d: Duty) {
+        if self.desk.one_act {
+            return;
+        }
         if self.duty_waits(d) {
             if !self.desk.owed.contains(&d) {
                 self.desk.owed.push(d);
@@ -696,6 +812,8 @@ impl Shell {
         self.desk.add_form = None;
         self.desk.rename = None;
         self.desk.confirm_remove = false;
+        self.desk.book_form = None;
+        self.desk.book_bad = None;
         self.desk.goto = Some(p);
         if matches!(p, None | Some(Page::Alerts | Page::Orders | Page::Wallet | Page::Export)) {
             self.entered();
@@ -763,6 +881,10 @@ impl Shell {
                 self.load_wallet();
                 self.desk.tr.push(Step::Page, eravon_wallet::mark::FEATURE, crate::house::seam::PAGE_WALLET.into());
             }
+            Some(Page::Addrbook) => {
+                self.load_book();
+                self.desk.tr.push(Step::Page, eravon_literals::trace::Feature::H6, crate::house::seam::PAGE_ADDRBOOK.into());
+            }
             Some(Page::Export) => {
                 self.load_export();
                 self.desk.tr.push(Step::Page, eravon_export::mark::FEATURE, crate::house::seam::PAGE_EXPORT.into());
@@ -803,13 +925,8 @@ impl Shell {
         let test = std::mem::take(&mut self.desk.new_test);
         let asked = self.desk.new_chain.take();
         let custom = asked.and_then(|c| self.settings.chain(c).filter(|_| eravon_literals::constants::network_of(c).is_none()).cloned()).map(|c| (c.clone(), eravon_vault::chains::record(&self.settings, c.chain_id).map(|r| r.measured).unwrap_or_default()));
-        let chain = if test { eravon_literals::constants::NETWORK_SEPOLIA.chain_id } else { crate::house::first::chain_on(asked.filter(|_| custom.is_none()), None) };
-        let born = crate::house::first::born_added(&data, &me, chain, self.desk.now()).and_then(|n| {
-            if !test && custom.is_none() {
-                return Ok(n);
-            }
-            eravon_vault::onboard::found_row(&data, &me, eravon_literals::constants::NETWORK_SEPOLIA.chain_id, test, custom).map(|()| n).map_err(|e| crate::house::seller::Said::bad(e.name(), e.detail()))
-        }).and_then(|n| if self.desk.wizard_up.is_some() { Ok(n) } else { eravon_vault::onboard::new_defaults(&data, &me).map(|()| n).map_err(|e| crate::house::said_of(&e)) });
+        let landing = eravon_vault::onboard::Landing { ground: eravon_vault::chains::Ground::of(asked.filter(|_| custom.is_none())), testing: test, custom, defaults: self.desk.wizard_up.is_none() };
+        let born = crate::house::first::land_key(&data, &me, landing, self.desk.now());
         match born {
             Ok(n) => {
                 if self.settings_written() {
@@ -896,8 +1013,11 @@ impl Shell {
         if stash.bo.is_some() && seat == Seat::Buyer {
             self.load_bo();
         }
-        if stash.wallet && seat == Seat::Buyer {
+        if stash.wallet {
             self.load_wallet();
+        }
+        if stash.addrbook && self.desk.sh.seller.page() == Some(Page::Addrbook) {
+            self.load_book();
         }
         if stash.export.is_some() {
             self.load_export();
@@ -913,6 +1033,7 @@ impl Shell {
         self.desk.session.lock();
         self.moved();
         self.desk.sh.lock_reads();
+        self.desk.drop_typed();
         self.desk.probes.clear();
         self.desk.missed_at = None;
         eravon_chain::read::forget_checked();
@@ -946,10 +1067,10 @@ impl Shell {
         let now = self.desk.now();
         self.spawn_orders(Site::Page, false, move |mut cur, t| {
             let key = key.bound(t);
-            if let Some(s) = crate::house::orders::draw_round(&data, &addr, now, &key) {
+            if let Some(s) = crate::house::orders::draw_round(&data, &addr, now, &key, &cur) {
                 cur.said = Some(s);
             }
-            if let Some(s) = crate::house::orders::period_round(&data, &addr, now, &key) {
+            if let Some(s) = crate::house::orders::period_round(&data, &addr, now, &key, &cur) {
                 cur.said = Some(s);
                 if cur.fresh_for(&addr) && cur.table.is_some() {
                     cur.list_table(&data, &addr);
@@ -1027,8 +1148,9 @@ impl Shell {
         let mut told = false;
         let mut stale = false;
         if w.word != word {
+            let from_reading = w.word == crate::house::i18n::order_word(crate::lang::lang(), eravon_orders::status::Word::Reading);
             w.word = word.clone();
-            told = std::mem::take(&mut w.asked);
+            told = std::mem::take(&mut w.asked) && !from_reading;
             stale = said.is_some() && said == w.said;
         } else if w.asked && !reading {
             w.asked = false;
@@ -1138,6 +1260,7 @@ impl Shell {
         match (self.desk.seat(), self.desk.sh.seller.page()) {
             (_, Some(Page::Settings)) => f(Kind::Settings) || f(Kind::Vault) || f(Kind::CliPath),
             (_, Some(Page::Export)) => f(Kind::Export),
+            (_, Some(Page::Addrbook)) => f(Kind::Addrbook),
             (Seat::Seller, Some(Page::Cands)) => f(Kind::Cands),
             (Seat::Seller, Some(Page::Goods)) => f(Kind::Goods),
             (Seat::Seller, Some(Page::Orders)) => f(Kind::Orders),
@@ -1210,7 +1333,7 @@ impl Shell {
     pub(crate) fn endpoints_landed_on(&mut self, chains: &[u64]) {
         self.desk.nodes_touched.clear();
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
-        let all = crate::house::sync::chains_of(&data, &addr);
+        let all = crate::house::sync::chains_of(&data, &addr, crate::house::sync::ALL);
         let moved: Vec<u64> = if chains.is_empty() { all.clone() } else { chains.to_vec() };
         if chains.is_empty() {
             self.sync_forget();
@@ -1268,6 +1391,7 @@ impl Shell {
             (Kind::Cands, Seat::Seller, Some(Page::Cands)) => self.load_cands(self.desk.sh.seller.cands.as_ref().map_or(eravon_cands::table::Side::Judge, |c| c.tab)),
             (Kind::Bo, Seat::Buyer, Some(Page::Orders)) => self.load_bo(),
             (Kind::Export, _, Some(Page::Export)) => self.load_export(),
+            (Kind::Addrbook, _, Some(Page::Addrbook)) => self.load_book(),
             _ => {}
         }
     }
@@ -1285,6 +1409,13 @@ impl Shell {
                 d.wl_form = crate::house::desk::WlForm::default();
                 d.wl_again.clear();
             }
+            Site::Sheet(crate::house::swap::SWAP_SHEET) => {
+                d.swap_form = None;
+                if let Some(w) = d.sh.wallet.as_mut() {
+                    w.quote = None;
+                    w.swap_all = None;
+                }
+            }
             Site::Sheet(crate::house::wallet::VAULT_SEND) => {
                 d.vault_adjust = None;
                 if let Some(w) = d.sh.wallet.as_mut() {
@@ -1292,7 +1423,6 @@ impl Shell {
                 }
             }
             Site::Sheet("settle") => d.settle_form = None,
-            Site::Sheet("label") => d.order_label = None,
             Site::Sheet("bo-act") => {
                 d.bo_sheet = None;
                 d.bo_input.clear();

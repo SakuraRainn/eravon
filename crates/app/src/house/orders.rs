@@ -96,6 +96,8 @@ struct ShellPost<'a> {
     addr: &'a str,
     w: &'a eravon_cli::shared::Wire,
     sent: Option<(String, eravon_watch::order::Broadcast)>,
+    opts: eravon_cli::send::Opts,
+    moved: Option<&'a dyn Fn()>,
 }
 
 impl Post for ShellPost<'_> {
@@ -109,7 +111,8 @@ impl Post for ShellPost<'_> {
         self.resend_landed(call, at, &mut |_, _| Ok(()))
     }
     fn post_landed(&mut self, call: &eravon_standard::call::Call, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
-        self.send(call, &eravon_cli::send::Opts::default(), land)
+        let o = self.opts.clone();
+        self.send(call, &o, land)
     }
     fn resend_landed(&mut self, call: &eravon_standard::call::Call, at: &eravon_watch::order::Broadcast, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
         let o = eravon_cli::send::replacement(self.w, &eravon_cli::send::pending_of(at)).map_err(|e| (e.name().to_string(), e.detail()))?;
@@ -120,12 +123,17 @@ impl Post for ShellPost<'_> {
     }
 }
 
-pub(crate) fn draw_round(data: &str, addr: &str, now: u64, key: &Key) -> Option<Said> {
+pub(crate) fn shown_now(o: &Orders) {
+    crate::task::land_part(crate::task::Done::House(Box::new(crate::house::landed::Landed::Orders(Box::new(crate::house::merge::Pass::new(None, o.clone(), false))))));
+}
+
+pub(crate) fn draw_round(data: &str, addr: &str, now: u64, key: &Key, cur: &Orders) -> Option<Said> {
     let k = key.get()?;
     let mut last = None;
-    for chain in crate::house::sync::chains_of(data, addr) {
+    let moved = || cur.landed_now(data, addr);
+    for chain in crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE) {
         let Ok(w) = wire_on(data, addr, chain) else { continue };
-        let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+        let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: Some(&moved) };
         let got = eravon_watch::send::draw_round(data, crate::house::seam::WRITER, now, addr, &sw(&w), &mut p);
         let told = match got {
             Err(e) => Some(said(e)),
@@ -177,12 +185,13 @@ pub(crate) fn with_revoked(said: Option<Said>, sent: &[String]) -> Option<Said> 
     }
 }
 
-pub(crate) fn period_round(data: &str, addr: &str, now: u64, key: &Key) -> Option<Said> {
+pub(crate) fn period_round(data: &str, addr: &str, now: u64, key: &Key, cur: &Orders) -> Option<Said> {
     let k = key.get()?;
     let mut last = None;
-    for chain in crate::house::sync::chains_of(data, addr) {
+    let moved = || cur.landed_now(data, addr);
+    for chain in crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE) {
         let Ok(w) = wire_on(data, addr, chain) else { continue };
-        let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+        let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: Some(&moved) };
         if let Ok(swept) = eravon_watch::scan::period(data, crate::house::seam::WRITER, now, addr, &sw(&w), &mut p) {
             last = swept.sent.last().map(|(_, what, tx)| Said::ok(format!("{} · {tx}", bond_deliver::sent_say(what)))).or(last);
         }
@@ -192,12 +201,18 @@ pub(crate) fn period_round(data: &str, addr: &str, now: u64, key: &Key) -> Optio
 
 impl ShellPost<'_> {
     fn send(&mut self, call: &eravon_standard::call::Call, o: &eravon_cli::send::Opts, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
-        let k = self.key;
+        let (k, moved) = (self.key, self.moved);
         self.sent = None;
         let mut landed = None;
+        if let Some(m) = moved {
+            m();
+        }
         let got = eravon_cli::send::deliver_key_landed(&|| Ok(k), o, self.w, self.addr, call, "0", &mut |_, tx, b| {
             land(tx, b).map_err(|(token, why)| eravon_cli::fault::Fault::Down { layer: "S4", token, why })?;
             landed = Some((tx.to_string(), b.clone()));
+            if let Some(m) = moved {
+                m();
+            }
             Ok(())
         });
         self.sent = landed;
@@ -207,15 +222,6 @@ impl ShellPost<'_> {
 }
 
 pub const ZK_OFF: &str = eravon_cli::deskops::network::ZK_OFF;
-
-pub fn order_label(name: &str) -> String {
-    let address = name.len() == 42 && name.starts_with("0x") && name[2..].bytes().all(|c| c.is_ascii_hexdigit());
-    if address { eravon_orders::table::short(name) } else { name.to_string() }
-}
-
-pub fn row_label(r: &Row) -> String {
-    order_label(&eravon_orders::table::name(r))
-}
 
 pub fn zk_linked(ident: &eravon_store::settings::Identity) -> bool {
     eravon_cli::deskops::network::zk_linked(ident)
@@ -408,6 +414,23 @@ pub struct Orders {
     pub export_dir: String,
     pub ticket: crate::house::Ticket,
     pub open: Open,
+    pub pasted: Option<Pasted>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pasted {
+    pub order: Order,
+    pub chain: u64,
+    pub sent: Option<String>,
+    pub opens: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PasteAsk {
+    pub text: String,
+    pub docs: Option<(String, String)>,
+    pub id: Option<String>,
+    pub opts: eravon_cli::send::Opts,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -633,25 +656,13 @@ mod seller_routes {
     }
 }
 
-#[cfg(test)]
-mod label_tests {
-    #[test]
-    fn an_order_is_named_by_its_number_else_its_short_instance() {
-        let inst = "0x8399f4e97c18326d53a499daca31bdc3dc7826bc";
-        assert_eq!(super::order_label("202611-003"), "202611-003");
-        let l = super::order_label(inst);
-        assert!(l.len() < inst.len() && l.starts_with("0x8399") && l.ends_with("26bc"), "{l}");
-        assert_eq!(super::order_label("商品甲"), "商品甲");
-    }
-}
-
 crate::house::merge::lands!(Orders {
     whole: [me],
     data: [company, scan, copied, table, unscanned, follow, foreign, export_dir, ticket],
     page: [paste, pending_ask, done_tab, search, sel, sel_chain, paste_open],
     keyed(|m: &Orders| m.sel.clone()): [order],
     nested: [open],
-    said: [said],
+    said: [said, pasted],
 });
 
 impl crate::house::merge::Lands for Open {

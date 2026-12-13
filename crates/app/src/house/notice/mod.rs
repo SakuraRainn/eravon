@@ -129,9 +129,9 @@ mod tests {
     #[test]
     fn a_step_refused_with_nothing_said_gets_its_words_said_once() {
         let was = vec![toast(Tone::Note, "已保存", None)];
-        let got = super::step_fallback(&was, &was, "E_V_DOWN · 下层拒了").expect("nothing said: said now");
-        assert_eq!((got.tone, got.head.as_str(), got.detail.as_deref()), (Tone::Bad, "下层拒了", Some("E_V_DOWN")));
-        assert_eq!(super::step_fallback(&[toast(Tone::Bad, "下层拒了", Some("E_V_DOWN"))], &[toast(Tone::Bad, "下层拒了", Some("E_V_DOWN"))], "E_V_DOWN · 下层拒了"), None, "already said, with its name taken out");
+        let got = super::step_fallback(&was, &was, "E_V_DOWN · 底层服务拒绝了请求").expect("nothing said: said now");
+        assert_eq!((got.tone, got.head.as_str(), got.detail.as_deref()), (Tone::Bad, "底层服务拒绝了请求", Some("E_V_DOWN")));
+        assert_eq!(super::step_fallback(&[toast(Tone::Bad, "底层服务拒绝了请求", Some("E_V_DOWN"))], &[toast(Tone::Bad, "底层服务拒绝了请求", Some("E_V_DOWN"))], "E_V_DOWN · 底层服务拒绝了请求"), None, "already said, with its name taken out");
         for (e, head, name) in [("E_GOODS_ORDERS_LEFT:这件商品已下架", "这件商品已下架", "E_GOODS_ORDERS_LEFT"), ("E_GOODS_ORDERS_LEFT: too many orders left", "too many orders left", "E_GOODS_ORDERS_LEFT")] {
             let got = super::step_fallback(&was, &was, e).expect("a name and its words joined by a colon");
             assert_eq!((got.head.as_str(), got.detail.as_deref()), (head, Some(name)), "victim: a seller shown a refusal code in the toast head");
@@ -172,8 +172,8 @@ mod tests {
         let n = super::of_toast(lang, &toast(Tone::Ok, "已导出提案 · /tmp/x/p.json", None));
         assert_eq!((n.head.as_str(), n.tone), ("已导出提案", Tone::Note));
         assert_eq!(n.detail, "/tmp/x/p.json");
-        let n = super::of_toast(lang, &toast(Tone::Bad, "下层拒了", Some("E_V_DOWN")));
+        let n = super::of_toast(lang, &toast(Tone::Bad, "底层服务拒绝了请求", Some("E_V_DOWN")));
         assert_eq!(n.tone, Tone::Bad);
-        assert_eq!(n.head, crate::house::refusal::line(lang, "E_V_DOWN", "下层拒了"));
+        assert_eq!(n.head, crate::house::refusal::line(lang, "E_V_DOWN", "底层服务拒绝了请求"));
     }
 }

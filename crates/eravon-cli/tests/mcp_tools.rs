@@ -1,8 +1,6 @@
 use eravon_cli::mcptools::TABLE as T;
 use eravon_cli::{deskwire, schema, verbs, verbwire};
 
-const HELD_BY_NAME: [&str; 8] = ["seller-pending-bump", "buyer-import", "seller-direct-check", "seller-direct-give-up", "buyer-direct-check", "buyer-direct-give-up", "seller-vault-rotate", "buyer-vault-rotate"];
-
 fn row(verb: &str, homed: bool) -> Vec<&'static str> {
     verbs::accepts(verb, homed).unwrap_or_else(|| panic!("{verb} is a verb"))
 }
@@ -33,7 +31,7 @@ fn tools() -> Vec<(&'static str, Vec<&'static str>)> {
         .collect()
 }
 
-const AT_RELEASE: [&str; 151] = [
+const AT_RELEASE: [&str; 201] = [
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -90,10 +88,32 @@ const AT_RELEASE: [&str; 151] = [
     "seller-home-measure",
     "seller-home-change",
     "seller-self-check",
+    "seller-note-list",
+    "seller-wallet-flows",
+    "seller-wallet-bridge",
+    "seller-wallet-bridge-next",
+    "seller-wallet-quote",
+    "seller-wallet-swap",
+    "seller-wallet-wrap",
+    "seller-wallet-unwrap",
+    "seller-wallet-allowance-revoke",
+    "seller-book-list",
+    "seller-book-add",
+    "seller-book-rename",
+    "seller-book-readdress",
+    "seller-book-remove",
+    "seller-wallet-balance",
+    "seller-wallet-tx",
     "seller-settings-zikaron",
     "seller-settings-zikaron-link",
     "seller-settings-zone",
     "seller-settings-cli-path",
+    "seller-update-check",
+    "seller-update-fetch",
+    "seller-update-cancel",
+    "seller-update-install",
+    "seller-settings-update-check",
+    "seller-settings-update-fetch",
     "seller-settings-proxy",
     "seller-settings-token-add",
     "seller-settings-token-remove",
@@ -104,6 +124,9 @@ const AT_RELEASE: [&str; 151] = [
     "seller-note-handle",
     "seller-export",
     "seller-seal",
+    "seller-direct-check",
+    "seller-direct-give-up",
+    "seller-direct-resend",
     "seller-payways-set",
     "seller-fund-check",
     "seller-fund-setup",
@@ -113,6 +136,7 @@ const AT_RELEASE: [&str; 151] = [
     "seller-product-revoke",
     "seller-product-delete",
     "seller-product-export-proposal",
+    "seller-pending-bump",
     "seller-pending-void",
     "seller-order-label",
     "seller-deliver-save",
@@ -124,6 +148,7 @@ const AT_RELEASE: [&str; 151] = [
     "buyer-order-sign",
     "buyer-pay",
     "buyer-deploy",
+    "buyer-import",
     "buyer-list",
     "buyer-show",
     "buyer-complaint-open",
@@ -161,10 +186,30 @@ const AT_RELEASE: [&str; 151] = [
     "buyer-home-measure",
     "buyer-home-change",
     "buyer-self-check",
+    "buyer-note-list",
+    "buyer-wallet-flows",
+    "buyer-wallet-bridge",
+    "buyer-wallet-bridge-next",
+    "buyer-wallet-quote",
+    "buyer-wallet-swap",
+    "buyer-wallet-wrap",
+    "buyer-wallet-unwrap",
+    "buyer-wallet-allowance-revoke",
+    "buyer-book-list",
+    "buyer-book-add",
+    "buyer-book-rename",
+    "buyer-book-readdress",
+    "buyer-book-remove",
     "buyer-settings-zikaron",
     "buyer-settings-zikaron-link",
     "buyer-settings-zone",
     "buyer-settings-cli-path",
+    "buyer-update-check",
+    "buyer-update-fetch",
+    "buyer-update-cancel",
+    "buyer-update-install",
+    "buyer-settings-update-check",
+    "buyer-settings-update-fetch",
     "buyer-settings-proxy",
     "buyer-settings-token-add",
     "buyer-settings-token-remove",
@@ -175,6 +220,9 @@ const AT_RELEASE: [&str; 151] = [
     "buyer-note-handle",
     "buyer-export",
     "buyer-seal",
+    "buyer-direct-check",
+    "buyer-direct-give-up",
+    "buyer-direct-resend",
     "contract",
     "seller-vault-list",
     "seller-home-stand",
@@ -199,7 +247,7 @@ fn the_tools_are_the_ones_listed_at_the_release_and_none_takes_a_secret() {
 }
 
 #[test]
-fn the_write_tools_are_the_rows_the_door_takes_less_three() {
+fn the_write_tools_are_the_rows_the_door_takes_less_the_secret_and_the_key_turning() {
     for v in T.withheld {
         assert!(verbs::VERBS.contains(v), "{v} is a verb");
         if !homed(v) {
@@ -208,13 +256,13 @@ fn the_write_tools_are_the_rows_the_door_takes_less_three() {
     }
     for (v, _) in verbs::HOME.iter() {
         let secret = schema::passcode_only(verbwire::split(v).map(|(_, x)| x).unwrap_or(v));
-        assert_eq!(T.withheld.contains(v), secret || HELD_BY_NAME.contains(v), "{v}: held back exactly when it needs a secret or is named");
+        assert_eq!(T.withheld.contains(v), secret || schema::rekeys(verbwire::split(v).map(|(_, x)| x).unwrap_or(v)), "{v}: held back exactly when it needs a secret or turns the key");
     }
     let writes = tools().into_iter().filter(|(v, _)| !read(v) && !T.door_reads.contains(v)).count();
     assert_eq!(writes, WRITE_TOOLS);
 }
 
-const WRITE_TOOLS: usize = 108;
+const WRITE_TOOLS: usize = 148;
 
 #[test]
 fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {

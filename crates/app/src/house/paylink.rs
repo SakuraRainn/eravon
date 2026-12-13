@@ -229,7 +229,7 @@ fn same_hash(a: &str, b: &str) -> bool {
 }
 
 fn hold_text(held: &mut Vec<(&'static str, String)>, segments: &[(&'static str, String)], path: &str) -> Result<&'static str, Said> {
-    let text = std::fs::read_to_string(path).map_err(|e| Said::bad("E_PL_SEGMENT_READ", crate::fill!(crate::house::i18n::Key::PlSegUnread; e.to_string())))?;
+    let text = std::fs::read_to_string(path).map_err(|e| Said::bad("E_PL_SEGMENT_READ", crate::fill!(crate::house::i18n::Key::GateFileUnreadable; e.to_string())))?;
     let h = eravon_goods::terms::segment_hash(&text);
     let seg = segments.iter().find(|(_, want)| same_hash(want, &h)).map(|(s, _)| *s).ok_or_else(|| Said::bad("E_PL_SEGMENT_HASH", crate::house::i18n::t(crate::house::i18n::Key::PlSegBad)))?;
     held.retain(|(s, _)| *s != seg);
@@ -362,6 +362,9 @@ pub fn link_chain(text: &str) -> Option<u64> {
 pub fn link_open(data: &str, buyer: &str, chain: u64) -> Result<(), Said> {
     let Some(home) = eravon_vault::store::home_settings(data, buyer).ok().flatten() else { return Ok(()) };
     let name = crate::house::coin::chain_name(chain, None);
+    if eravon_vault::chains::is_wallet(&home, chain) {
+        return Err(Said::bad(eravon_cli::deskops::chain::E_WALLET_CHAIN, format!("{name}(链 {chain})")));
+    }
     eravon_vault::chains::open_on(&home, chain).map_err(|x| match x {
         eravon_vault::chains::Closed::NotAdded(_) => Said::bad(eravon_cli::deskops::chain::E_CHAIN_NOT_ADDED, crate::fill!(crate::house::i18n::Key::PlChainNotAdded; name.clone(), chain.to_string())),
         eravon_vault::chains::Closed::TestMode(_) => Said::bad(eravon_cli::deskops::chain::E_TEST_MODE_FIXED, crate::fill!(crate::house::i18n::Key::PlChainTestMode; name.clone(), chain.to_string())),
@@ -386,6 +389,12 @@ impl PayLink {
         let i = self.again.as_ref()?;
         let (l, t) = self.taken.as_ref()?;
         (self.paid.is_none() && *l == self.opened_for && t.signed.instance == *i && self.pick == Some(t.candidate) && t.payout.eq_ignore_ascii_case(&self.payout)).then_some(t)
+    }
+
+    pub fn again_number(&self) -> Option<String> {
+        let t = self.again()?;
+        let chain = self.verified().as_ref()?.as_ref().ok()?.chain_id;
+        Some(eravon_literals::constants::order_number(chain, &t.signed.instance))
     }
 
     pub fn fresh(&mut self) {
@@ -1007,7 +1016,7 @@ mod verified_tests {
 mod reread_tests {
     use super::*;
 
-    fn opened() -> Opened {
+    pub(super) fn opened() -> Opened {
         Opened {
             steps: vec![(eravon_cli::deskops::paypage::PL_STEP_PAYLOAD, State::Pass)],
             title: "t".into(),
@@ -1257,8 +1266,10 @@ mod again_tests {
         let mut t = super::taken_tests::taken();
         t.payout = "0x00000000000000000000000000000000000000c1".into();
         let i = t.signed.instance.clone();
-        let mut pl = super::PayLink { link: "eravon://a".into(), opened_for: "eravon://a".into(), pick: Some(0), payout: t.payout.to_ascii_uppercase().replace("0X", "0x"), again: Some(i.clone()), taken: Some(("eravon://a".into(), t)), ..Default::default() };
+        let on = super::Opened { chain_id: 10, ..super::reread_tests::opened() };
+        let mut pl = super::PayLink { link: "eravon://a".into(), opened_for: "eravon://a".into(), opened: Some(Ok(on)), pick: Some(0), payout: t.payout.to_ascii_uppercase().replace("0X", "0x"), again: Some(i.clone()), taken: Some(("eravon://a".into(), t)), ..Default::default() };
         assert_eq!(pl.again().map(|x| x.signed.instance.clone()), Some(i.clone()), "victim: a buyer who comes back to the link to pay the order already signed and is led to sign a second one");
+        assert_eq!(pl.again_number(), Some(eravon_literals::constants::order_number(10, &i)), "victim: a buyer who cannot match the unpaid order the page names with the number on the orders page");
         assert!(String::from_utf8_lossy(&eravon_literals::json::write(&pl.rows())).contains(&format!("\"again\":{{\"instance\":\"{i}\"")));
         pl.pick = Some(1);
         assert!(pl.again().is_none(), "another judge is a new order");

@@ -5,7 +5,10 @@ use crate::{Why, why};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Word {
+    Reading,
     AwaitPay,
+    Opening,
+    PaidAwaitOpen,
     AwaitDeploy,
     AwaitAccept,
     AwaitDelivery,
@@ -39,8 +42,11 @@ impl Act {
 }
 
 impl Word {
-    pub const ALL: [Word; 16] = [
+    pub const ALL: [Word; 19] = [
+        Word::Reading,
         Word::AwaitPay,
+        Word::Opening,
+        Word::PaidAwaitOpen,
         Word::AwaitDeploy,
         Word::AwaitAccept,
         Word::AwaitDelivery,
@@ -69,7 +75,10 @@ impl Word {
 
     pub fn say(self) -> &'static str {
         match self {
+            Word::Reading => "读取中",
             Word::AwaitPay => "待付款",
+            Word::Opening => "开案中",
+            Word::PaidAwaitOpen => "已付款,待开案",
             Word::AwaitDeploy => "待部署",
             Word::AwaitAccept => "待接单",
             Word::AwaitDelivery => "待交付",
@@ -90,7 +99,10 @@ impl Word {
 
     pub fn word(self) -> &'static str {
         match self {
+            Word::Reading => "reading",
             Word::AwaitPay => "awaitPay",
+            Word::Opening => "opening",
+            Word::PaidAwaitOpen => "paidAwaitOpen",
             Word::AwaitDeploy => "awaitDeploy",
             Word::AwaitAccept => "awaitAccept",
             Word::AwaitDelivery => "awaitDelivery",
@@ -107,6 +119,14 @@ impl Word {
             Word::Cancelled => "cancelled",
             Word::Revoked => "revoked",
         }
+    }
+
+    pub fn unopened(self) -> bool {
+        matches!(self, Word::Reading | Word::AwaitPay | Word::Opening | Word::PaidAwaitOpen | Word::AwaitDeploy)
+    }
+
+    pub fn busy(self) -> bool {
+        matches!(self, Word::Reading | Word::Opening)
     }
 
     pub fn done(self) -> bool {
@@ -247,7 +267,31 @@ pub fn seat(v: &CaseView) -> Seat {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub seller: bool,
+    pub unread: bool,
+    pub opening: Option<String>,
+}
+
+pub const OPEN_OFF_SAYS: &str = "「见款自动开案」已关闭,需手动开案";
+pub const DEPOSIT_SHORT_SAYS: &str = "卖家押金不足,补足后再开案";
+pub const SENT_SAYS: &str = "已发送 · 等待上链";
+
+pub fn seen_of(o: &eravon_watch::order::Order) -> Seen {
+    use eravon_watch::send::{PENDING_DEPLOY, PENDING_INIT};
+    Seen {
+        seller: true,
+        unread: o.state == State::Awaiting && o.balance.is_empty(),
+        opening: o.pending().filter(|(what, _)| o.state.open() && (what == PENDING_DEPLOY || what == PENDING_INIT)).map(|(_, tx)| tx),
+    }
+}
+
 pub fn judge_noted(local: Option<State>, chain: Option<&CaseView>, handed: bool, note: &str) -> Result<Status, Why> {
+    judge_seen(local, chain, handed, note, Seen::default())
+}
+
+pub fn judge_seen(local: Option<State>, chain: Option<&CaseView>, handed: bool, note: &str, seen: Seen) -> Result<Status, Why> {
     if let Some(v) = chain.filter(|v| v.phase != 0) {
         return match v.phase {
             1 => Ok(plain(match seat(v) {
@@ -271,11 +315,15 @@ pub fn judge_noted(local: Option<State>, chain: Option<&CaseView>, handed: bool,
         };
     }
     match local {
+        Some(State::Awaiting) if seen.unread => Ok(plain(Word::Reading)),
+        Some(s) if s.open() && seen.opening.is_some() => Ok(Status { word: Word::Opening, reason: format!("{SENT_SAYS} \u{b7} {}", seen.opening.unwrap_or_default()) }),
         Some(State::Awaiting) | Some(State::Short) => Ok(plain(Word::AwaitPay)),
-        Some(State::Ready) if note == eravon_watch::send::OPEN_OFF_NOTE => Ok(Status { word: Word::AwaitDeploy, reason: note.to_string() }),
-        Some(State::Ready) => Ok(plain(Word::AwaitDeploy)),
+        Some(State::Ready) if !seen.seller => Ok(plain(Word::AwaitDeploy)),
+        Some(State::Ready) if note == eravon_watch::send::OPEN_OFF_NOTE => Ok(Status { word: Word::PaidAwaitOpen, reason: OPEN_OFF_SAYS.into() }),
+        Some(State::Ready) if note == eravon_watch::limit::LIMIT_FULL_SAYS => Ok(Status { word: Word::PaidAwaitOpen, reason: note.to_string() }),
+        Some(State::Ready) => Ok(plain(Word::PaidAwaitOpen)),
         Some(State::PendingConsent) | Some(State::PriceStale) | Some(State::Blocked) | Some(State::AwaitPrev) => Ok(Status { word: Word::AwaitDeploy, reason: note.to_string() }),
-        Some(State::DepositShort) => Ok(Status { word: Word::AwaitDeploy, reason: "卖家押金不足".into() }),
+        Some(State::DepositShort) => Ok(Status { word: Word::PaidAwaitOpen, reason: DEPOSIT_SHORT_SAYS.into() }),
         Some(State::Expired) => Ok(plain(Word::Expired)),
         Some(State::Revoked) => Ok(plain(Word::Revoked)),
         Some(State::Cancelled) => Ok(plain(Word::Cancelled)),
@@ -290,10 +338,31 @@ mod open_off_tests {
 
     #[test]
     fn a_paid_order_waiting_for_the_seller_says_so() {
-        let off = judge_noted(Some(State::Ready), None, false, eravon_watch::send::OPEN_OFF_NOTE).expect("读得出");
-        assert_eq!((off.word, off.reason.as_str()), (Word::AwaitDeploy, eravon_watch::send::OPEN_OFF_NOTE));
-        let plain = judge_noted(Some(State::Ready), None, false, eravon_watch::send::NO_KEY_NOTE).expect("读得出");
-        assert_eq!((plain.word, plain.reason.as_str()), (Word::AwaitDeploy, ""));
+        let seller = Seen { seller: true, ..Seen::default() };
+        let judge_noted = |l, h, n: &str| judge_seen(l, None, h, n, seller.clone());
+        assert_eq!(super::judge_noted(Some(State::Ready), None, false, "").map(|s| s.word), Ok(Word::AwaitDeploy), "the buyer's unopened order keeps its word");
+        let off = judge_noted(Some(State::Ready), false, eravon_watch::send::OPEN_OFF_NOTE).expect("读得出");
+        assert_eq!((off.word, off.reason.as_str()), (Word::PaidAwaitOpen, OPEN_OFF_SAYS));
+        let full = judge_noted(Some(State::Ready), false, eravon_watch::limit::LIMIT_FULL_SAYS).expect("读得出");
+        assert_eq!((full.word, full.reason.as_str()), (Word::PaidAwaitOpen, eravon_watch::limit::LIMIT_FULL_SAYS));
+        let short = judge_noted(Some(State::DepositShort), false, "").expect("读得出");
+        assert_eq!((short.word, short.reason.as_str()), (Word::PaidAwaitOpen, DEPOSIT_SHORT_SAYS));
+        let plain = judge_noted(Some(State::Ready), false, eravon_watch::send::NO_KEY_NOTE).expect("读得出");
+        assert_eq!((plain.word, plain.reason.as_str()), (Word::PaidAwaitOpen, ""));
+    }
+
+    #[test]
+    fn a_pasted_order_says_reading_until_its_balance_is_read_and_opening_while_a_send_is_on_disk() {
+        let unread = Seen { seller: true, unread: true, opening: None };
+        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", unread).map(|s| s.word), Ok(Word::Reading), "victim: a seller told to chase a buyer whose payment was never read");
+        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", Seen::default()).map(|s| s.word), Ok(Word::AwaitPay));
+        let tx = format!("0x{}", "31".repeat(32));
+        let opening = Seen { seller: true, unread: false, opening: Some(tx.clone()) };
+        let open = judge_seen(Some(State::Ready), None, false, "", opening.clone()).expect("读得出");
+        assert_eq!(open.word, Word::Opening, "victim: a seller who opens the same paid order twice");
+        assert_eq!(open.reason, format!("{SENT_SAYS} \u{b7} {tx}"), "victim: a seller on a slow chain who cannot tell which transaction the opening waits on");
+        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", Seen { unread: false, ..opening.clone() }).map(|s| s.word), Ok(Word::Opening), "the first send on disk: opening, not reading");
+        assert_eq!(judge_seen(Some(State::Expired), None, false, "", opening).map(|s| s.word), Ok(Word::Expired), "an expiry refund is not an opening");
     }
 }
 

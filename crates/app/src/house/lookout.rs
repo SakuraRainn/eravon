@@ -123,12 +123,28 @@ pub struct List {
     pub reach: Vec<Reach>,
     pub orders: Vec<Entry>,
     pub sent: Vec<String>,
+    pub flows: Vec<FlowWatch>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlowWatch {
+    pub id: String,
+    pub at: u64,
+    pub title: String,
+    pub rung: bool,
+}
+
+pub fn flows_merged(new: Vec<FlowWatch>, old: &[FlowWatch], rung_here: &[String]) -> Vec<FlowWatch> {
+    new.into_iter().map(|mut f| {
+        f.rung = f.rung || old.iter().any(|o| o.id == f.id && o.rung) || rung_here.iter().any(|k| *k == f.id);
+        f
+    }).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub id: String,
-    pub ev: Ev,
+    pub ev: Option<Ev>,
     pub title: String,
     pub body: String,
 }
@@ -158,6 +174,11 @@ fn arg(l: &Log, i: usize) -> Option<u64> {
 fn terminal(l: &Log) -> bool {
     matches!(l.name.as_str(), "Refunded" | "Settled" | "Ruled" | "Lapsed" | "Resigned")
 }
+
+fn judges() -> bool {
+    true
+}
+
 
 pub fn seed(e: Entry, now: &Now) -> Entry {
     step(&e, now, &[], 0).1
@@ -225,7 +246,7 @@ pub fn step(e: &Entry, now: &Now, sent: &[String], at: u64) -> (Vec<(Ev, String)
         if matches!(l.name.as_str(), "Closed" | "Refunded" | "Settled" | "Ruled" | "Lapsed") {
             n.ended = true;
         }
-        if let Some(ev) = ev.filter(|_| !mine(&l.tx)) {
+        if let Some(ev) = ev.filter(|_| judges() && !mine(&l.tx)) {
             out.push((ev, id));
         }
         n.from = n.from.max(l.block.saturating_add(1));
@@ -234,7 +255,7 @@ pub fn step(e: &Entry, now: &Now, sent: &[String], at: u64) -> (Vec<(Ev, String)
         n.phase = p;
     }
     if let Some((seats, accepted)) = now.seat {
-        if accepted != 0 && (e.accepted == 0 || seats != e.seats) {
+        if accepted != 0 && (e.accepted == 0 || seats != e.seats) && judges() {
             out.push((Ev::Accepted, format!("seat{seats}")));
         }
         n.seats = seats;
@@ -244,7 +265,7 @@ pub fn step(e: &Entry, now: &Now, sent: &[String], at: u64) -> (Vec<(Ev, String)
         if n.offers.iter().any(|x| x.eq_ignore_ascii_case(tx)) {
             continue;
         }
-        if *expiry > at {
+        if *expiry > at && judges() {
             out.push((Ev::Offer, tx.clone()));
         }
         n.offers.push(tx.clone());
@@ -255,7 +276,7 @@ pub fn step(e: &Entry, now: &Now, sent: &[String], at: u64) -> (Vec<(Ev, String)
 pub fn told(e: &Entry, evs: &[(Ev, String)], lang: Lang, all: bool) -> Vec<Notice> {
     evs.iter()
         .filter(|(ev, _)| all || e.acts.contains(ev))
-        .map(|(ev, id)| Notice { id: format!("{}:{}:{id}", e.instance.to_ascii_lowercase(), ev.word()), ev: *ev, title: e.name.clone(), body: crate::house::i18n::get(lang, ev.key()).0 })
+        .map(|(ev, id)| Notice { id: format!("{}:{}:{id}", e.instance.to_ascii_lowercase(), ev.word()), ev: Some(*ev), title: e.name.clone(), body: crate::house::i18n::get(lang, ev.key()).0 })
         .collect()
 }
 
@@ -293,7 +314,7 @@ fn s(v: &str) -> Out {
 
 impl List {
     pub fn out(&self) -> Out {
-        Out::O(vec![
+        let mut m = vec![
             ("all", Out::B(self.all)),
             ("lang", s(lang_word(self.lang))),
             ("me", s(&self.me)),
@@ -335,7 +356,12 @@ impl List {
             ),
             ("sent", Out::A(self.sent.iter().map(|x| s(x)).collect())),
             ("v", Out::N(V)),
-        ])
+        ];
+        if !self.flows.is_empty() {
+            m.push(("flows", Out::A(self.flows.iter().map(|f| Out::O(vec![("at", Out::N(f.at)), ("id", s(&f.id)), ("rung", Out::B(f.rung)), ("title", s(&f.title))])).collect())));
+            m.sort_by(|a, b| a.0.cmp(b.0));
+        }
+        Out::O(m)
     }
 
     pub fn bytes(&self) -> Vec<u8> {
@@ -382,7 +408,13 @@ impl List {
         for r in v.get("reach").and_then(In::as_arr).unwrap_or_default() {
             reach.push(Reach { chain: num(r, "chain")?, nodes: texts(r, "nodes"), floor: num(r, "floor")?, pace_ms: num(r, "paceMs").ok(), logic: text(r, "logic")? });
         }
-        Ok(List { me: text(&v, "me")?, lang, all: flag(&v, "all"), reach, orders, sent: texts(&v, "sent") })
+        let mut flows = Vec::new();
+        for f in v.get("flows").and_then(In::as_arr).unwrap_or_default() {
+            if let (Ok(id), Ok(at), Ok(title)) = (text(f, "id"), num(f, "at"), text(f, "title")) {
+                flows.push(FlowWatch { id, at, title, rung: flag(f, "rung") });
+            }
+        }
+        Ok(List { me: text(&v, "me")?, lang, all: flag(&v, "all"), reach, orders, sent: texts(&v, "sent"), flows })
     }
 }
 
@@ -422,7 +454,7 @@ pub fn drop_file(path: &std::path::Path) {
 }
 
 fn chain_now_of(r: &Reach) -> Result<(eravon_chain::transport::Auto, eravon_chain::endpoints::Table), String> {
-    let facts = eravon_literals::constants::Facts { floor: r.floor, pace_ms: r.pace_ms };
+    let facts = eravon_literals::constants::Facts { floor: r.floor, pace_ms: r.pace_ms, block_ms: r.pace_ms.or(eravon_literals::constants::Facts::known(r.chain).block_ms) };
     let table = eravon_chain::endpoints::Table::new(r.chain, r.nodes.clone()).map_err(|e| format!("{} · {}", e.name(), e.detail()))?.with_facts(facts);
     let t = eravon_chain::transport::Auto::web_roots().map_err(|e| format!("{} · {}", e.name(), e.detail()))?;
     Ok((t, table))
@@ -483,6 +515,10 @@ pub fn round(list: &List, at: u64) -> (Vec<Notice>, List, Vec<String>) {
         }
     }
     next.orders.retain(|e| !e.ended);
+    for f in next.flows.iter_mut().filter(|f| !f.rung && f.at <= at && judges()) {
+        f.rung = true;
+        notices.push(Notice { id: f.id.clone(), ev: None, title: f.title.clone(), body: crate::house::i18n::get(list.lang, Key::NoteClaimSoon).0 });
+    }
     (notices, next, said)
 }
 
@@ -494,6 +530,8 @@ impl crate::shell::Shell {
         }
         let (me, all, at, lang) = (h.me.to_ascii_lowercase(), h.notify_all, crate::house::desk::wall_now(), crate::lang::lang());
         let (watched, reach, sent) = (h.watched.clone(), h.reach.clone(), h.sent.clone());
+        let rung: Vec<String> = h.marks.iter().filter(|(_, _, sent)| *sent).map(|(k, _, _)| k.clone()).collect();
+        let flows_now = h.flows_watch.clone();
         let file = self.desk.watch_at.as_ref().and_then(|(p, k)| read(p, k).ok()).filter(|l| l.me.eq_ignore_ascii_case(&me));
         let held = self.desk.lookout.take().filter(|(m, _)| *m == me).map(|(_, v)| v);
         let base = file.as_ref().map(|l| l.orders.clone()).or(held);
@@ -510,7 +548,8 @@ impl crate::shell::Shell {
             let mut reach = reach;
             reach.extend(file.iter().flat_map(|l| l.reach.iter()).filter(|r| !read_on.contains(&r.chain)).cloned());
             let sent = sent.iter().filter(|(i, _)| entries.iter().any(|e| e.instance.eq_ignore_ascii_case(i))).map(|(_, h)| h.clone()).collect();
-            let list = List { me: me.clone(), lang, all, reach, orders: entries.clone(), sent };
+            let flows = flows_merged(flows_now, file.as_ref().map_or(&[][..], |l| &l.flows[..]), &rung);
+            let list = List { me: me.clone(), lang, all, reach, orders: entries.clone(), sent, flows };
             if let Err(e) = write(&path, &key, &list) {
                 self.desk.tr.push(crate::house::action::Action::Refresh, crate::house::mark::FEATURE, format!("守望单写不成:{e}"));
             }
@@ -526,7 +565,7 @@ impl crate::shell::Shell {
                     let all = eravon_vault::store::read_global(&self.desk.data).is_ok_and(|g| g.notify_all);
                     let orders = self.desk.lookout.as_ref().filter(|(m, _)| *m == me).map(|(_, v)| v.clone()).unwrap_or_default();
                     let reach = self.desk.sh.buyer_home.as_ref().filter(|h| h.me.eq_ignore_ascii_case(&me)).map(|h| h.reach.clone()).unwrap_or_default();
-                    let list = List { me, lang: crate::lang::lang(), all, reach, orders, sent: Vec::new() };
+                    let list = List { me, lang: crate::lang::lang(), all, reach, orders, sent: Vec::new(), flows: Vec::new() };
                     write(path, &k, &list)?;
                 }
                 self.desk.watch_at = Some((path.to_path_buf(), k));
@@ -629,7 +668,7 @@ mod tests {
     fn only_what_needs_the_buyer_is_told_unless_all_is_asked() {
         let e = entry();
         let all: Vec<(Ev, String)> = Ev::ALL.iter().map(|ev| (*ev, "x".to_string())).collect();
-        let act: Vec<Ev> = told(&e, &all, Lang::Zh, false).into_iter().map(|n| n.ev).collect();
+        let act: Vec<Ev> = told(&e, &all, Lang::Zh, false).into_iter().filter_map(|n| n.ev).collect();
         assert_eq!(act, vec![Ev::Delivered, Ev::Offer], "victim: a buyer who asked only for what needs them");
         assert_eq!(told(&e, &all, Lang::Zh, true).len(), 14);
         let n = &told(&e, &[(Ev::Delivered, "0xd:0".to_string())], Lang::Zh, false)[0];
@@ -645,7 +684,7 @@ mod tests {
         let base = vec![Entry { phase: 3, ..entry() }];
         let ended = Seen { entry: entry(), now: Now { logs: vec![log("Ruled", 12, "0xr", &[]), log("Closed", 12, "0xr", &[])], ..Now::default() }, live: false };
         let (kept, told) = advance(Some(&base), &[ended], &[], 100, Lang::Zh, true);
-        assert_eq!(told.iter().map(|n| n.ev).collect::<Vec<_>>(), [Ev::Ruled], "victim: a buyer told nothing of the ruling because the order ended while the app was open");
+        assert_eq!(told.iter().filter_map(|n| n.ev).collect::<Vec<_>>(), [Ev::Ruled], "victim: a buyer told nothing of the ruling because the order ended while the app was open");
         assert!(kept.is_empty(), "an ended order is read no more");
         let old = Entry { instance: "0x00000000000000000000000000000000000000a9".into(), ..entry() };
         let fresh = Seen { entry: old, now: Now { logs: vec![log("DeliveryClaimed", 12, "0xd", &[])], ..Now::default() }, live: true };
@@ -666,7 +705,7 @@ mod tests {
 
     #[test]
     fn the_list_is_sealed_reads_back_and_opens_under_no_other_key() {
-        let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Lang::En, all: true, reach: vec![Reach { chain: 11155111, nodes: vec!["https://a.example".into()], floor: 7, pace_ms: Some(12_000), logic: "0x00000000000000000000000000000000000000d1".into() }], orders: vec![entry()], sent: vec!["0xmine".into()] };
+        let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Lang::En, all: true, reach: vec![Reach { chain: 11155111, nodes: vec!["https://a.example".into()], floor: 7, pace_ms: Some(12_000), logic: "0x00000000000000000000000000000000000000d1".into() }], orders: vec![entry()], sent: vec!["0xmine".into()], flows: Vec::new() };
         let key = [7u8; 32];
         let sealed = seal(&key, &list).expect("seals");
         assert!(!sealed.windows(6).any(|w| w == "钢笔".as_bytes()) && !String::from_utf8_lossy(&sealed).contains("0x000000000000000000000000000000000000a7"), "victim: anyone copying the phone's files reads which orders and goods are the buyer's");
@@ -679,5 +718,31 @@ mod tests {
         drop_file(&path);
         assert!(!path.exists() && !path.with_extension("next").exists(), "switched off: nothing left on disk");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_in_flight_array_is_read_wide_and_old_lists_read_as_empty() {
+        let base = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: Lang::Zh, all: false, reach: Vec::new(), orders: Vec::new(), sent: Vec::new(), flows: Vec::new() };
+        let old = base.bytes();
+        assert!(!String::from_utf8_lossy(&old).contains("flows"), "a list with nothing in flight keeps the old form");
+        assert_eq!(List::read(&old).expect("an old list reads").flows, Vec::new(), "victim: a phone updated over an old list that refuses it");
+        let one = FlowWatch { id: "claim-f1-0".into(), at: 100, title: "Ada \u{b7} USDC".into(), rung: false };
+        let mut new = String::from_utf8(List { flows: vec![one.clone()], ..base.clone() }.bytes()).expect("text");
+        new = new.replace(r#""flows":["#, r#""flows":[{"id":7},"#);
+        let read = List::read(new.as_bytes()).expect("a list with one bad item still reads");
+        assert_eq!(read.flows, vec![one.clone()], "the bad item is dropped, the good one kept");
+        let older = eravon_literals::json::read(new.as_bytes()).expect("json");
+        assert!(older.get("orders").is_some() && older.get("v").is_some(), "an older app reads its own members and passes over the array");
+        let (told, next, _) = round(&List { flows: vec![one.clone()], ..base.clone() }, 99);
+        assert!(told.is_empty() && !next.flows[0].rung, "not before the expected time");
+        let (told, next, _) = round(&next, 100);
+        assert_eq!(told.len(), 1, "rings once at the expected time");
+        assert_eq!(told[0].id, "claim-f1-0", "with the same id the foreground uses, so the system shows one");
+        let (again, _, _) = round(&next, 200);
+        assert!(again.is_empty(), "victim: a person rung every fifteen minutes for one claim");
+        let merged = flows_merged(vec![one.clone()], &next.flows, &[]);
+        assert!(merged[0].rung, "the foreground rewrite keeps the rung mark from the old list");
+        let merged = flows_merged(vec![one], &[], &["claim-f1-0".to_string()]);
+        assert!(merged[0].rung, "and marks what the foreground already rang");
     }
 }

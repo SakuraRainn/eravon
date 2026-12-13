@@ -107,7 +107,7 @@ fn every_chain_the_home_makes_stands_as_earlier() {
     for n in [NETWORK_MAINNET, NETWORK_SEPOLIA] {
         assert_eq!(eravon_vault::store::factory_record(&n).standing, Standing::Earlier, "{}", n.name);
         let mut s = app::settings::Settings::default();
-        eravon_vault::store::switch_record(&mut s, n.chain_id);
+        eravon_vault::chains::lay(&mut s, eravon_vault::chains::Ground::On(n.chain_id), false);
         assert_eq!(s.chains.iter().map(|c| (c.chain_id, c.standing)).collect::<Vec<_>>(), vec![(n.chain_id, Standing::Earlier)], "{}: switched to", n.name);
     }
     let v = eravon::json::parse(br#"{"chainId":11155111}"#).ok().expect("json");

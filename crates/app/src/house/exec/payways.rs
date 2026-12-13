@@ -30,7 +30,7 @@ fn step(sh: &mut Shell, a: &Act) -> Said {
         }
         Step::OpenBuyer => {
             pay.buyer_may_open = a.arg("v")?;
-            ("允许买家自付 gas 开案那一格".to_string(), eravon_payways::mark::FEATURE)
+            ("允许买家自付 Gas 开案那一格".to_string(), eravon_payways::mark::FEATURE)
         }
         Step::OpeningSave => {
             let word = if a.opt("what") == Some("window") { crate::house::i18n::Key::OpenWindowSaid } else { crate::house::i18n::Key::OpeningSaid };

@@ -16,6 +16,7 @@ mod complaint;
 mod judge;
 mod casepages;
 mod goods;
+pub(super) mod addrbook;
 mod cands;
 mod payways;
 mod seller_wallet;
@@ -28,6 +29,8 @@ mod history;
 pub(in crate::window) mod first_run;
 mod consent;
 mod settings;
+mod swap;
+mod cross;
 pub(crate) mod windrive;
 pub(crate) mod pageframes;
 mod pages;
@@ -78,6 +81,7 @@ pub(super) struct Keys {
     pub(super) pick: Option<(String, crate::platform::Pick)>,
     pub(super) picked: String,
     pub(super) left: Vec<(String, Role, bool)>,
+    pub(super) note: (String, bool),
 }
 
 impl Win {
@@ -324,7 +328,7 @@ impl Win {
                 if self.hx.toast_fed.as_ref() != Some(&key) {
                     if let Some(t) = self.shell.desk.sh.toasts.first() {
                         let n = crate::house::notice::of_toast(crate::lang::lang(), t);
-                        self.hx.hush.say_keys(&mut self.toasts, n.head, &n.next, &n.detail, super::notice_tone(n.tone), now, Vec::new());
+                        self.hx.hush.say_keys(&mut self.toasts, n.head, &n.next, &n.detail, notice_tone(n.tone), now, Vec::new());
                     }
                     self.hx.toast_fed = Some(key);
                 }
@@ -365,7 +369,7 @@ impl Win {
     }
 
     pub(super) fn sheet_keys_n(keys: &mut Keys, cancel: &str, go: &[(&str, Role, bool)]) {
-        *keys = Keys { cancel: cancel.to_string(), go: go.iter().map(|(l, t, on)| (l.to_string(), *t, *on)).collect(), pick: None, picked: String::new(), left: Vec::new() };
+        *keys = Keys { cancel: cancel.to_string(), go: go.iter().map(|(l, t, on)| (l.to_string(), *t, *on)).collect(), pick: None, picked: String::new(), left: Vec::new(), note: (String::new(), false) };
     }
 
     pub(super) fn sheet_keys_sides(keys: &mut Keys, cancel: &str, go: &[(&str, Role, bool)], left: &[(&str, Role, bool)]) {
@@ -397,7 +401,7 @@ impl Win {
                 }
             }
             let back = !k.cancel.is_empty() && key::key(ui, &k.cancel, Role::Secondary, true).clicked();
-            if !k.left.is_empty() {
+            if !k.left.is_empty() || !k.note.0.is_empty() {
                 let n = k.go.len();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     for (i, (label, tone, on)) in k.left.iter().enumerate() {
@@ -405,6 +409,7 @@ impl Win {
                             hit = Some(n + i);
                         }
                     }
+                    eravon_ui::house::foot_line(ui, &k.note.0, k.note.1);
                 });
             }
             if let Some((salt, kind)) = &k.pick {
@@ -737,4 +742,20 @@ const HERO_TITLE_H: f32 = tk::S6;
 
 pub(super) fn hero_pill(words: &str, tone: eravon_ui::palette::Tone) -> card::HeroPill {
     card::HeroPill { words: words.to_string(), tone, live: false }
+}
+
+pub(in crate::window) fn notice_tone(t: crate::house::seller::Tone) -> Tone {
+    match t {
+        crate::house::seller::Tone::Bad => Tone::Bad,
+        crate::house::seller::Tone::Ok | crate::house::seller::Tone::Note => Tone::Note,
+    }
+}
+
+pub(in crate::window) fn cli_anchor_seg(ui: &mut egui::Ui, machine: &crate::machine::Machine, cells: &[seg::Cell], cur: usize) -> Option<usize> {
+    let live = eravon_cli::home::anchor_live(machine);
+    let r = ui.add_enabled_ui(live, |ui| seg::seg(ui, "set-cli-anchor", cells, cur));
+    if !live {
+        r.response.on_disabled_hover_text(t(Key::SetCliAnchorGrey));
+    }
+    r.inner.filter(|_| live)
 }

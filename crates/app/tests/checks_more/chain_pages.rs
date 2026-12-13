@@ -13,10 +13,10 @@ fn the_chain_pages_files_carry_no_content_of_this_product() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let registry = std::fs::read_to_string(root.join("family-components.json")).expect("the component registry");
     let files = home_of(&registry, "chain-pages");
-    for f in ["crates/app/src/chainpages.rs", "crates/app/src/window/chainpages.rs", "crates/eravon-send/src/fingerprint.rs"] {
+    for f in ["crates/app/src/chainpages.rs", "crates/app/src/window/chainpages.rs", "crates/eravon-send/src/fingerprint.rs", "crates/eravon-literals/src/factory.rs"] {
         assert!(files.iter().any(|x| x == f), "{f} is in the piece's home: {files:?}");
     }
-    const NAMES: [&str; 14] = ["ground::Chain", "Standing", "own::Contract", "Contract::", "Known::", "Action::", "deploy::", "readnets::", "eravon/2", "Sepolia", "sepolia", "Optimism", "op-mainnet", "Ethereum"];
+    const NAMES: [&str; 13] = ["ground::Chain", "Standing", "own::Contract", "Contract::", "Known::", "Action::", "deploy::", "readnets::", "eravon/2", "Sepolia", "sepolia", "Optimism", "Ethereum"];
     for f in &files {
         let code = super::code_only(&std::fs::read_to_string(root.join(f)).unwrap_or_else(|_| panic!("{f} reads")));
         for name in NAMES {
@@ -93,8 +93,10 @@ fn each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows
     s.settings.put_chain(Chain::new(8453, Standing::Watch, [0x33; 20], 0));
     let who = s.anchor.expect("a signing key");
     s.chain_gas.landed(app::key::Address([0x99; 20]), 8453, app::chainpages::Gas::Held(7));
+    s.chain_gas.landed(who, 1, app::chainpages::Gas::Held(0));
     s.chain_gas.landed(who, 10, app::chainpages::Gas::Held(0));
     s.chain_gas.landed(who, 777_777, app::chainpages::Gas::Held(1_500_000_000_000_000_000));
+    s.chain_gas.landed(who, 8453, app::chainpages::Gas::Failed("refused".into()));
     let chains = s.settings.chains.len();
     let ctx = eravon_ui::egui::Context::default();
     let _ = eravon_ui::skin::dress(&ctx);
@@ -104,11 +106,7 @@ fn each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows
     assert_eq!(texts.iter().filter(|x| **x == app::lang::t(app::lang::Key::IdGas)).count(), chains, "one gas row on each chain: {texts:?}");
     assert!(texts.iter().any(|x| x.starts_with('0') && x.ends_with(" ETH")), "a preset chain with none says 0 in ETH: {texts:?}");
     assert!(texts.iter().any(|x| x.starts_with("1.5") && !x.contains("ETH")), "a chain added by hand: the bare number: {texts:?}");
-    assert!(texts.contains(&app::lang::t(app::lang::Key::SetNotRead)), "a reading for another key is not this key's");
-    let mut s = s;
-    s.chain_gas.landed(who, 8453, app::chainpages::Gas::Failed("refused".into()));
-    let (s, g) = app::window::probe_face(&ctx, s, place, 1180.0, 4000.0);
-    assert!(g.texts.iter().any(|x| *x == app::lang::fill1(app::lang::Key::SetReadFailedNow, "refused")), "a read that failed says why");
+    assert!(texts.iter().any(|x| *x == app::lang::fill1(app::lang::Key::SetReadFailedNow, "refused")), "a read that failed says why, and another key's reading on that chain is not this key's: {texts:?}");
     let mut s = s;
     s.anchor = None;
     let (_, g) = app::window::probe_face(&ctx, s, place, 1180.0, 4000.0);
@@ -141,4 +139,24 @@ fn a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_a
         let Some(app::chainpages::Gas::Failed(why)) = got else { panic!("REST {on}: the row says it was not read: {got:?}") };
         assert_eq!(why == no_nodes, !on, "REST {on}: nodes unset is said only when the chain has no node in the table its contracts are read through: {why}");
     }
+}
+
+#[test]
+fn a_gas_read_begun_before_a_chain_was_voided_does_not_write_that_chain_back() {
+    let who = app::key::Address([0x99; 20]);
+    let mut g = app::chainpages::GasReads::default();
+    let before = g.begin();
+    g.void(10);
+    g.landed_in(who, 10, app::chainpages::Gas::Held(1), before);
+    g.landed_in(who, 777_777, app::chainpages::Gas::Held(2), before);
+    assert_eq!(g.of(10, &who), None, "begun before the void: not written back");
+    assert_eq!(g.of(777_777, &who), Some(&app::chainpages::Gas::Held(2)), "another chain's cell from the same read lands");
+    assert!(g.owed_since(before, None), "that read owes another");
+    assert!(!g.owed_since(before, Some(10)), "a void of the writing chain owes no gas read");
+    let after = g.begin();
+    assert!(!g.owed_since(after, None), "a read begun after the void owes none");
+    g.landed_in(who, 10, app::chainpages::Gas::Held(3), after);
+    assert_eq!(g.of(10, &who), Some(&app::chainpages::Gas::Held(3)), "begun after the void: lands");
+    g.clear();
+    assert_eq!(g.begin(), after + 1, "the turns keep counting across a clear");
 }

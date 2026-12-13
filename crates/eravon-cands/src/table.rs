@@ -33,7 +33,7 @@ pub fn target(side: Side, chains: &[u64], input: &str) -> R<String> {
 
 pub fn home_chains(data: &str, me: &str) -> R<Vec<u64>> {
     match eravon_vault::store::home_settings(data, me)? {
-        Some(s) if !s.chains.is_empty() => Ok(s.chains.iter().map(|c| c.chain_id).collect()),
+        Some(s) if !s.chains.is_empty() => Ok(eravon_vault::chains::trade_chains(&s)),
         _ => Ok(vec![eravon_vault::store::network(data, me)?]),
     }
 }

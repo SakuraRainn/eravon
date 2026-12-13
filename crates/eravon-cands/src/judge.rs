@@ -577,7 +577,7 @@ mod said_tests {
             let said = format!("判官 0x{} 的账本未能判定:{}", "ab".repeat(20), u.says());
             assert_eq!(Undecided::of_said(&said), Some(u.clone()), "victim: a buyer told a candidate is undecided without the cause or the chain to add: {said}");
         }
-        assert_eq!(Undecided::of_said("判官账本有硬伤"), None);
+        assert_eq!(Undecided::of_said("判官账本存在严重错误"), None);
     }
 }
 

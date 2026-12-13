@@ -55,7 +55,7 @@ impl Win {
             }
             (false, j) => {
                 let o = &orders[j];
-                row(vec![table::Cell::Tag(t(crate::house::i18n::Key::QueueSrcOrder)), table::Cell::Tag(crate::house::shown::queue::what_word(lang, &o.what)), table::Cell::Text(o.tx.clone()), table::Cell::Mono(crate::house::orders::order_label(&o.instance)), table::Cell::Mark(M::Busy), table::Cell::Chev])
+                row(vec![table::Cell::Tag(t(crate::house::i18n::Key::QueueSrcOrder)), table::Cell::Tag(crate::house::shown::queue::what_word(lang, &o.what)), table::Cell::Text(o.tx.clone()), table::Cell::Mono(eravon_literals::constants::order_number(o.chain, &o.instance)), table::Cell::Mark(M::Busy), table::Cell::Chev])
             }
         };
         let cols = [table::TYPE, table::TYPE, table::col("", table::Col::Fr(eravon_ui::house::COL_REST)), table::col("", table::Col::Px(eravon_ui::house::COL_QUEUED_AT)), table::MARK, table::CHEV];
@@ -86,7 +86,8 @@ impl Win {
             eravon_ui::mark::mark(ui, eravon_ui::mark::Mark::Busy);
         });
         let free = !self.shell.tasks.in_flight(crate::task::Kind::Wallet);
-        let (mut check, mut give_up, mut back) = (false, false, false);
+        let lost = said.is_some_and(|s| s.name == eravon_cli::deskops::direct::E_LOST);
+        let (mut check, mut give_up, mut back, mut resend, mut explorer) = (false, false, false, false, false);
         let tx = d.last().to_string();
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             let copied = card::form(ui, |ui, f| {
@@ -94,7 +95,9 @@ impl Win {
                 if !d.from.is_empty() {
                     c = f.info(ui, &t(crate::house::i18n::Key::QueueDirectFrom), card::Show::Short(&d.from)).or(c);
                 }
-                f.info(ui, "nonce", card::Show::Mono(&d.at.nonce.to_string()));
+                if !lost {
+                    f.info(ui, "nonce", card::Show::Mono(&d.at.nonce.to_string()));
+                }
                 c = f.info(ui, &t(crate::house::i18n::Key::SendTx), card::Show::Short(&tx)).or(c);
                 if d.txs.len() > 1 {
                     let tl = t(crate::house::i18n::Key::SendTx);
@@ -105,12 +108,22 @@ impl Win {
             });
             tell_copied(ui.ctx(), copied);
         });
+        let url = d.chain.and_then(|ch| eravon_literals::constants::explorer_tx(ch, &tx));
         card::form(ui, |ui, f| {
+            if lost {
+                let sub = crate::house::i18n::filln(crate::house::i18n::Key::LostSub, &[&eravon_orders::table::short(&tx)]);
+                let _ = f.line(ui, Some(card::Lead::Mark(Mark::Bad)), &t(crate::house::i18n::Key::LostHead), &sub, false, false, c(C::Ink), |ui| {
+                    resend = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::GoodsResend), Role::Guide).enabled(free)).clicked();
+                    explorer = url.is_some() && key::key(ui, &t(crate::house::i18n::Key::OrdersExplorer), Role::Secondary, true).clicked();
+                });
+                return;
+            }
             let sub = crate::house::i18n::filln(crate::house::i18n::Key::OrdersNoteSentWaiting, &[&eravon_orders::table::short(&tx)]);
             let _ = f.line(ui, Some(card::Lead::Mark(Mark::Busy)), &t(crate::house::i18n::Key::QueueWaiting), &sub, false, false, c(C::Ink), |ui| {
                 check = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::QueueDirectCheck), Role::Guide).enabled(free)).clicked();
             });
         });
+        let said = said.filter(|_| !lost);
         match said {
             Some(s) if s.tone == crate::house::seller::Tone::Bad => {
                 let lang = crate::lang::lang();
@@ -131,6 +144,12 @@ impl Win {
         }
         if give_up {
             self.step(crate::house::action::Action::QueueDirectGiveUp, &[("tx", &tx)]);
+        }
+        if resend {
+            self.step(crate::house::action::Action::QueueDirectResend, &[("tx", &tx)]);
+        }
+        if explorer {
+            self.open_foreign_of(crate::house::opens::DIRECT_EXPLORER, Some(&tx));
         }
     }
 }

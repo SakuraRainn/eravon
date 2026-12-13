@@ -15,11 +15,11 @@ pub fn routed_draw_cost(route_gas: u64) -> u64 {
 pub fn fits(n: u64, routed: bool) -> Result<(), String> {
     let init = init_cost(n);
     if init > TX_CAP {
-        return Err(format!("名单 {n} 人:init 约 {init} gas,装不进一笔({TX_CAP})"));
+        return Err(format!("名单 {n} 人:init 约 {init} Gas,装不进一笔({TX_CAP})"));
     }
     let draw = if routed { routed_draw_cost(u64::from(eravon_literals::constants::ROUTE_GAS)) } else { draw_cost(n) };
     if draw > TX_CAP {
-        return Err(format!("名单 {n} 人:最贵一抽约 {draw} gas,装不进一笔({TX_CAP})"));
+        return Err(format!("名单 {n} 人:最贵一抽约 {draw} Gas,装不进一笔({TX_CAP})"));
     }
     Ok(())
 }

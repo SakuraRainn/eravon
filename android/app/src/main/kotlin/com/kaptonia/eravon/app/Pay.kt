@@ -233,7 +233,7 @@ private fun Verify(o: JSONObject) {
     if (open) for (st in steps) {
         val ok = st.optBoolean("pass")
         val wait = st.optBoolean("due")
-        Item(st.optString("title"), sub = st.optString("why"), lead = if (ok) Sym.check else if (wait) Sym.schedule else Sym.close, wrap = true, trailing = { Pill(st.optString("word"), if (ok) "ok" else if (wait) "" else "bad") })
+        Item(st.optString("title"), sub = st.optString("why"), lead = if (ok) Sym.check else if (wait) Sym.schedule else Sym.close, wrap = true, trailing = { Tag(st.optString("word"), if (ok) "ok" else if (wait) "" else "bad") })
     }
 }
 
@@ -253,10 +253,8 @@ private fun CandRow(host: Host, c: JSONObject) {
             RadioButton(selected = on, onClick = null, enabled = choosable, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(c.optString("who"), fontSize = 16.sp, lineHeight = 24.sp, color = if (choosable) cs.onSurface else cs.onSurface.copy(alpha = 0.5f), modifier = Modifier.weight(1f, fill = false))
-                    if (c.optBoolean("pricedAtOpen")) Pill(w("CasePricedAtOpen"), "grey")
-                }
+                Text(c.optString("who"), fontSize = 16.sp, lineHeight = 24.sp, color = if (choosable) cs.onSurface else cs.onSurface.copy(alpha = 0.5f))
+                if (c.optBoolean("pricedAtOpen")) TagLine(listOf(w("CasePricedAtOpen") to "grey"), Modifier.padding(top = 2.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (cell in 0 until c.arr("cells").length()) {
                         val pr = c.arr("cells").optJSONArray(cell)
@@ -598,8 +596,10 @@ fun AddChainDialog(host: Host, chain: Long) {
     val layout = remember { uniffi.eravon_mobile.chainCells() }
     val st = chainAddOf(ui)
     val presets = st.arr("presets").objects()
-    var preset by remember(chain) { mutableStateOf(if (chain == 0L && presets.isNotEmpty()) 0 else -1) }
-    var cells by remember(chain) { mutableStateOf(layout.blank.toMutableList().also { if (chain != 0L) it[layout.chain.toInt()] = "$chain" }.toList()) }
+    val picked = presets.indexOfFirst { it.optLong("chainId") == chain }
+    val offered = presets.isNotEmpty() && (chain == 0L || picked >= 0)
+    var preset by remember(chain) { mutableStateOf(if (picked >= 0) picked else if (chain == 0L && presets.isNotEmpty()) 0 else -1) }
+    var cells by remember(chain) { mutableStateOf(layout.blank.toMutableList().also { if (chain != 0L && picked < 0) it[layout.chain.toInt()] = "$chain" }.toList()) }
     var sent by remember(chain) { mutableStateOf(false) }
     var fixedOpen by remember { mutableStateOf(false) }
     val face = "add-chain"
@@ -622,19 +622,19 @@ fun AddChainDialog(host: Host, chain: Long) {
     AlertDialog(
         onDismissRequest = { if (!busy) ui.addChain = null },
         modifier = Modifier.touches(),
-        title = { Text(w(if (chain == 0L) "ChainAddNetwork" else "PlAddChain")) },
+        title = { Text(w(if (offered) "ChainAddNetwork" else "PlAddChain")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (chain == 0L && presets.isNotEmpty()) {
+                if (offered) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                         val n = presets.size + 1
-                        presets.forEachIndexed { i, pr -> SegmentedButton(selected = preset == i, onClick = { preset = i }, shape = SegmentedButtonDefaults.itemShape(i, n)) { Text(pr.optString("name"), maxLines = 1) } }
+                        presets.forEachIndexed { i, pr -> SegmentedButton(selected = preset == i, onClick = { preset = i }, shape = SegmentedButtonDefaults.itemShape(i, n)) { Text(pr.optString("label"), maxLines = 1) } }
                         SegmentedButton(selected = preset < 0, onClick = { preset = -1 }, shape = SegmentedButtonDefaults.itemShape(n - 1, n)) { Text(w("SetTokensCustom")) }
                     }
                 }
                 if (preset >= 0 && preset < presets.size) {
                     val pr = presets[preset]
-                    SheetKv(w("GoodsName"), pr.optString("name"))
+                    SheetKv(w("GoodsName"), pr.optString("label"))
                     SheetKv(w("SetChainId"), "${pr.optLong("chainId")}")
                     SheetKv(w("ContractToken"), pr.optString("token"), mono = true)
                     SheetKv(w("NetRpcTitle"), pr.arr("nodes").texts().joinToString("\n"), mono = true)

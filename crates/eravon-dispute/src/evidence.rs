@@ -106,7 +106,7 @@ pub fn items(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option<&
     if items.is_empty() {
         return Err(why(
             "E_DISPUTE_EMPTY",
-            "一份证据也没有:上半选一个披露包,或下半拖入文件或目录",
+            "尚无证据:请在上方选择披露包,或在下方拖入文件或目录",
         ));
     }
     Ok((items, drop.map(str::to_string).unwrap_or(kit_root)))

@@ -44,7 +44,7 @@ fn bytes_are_embedded_only_where_the_closed_table_says_so() {
         .chain(eravon_ui::fonts::FALLBACK.iter().filter(|(_, _, _, p)| *p == Place::Embedded).map(|(_, f, _, _)| *f))
         .chain(eravon_ui::fonts::LATIN_WEIGHTS.iter().map(|(_, f)| *f))
         .chain(std::iter::once(eravon_ui::fonts::MONO_BOLD_FILE))
-        .chain(std::iter::once(eravon_ui::fonts::CJK_FILE))
+        .chain(std::iter::once(eravon_ui::house::CJK_FILE))
         .collect();
     declared.sort();
     declared.dedup();

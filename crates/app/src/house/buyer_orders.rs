@@ -147,7 +147,7 @@ impl BOrders {
     }
 
     pub fn reload(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str) {
-        self.read(s, data, me, &crate::house::seller::goods::chains_of(data, me));
+        self.read(s, data, me, &crate::house::sync::chains_of(data, me, crate::house::sync::TRADE));
         if let Some(o) = self.open.clone() {
             self.open_row(data, me, &o.instance, o.tab);
         }

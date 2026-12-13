@@ -16,6 +16,8 @@ eravon-store = { path = "../eravon-store" }
 eravon-vault = { path = "../eravon-vault" }
 eravon-cli = { path = "../eravon-cli" }
 eravon-send = { path = "../eravon-send" }
+eravon-addrbook = { path = "../eravon-addrbook" }
+eravon-ethbridge = { path = "../eravon-ethbridge" }
 eravon-qr = { path = "../eravon-qr" }
 
 [dev-dependencies]

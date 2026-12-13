@@ -65,7 +65,7 @@ impl State {
             State::PendingConsent => "待部署 · 等买家同意",
             State::PriceStale => "价源陈旧",
             State::DepositShort => "卖家押金不足",
-            State::Blocked => "开案前核不过",
+            State::Blocked => "开案前校验未通过",
             State::AwaitPrev => "待前一期",
             State::Deployed => "已部署",
             State::Expired => "已过期",
@@ -79,7 +79,7 @@ impl State {
     }
 }
 
-pub const GAP_NOTE: &str = "只在初始化前补足有意义";
+pub const GAP_NOTE: &str = "仅在初始化前补足有效";
 
 #[derive(Clone, Debug)]
 pub struct Order {

@@ -295,7 +295,7 @@ private fun Frame.NetworkStep(host: Host) {
                     }
                     z.test -> host.act("network", JSONObject().put("test", "on"), wizFace(ui, "network"))
                     z.pick == 3 -> z.custom = true
-                    else -> host.act("network", JSONObject().put("chain", "1"), wizFace(ui, "network"))
+                    else -> host.act("network", JSONObject(), wizFace(ui, "network"))
                 }
             }
         },
@@ -314,10 +314,10 @@ private fun Frame.NetworkStep(host: Host) {
                 for (i in 0 until fixed.length()) fixed.optJSONArray(i)?.let { SheetKv(it.optString(0), short(it.optString(1)), mono = true) }
             }
         } else {
-            Choice(w("DeployMainnet"), !z.test && z.pick != 3, enabled = !busy) { z.pick = 0 }
+            Choice(w("ChainFactoryPick"), !z.test && z.pick != 3, enabled = !busy) { z.pick = 0 }
             Choice(w("SetTokensCustom"), !z.test && z.pick == 3, enabled = !busy) { z.pick = 3 }
             Gap(8)
-            Item(w("ChainTagTest"), enabled = !busy, onClick = { z.test = !z.test }, trailing = { Switch(checked = z.test, onCheckedChange = { z.test = it }, enabled = !busy) })
+            Item(w("ChainTagTest"), sub = if (z.test) w("ChainSepoliaFull") else "", enabled = !busy, onClick = { z.test = !z.test }, trailing = { Switch(checked = z.test, onCheckedChange = { z.test = it }, enabled = !busy) })
         }
         val said = net.optString("said")
         if (said.isNotEmpty()) Trouble(said, inset = false)

@@ -34,7 +34,7 @@ fn said_no(n: eravon_cli::deskops::No) -> Said {
     match n.name.as_str() {
         tokens::R_IN_USE => {
             let names: Vec<String> = n.facts.iter().skip(1).map(|x| if x.trim().is_empty() { unnamed() } else { x.clone() }).collect();
-            bad(tokens::R_IN_USE, crate::fill!(crate::house::i18n::Key::SetTokenTokenInUse; n.facts.first().cloned().unwrap_or_default(), names.join("、")))
+            bad(tokens::R_IN_USE, crate::fill!(crate::house::i18n::Key::SetTokenTokenInUse; n.facts.first().cloned().unwrap_or_default(), names.join(&crate::house::i18n::t(crate::house::i18n::Key::ListJoin))))
         }
         eravon_cli::deskops::tokens::R_FIXED => bad(&n.name, crate::house::i18n::t(crate::house::i18n::Key::SetTokenFixed)),
         name if name.starts_with("token-") => bad(name, crate::house::i18n::t_named(&format!("set.token.{name}"))),

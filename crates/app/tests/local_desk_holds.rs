@@ -15,7 +15,7 @@ fn keyed_home(tag: &str) -> (Home, String) {
     let ptr = eravon_os::machine::pointer_dir(&h.home);
     std::fs::create_dir_all(&ptr).expect("pointer folder");
     std::fs::write(ptr.join(eravon_os::machine::POINTER), format!("{}\n", h.data.display())).expect("pointer");
-    let made = h.run(&["buyer-vault-init", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", common::PHRASE], |_| {});
+    let made = h.run(&["buyer-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", common::PHRASE], |_| {});
     assert_eq!(made.code, 0, "the vault is made: {} {}", made.text, made.err);
     h.address = made.get("address");
     // SAFETY: this test binary holds one test; nothing else reads the environment meanwhile.

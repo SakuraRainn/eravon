@@ -266,7 +266,7 @@ fn a_write_with_the_passcode_file_runs_here_with_it() {
     const PIN: &str = "48261537";
     const PHRASE: &str = "test test test test test test test test test test test junk";
     let b = Bench::new("pcfile");
-    let (made, out, err) = b.typed(&["buyer-vault-init", "--data", b.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", PHRASE]);
+    let (made, out, err) = b.typed(&["buyer-vault-init", "--chain", "1", "--data", b.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", PHRASE]);
     assert_eq!(made, 0, "the vault is made: {} {err}", String::from_utf8_lossy(&out));
     let file = b.root.join("pc");
     std::fs::write(&file, PIN).expect("the passcode file");

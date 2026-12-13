@@ -110,10 +110,12 @@ pub(super) fn chain(method: &str, body: &str, balance: &str) -> Reply {
         "eth_getBlockByNumber" => "{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}".into(),
         "eth_feeHistory" => "{\"oldestBlock\":\"0x3e\",\"gasUsedRatio\":[0.5,0.25,0.125],\"reward\":[[\"0x5f5e100\"],[\"0x5f5e100\"],[\"0x5f5e100\"]]}".into(),
         "eth_estimateGas" => "\"0xc350\"".into(),
+        "eth_getCode" if first_param(body).eq_ignore_ascii_case("0x420000000000000000000000000000000000000f") => "\"0x\"".into(),
         "eth_getBalance" => balance.into(),
         "eth_getLogs" => "[]".into(),
         "eth_getTransactionCount" => "\"0x5\"".into(),
         "eth_sendRawTransaction" => format!("\"{}\"", hash_of(&first_param(body))),
+        "eth_call" => "\"0x\"".into(),
         _ => "null".into(),
     })
 }
@@ -169,7 +171,7 @@ fn direct(nodes: &[&Node]) -> eravon_cli::fault::R<eravon_cli::send::Delivered> 
     let key = [0x42u8; 32];
     let who = app::key::Secret::take(key).expect("a key").address().expect("its address").hex();
     let call = eravon_standard::call::Call { to: format!("0x{}", "00".repeat(20)), data: Vec::new() };
-    let o = eravon_cli::send::Opts { gas_limit: None, fees: None, wait: Some(0), nonce: None };
+    let o = eravon_cli::send::Opts { gas_limit: None, fees: None, wait: Some(0), nonce: None, l1_fee: None, via: eravon_cli::send::Via::Table };
     eravon_cli::send::deliver_key(&|| Ok(key), &o, &w, &who, &call, "0")
 }
 
@@ -200,7 +202,7 @@ fn the_balance_gate_refuses_by_name_and_nothing_is_broadcast() {
         return;
     }
     let with = |balance: &'static str| node(move |m, b| chain(m, b, balance));
-    for form in ["short", "notAQuantity", "null", "refused", "closed", "differ", "enough"] {
+    for form in ["short", "notAQuantity", "null", "refused", "closed", "differ", "l1Odd", "l1Big", "enough"] {
         let (nodes, want): (Vec<Node>, Option<&str>) = match form {
             "short" => (vec![with("\"0x1\"")], Some("E_V_PRECHECK")),
             "notAQuantity" => (vec![with("\"0xzz\"")], Some("E_CHAIN_ENDPOINT")),
@@ -220,6 +222,22 @@ fn the_balance_gate_refuses_by_name_and_nothing_is_broadcast() {
                 None,
             ),
             "differ" => (vec![with(PLENTY), with("\"0xde0b6b3a7640001\"")], Some("E_CHAIN_DISAGREE")),
+            "l1Odd" => (
+                vec![node(|m, b| match m {
+                    "eth_getCode" => Reply::Result("\"0x01\"".into()),
+                    "eth_call" => Reply::Result("\"0x010203\"".into()),
+                    _ => chain(m, b, PLENTY),
+                })],
+                Some("E_L1_FEE"),
+            ),
+            "l1Big" => (
+                vec![node(|m, b| match m {
+                    "eth_getCode" => Reply::Result("\"0x01\"".into()),
+                    "eth_call" => Reply::Result(format!("\"0x{:0>64}\"", "de0b6b3a7640000")),
+                    _ => chain(m, b, PLENTY),
+                })],
+                Some("E_V_PRECHECK"),
+            ),
             "enough" => (vec![with(PLENTY)], None),
             other => panic!("no form {other}"),
         };

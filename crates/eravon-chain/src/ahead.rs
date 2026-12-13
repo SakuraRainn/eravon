@@ -65,6 +65,7 @@ pub struct Held {
     hashes_read: BTreeSet<[u8; 32]>,
     loading: bool,
     loads: usize,
+    facts_proved: BTreeSet<crate::scan::FactKey>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +200,11 @@ fn take_proofs(chain: u64, wants: &[Want]) {
             crate::action::proven_given(chain, &pr.tx);
         }
     });
+}
+
+pub(crate) fn status_at(chain: u64, tx: &[u8; 32]) -> Option<bool> {
+    let at = AT.with(|a| a.get())?;
+    crate::action::ahead(|held| held.statuses.contains(&(chain, at, *tx)).then_some(true)).flatten()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1080,6 +1086,18 @@ pub(crate) fn reading_at(hash: Option<[u8; 32]>) -> impl Drop {
     }
     AT.with(|a| a.set(hash));
     Clear
+}
+
+pub(crate) fn proved_here(chain: u64, who: &[u8; 20], number: u64) -> bool {
+    time_at(chain, number).is_some() && code_at(chain, who, number).is_some() && (number == 0 || code_at(chain, who, number - 1).is_some())
+}
+
+pub(crate) fn note_proved(key: crate::scan::FactKey) {
+    let _ = crate::action::ahead(|held| held.facts_proved.insert(key));
+}
+
+pub fn fact_proved(key: &crate::scan::FactKey) -> bool {
+    crate::action::ahead(|held| held.facts_proved.contains(key)).unwrap_or(false)
 }
 
 pub(crate) fn time_at(chain: u64, number: u64) -> Option<u64> {

@@ -151,10 +151,25 @@ fn check(sh: &mut Shell, a: &Act) -> Said {
 fn url_of(sh: &Shell, k: &str, member: Option<&str>) -> Result<String, String> {
     let d = &sh.desk.sh.seller;
     let none = || format!("这一页上没有 {k}");
+    if k == crate::house::opens::FLOW_EXPLORER {
+        return sh.desk.sh.flows.as_ref().and_then(|f| f.live().iter().find(|r| member.is_some_and(|m| r.flow.id == m)).and_then(|r| r.explorer.clone())).ok_or_else(none);
+    }
+    if k == crate::house::opens::UPDATE_PAGE {
+        return match &sh.update_phone.seen {
+            crate::update_phone::Seen::Newer { url, .. } => Ok(url.clone()),
+            _ => Err(none()),
+        };
+    }
+    if k == crate::house::opens::DIRECT_EXPLORER {
+        let open = sh.desk.sh.queue.as_ref().and_then(|q| q.open_direct.clone()).filter(|tx| member.is_none_or(|m| m.eq_ignore_ascii_case(tx)));
+        let chain = open.as_ref().and_then(|tx| sh.desk.sh.queue.as_ref().and_then(|q| q.direct.as_ref()).and_then(|d| d.as_ref().ok()).and_then(|v| v.iter().find(|d| d.txs.contains(tx))).and_then(|d| d.chain));
+        return open.zip(chain).and_then(|(tx, ch)| eravon_literals::constants::explorer_tx(ch, &tx)).ok_or_else(none);
+    }
     if buyer(sh) {
         let page_of = |t: &str| eravon_goods::refs::read(t).refs.page;
         let open = sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref());
         return match (k, d.page()) {
+            (crate::house::opens::EXPLORER, Some(Page::Orders)) => open.and_then(|o| sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.find(&o.instance))).and_then(|r| eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance)).ok_or_else(none),
             ("judge-home", Some(Page::Orders)) => open.and_then(|o| o.judge.as_ref()).and_then(|j| j.as_ref().ok()).and_then(|c| c.home.clone()).ok_or_else(none),
             ("guild-home", Some(Page::Orders)) => open.and_then(|o| o.complaint.as_ref()).and_then(|c| crate::house::complaint::home(c, member)).ok_or_else(none),
             ("goods-page", Some(Page::Orders)) => open.and_then(|o| o.papers.as_ref()).and_then(|p| p.goods.as_ref()).and_then(|g| g.text.as_deref()).and_then(page_of).ok_or_else(none),
@@ -163,6 +178,7 @@ fn url_of(sh: &Shell, k: &str, member: Option<&str>) -> Result<String, String> {
         };
     }
     match (k, d.page()) {
+        (crate::house::opens::EXPLORER, Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.row()).and_then(|r| eravon_literals::constants::explorer_of(r.chain_id, &r.instance)).ok_or_else(none),
         ("judge-home", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.open.judge.as_ref()).and_then(|j| j.as_ref().ok()).and_then(|c| c.home.clone()).ok_or_else(none),
         ("guild-home", Some(Page::Orders)) => d.orders.as_ref().and_then(|o| o.open.complaint.as_ref()).and_then(|c| crate::house::complaint::home(c, member)).ok_or_else(none),
         ("judge-home", Some(Page::Cands)) => match d.cands.as_ref().and_then(|c| c.detail.as_ref()).map(|(_, x, _)| x) {
@@ -192,7 +208,7 @@ fn url(sh: &mut Shell, a: &Act) -> Said {
         }
     };
     sh.desk.sh.url_asked = Some((u.clone(), verdict.clone()));
-    let f = feature(sh);
+    let f = if k == crate::house::opens::FLOW_EXPLORER { eravon_literals::trace::Feature::P9 } else { feature(sh) };
     sh.desk.tr.push(Step::UrlOpen, f, format!("{k} · {verdict}"));
     Ok(verdict)
 }

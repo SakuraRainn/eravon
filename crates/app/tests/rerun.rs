@@ -249,7 +249,7 @@ fn a_data_folder_named_holds_what_is_sent_and_the_home_is_left_alone() {
     });
     assert_eq!((r.code, r.get("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.text);
     assert_eq!(n.broadcasts(), 1, "sent");
-    assert_eq!(recorded(&h.record_in(&eravon_os::machine::default_for(&d, true))).len(), 1, "landed in the named folder, made where it was not");
+    assert_eq!(recorded(&h.record_in(&eravon_os::machine_default(&d, true))).len(), 1, "landed in the named folder, made where it was not");
     assert_eq!(tree(&h.home), before, "the system's place for this home: not a byte");
 }
 
@@ -324,5 +324,5 @@ fn no_home_with_a_data_folder_named_sends_and_keeps_its_record_there() {
     });
     assert_eq!((r.code, r.get("reason")), (4, "E_UNREACHABLE".to_string()), "{} {}", r.text, r.err);
     assert_eq!(n.broadcasts(), 1, "sent: the home is not asked");
-    assert_eq!(recorded(&h.record_in(&eravon_os::machine::default_for(&d, true))).len(), 1, "kept in the named folder");
+    assert_eq!(recorded(&h.record_in(&eravon_os::machine_default(&d, true))).len(), 1, "kept in the named folder");
 }

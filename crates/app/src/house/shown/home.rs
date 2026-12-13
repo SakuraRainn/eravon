@@ -8,14 +8,16 @@ use crate::house::i18n::{filln, get, library, Key, Lang};
 pub enum NoteGo {
     Order(String),
     Goods,
-    Account,
+    Identity(String),
+    Flow(String),
 }
 
 pub fn note_go(n: &eravon_home::notes::Note) -> Option<(&'static str, NoteGo)> {
     use eravon_home::notes::Kind;
     match n.kind {
-        Kind::Backup => Some(("home.goSettings", NoteGo::Account)),
         Kind::Link if n.instance.is_empty() => Some(("home.goGoods", NoteGo::Goods)),
+        Kind::Identity => n.key.strip_prefix(crate::house::buyer_home::OTHER_KEY).map(|id| ("home.goIdentity", NoteGo::Identity(id.to_string()))),
+        Kind::Claim => Some(("home.goWallet", NoteGo::Flow(n.flow.clone()))),
         _ if !n.instance.is_empty() => Some(("home.goOrder", NoteGo::Order(n.instance.clone()))),
         _ => None,
     }
@@ -26,11 +28,11 @@ pub fn note_line(lang: Lang, n: &eravon_home::notes::Note) -> String {
     if n.instance.is_empty() || n.subject.is_empty() {
         return say;
     }
-    say.replace(&n.subject, &crate::house::orders::order_label(&n.subject))
+    say
 }
 
 pub fn note_sub(n: &eravon_home::notes::Note) -> String {
-    if n.instance.is_empty() || n.say.contains(&n.subject) { String::new() } else { crate::house::orders::order_label(&n.subject) }
+    if n.instance.is_empty() || n.say.contains(&n.subject) { String::new() } else { n.subject.clone() }
 }
 
 pub fn open_notes<'a>(notes: &'a [eravon_home::notes::Note], marks: &[(String, bool, bool)]) -> Vec<&'a eravon_home::notes::Note> {
@@ -38,7 +40,11 @@ pub fn open_notes<'a>(notes: &'a [eravon_home::notes::Note], marks: &[(String, b
 }
 
 pub fn short_line(sh: &crate::shell::Shell, h: &BHome) -> Option<String> {
-    (!h.short.is_empty()).then(|| filln(Key::HomeChainsShort, &[&h.short.iter().map(|c| sh.house_chain_named(*c)).collect::<Vec<_>>().join("、")]))
+    chains_short(sh, &h.short)
+}
+
+pub fn chains_short(sh: &crate::shell::Shell, short: &[u64]) -> Option<String> {
+    (!short.is_empty()).then(|| filln(Key::HomeChainsShort, &[&short.iter().map(|c| sh.house_chain_named(*c)).collect::<Vec<_>>().join(&crate::house::i18n::t(Key::ListJoin))]))
 }
 
 pub fn active_sub(h: &BHome, syncing: bool, short: Option<&String>, lang: Lang) -> String {
@@ -57,14 +63,14 @@ pub fn done_sub(short: Option<&String>, lang: Lang) -> String {
 }
 
 pub fn row_name(r: &BRow) -> String {
-    if r.product.is_empty() { crate::house::orders::row_label(&r.row) } else { r.product.clone() }
+    if r.product.is_empty() { r.row.number.clone() } else { r.product.clone() }
 }
 
 pub fn act_item(a: &eravon_home::activity::Act) -> String {
     const LONG: usize = 10;
     let name = a.product.trim();
     if name.is_empty() {
-        return crate::house::orders::order_label(&a.order);
+        return a.order.clone();
     }
     let head: String = name.chars().take(LONG).collect();
     if name.chars().count() > LONG { format!("\u{201c}{head}\u{2026}\u{201d}") } else { format!("\u{201c}{head}\u{201d}") }
@@ -80,8 +86,8 @@ pub fn act_phone_line(lang: Lang, a: &eravon_home::activity::Act) -> String {
 
 pub fn act_line(lang: Lang, a: &eravon_home::activity::Act) -> String {
     match &a.unread {
-        Some((n, d)) => format!("{} {}{}", crate::house::orders::order_label(&a.order), get(lang, Key::HomeActUnread).0, crate::house::refusal::line(lang, n, d)),
-        None => format!("{} {}", crate::house::orders::order_label(&a.order), library(lang, &a.say)),
+        Some((n, d)) => format!("{} {}{}", a.order, get(lang, Key::HomeActUnread).0, crate::house::refusal::line(lang, n, d)),
+        None => format!("{} {}", a.order, library(lang, &a.say)),
     }
 }
 
@@ -91,7 +97,7 @@ fn act_row(lang: Lang, a: &eravon_home::activity::Act) -> Out {
         ("bad", Out::B(a.unread.is_some())),
         ("line", s(act_phone_line(lang, a))),
         ("minute", s(if a.at > 0 { eravon_orders::when::minute(a.at) } else { String::new() })),
-        ("order", s(crate::house::orders::order_label(&a.order))),
+        ("order", s(a.order.clone())),
         ("tx", s(a.tx.clone())),
     ])
 }
@@ -146,11 +152,14 @@ fn order_row(r: &BRow, lang: Lang) -> Out {
 fn note_row(lang: Lang, n: &eravon_home::notes::Note) -> Out {
     let go = match note_go(n).map(|(_, g)| g) {
         Some(NoteGo::Order(i)) => obj(vec![("instance", s(i)), ("to", s("order"))]),
-        Some(NoteGo::Account) => obj(vec![("to", s("data"))]),
+        Some(NoteGo::Identity(id)) => obj(vec![("identity", s(id)), ("to", s("identity"))]),
+        Some(NoteGo::Flow(id)) => obj(vec![("flow", s(id)), ("to", s("wallet"))]),
         Some(NoteGo::Goods) | None => Out::Null,
     };
     obj(vec![
         ("go", go),
+        ("flow", s(n.flow.clone())),
+        ("keeps", Out::B(n.kind.keeps())),
         ("key", s(n.key.clone())),
         ("kind", s(format!("{:?}", n.kind).to_ascii_lowercase())),
         ("line", s(note_line(lang, n))),
@@ -212,7 +221,7 @@ mod act_item_tests {
         assert_eq!(super::act_item(&act("一二三四五六七八九十", "SEP-1")), "\u{201c}一二三四五六七八九十\u{201d}", "ten characters stand whole");
         assert_eq!(super::act_item(&act("一二三四五六七八九十十一", "SEP-1")), "\u{201c}一二三四五六七八九十\u{2026}\u{201d}", "victim: a phone buyer whose long product name pushes the event off the line");
         assert_eq!(super::act_item(&act("Wireless headphones", "SEP-1")), "\u{201c}Wireless h\u{2026}\u{201d}");
-        assert_eq!(super::act_item(&act("  ", "SEP-202612-001")), crate::house::orders::order_label("SEP-202612-001"), "no product name: the order number stands in");
+        assert_eq!(super::act_item(&act("  ", "SEP-202612-001")), "SEP-202612-001", "no product name: the order number stands in");
         let line = super::act_phone_line(crate::house::i18n::Lang::Zh, &act("耳机", "SEP-202612-001"));
         assert!(line.starts_with("\u{201c}耳机\u{201d} ") && !line.contains("SEP-202612-001"), "victim: a phone buyer reading a string of order numbers instead of what was bought: {line}");
     }

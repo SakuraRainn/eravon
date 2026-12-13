@@ -197,6 +197,7 @@ pub fn node() -> Node {
                     "eth_blockNumber" => scene.head.clone(),
                     "eth_getBlockByNumber" => ok("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}"),
                     "eth_feeHistory" => ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}"),
+                    "eth_getCode" => ok("\"0x\""),
                     "eth_estimateGas" => scene.estimate.clone(),
                     "eth_call" => match scene.call.as_deref() {
                         Some(w) => ok(&format!("\"0x{}\"", answer_of(params.first().and_then(|p| p.member("data")).and_then(|d| d.as_str()).unwrap_or_default(), w))),
@@ -265,7 +266,7 @@ pub struct Home {
 impl Home {
     pub fn new(tag: &str) -> Home {
         let mut h = Home::bare(tag);
-        let made = h.run(&["buyer-vault-init", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", PHRASE], |_| {});
+        let made = h.run(&["buyer-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--phrase", PHRASE], |_| {});
         assert_eq!(made.code, 0, "the vault is made: {} {}", made.text, made.err);
         h.address = made.get("address");
         h

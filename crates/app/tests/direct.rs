@@ -38,7 +38,7 @@ fn the_command_line_asks_fees_then_the_estimate_at_the_pinned_head_then_sends_on
     assert_eq!(r.out.member("gasLimit"), Some(&eravon::json::Value::Int(eravon_chain::send::limit_for(30_000))), "the limit the estimate gives");
     let q = n.questions.lock().expect("questions").clone();
     let at = |m: &str| q.iter().position(|(x, _)| x == m).unwrap_or_else(|| panic!("{m} asked: {q:?}"));
-    assert_eq!(q.iter().filter(|(m, _)| m == "eth_blockNumber").count(), 1, "the head is read once: {q:?}");
+    assert_eq!(q[..at("eth_sendRawTransaction")].iter().filter(|(m, _)| m == "eth_blockNumber").count(), 1, "the head is read once before the bytes go out: {q:?}");
     for m in ["eth_estimateGas", "eth_getBlockByNumber"] {
         assert!(q.iter().filter(|(x, _)| x == m).all(|(_, p)| p.contains("\"0x40\"")), "{m} at the pinned head: {q:?}");
     }

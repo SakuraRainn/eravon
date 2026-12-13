@@ -18,6 +18,7 @@ pub struct BHome {
     pub me: String,
     pub chain: u64,
     pub anchor: String,
+    pub others: Vec<(String, String, u64)>,
     pub stopped: bool,
     pub now: u64,
     pub active: Option<Result<u64, Said>>,
@@ -38,6 +39,7 @@ pub struct BHome {
     pub reach: Vec<crate::house::lookout::Reach>,
     pub sent: Vec<(String, String)>,
     pub notify_all: bool,
+    pub flows_watch: Vec<crate::house::lookout::FlowWatch>,
 }
 
 fn active_of(rows: &[BRow]) -> u64 {
@@ -71,18 +73,59 @@ fn with_product(r: &BRow) -> table::Row {
 }
 
 fn name_of(r: &BRow) -> String {
-    if r.row.number.is_empty() && !r.product.is_empty() { r.product.clone() } else { table::name(&r.row) }
+    if !crate::house::shown::order::opened(&r.row) && !r.product.is_empty() { r.product.clone() } else { table::name(&r.row) }
 }
 
 impl BHome {
     pub fn open(s: &eravon_vault::session::Session, data: &str, me: &str) -> BHome {
-        BHome::merge(crate::house::sync::chains_of(data, me).into_iter().map(|c| BHome::open_on(s, data, me, c)).collect())
+        BHome::merge(crate::house::sync::chains_of(data, me, crate::house::sync::ALL).into_iter().map(|c| BHome::open_on(s, data, me, c)).collect(), &crate::house::sync::chains_of(data, me, crate::house::sync::TRADE)).with_claims(s, data, crate::lang::lang())
     }
 
-    pub fn merge(mut parts: Vec<BHome>) -> BHome {
+    pub fn with_claims(mut self, s: &eravon_vault::session::Session, data: &str, lang: crate::house::i18n::Lang) -> BHome {
+        if self.stopped || self.me.is_empty() {
+            return self;
+        }
+        let at = crate::house::desk::wall_now();
+        let mine = eravon_wallet::flows::read(data, &self.me).unwrap_or_default();
+        let claims = notes::claims(&mine, |f| crate::house::flows::head_for(lang, f));
+        let mut watch: Vec<crate::house::lookout::FlowWatch> = mine.iter().filter_map(|f| crate::house::flows::watch_of(lang, f, None)).collect();
+        let others = if eravon_vault::store::others_on(data) { crate::house::flows::others_due(s, data, &self.me, eravon_store::vault::Seat::Buyer, at, lang) } else { Vec::new() };
+        let mut v = match self.notes.take() {
+            Some(Ok(v)) => v,
+            Some(Err(e)) if claims.is_empty() && others.is_empty() => {
+                self.notes = Some(Err(e));
+                return self;
+            }
+            _ => Vec::new(),
+        };
+        v.extend(claims);
+        for o in others {
+            watch.extend(o.watch);
+            if o.due == 0 {
+                continue;
+            }
+            let n = self.others.iter().find(|(id, _, _)| *id == o.id).map_or(0, |x| x.2) + o.due;
+            match self.others.iter_mut().find(|(id, _, _)| *id == o.id) {
+                Some(x) => x.2 = n,
+                None => self.others.push((o.id.clone(), o.name.clone(), n)),
+            }
+            v.retain(|x| x.key != format!("{OTHER_KEY}{}", o.id));
+            v.push(other_note(&o.id, &o.name, n));
+        }
+        let v = notes::dedupe(v);
+        self.badge = notes::badge(&v, &self.marks);
+        self.system = notes::due(&v, self.now.max(1), &self.marks).into_iter().cloned().collect();
+        self.notes = Some(Ok(v));
+        self.flows_watch = watch;
+        self
+    }
+
+    pub fn merge(mut parts: Vec<BHome>, trade: &[u64]) -> BHome {
         let many = parts.len() > 1;
-        let short = crate::house::home::short_of(&parts.iter().map(|h| (h.chain, matches!(h.active, Some(Ok(_))) && matches!(h.done, Some(Ok(_))))).collect::<Vec<_>>());
-        let mut base = if parts.is_empty() { return BHome::default() } else { parts.remove(0) };
+        let short = crate::house::home::short_of(&parts.iter().map(|h| (h.chain, matches!(h.active, Some(Ok(_))) && matches!(h.done, Some(Ok(_))))).collect::<Vec<_>>(), trade);
+        let order: Vec<u64> = parts.iter().map(|h| h.chain).collect();
+        let at = parts.iter().position(|h| trade.contains(&h.chain)).unwrap_or(0);
+        let mut base = if parts.is_empty() { return BHome::default() } else { parts.remove(at) };
         base.short = short;
         base.balances = vec![(base.chain, base.balance.clone())];
         let sum = |a: Option<Result<u64, Said>>, b: Option<Result<u64, Said>>| match (a, b) {
@@ -117,6 +160,7 @@ impl BHome {
             base.reach.extend(h.reach);
             base.sent.extend(h.sent);
         }
+        base.balances.sort_by_key(|(c, _)| order.iter().position(|x| x == c));
         if !many {
             return base;
         }
@@ -139,8 +183,12 @@ impl BHome {
             return BHome { me: me.to_ascii_lowercase(), stopped: true, ..BHome::default() };
         }
         let mut h = BHome { me: me.to_ascii_lowercase(), chain, ..BHome::default() };
+        if eravon_vault::store::home_settings(data, me).ok().flatten().is_some_and(|hs| eravon_vault::chains::is_wallet(&hs, chain)) {
+            h.balance = Some(crate::house::orders::wire_on(data, me, chain).map(|w| eravon_wallet::balance::read_at(&w, data, me, &[], Some(crate::house::desk::wall_now()))));
+            return h;
+        }
         let bo = crate::house::buyer_orders::BOrders::load_on(s, data, me, chain);
-        h.anchor = bo.owners.first().cloned().unwrap_or_else(|| me.to_ascii_lowercase());
+        h.anchor = eravon_vault::keyset::root_of(s, me);
         let anchor = h.anchor.clone();
         let rows: Result<Vec<BRow>, Said> = match &bo.unscanned {
             Some(u) => Err(u.clone()),
@@ -186,11 +234,17 @@ impl BHome {
         }
         h.activity = Some(activity(&sw, data, &bo.owners, &rows));
         let offered: Vec<(String, Result<Vec<(String, u64)>, Said>)> = rows.as_ref().map(|v| v.iter().filter(|r| r.row.status.as_ref().is_ok_and(|s| s.word == Word::Disputed)).map(|r| (r.row.instance.to_ascii_lowercase(), posted(&wire, r))).collect()).unwrap_or_default();
-        let ns = rows.as_ref().map_err(Clone::clone).and_then(|v| now.clone().and_then(|t| gather(&wire, data, v, t, &offered)));
+        let ns = rows.as_ref().map_err(Clone::clone).and_then(|v| now.clone().and_then(|t| gather(&wire, v, t, &offered)));
+        let others = if eravon_vault::store::others_on(data) { others_pending(s, data, me, chain, &wire, now.as_ref().ok().copied()) } else { Others::default() };
+        h.others = others.pending;
+        let ns = ns.map(|mut v| {
+            v.extend(h.others.iter().map(|(id, name, n)| other_note(id, name, *n)));
+            v
+        });
         if let Ok(v) = &rows {
             let all: Vec<table::Row> = v.iter().map(|r| r.row.clone()).collect();
             let live: Vec<&BRow> = v.iter().filter(|r| !table::done_in(&all, &r.row)).collect();
-            h.watched = v.iter().map(|r| watched_of(r, offered.iter().find(|(i, _)| i.eq_ignore_ascii_case(&r.row.instance)).and_then(|(_, o)| o.as_ref().ok()), live.iter().any(|l| l.row.instance == r.row.instance))).collect();
+            h.watched = v.iter().map(|r| watched_of(r, offered.iter().find(|(i, _)| i.eq_ignore_ascii_case(&r.row.instance)).and_then(|(_, o)| o.as_ref().ok()), live.iter().any(|l| l.row.instance == r.row.instance))).map(|x| match &others.me_name { Some(n) => named_watch(x, n), None => x }).chain(others.watched).collect();
             let (nodes, facts) = eravon_vault::store::reach(data, me, chain).unwrap_or_else(|_| (Vec::new(), eravon_literals::constants::Facts::known(chain)));
             h.reach = vec![crate::house::lookout::Reach { chain, nodes, floor: facts.floor, pace_ms: facts.pace_ms, logic: wire.logic.clone() }];
             let txs: Vec<eravon_wallet::tx::Tx> = bo.owners.iter().filter_map(|o| eravon_wallet::tx::list_on(data, o, chain).ok()).flatten().collect();
@@ -249,7 +303,7 @@ impl BHome {
 
     pub fn rows(&self) -> Out {
         let s = |x: &str| Out::S(x.to_string());
-        let mut m: Vec<(&'static str, Out)> = vec![("me", s(&self.me)), ("now", Out::N(self.now)), ("stopped", Out::B(self.stopped))];
+        let mut m: Vec<(&'static str, Out)> = vec![("me", s(&self.me)), ("now", Out::N(self.now)), ("short", Out::A(self.short.iter().map(|c| Out::N(*c)).collect())), ("stopped", Out::B(self.stopped))];
         for (k, v) in [("active", &self.active), ("done", &self.done)] {
             match v {
                 Some(Ok(n)) => m.push((k, Out::N(*n))),
@@ -296,8 +350,10 @@ impl BHome {
                             let handled = self.marks.iter().any(|(k, h, _)| *k == n.key && *h);
                             Out::O(vec![
                                 ("deadline", Out::N(n.deadline)),
+                                ("flow", s(&n.flow)),
                                 ("handled", Out::B(handled)),
                                 ("instance", s(&n.instance)),
+                                ("keeps", Out::B(n.kind.keeps())),
                                 ("key", s(&n.key)),
                                 ("kind", s(n.kind.word())),
                                 ("say", s(&n.say)),
@@ -311,6 +367,8 @@ impl BHome {
             None => {}
         }
         m.push(("badge", Out::N(self.badge)));
+        m.push(("others", Out::A(self.others.iter().map(|(id, name, n)| Out::O(vec![("count", Out::N(*n)), ("id", s(id)), ("name", s(name))])).collect())));
+        m.push(("watch", Out::A(self.watched.iter().map(|w| Out::O(vec![("chainId", Out::N(w.entry.chain)), ("instance", s(&w.entry.instance)), ("name", s(&w.entry.name))])).collect())));
         m.push(("system", Out::A(self.system.iter().map(|n| Out::O(vec![("key", s(&n.key)), ("say", s(&n.say))])).collect())));
         if let Some(t) = &self.toast {
             m.push(("toast", t.out()));
@@ -357,7 +415,7 @@ fn activity(w: &eravon_watch::Wire<'_>, data: &str, owners: &[String], rows: &Re
             let row = rows.iter().find(|r| r.row.instance.eq_ignore_ascii_case(&tx.order));
             let order = row.map(name_of).unwrap_or_else(|| tx.order.clone());
             let product = row.map(|r| product_of(r).to_string()).unwrap_or_default();
-            let say = eravon_wallet::tx::Kind::of(&tx.kind).map(|k| k.say().to_string()).unwrap_or_else(|| tx.kind.clone());
+            let say = crate::house::wallet::kind_words(crate::lang::lang(), &tx.kind);
             all.push(eravon_home::activity::Act { at: tx.at, block: tx.block.parse().unwrap_or(0), tx_index: tx.tx_index, pos: 0, order, product, say, tx: tx.hash.clone(), unread: None });
         }
     }
@@ -399,7 +457,50 @@ pub(crate) fn acts_on() -> Vec<crate::house::lookout::Ev> {
     [(Ev::Delivered, Kind::Confirm), (Ev::Offer, Kind::Offer)].into_iter().filter(|(_, k)| act(*k)).map(|(e, _)| e).collect()
 }
 
-fn gather(w: &eravon_cli::shared::Wire, data: &str, rows: &[BRow], now: u64, offered: &[(String, Result<Vec<(String, u64)>, Said>)]) -> Result<Vec<Note>, Said> {
+#[derive(Default)]
+struct Others {
+    pending: Vec<(String, String, u64)>,
+    watched: Vec<crate::house::lookout::Seen>,
+    me_name: Option<String>,
+}
+
+fn identity_name(i: &eravon_vault::vault::Identity) -> String {
+    if i.label.is_empty() { eravon_orders::table::short(&i.address) } else { i.label.clone() }
+}
+
+fn named_watch(mut x: crate::house::lookout::Seen, who: &str) -> crate::house::lookout::Seen {
+    x.entry.name = format!("{who} \u{b7} {}", x.entry.name);
+    x
+}
+
+fn others_pending(s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64, w: &eravon_cli::shared::Wire, now: Option<u64>) -> Others {
+    let Ok(v) = s.vault() else { return Others::default() };
+    let buyers: Vec<&eravon_vault::vault::Identity> = v.identities.iter().filter(|i| i.seat == eravon_store::vault::Seat::Buyer).collect();
+    let mut out = Others { me_name: buyers.iter().find(|i| i.address.eq_ignore_ascii_case(me)).filter(|_| buyers.len() > 1).map(|i| identity_name(i)), ..Others::default() };
+    for i in buyers.iter().filter(|i| !i.address.eq_ignore_ascii_case(me)) {
+        let bo = crate::house::buyer_orders::BOrders::load_on(s, data, &i.address, chain);
+        let Some(Ok(rows)) = bo.rows else { continue };
+        let rows: Vec<BRow> = rows.into_iter().filter(|r| r.row.chain_id == chain).collect();
+        let name = identity_name(i);
+        let all: Vec<table::Row> = rows.iter().map(|r| r.row.clone()).collect();
+        out.watched.extend(rows.iter().map(|r| named_watch(watched_of(r, None, !table::done_in(&all, &r.row)), &name)));
+        let Some(Ok(ns)) = now.map(|t| gather(w, &rows, t, &[])) else { continue };
+        let marks = notes::marks(data, &eravon_vault::keyset::root_of(s, &i.address)).unwrap_or_default();
+        let n = notes::badge(&ns, &marks);
+        if n > 0 {
+            out.pending.push((i.id.clone(), name, n));
+        }
+    }
+    out
+}
+
+pub const OTHER_KEY: &str = "identity:";
+
+pub(crate) fn other_note(id: &str, name: &str, n: u64) -> Note {
+    Note { key: format!("{OTHER_KEY}{id}"), ..notes::note(Kind::Identity, name, "", crate::fill!(crate::house::i18n::Key::BhNoteOtherIdentity; name.to_string(), n.to_string()), 0) }
+}
+
+fn gather(w: &eravon_cli::shared::Wire, rows: &[BRow], now: u64, offered: &[(String, Result<Vec<(String, u64)>, Said>)]) -> Result<Vec<Note>, Said> {
     let mut out = Vec::new();
     let a1s = |e: eravon_standard::fault::Fault| Said::bad(&e.name(), e.detail());
     for r in rows {
@@ -442,9 +543,6 @@ fn gather(w: &eravon_cli::shared::Wire, data: &str, rows: &[BRow], now: u64, off
             _ => {}
         }
     }
-    if let Some(n) = notes::backup_lag(data).map_err(said)? {
-        out.push(n);
-    }
     Ok(crate::house::home::listed(notes::dedupe(out)))
 }
 
@@ -474,6 +572,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_home_keeps_the_trade_chains_marks_anchor_and_notify_switch_whatever_the_chain_order() {
+        let wallet = || BHome { me: "0xme".into(), chain: 8453, ..BHome::default() };
+        let trade = || BHome { me: "0xme".into(), chain: 1, anchor: "0xroot".into(), marks: vec![("k".into(), true, false)], notify_all: true, ..BHome::default() };
+        let wallet_first = BHome::merge(vec![wallet(), trade()], &[1]);
+        let trade_first = BHome::merge(vec![trade(), wallet()], &[1]);
+        for h in [&wallet_first, &trade_first] {
+            assert_eq!((h.anchor.as_str(), h.marks.clone(), h.notify_all, h.chain), ("0xroot", vec![("k".to_string(), true, false)], true, 1), "victim: a buyer who removed and re-added mainnet sees handled notes come back and marks written under an empty anchor");
+        }
+        assert_eq!(wallet_first.balances.iter().map(|(c, _)| *c).collect::<Vec<_>>(), vec![8453, 1]);
+        assert_eq!(trade_first.balances.iter().map(|(c, _)| *c).collect::<Vec<_>>(), vec![1, 8453]);
+    }
+
+    #[test]
     fn an_offer_on_the_board_still_open_is_a_note_and_a_lapsed_one_is_not() {
         assert_eq!(open_offer([5, 30, 20].into_iter(), 10), Some(30), "victim: a buyer in a dispute who never saw the seller's offer and lets it lapse");
         assert_eq!(open_offer([5, 10].into_iter(), 10), None, "an offer past its expiry asks nothing");
@@ -495,7 +606,7 @@ mod tests {
 
 crate::house::merge::lands!(BHome {
     whole: [me, chain],
-    data: [anchor, stopped, now, active, done, balance, balances, orders, activity, notes, marks, badge, system, toast, copied, notify_failed, short, watched, reach, sent, notify_all],
+    data: [anchor, others, stopped, now, active, done, balance, balances, orders, activity, notes, marks, badge, system, toast, copied, notify_failed, short, watched, reach, sent, notify_all, flows_watch],
     page: [],
     keyed(|_: &BHome| ()): [],
     nested: [],

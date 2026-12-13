@@ -12,6 +12,7 @@ pub enum Feature {
     H3,
     H4,
     H5,
+    H6,
     K1,
     K2,
     K3,
@@ -27,6 +28,7 @@ pub enum Feature {
     P6,
     P7,
     P8,
+    P9,
     R1,
     R2,
     S1,
@@ -54,7 +56,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 51] = [
+    pub const ALL: [Feature; 53] = [
         Feature::A1,
         Feature::A2,
         Feature::A3,
@@ -67,6 +69,7 @@ impl Feature {
         Feature::H3,
         Feature::H4,
         Feature::H5,
+        Feature::H6,
         Feature::K1,
         Feature::K2,
         Feature::K3,
@@ -82,6 +85,7 @@ impl Feature {
         Feature::P6,
         Feature::P7,
         Feature::P8,
+        Feature::P9,
         Feature::R1,
         Feature::R2,
         Feature::S1,
@@ -122,6 +126,7 @@ impl Feature {
             Feature::H3 => "H3",
             Feature::H4 => "H4",
             Feature::H5 => "H5",
+            Feature::H6 => "H6",
             Feature::K1 => "K1",
             Feature::K2 => "K2",
             Feature::K3 => "K3",
@@ -137,6 +142,7 @@ impl Feature {
             Feature::P6 => "P6",
             Feature::P7 => "P7",
             Feature::P8 => "P8",
+            Feature::P9 => "P9",
             Feature::R1 => "R1",
             Feature::R2 => "R2",
             Feature::S1 => "S1",

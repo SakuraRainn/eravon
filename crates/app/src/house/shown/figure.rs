@@ -116,7 +116,7 @@ mod range_tests {
         let r = super::range_said;
         assert_eq!(r(Lang::Zh, "2026-11-26", "2026-11-30"), "11月26日 – 11月30日", "victim: a phone buyer reading the filter in a shape that is not the app's");
         assert_eq!(r(Lang::En, "2026-11-26", "2026-11-30"), "Nov 26 – Nov 30");
-        assert_eq!(r(Lang::Zh, "2026-11-29", ""), "11月29日 起", "only a start: from that day on");
+        assert_eq!(r(Lang::Zh, "2026-11-29", ""), "11月29日起", "only a start: from that day on, the date against the Chinese word with no space");
         assert_eq!(r(Lang::En, "2026-11-29", ""), "From Nov 29");
         assert_eq!(r(Lang::Zh, "2026-11-29", "2026-11-29"), "11月29日 – 11月29日", "one day");
         assert_eq!(r(Lang::Zh, "2025-12-30", "2026-01-02"), "2025年12月30日 – 2026年1月2日", "across a year the years are said");

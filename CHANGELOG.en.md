@@ -2,6 +2,81 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.4
+
+In this release the wallet swaps and bridges: new identities get Base as a wallet chain, and Arbitrum or a chain of your own can be added as one; USDC moves between mainnet, OP, Base and Arbitrum by Circle CCTP, and the network page deposits mainnet ETH to an L2. There is also an address book, a new order number, an update check on the desktop and on Android, and a Windows installer.
+
+### Wallet
+
+- **Wallet chains**: a chain is now a trade chain or a wallet chain. A wallet chain does wallet work only (balances, sending, swapping, bridging): no products are published and no orders placed on it, and a payment link opened on one is refused with "A wallet chain supports wallet features only; you cannot publish items or place orders on it". Base comes with USDC, USDT, DAI, EURC and WETH, Arbitrum with USDC, USDT0, DAI and WETH.
+- **Swap**: the wallet page, buyer's and seller's, has "Swap", through Uniswap on mainnet, OP, Base and Arbitrum, quoted from your own nodes. "Max slippage" is 0.1% to 1.0%, 0.5% by default; "Deadline" 10, 20 or 30 minutes, 20 by default. The form lists "Minimum received", how the token is approved, the route and the fee, and marks a price impact of 1% or more. Only this amount is approved; a token that takes a signed permit has it sent with the swap. If at the press the price is below the form's minimum, or one more approval would be needed, nothing is sent and the new quote is written back to the form; a second swap waits while one on the same chain is unfinished. A mainnet swap goes only to MEV Blocker by default; when the node list lacks it the form says so and offers "Send with current nodes" or "Add MEV Blocker".
+- **Wrap and unwrap**: on the same form ETH and WETH change through the WETH contract with no slippage; unwrapping pays its fee in ETH and is refused when there is too little.
+- **Cross-chain**: the wallet page has "Cross-chain". USDC moves by Circle CCTP between any two of mainnet, OP, Base and Arbitrum that the home has, in about 15 to 19 minutes; USDT goes from mainnet to OP by OP's own bridge, and back to mainnet not yet (swap it to USDC first). After the burn the app waits for Circle's attestation, then "Collect" sends one transaction on the destination chain; the form says what gas collecting needs and, when the destination's gas is short or unread, offers "Transfer in ETH".
+- **In transit**: unfinished swaps, bridges and deposits are listed one by one under "In transit" on the wallet page with "Continue swap", "Continue", "Continue deposit", "Revoke approval" or "Collect" as their state allows; where the approval landed and the next step did not, you may continue or revoke. "More › Recover by transaction hash" brings back a lost in-transit record from its source chain and hash; a transaction that is not a bridge or deposit, not yet on chain, or not sent by the current key is refused by name.
+- **Sending**: the address field offers this device's seats and the address book, and takes a paste; a seller sending to an address-book entry or a seat of this device does not type it twice. "Max" sends the whole balance; for ETH this send's fee, L1 data fee included, is kept back first, and nothing left to send is refused.
+- **A send that did not land**: a direct send that never reaches a block is marked "Not on chain" and can be sent again ("Send again", same nonce, current fee) or given up, or opened in a block explorer; a record that does not keep the original transaction cannot be sent again.
+- **Transactions**: the wallet page lists the latest 20; "More transactions" opens them all, searchable by order number, hash or kind and filterable by date.
+
+### Network
+
+- **A new identity's chains**: a new identity stands on Ethereum mainnet and OP Mainnet as trade chains, with Base as a wallet chain; in test mode on Ethereum Sepolia alone. The wizard's network row reads "Ethereum mainnet / OP Mainnet".
+- **Add wallet chain**: Settings › Network has "Add wallet chain", a preset (Base, Arbitrum) or "Custom" with name, chain id, nodes on at least two different hosts and token contracts. Before it is added the app checks that the nodes connect, the chain id matches, the nodes agree, EIP-1559 is supported and the tokens' decimals read; only a passing chain can be added. Adding a trade chain is checked first the same way.
+- **Tags and publishing**: each chain is tagged "Home chain", "Publishes here", "Wallet chain" or "Test mode". The home chain is the first trade chain; with OP in the home, new products publish on OP by default.
+- **Removing a chain**: mainnet can be removed too, as long as one trade chain stays. A chain whose local records do not read, with a move in transit or an unrevoked swap approval on it, stays; "Remove" is greyed with the reason on hover.
+- **ETH to an L2**: beside mainnet's gas balance, "Bridge to OP" ("Bridge to L2" when the home has several) deposits by each chain's own bridge to OP, Base or Arbitrum: OP and Base usually within 3 minutes, Arbitrum usually 13 to 30 minutes and only to this address. The key is greyed, with the reason, when the destination is not added, its bridge does not read or the last deposit has not arrived. Each deposit is shown under its chain: sent, later than expected, the arrival failed, the funds still in the bridge, each with "Open in block explorer".
+
+### Address book and orders
+
+- **Address book**: the sidebar has "Address book", one per seat: names and addresses, with the order numbers that involve them; search by name, address or order number; add, rename, change the address, delete. A malformed address is refused, and one already saved says its name. In an order, the counterparty's row takes a name: saving it adds the address to the book, saving it empty removes it.
+- **New order numbers**: an order's number comes from its chain and contract address, like "OP · 0x5e1e5000…00b7", with Ethereum, OP, Base, Arbitrum or Sepolia in front; copying it gives the full address, and the order tables search by contract address. Wallet transactions, the queue and the dossier and statement PDFs use the new form.
+- **Open in block explorer**: an order has this key, opening Etherscan, Optimistic Etherscan, Basescan, Arbiscan or Sepolia Etherscan by chain.
+- **Pasting a receipt opens the case**: when the seller pastes a receipt, the money is all there, the seller seat is unlocked and "Auto-open case on payment" is on, the case opens there and then; when it does not, the order says why (auto-open off, deposit short, the order limit reached). An order being opened reads "Opening" with its transaction.
+- **Buyer orders**: the buyer's order table and home list the current identity's orders only; an order of another identity on this device is refused on import until you switch to it.
+- **When the chain does not read**: the order table still lists the orders already on this device and says so on top.
+
+### Desktop
+
+- **Updates**: Settings › About has an "Updates" row. "Check for updates automatically" is on by default and looks at the release page once every 24 hours after unlocking; "Check for updates" looks now. "Download updates automatically" is off by default; turned on, a new version is downloaded and verified in the background, and you install it. A download is checked against `SHA256SUMS.txt`, then against the publisher's Zikaron record on Ethereum mainnet; if either fails the installer is deleted, not opened, and "Install" checks it once more. The package follows how the app was installed: dmg on macOS; AppImage when Linux runs one, else deb; msi when Windows installed one, else zip.
+- **Other identities**: the home shows how many items other identities on this device have to handle, and the identity menu carries a count on each row; Settings › Notifications has "Notifications from other identities on this device", on by default.
+- **Home**: a bridge ready to collect raises a reminder with "Go to Wallet"; such reminders clear when done and cannot be marked handled. The "backup behind" reminder is gone.
+- **Identity card**: the gas cell in the middle is gone; each chain's gas balance is under Settings › Network.
+- **Wording**: the words of both interfaces were rewritten throughout, plain and written rather than spoken, an error first saying what happened and then what to do.
+
+### Windows
+
+- **Installer**: a new `.msi` installs for the current user or for all users, with Start menu and desktop shortcuts and, optionally, the command line on `PATH`; the zip is still released. The Windows installer began as an outside pull request to the GALEED public repository (<https://github.com/kaptonia/galeed/pull/1>, by [@yihtseu](https://github.com/yihtseu)), with thanks.
+
+### Android
+
+- **Updates**: Settings › About has "Check for updates" and "Check for updates automatically" (on by default, only while About is open, at most once every 24 hours); a newer Android release is announced and its release page opens from there.
+- **Address book**: Settings › Address book adds, renames, changes, deletes and searches addresses; an order's seller row takes a name directly.
+- **Wallet**: the top bar has "Swap" and "Cross-chain", and "More" recovers a move by its hash; the latest 20 transactions are listed, and swaps, bridges and deposits in transit form their own group, to be continued.
+- **Network**: Settings › Network adds networks and wallet chains; each chain has a gas balance row and can take ETH from mainnet; mainnet can be removed.
+- **Also**: a new identity's network row reads "Ethereum mainnet / OP Mainnet"; Settings › Notifications has "Notifications from other identities on this device"; order numbers take the new form and open a sheet to copy the full address or open the explorer.
+
+### Command line and AI apps
+
+- **Wallet chains**: `chain-check` and `chain-add` take `--chain-kind trade|wallet` and `--coins`, with presets `base` and `arbitrum`; `chain-list` gives each chain `kind` and `can`. Links, orders, products and key rotation pointed at a wallet chain are refused `E_WALLET_CHAIN`. A home on mainnet can now `chain-remove` it.
+- **Swaps and bridges**: new verbs `<seat>-wallet-quote`, `wallet-swap`, `wallet-wrap`, `wallet-unwrap`, `wallet-allowance-revoke`, `wallet-bridge`, `wallet-bridge-next`, `wallet-flows`; `wallet-flows --scan true` finds deposits still on their way, and `--tx` with `--from-chain` finds one by its transaction.
+- **Address book**: new verbs `<seat>-book-list`, `book-add`, `book-rename`, `book-readdress`, `book-remove`. `seller-order-label` now takes `--instance` (no longer `--buyer`), writes the name into the address book and answers `address`, `label`.
+- **Wallet balance and transactions**: `wallet-balance`, both seats, reads every chain of the home with prices in one answer, `chains`, `coins`, `formers`, `me`, `native`, `nativeText`, `worth`, and no longer takes `--endpoint` or `--table`; `wallet-tx` lists the wallet's transactions (`txs`). The old answer keys are gone; scripts that read them need changing.
+- **Sending**: `seller-wallet-send` needs no `--to-again` when `--to` is in the address book or is the current key of a seat on this device.
+- **A direct send that did not land**: new verb `<seat>-direct-resend`; `direct-check` answers `state` `lost`.
+- **Updates**: new verbs `<seat>-update-check`, `update-fetch`, `update-cancel`, `update-install`, `settings-update-check`, `settings-update-fetch`, done only by the open desktop (`--desktop`); run directly they are refused `E_V_ON_DESKTOP`.
+- **Other new verbs and flags**: `<seat>-vault-primary` makes an identity the primary; `<seat>-note-list` lists the home's reminders; the import and new-key verbs take `--test-mode on|off`; `seller-receipt-paste` with `--passcode` opens the case in the same run and answers `opens`, `state`, `number`. Order lists carry the new order number `number`.
+- **Signing and sending through the desktop**: every signature or send done through the open desktop (`--desktop` and AI apps), wallet sends, swaps, bridges, resends and the case a pasted receipt opens included, follows "Putting on chain from the command line": set to "Queue only", it waits on the window's "Command line signature request" card until you choose "Approve and sign". MCP has tools for this release's new verbs (`vault-primary` excepted), and `direct-check`, `direct-give-up`, `seller-pending-bump` and `buyer-import` are tools now.
+- **Withdrawn**: `erx order-no` (an order number is no longer a month and a sequence).
+
+### Upgrading from 0.1.3
+
+- Install over it; your data is used as it is, with no step by hand.
+- **An existing identity keeps its chains**: OP and Base are not added by themselves; add them under Settings › Network with "Add network" or "Add wallet chain". Once OP is added, new products publish on OP by default.
+- **Order numbers**: the old numbers (a month and a sequence) are no longer shown, and those printed on earlier statements and dossiers are not found by search; search by the new number or the contract address.
+- **Once upgraded, do not open the same data with the old version**: 0.1.3 reads only the old form of address-book entries and does not see one this version wrote or changed; 0.1.3 does not know wallet chains either, reads Base and Arbitrum as trade chains, and erases a custom wallet chain's kind when it rewrites the chain list.
+- **Windows**: data stays in `%LOCALAPPDATA%\ERAVON\`; installing the msi does not touch it and uninstalling it does not delete it. The msi and the unpacked folder can stand side by side, but with the msi installed for the current user, a folder already on `PATH` still answers `eravon-cli` in a terminal: first turn "Enable the eravon command" off in the old version, or delete the folder. An AI app's configuration holds the full path of `eravon-cli.exe`; after the switch, copy the configuration again under Settings › Command line and AI control. 0.1.3 has no update check: download this version by hand.
+- **Scripts**: those reading the old `wallet-balance` or `wallet-tx` answers, passing `--buyer` to `seller-order-label` or calling `erx order-no` need changing.
+- **Android**: install over 0.1.3 (version code 10401, above 10301; it must be signed with the same key); your data is used as it is.
+
 ## 0.1.3
 
 This release follows the evidence law `courtevidence/2`: a judge's recipient key is now a post-quantum hybrid key, and a key of the old form is no longer taken. A seller can limit how many orders a product takes, and the timed refresh opens cases on payment too; exporting a dossier or a statement also writes a PDF transcript; the phone gains a background watch with notifications, and key rotation is back on the phone.

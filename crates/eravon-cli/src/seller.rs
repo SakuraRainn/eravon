@@ -20,7 +20,7 @@ use crate::write;
 mod vault;
 use vault::*;
 mod terms;
-pub use terms::decode_receipt_field;
+pub use terms::{decode_receipt_field, pasted_rows};
 use terms::*;
 mod watch;
 pub use watch::{E_OPEN_OPENED, Held, OpenIn, Opened, act_gate_of, act_refused, deploy, expire, expire_calls, held, kept_end, open_calls};
@@ -69,6 +69,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "offer-sign" => Ok(one(f, offer_sign)?),
         "link-encode" => Ok(one(f, link_encode)?),
         "link-decode" => Ok(one(f, link_decode)?),
+        "receipt-paste" if f.one("--passcode").is_some() => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "receipt-paste" => Ok(one(f, receipt_paste)?),
         "watch" => Ok(one(f, watch)?),
         "deploy" => Ok(one(f, deploy)?),
@@ -89,7 +90,7 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "product-export-proposal" => Ok(one(f, product_export_proposal)?),
         "pending-bump" => Ok(one(f, pending_bump)?),
         "pending-void" => Ok(one(f, pending_void)?),
-        "order-label" => Ok(one(f, order_label)?),
+        "order-label" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "deliver-save" => Ok(one(f, deliver_save)?),
         "advance" => Ok(one(f, advance)?),
         "redraw" => Ok(one(f, redraw)?),
@@ -100,12 +101,14 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "product-post" => Ok(one(f, product_post)?),
         "fund-check" => Ok(one(f, fund_check)?),
         "fund-setup" => Ok(one(f, fund_setup)?),
-        "wallet-send" => Ok(one(f, wallet_send)?),
+        "wallet-send" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-former-move" => Ok(one(f, crate::buyer::wallet_former_move)?),
         "product-revoke" => Ok(one(f, product_revoke)?),
         "product-list" => Ok(one(f, |c, f| product_list(c, f))?),
         "product-show" => Ok(one(f, product_show)?),
         "product-left" => Ok(one(f, product_left)?),
+        "wallet-balance" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
+        "wallet-tx" => Ok(one(f, |c, f| crate::buyer::wallet_tx_any(verb, c, f))?),
         "product-live" => Ok(one(f, product_live)?),
         "product-link" => Ok(one(f, product_link)?),
         "product-qr" => Ok(one(f, product_qr)?),

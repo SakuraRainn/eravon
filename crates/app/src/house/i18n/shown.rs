@@ -11,6 +11,8 @@ pub const CONSTS: &[(&str, Key)] = &[
     (eravon_watch::send::NO_KEY_NOTE, Key::OrdersBumpLocked),
     (eravon_watch::send::OPEN_OFF_NOTE, Key::OrdersAwaitOpen),
     (eravon_watch::limit::LIMIT_FULL_SAYS, Key::OrdersLimitFull),
+    (eravon_orders::status::OPEN_OFF_SAYS, Key::OrdersWhyOpenOff),
+    (eravon_orders::status::DEPOSIT_SHORT_SAYS, Key::OrdersWhyDeposit),
     (eravon_scan::scan::SAY_UNTRACED, Key::OrdersUntraced),
     (eravon_dispute::seat::RESIGN_HINT, Key::OrdersResignHint),
     (eravon_import::import::SAY_BY_CALL, Key::BoReadOnlyByCall),
@@ -29,6 +31,8 @@ pub const CONSTS: &[(&str, Key)] = &[
     (crate::house::seam::PL_LOCKED_BETWEEN, Key::PlLockedBetween),
     (crate::house::seam::PICK_NO_PANEL, Key::PickNoPanel),
 ];
+
+pub const TAILED: &[(&str, Key)] = &[(eravon_watch::send::DEPLOYED_NOTE, Key::OrdersNoteDeployed), (eravon_orders::status::SENT_SAYS, Key::OrdersSentAny)];
 
 pub fn absent_detail(lang: Lang, a: &eravon_cands::fault::Absent) -> String {
     use eravon_cands::fault::Absent;
@@ -67,7 +71,10 @@ pub fn order_word(lang: Lang, w: eravon_orders::status::Word) -> String {
 fn word_key(w: eravon_orders::status::Word) -> Option<Key> {
     use eravon_orders::status::Word;
     Some(match w {
+        Word::Reading => Key::OrdersWordReading,
         Word::AwaitPay => Key::OrdersWordAwaitPay,
+        Word::Opening => Key::OrdersWordOpening,
+        Word::PaidAwaitOpen => Key::PhoneBhNotePaid,
         Word::AwaitDeploy => Key::OrdersStateReady,
         Word::AwaitAccept => Key::OrdersWordAwaitAccept,
         Word::AwaitDelivery => Key::OrdersWordAwaitDelivery,
@@ -143,6 +150,9 @@ fn enum_key(text: &str) -> Option<Key> {
 
 pub fn library(lang: Lang, text: &str) -> String {
     let whole = CONSTS.iter().find(|(v, _)| *v == text).map(|(_, key)| *key).or_else(|| enum_key(text));
+    if let Some((key, tail)) = TAILED.iter().find_map(|(v, key)| text.strip_prefix(v).and_then(|t| t.strip_prefix(" \u{b7} ")).map(|t| (*key, t))) {
+        return format!("{} \u{b7} {tail}", get(lang, key).0);
+    }
     match whole {
         Some(key) => get(lang, key).0,
         None if lang == Lang::Zh => text.to_string(),
@@ -161,7 +171,7 @@ mod tests {
 
     #[test]
     fn every_paired_constant_matches_its_key_in_chinese() {
-        for (v, key) in CONSTS {
+        for (v, key) in CONSTS.iter().chain(TAILED) {
             assert_eq!(get(Lang::Zh, *key), (v.to_string(), true), "{key:?}");
         }
     }
@@ -194,6 +204,21 @@ mod tests {
         let joined = format!("{} · 0xab", eravon_export::seam::MISSING_LISTING);
         assert_eq!(library(Lang::En, &joined), joined);
         assert_eq!(library(Lang::Zh, eravon_export::seam::MISSING_LISTING), eravon_export::seam::MISSING_LISTING);
+    }
+
+    #[test]
+    fn a_deployed_note_keeps_its_transaction_in_either_language() {
+        let note = format!("{} \u{b7} 0xab", eravon_watch::send::DEPLOYED_NOTE);
+        assert_eq!(library(Lang::Zh, &note), note);
+        let en = library(Lang::En, &note);
+        assert_eq!(en, format!("{} \u{b7} 0xab", get(Lang::En, crate::house::i18n::Key::OrdersNoteDeployed).0), "victim: a seller who cannot find the deployment a bumped send landed");
+    }
+
+    #[test]
+    fn an_opening_waiting_on_its_send_keeps_the_transaction_in_either_language() {
+        let why = format!("{} \u{b7} 0xcd", eravon_orders::status::SENT_SAYS);
+        assert_eq!(library(Lang::Zh, &why), why);
+        assert_eq!(library(Lang::En, &why), format!("{} \u{b7} 0xcd", get(Lang::En, crate::house::i18n::Key::OrdersSentAny).0), "victim: a seller reading in English who cannot see which transaction the opening waits on");
     }
 
     #[test]

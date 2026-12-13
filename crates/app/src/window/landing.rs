@@ -24,7 +24,7 @@ impl Win {
             }
             let Some(n) = crate::house::notice::landed::of_landed(&o) else { continue };
             let view = self.task_away(kind).then(|| vec![(t(Key::NavLook).to_string(), eravon_ui::toast::Act::Tag(kind as u64))]).unwrap_or_default();
-            self.toasts.say_keys(n.head, "", "", super::notice_tone(n.tone), now, view);
+            self.toasts.say_keys(n.head, "", "", super::house::notice_tone(n.tone), now, view);
         }
 
         for k in crate::task::Kind::ALL.into_iter().filter(|k| landing::goes_back(*k, Back::Said)) {

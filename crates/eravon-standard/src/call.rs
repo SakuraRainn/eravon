@@ -148,6 +148,89 @@ pub fn erc20_approve(token: &str, spender: &str, amount: &[u8; 32]) -> R<Call> {
 }
 
 
+pub const ROUTER_ITSELF: &str = "0x0000000000000000000000000000000000000002";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Single {
+    pub token_in: String,
+    pub token_out: String,
+    pub fee: u32,
+    pub amount_in: [u8; 32],
+}
+
+fn single_head(s: &Single) -> R<(Val, Val)> {
+    Ok((Val::Addr(order::addr_of("付出的币", &s.token_in)?), Val::Addr(order::addr_of("换得的币", &s.token_out)?)))
+}
+
+fn nonzero(amount: &[u8; 32]) -> R<()> {
+    if amount.iter().all(|b| *b == 0) {
+        return Err(Fault::Form("兑换的数额不许为零".into()));
+    }
+    Ok(())
+}
+
+pub fn uni_quote(quoter: &str, s: &Single) -> R<Call> {
+    nonzero(&s.amount_in)?;
+    let (a, b) = single_head(s)?;
+    let data = with(sol::UNI_QUOTE, &[Val::Tuple(vec![a, b, Val::B32(s.amount_in), Val::u64(u64::from(s.fee)), Val::u64(0)])])?;
+    Ok(Call { to: order::addr_norm("报价合约", quoter)?, data })
+}
+
+pub fn uni_quoted(out: &[u8]) -> R<([u8; 32], u64)> {
+    let v = abi::decode(&abi::tuple_types(sol::UNI_QUOTE_RETURNS)?, out)?;
+    let amount = v.first().ok_or_else(|| Fault::Abi("报价答缺数额".into()))?.word()?;
+    let gas = v.get(3).ok_or_else(|| Fault::Abi("报价答缺估气".into()))?.word()?;
+    let small = if gas[..24].iter().any(|b| *b != 0) { u64::MAX } else { u64::from_be_bytes(gas[24..].try_into().unwrap_or([0u8; 8])) };
+    Ok((amount, small))
+}
+
+pub fn uni_swap_step(s: &Single, recipient: &str, min_out: &[u8; 32]) -> R<Vec<u8>> {
+    nonzero(&s.amount_in)?;
+    let (a, b) = single_head(s)?;
+    with(sol::UNI_SWAP, &[Val::Tuple(vec![a, b, Val::u64(u64::from(s.fee)), Val::Addr(order::addr_of("收款人", recipient)?), Val::B32(s.amount_in), Val::B32(*min_out), Val::u64(0)])])
+}
+
+pub fn uni_unwrap_step(min_out: &[u8; 32], recipient: &str) -> R<Vec<u8>> {
+    with(sol::UNI_UNWRAP, &[Val::B32(*min_out), Val::Addr(order::addr_of("收款人", recipient)?)])
+}
+
+pub fn uni_self_permit_step(token: &str, p: &Permit) -> R<Vec<u8>> {
+    let (v, r, s) = permit_vrs(&p.sig)?;
+    with(sol::UNI_SELF_PERMIT, &[Val::Addr(order::addr_of("币", token)?), Val::B32(p.value), Val::u64(p.deadline), Val::u64(v), Val::B32(r), Val::B32(s)])
+}
+
+pub fn uni_multicall(router: &str, deadline: u64, steps: Vec<Vec<u8>>) -> R<Call> {
+    if steps.is_empty() {
+        return Err(Fault::Form("路由的一笔至少要一步".into()));
+    }
+    let data = with(sol::UNI_MULTICALL, &[Val::u64(deadline), Val::Arr(steps.into_iter().map(Val::Bytes).collect())])?;
+    Ok(Call { to: order::addr_norm("路由合约", router)?, data })
+}
+
+pub fn weth_deposit(weth: &str) -> R<Call> {
+    Ok(Call { to: order::addr_norm("WETH", weth)?, data: view(sol::WETH_DEPOSIT)? })
+}
+
+pub fn weth_withdraw(weth: &str, amount: &[u8; 32]) -> R<Call> {
+    nonzero(amount)?;
+    Ok(Call { to: order::addr_norm("WETH", weth)?, data: with(sol::WETH_WITHDRAW, &[Val::B32(*amount)])? })
+}
+
+fn permit_vrs(sig: &[u8]) -> R<(u64, [u8; 32], [u8; 32])> {
+    if sig.len() != 65 {
+        return Err(Fault::Form(format!("permit 签名要 65 字节,给的是 {}", sig.len())));
+    }
+    let mut r = [0u8; 32];
+    let mut s = [0u8; 32];
+    r.copy_from_slice(&sig[..32]);
+    s.copy_from_slice(&sig[32..64]);
+    let v = match sig[64] {
+        0 | 1 => u64::from(sig[64]) + 27,
+        x => u64::from(x),
+    };
+    Ok((v, r, s))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permit {
     pub owner: String,
@@ -176,17 +259,7 @@ fn permit_nonce(nonce: &[u8; 32]) -> Vec<u8> {
 
 
 pub fn erc20_permit(token: &str, p: &Permit) -> R<Call> {
-    if p.sig.len() != 65 {
-        return Err(Fault::Form(format!("permit 签名要 65 字节,给的是 {}", p.sig.len())));
-    }
-    let mut r = [0u8; 32];
-    let mut s = [0u8; 32];
-    r.copy_from_slice(&p.sig[..32]);
-    s.copy_from_slice(&p.sig[32..64]);
-    let v = match p.sig[64] {
-        0 | 1 => u64::from(p.sig[64]) + 27,
-        x => u64::from(x),
-    };
+    let (v, r, s) = permit_vrs(&p.sig)?;
     let data = with(
         sol::ERC20_PERMIT,
         &[
@@ -481,6 +554,33 @@ mod tests {
     use super::*;
 
     const INST: &str = "0x9c7e62ac34d50b936ad58dfd1a1a895eaf52098f";
+
+    #[test]
+    fn a_swap_of_nothing_is_never_built_since_the_router_reads_zero_as_its_own_balance() {
+        let one = |n: u64| {
+            let mut w = [0u8; 32];
+            w[24..].copy_from_slice(&n.to_be_bytes());
+            w
+        };
+        let s = Single { token_in: INST.into(), token_out: "0x00000000000000000000000000000000000000b1".into(), fee: 500, amount_in: [0u8; 32] };
+        assert!(uni_quote(INST, &s).is_err(), "victim: one whose swap of zero would spend the router's whole balance");
+        assert!(uni_swap_step(&s, INST, &one(1)).is_err());
+        assert!(weth_withdraw(INST, &[0u8; 32]).is_err());
+        let s = Single { amount_in: one(7), ..s };
+        let step = uni_swap_step(&s, ROUTER_ITSELF, &one(5)).expect("built");
+        let back = abi::decode(&abi::tuple_types("((address,address,uint24,address,uint256,uint256,uint160))").expect("types"), &step[4..]).expect("decodes");
+        let cols = back[0].items().expect("tuple");
+        assert_eq!(cols[2].small().expect("fee"), 500);
+        assert_eq!(cols[4].word().expect("in"), one(7));
+        let m = uni_multicall(INST, 99, vec![step.clone(), uni_unwrap_step(&one(5), INST).expect("unwrap")]).expect("multicall");
+        assert_eq!(&m.data[..4], &sol::UNI_MULTICALL.selector());
+        let got = abi::decode(&abi::tuple_types("(uint256,bytes[])").expect("types"), &m.data[4..]).expect("decodes");
+        assert_eq!(got[1].items().expect("steps").len(), 2);
+        let mut answer = one(42).to_vec();
+        answer.extend_from_slice(&[0u8; 64]);
+        answer.extend_from_slice(&one(120_000));
+        assert_eq!(uni_quoted(&answer).expect("reads"), (one(42), 120_000));
+    }
 
     fn carries(c: &Call, sig: &[u8]) -> bool {
         c.data.windows(sig.len()).any(|w| w == sig)

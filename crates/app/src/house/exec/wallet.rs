@@ -15,6 +15,15 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             Ok(format!("wl-reload · {table}"))
         }
         Step::WlSend => send(sh, a),
+        Step::FlowDeposit => crate::house::cross::deposit(sh, a),
+        Step::FlowNext => crate::house::cross::next(sh, a),
+        Step::FlowList if a.opt("tx").is_some() => find(sh, a),
+        Step::FlowList => {
+            let scan = a.opt("scan") == Some("true");
+            sh.load_flows(scan);
+            sh.desk.tr.push(Step::FlowList, eravon_literals::trace::Feature::P9, if scan { "scan".to_string() } else { "judge".to_string() });
+            Ok(Step::FlowList.name().to_string())
+        }
         Step::WlFormerMove => former_move(sh, a),
         Step::WlAll => all(sh, a),
         Step::WlVaultSetup => vault_setup(sh, a),
@@ -27,9 +36,23 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         },
         Step::WlFund => fund(sh, a),
         Step::WlFundOwn => fund_own(sh, a),
-        Step::WlSheet | Step::WlTx | Step::WlCopy => local(sh, a),
-        _ => return None,
+        Step::WlSheet | Step::WlTx | Step::WlTxs | Step::WlCopy => local(sh, a),
+        _ => return crate::house::swap::run(sh, a),
     })
+}
+
+fn find(sh: &mut Shell, a: &Act) -> Said {
+    let tx = a.arg("tx")?.trim().to_ascii_lowercase();
+    if tx.len() != 66 || !tx.starts_with("0x") || !tx[2..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("E_ARG:交易号要是 0x 加六十四位十六进制:{tx}"));
+    }
+    let chain = a.arg("from-chain")?.trim().parse::<u64>().map_err(|_| "E_ARG:from-chain 要链号".to_string())?;
+    if !crate::house::sync::chains_of(&sh.desk.data, &sh.desk.addr, crate::house::sync::ALL).contains(&chain) {
+        return Err(format!("{}:{chain}", eravon_cli::deskops::chain::E_CHAIN_NOT_ADDED));
+    }
+    sh.load_flows_finding(chain, tx.clone());
+    sh.desk.tr.push(Step::FlowList, eravon_literals::trace::Feature::P9, format!("find {chain} {tx}"));
+    Ok(Step::FlowList.name().to_string())
 }
 
 fn chain_asked(sh: &Shell, a: &Act) -> Result<u64, String> {
@@ -53,7 +76,26 @@ pub(crate) fn coin_asked(w: &crate::house::wallet::Wallet, a: &Act) -> Result<(u
     Ok((chain, token))
 }
 
+fn txs(sh: &mut Shell, a: &Act) -> Said {
+    if sh.desk.sh.wallet.is_none() {
+        return Err("先打开钱包页".to_string());
+    }
+    let now = sh.desk.now();
+    match a.opt("open") {
+        Some("true") => sh.desk.wl_txs = Some(crate::house::home::Find::week(now)),
+        Some("false") => sh.desk.wl_txs = None,
+        _ => {
+            let f = sh.desk.wl_txs.as_mut().ok_or_else(|| "先打开更多交易记录".to_string())?;
+            *f = crate::house::home::Find { q: a.opt("q").unwrap_or_default().to_string(), from: a.opt("from").unwrap_or_default().to_string(), to: a.opt("to").unwrap_or_default().to_string() };
+        }
+    }
+    Ok(sh.desk.wl_txs.as_ref().map_or_else(|| "更多交易记录 · 收起".to_string(), |f| format!("{} · {} · {}", f.q, f.from, f.to)))
+}
+
 fn local(sh: &mut Shell, a: &Act) -> Said {
+    if a.step == Step::WlTxs {
+        return txs(sh, a);
+    }
     let wl = sh.desk.sh.wallet.as_mut().ok_or_else(|| "先打开钱包页".to_string())?;
     if a.step == Step::WlTx && a.opt("open") == Some("false") {
         wl.open_tx = None;
@@ -67,7 +109,9 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
                 if sh.desk.wl_form.on.as_ref() != Some(&on) {
                     sh.desk.wl_form = crate::house::desk::WlForm { on: Some(on), ..Default::default() };
                     sh.desk.wl_again.clear();
+                    sh.desk.wl_from = None;
                 }
+                sh.load_book();
                 let wl = sh.desk.sh.wallet.as_mut().ok_or_else(|| "先打开钱包页".to_string())?;
                 wl.sheet = true;
                 if wl.said.as_ref().is_some_and(|s| s.tone == crate::house::seller::Tone::Bad) {
@@ -78,6 +122,7 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
                 wl.sheet = false;
                 sh.desk.wl_form = crate::house::desk::WlForm::default();
                 sh.desk.wl_again.clear();
+                sh.desk.wl_from = None;
                 "false".to_string()
             }
         }
@@ -111,9 +156,10 @@ fn all(sh: &mut Shell, a: &Act) -> Said {
     let token = a.opt("token").filter(|x| !x.is_empty()).map(str::to_string);
     let to = a.opt("to").unwrap_or_default().trim().to_string();
     let fill = a.opt("fill") != Some("false");
+    let seller = sh.desk.seat() == crate::house::shell::Seat::Seller;
     sh.desk.wl_all_fill = fill;
     let go = sh.spawn_wallet_at(Site::Sheet("wallet-all"), crate::house::flow::Ask::Asked, move |_s, data, me, mut w, _t| {
-        w.read_all(data, me, chain, token.as_deref(), &to);
+        w.read_all(data, me, chain, token.as_deref(), &to, seller);
         w
     });
     if !go && fill {
@@ -243,35 +289,96 @@ fn former_move(sh: &mut Shell, a: &Act) -> Said {
     Ok(said)
 }
 
+pub const SEND_FLAGS: [&str; 12] = ["to", "token", "units-text", "send", "wait", "table", "gas-limit", "max-fee", "priority-fee", "endpoint", "roots", "proxy"];
+
+pub(crate) fn flags_of(a: &Act) -> Result<eravon_cli::shared::Flags, String> {
+    eravon_cli::shared::Flags::read(&send_argv(a)).map_err(|m| format!("{m:?}"))
+}
+
+fn send_argv(a: &Act) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut put = |k: &str, x: &str| {
+        v.push(format!("--{k}"));
+        v.push(x.to_string());
+    };
+    for (k, x) in &a.args {
+        if SEND_FLAGS.contains(&k.as_str()) && !(k == "token" && x.trim().is_empty()) {
+            put(k, x.trim());
+        }
+    }
+    if let Some(x) = a.opt("again").or(a.opt("to-again")) {
+        put("to-again", x.trim());
+    }
+    match (a.opt("units"), a.opt("amount")) {
+        (Some(u), _) => put("amount", u.trim()),
+        (None, Some(x)) if x != "all" => put("amount-text", x.trim()),
+        _ => {}
+    }
+    if a.opt("send").is_none() {
+        put("send", "true");
+    }
+    v
+}
+
+
+pub(crate) fn vouched(data: &str, me: &str, to: &str) -> bool {
+    let book = eravon_orders::label::all(data, me).unwrap_or_default();
+    let seats: Vec<String> = crate::house::addrbook::seats_here().into_iter().map(|(k, ..)| k).collect();
+    eravon_addrbook::vouched(to, &book, &seats)
+}
+
 fn send(sh: &mut Shell, a: &Act) -> Said {
+    let headless = a.opt("send").is_some();
+    let seat = sh.desk.seat();
+    let me = crate::house::shell::current_key(&sh.desk.data, seat).unwrap_or_default();
+    if headless && sh.desk.sh.wallet.is_none() {
+        sh.desk.sh.wallet = Some(crate::house::wallet::Wallet { me: me.to_ascii_lowercase(), ..Default::default() });
+    }
     if sh.desk.sh.wallet.is_none() {
         return Err("先打开钱包页".to_string());
     }
-    let token = a.opt("token").filter(|x| !x.is_empty()).map(str::to_string);
-    let amount = match a.arg("amount")?.as_str() {
-        "all" => eravon_wallet::send::Amount::All,
-        x => eravon_wallet::send::Amount::Of(x.to_string()),
-    };
     let to = a.arg("to")?.trim().to_string();
-    let chain = chain_asked(sh, a)?;
-    let seat = sh.desk.seat();
-    let again = (seat == Seat::Seller).then(|| a.opt("again").unwrap_or_default().trim().to_string());
-    let me = crate::house::shell::current_key(&sh.desk.data, seat).unwrap_or_default();
-    let why = sh.write_why(crate::house::shell::Write::Chain(chain)).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
-    let asked = sh.desk.sh.wallet.as_ref().map_or(Ok(()), |w| crate::house::asked(w.send_plan(&me, token.as_deref(), &amount, &to, again.as_deref()))).and_then(|()| why.map_or(Ok(()), Err));
-    if let Err(e) = asked {
-        let line = format!("{} · {}", e.name, e.detail);
-        sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
-        if let Some(w) = sh.desk.sh.wallet.as_mut() {
-            w.said = Some(e);
+    let chain = match (headless, a.opt("chain").map(str::trim).filter(|x| !x.is_empty())) {
+        (true, Some(x)) => x.parse::<u64>().map_err(|_| format!("chain 要链号,给的是 {x:?}"))?,
+        (true, None) => crate::house::coin::here(&sh.desk.data, &me),
+        (false, _) => chain_asked(sh, a)?,
+    };
+    let flags = flags_of(a)?;
+    if headless && eravon_cli::send::asked(&flags) {
+        let (inline, file) = eravon_cli::shared::nodes_given(&flags);
+        let why = if inline.is_empty() && file.is_none() { sh.send_why(chain) } else { sh.send_why_reached(chain) };
+        if let Some(w) = why {
+            return Err(format!("E_APP_WRITE:{w}"));
         }
-        return Ok(line);
     }
-    sh.desk.retry_on(crate::task::Kind::Wallet, a.clone());
-    let say = if matches!(amount, eravon_wallet::send::Amount::All) { "all".to_string() } else { a.opt("amount").unwrap_or_default().to_string() };
+    let seller = seat == Seat::Seller;
+    let vouched = vouched(&sh.desk.data, &me, &to);
+    if !headless {
+        let token = a.opt("token").filter(|x| !x.is_empty());
+        let amount = match a.opt("amount").unwrap_or("all") {
+            "all" => eravon_wallet::send::Amount::All,
+            x => eravon_wallet::send::Amount::Of(x.to_string()),
+        };
+        let again = (seller && !vouched).then(|| a.opt("again").unwrap_or_default().trim().to_string());
+        let why = sh.write_why(crate::house::shell::Write::Chain(chain)).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
+        let asked = sh.desk.sh.wallet.as_ref().map_or(Ok(()), |w| crate::house::asked(w.send_plan(&me, token, &amount, &to, again.as_deref()))).and_then(|()| why.map_or(Ok(()), Err));
+        if let Err(e) = asked {
+            let line = format!("{} · {}", e.name, e.detail);
+            sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
+            if let Some(w) = sh.desk.sh.wallet.as_mut() {
+                w.said = Some(e);
+            }
+            return Ok(line);
+        }
+        sh.desk.retry_on(crate::task::Kind::Wallet, a.clone());
+    }
+    let say = a.opt("units").or(a.opt("amount")).unwrap_or("all").to_string();
     sh.spawn_wallet_at(Site::Sheet("wallet-send"), true, move |s, data, me, mut w, t| {
         let t = *t;
-        w.transfer(s, data, me, chain, token.as_deref(), &amount, &to, again.as_deref(), &move || t.live());
+        if headless && w.me.is_empty() {
+            w.me = me.to_ascii_lowercase();
+        }
+        w.transfer(s, data, me, chain, &flags, seller, vouched, &move || t.live());
         w
     });
     sh.desk.tr.push(Step::WlSend, eravon_wallet::mark::FEATURE, say.clone());

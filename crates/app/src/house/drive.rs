@@ -93,9 +93,8 @@ fn run_steps(script: &[u8], r: &Run<'_>) -> Result<Driven, String> {
         _ => return Err("脚本上要有一张 steps 表".to_string()),
     };
     crate::house::i18n::set(r.lang);
-    eravon_vault::records::bind(r.data).map_err(|f| format!("{} · {}", f.said(), f.tail()))?;
     clock_on(0, "unlock");
-    let booted = boot(r);
+    let booted = booted(r);
     clock_off();
     let mut sh = booted?;
     crate::house::notice::log::turn(&mut sh);
@@ -151,8 +150,19 @@ fn run_steps(script: &[u8], r: &Run<'_>) -> Result<Driven, String> {
     Ok(Driven { shell: sh, path, first, write, gate, menu, shown: d.shown })
 }
 
-fn boot(r: &Run<'_>) -> Result<Shell, String> {
+pub(crate) fn booted(r: &Run<'_>) -> Result<Shell, String> {
+    eravon_vault::records::bind(r.data).map_err(|f| format!("{} · {}", f.said(), f.tail()))?;
+    boot(r, false)
+}
+
+pub(crate) fn booted_one(r: &Run<'_>) -> Result<Shell, String> {
+    eravon_vault::records::bind(r.data).map_err(|f| format!("{} · {}", f.said(), f.tail()))?;
+    boot(r, true)
+}
+
+fn boot(r: &Run<'_>, one_act: bool) -> Result<Shell, String> {
     let mut sh = boot_bare();
+    sh.desk.one_act = one_act;
     sh.desk.data = r.data.to_string();
     sh.desk.session = eravon_vault::session::Session::locked(r.data);
     sh.desk.clock = Some(r.now);
@@ -172,6 +182,9 @@ fn boot(r: &Run<'_>) -> Result<Shell, String> {
             Applied::Trouble(f) => return Err(format!("开局口令没过:{} · {}", f.said(), f.tail())),
             other => return Err(format!("开局口令没过:{other:?}")),
         }
+        settle(&mut sh, r.budget_ms.max(1));
+    } else if sh.unlocked() {
+        sh.after_unlock();
         settle(&mut sh, r.budget_ms.max(1));
     }
     Ok(sh)
@@ -277,12 +290,15 @@ fn page(sh: &mut Shell, r: &Run<'_>, act: Action, st: &In) -> Result<String, Str
 }
 
 pub(crate) fn applied(sh: &mut Shell, f: Fam) -> Applied {
+    if matches!(f, Fam::CancelUpdate) && !crate::cli_local::update_cancellable(sh) {
+        return Applied::Update(crate::update::Did::Nothing);
+    }
     let got = crate::action::apply_settled(sh, f);
     crate::house::notice::log::applied(sh, &got);
     got
 }
 
-fn house_said(sh: &mut Shell, a: Act) -> Result<String, String> {
+pub(crate) fn house_said(sh: &mut Shell, a: Act) -> Result<String, String> {
     let before = sh.desk.sh.toasts.clone();
     match applied(sh, Fam::House(a)) {
         Applied::House(said) => {
@@ -347,7 +363,7 @@ fn door_wait(sh: &mut Shell, r: &Run<'_>, st: &In) -> Result<String, String> {
     }
     let start = r.door_tallied.get().min(sh.door_answered);
     let until = std::time::Instant::now() + std::time::Duration::from_millis(r.budget_ms.max(1));
-    while (sh.door_answered - start < n || sh.door_doing.is_some()) && !crate::house::approve::holding(sh) && std::time::Instant::now() < until {
+    while (sh.door_answered - start < n || sh.door_doing.is_some() || sh.desk.door_local.is_some()) && !crate::house::approve::card_held(sh) && std::time::Instant::now() < until {
         settle(sh, 20);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -388,6 +404,9 @@ fn settings_asks(m: &mut [(&'static str, Out)], n: u64) {
 pub fn page_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
     let mut m = sh.desk.sh.rows();
     settings_asks(&mut m, sh.settings.log_asks());
+    if sh.desk.sh.addrbook.is_some() {
+        m.push(("addrbook", Out::O(crate::house::shown::addrbook::shown(sh))));
+    }
     m
 }
 
@@ -414,10 +433,17 @@ pub fn settings_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
     ));
     let keys = &sh.machine.rest_keys.0;
     let keyed = |b: &str| eravon_chain::rest::service_key(b).is_some_and(|svc| keys.iter().any(|(k, v)| k.eq_ignore_ascii_case(&svc) && !v.is_empty()));
-    m.push(("homeChains", Out::A(sh.settings.chains.iter().map(|c| Out::O(vec![("chainId", Out::N(c.chain_id)), ("fromBlock", Out::N(c.from_block)), ("name", Out::S(sh.house_chain_named(c.chain_id))), ("nodes", Out::A(c.nodes.iter().map(|x| Out::S(x.clone())).collect())), ("rest", Out::A(c.rest.iter().map(|b| Out::O(vec![("base", Out::S(b.clone())), ("keyHere", Out::B(keyed(b)))])).collect())), ("removable", match crate::action::chain::removable(sh, c.chain_id) {
-        Ok(()) => Out::B(true),
-        Err(k) => Out::S(k.word().to_string()),
-    }), ("standing", Out::S(c.standing.word().to_string()))])).collect())));
+    let lang = crate::lang::lang();
+    m.push(("homeChains", Out::A(sh.settings.chains.iter().map(|c| {
+        let mut row = vec![("chainId", Out::N(c.chain_id)), ("fromBlock", Out::N(c.from_block))];
+        row.extend(crate::house::shown::settings::chain_says(sh, lang, c.chain_id));
+        row.extend([("name", Out::S(sh.house_chain_named(c.chain_id))), ("nodes", Out::A(c.nodes.iter().map(|x| Out::S(x.clone())).collect())), ("rest", Out::A(c.rest.iter().map(|b| Out::O(vec![("base", Out::S(b.clone())), ("keyHere", Out::B(keyed(b)))])).collect())), ("removable", match crate::action::chain::removable(sh, c.chain_id) {
+            Ok(()) => Out::B(true),
+            Err(k) => Out::S(k.word().to_string()),
+        }), ("standing", Out::S(c.standing.word().to_string()))]);
+        row.sort_by_key(|(k, _)| *k);
+        Out::O(row)
+    }).collect())));
     m
 }
 
@@ -441,10 +467,18 @@ pub fn rows(d: &Driven) -> Vec<(&'static str, Out)> {
         slot.1 = b.rows_on(sh.desk.bo_sheet);
     }
     m.push(("queue", sh.desk.sh.queue.as_ref().map_or(Out::O(Vec::new()), |p| p.rows())));
+    let lang = crate::lang::lang();
+    m.push(("swap", crate::house::shown::swap::view(sh, lang).map_or(Out::Null, |v| v.out(lang))));
+    m.push(("swapFlows", crate::house::swap::flows_out(sh, lang)));
+    m.push(("crossKey", crate::house::cross::key_out(sh, lang)));
+    m.push(("walletMore", crate::house::cross::more_out(sh, lang)));
+    m.push(("walletTxs", crate::house::shown::wallet::txs_sheet_out(sh, lang)));
+    m.push(("crossSheet", crate::house::cross::shown_out(sh, lang)));
     m.push(("first", d.first.clone()));
     m.push(("gate", d.gate.clone()));
     m.push(("idMenu", d.menu.clone()));
     m.extend(settings_rows(sh));
+    m.push(("update", Out::O(crate::cli_local::update_rows(sh))));
     m.push(("cliPasses", cli::rows(sh, &d.shown)));
     m.push((
         "door",
@@ -471,12 +505,16 @@ fn feature_of(sh: &Shell, act: Action) -> eravon_literals::trace::Feature {
         eravon_literals::trace::Feature::S9
     } else if what.starts_with("pe-") || what.starts_with("pd-") || what == seam::STEP_GOODS_SEARCH {
         eravon_goods::mark::FEATURE
+    } else if what.starts_with(seam::FLOW_STEP_PREFIX) {
+        eravon_literals::trace::Feature::P9
     } else if what.starts_with(seam::WL_STEP_PREFIX) {
         eravon_wallet::mark::FEATURE
     } else if what == seam::STEP_EX_RUN && sh.desk.sh.export.as_ref().is_some_and(|e| e.tab == crate::house::export::Tab::Statement) {
         eravon_statement::mark::FEATURE
     } else if what.starts_with(seam::EX_STEP_PREFIX) {
         eravon_export::mark::FEATURE
+    } else if what.starts_with(seam::BOOK_STEP_PREFIX) {
+        eravon_literals::trace::Feature::H6
     } else if what.starts_with(seam::PL_STEP_PREFIX) {
         crate::house::mark::FEATURE_P1
     } else if what.starts_with(seam::BO_STEP_PREFIX) {

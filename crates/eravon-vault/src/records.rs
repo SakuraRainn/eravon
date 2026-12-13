@@ -264,3 +264,20 @@ mod tests {
         }
     }
 }
+
+pub(crate) fn logical_of(f: &crate::local::Found, bytes: &[u8], key: &crate::keybox::LocalKey) -> Result<String, Fault> {
+    match crate::records::logical_under(&f.rel, crate::records::envelope_on_disk(&f.at, key))? {
+        Some(l) => Ok(l),
+        None => crate::local::logical_rel(f.doc, &f.rel, bytes),
+    }
+}
+
+pub(crate) fn held_name(whose: &crate::local::Whose, logical: &str) -> String {
+    let home = match whose {
+        crate::local::Whose::Machine => "machine".to_string(),
+        crate::local::Whose::Loose => "loose".to_string(),
+        crate::local::Whose::Kept { n } => format!("kept-{n}"),
+        crate::local::Whose::Seat { id, seat } | crate::local::Whose::Left { id, seat } => format!("{id}-{}", seat.as_str()),
+    };
+    format!("{home}|{logical}")
+}

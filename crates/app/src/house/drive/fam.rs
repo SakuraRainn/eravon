@@ -63,6 +63,7 @@ pub(crate) fn fam_of(sh: &mut Shell, act: Action, st: &In) -> Option<Result<Opti
             Action::SetSwitch => Fam::SwitchIdentity { id: id_of(&arg(st, "a")?)? },
             Action::SetRename => Fam::NameIdentity { id: id_of(&arg(st, "a")?)?, label: opt(st, "label") },
             Action::SetRemove => Fam::DeleteIdentity { id: id_of(&arg(st, "a")?)?, pin: secret(st, "pin")? },
+            Action::SetPrimary => Fam::SetPrimary { id: id_of(&arg(st, "a")?)?, pin: secret(st, "pin")? },
             Action::SetAutolock => {
                 let on = match opt(st, "on").as_str() {
                     "" => sh.machine.auto_lock,
@@ -79,6 +80,12 @@ pub(crate) fn fam_of(sh: &mut Shell, act: Action, st: &In) -> Option<Result<Opti
             Action::ReadCliPath => Fam::ReadCliPath,
             Action::SetCliPath => Fam::SetCliPath { on: on_off(&arg(st, "v")?)? },
             Action::SetCliDesktop => Fam::SetCliDesktop { on: on_off(&arg(st, "v")?)? },
+            Action::UpdateCheck => Fam::CheckUpdate,
+            Action::UpdateFetch => Fam::FetchUpdate,
+            Action::UpdateCancel => Fam::CancelUpdate,
+            Action::UpdateInstall => Fam::OpenUpdate,
+            Action::SetUpdateCheck => Fam::SetUpdateCheck { on: on_off(&arg(st, "v")?)? },
+            Action::SetUpdateFetch => Fam::SetUpdateFetch { on: on_off(&arg(st, "v")?)? },
             Action::SetCliAnchor => {
                 let v = arg(st, "v")?;
                 let to = crate::machine::CliAnchor::ALL.into_iter().find(|x| x.as_str() == v).ok_or_else(|| format!("v 只认 send 或 queue:{v}"))?;
@@ -102,7 +109,8 @@ pub(crate) fn fam_of(sh: &mut Shell, act: Action, st: &In) -> Option<Result<Opti
                 let num = |k: &str| -> Result<Option<u64>, String> { opt(st, k).trim().parse::<u64>().map(Some).or_else(|_| if opt(st, k).trim().is_empty() { Ok(None) } else { Err(format!("{k} 要整数")) }) };
                 let pick = |k: &str| Some(opt(st, k)).filter(|x| !x.trim().is_empty());
                 let nodes = eravon_cli::deskops::home::nodes_of(&opt(st, "nodes"));
-                let cells = eravon_cli::deskops::chain::cells_of(pick("preset").as_deref(), num("chain")?, pick("label").as_deref(), num("from")?, &nodes, pick("token").as_deref()).map_err(|n| format!("{} · {}", n.name, n.detail()))?;
+                let coins = eravon_cli::deskops::home::nodes_of(&opt(st, "coins"));
+                let cells = eravon_cli::deskops::chain::cells_of(pick("preset").as_deref(), pick("kind").as_deref(), num("chain")?, pick("label").as_deref(), num("from")?, &nodes, pick("token").as_deref(), &coins).map_err(|n| format!("{} · {}", n.name, n.detail()))?;
                 if act == Action::SetChainAdd { Fam::AddChain { cells } } else { Fam::CheckChain { cells } }
             }
             Action::SetChainRemove => Fam::RemoveChain { chain: arg(st, "chain")? },

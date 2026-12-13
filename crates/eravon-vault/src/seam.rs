@@ -48,6 +48,7 @@ pub const V_REBUILD: &str = "vault-rebuild";
 pub const V_NEW_KEY: &str = "vault-new-key";
 pub const V_SWITCH: &str = "vault-switch";
 pub const V_REMOVE: &str = "vault-remove";
+pub const V_PRIMARY: &str = "vault-primary";
 pub const V_RESET: &str = "vault-reset";
 pub const V_PHRASE: &str = "vault-phrase";
 pub const V_MIGRATE: &str = "vault-migrate";

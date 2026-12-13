@@ -120,14 +120,6 @@ pub(super) fn pending_void(c: &Ctx, f: &Flags) -> R<Out> {
     Ok(ok(vec![("instance", Out::S(done.instance)), ("note", Out::S(done.note))]))
 }
 
-pub(super) fn order_label(c: &Ctx, f: &Flags) -> R<Out> {
-    let who = c.who(f.one("--address"))?;
-    let buyer = f.opt("--buyer").ok_or_else(|| Fault::Arg("要 --buyer".into()))?;
-    let label = f.opt("--label").unwrap_or_default();
-    eravon_orders::label::set(&c.data, &c.writer, c.now, &who, &buyer, &label).map_err(|(token, why)| Fault::Down { layer: "S2", token, why })?;
-    Ok(ok(vec![("buyer", Out::S(buyer)), ("label", Out::S(label))]))
-}
-
 pub(super) fn deliver_save(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let o = order_at(c, &who, &f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?)?;

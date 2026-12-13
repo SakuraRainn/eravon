@@ -38,13 +38,21 @@ pub fn pair(r: &BRow, lang: Lang, v: &str) -> (String, String) {
     crate::house::coin::pair(r.row.chain_id, lang, v, r.row.decimals, &r.row.token)
 }
 
+pub struct HeadCells {
+    pub number: String,
+    pub amount: String,
+    pub placed: String,
+    pub why: Option<String>,
+}
+
+pub fn head_cells(r: &BRow, lang: Lang) -> HeadCells {
+    let why = if r.row.chain.as_ref().is_some_and(|v| v.phase != 0) { state_why(&r.row, lang) } else { None };
+    HeadCells { number: r.row.number.clone(), amount: pair(r, lang, &r.row.amount).0, placed: format!("{} {}", w(lang, Key::BoKvPlaced), super::figure::day_or(r.row.placed)), why }
+}
+
 pub fn head(r: &BRow, lang: Lang) -> (String, String, String, Shade) {
-    let mut sub = format!("{} · {} {}", pair(r, lang, &r.row.amount).0, w(lang, Key::BoKvPlaced), super::figure::day_or(r.row.placed));
-    if r.row.chain.as_ref().is_some_and(|v| v.phase != 0) {
-        if let Some(x) = state_why(&r.row, lang) {
-            sub = format!("{sub} · {x}");
-        }
-    }
+    let c = head_cells(r, lang);
+    let sub = [Some(c.number), Some(c.amount), Some(c.placed), c.why].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let (say, shade) = pre_state(r, lang).unwrap_or_else(|| (state_say(&r.row, lang), state_shade(&r.row)));
     (goods(r, lang), sub, say, shade)
 }
@@ -401,10 +409,11 @@ fn list_row(r: &BRow, lang: Lang) -> Out {
         ("amount", amount(&pair(r, lang, &r.row.amount))),
         ("deadline", s(if r.row.deadline == 0 { String::new() } else { super::figure::day_or(r.row.deadline) })),
         ("instance", s(r.row.instance.clone())),
+        ("number", s(r.row.number.clone())),
         ("lfGap", lf_gap_line(r, lang).map_or(Out::Null, |(x, _)| s(x))),
         ("name", s(list_name(r, lang))),
         ("say", s(say)),
-        ("seller", s(eravon_orders::table::short(&r.seller))),
+        ("seller", s(if r.row.label.is_empty() { eravon_orders::table::short(&r.seller) } else { r.row.label.clone() })),
         ("shade", s(shade.word())),
     ])
 }
@@ -487,8 +496,9 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
     let named = super::order::judge_named(&sh.desk.cand_names.2, o, &judge);
     let mut m: Vec<(&'static str, Out)> = vec![("instance", s(o.instance.clone())), ("tab", s(o.tab.word())), ("sheet", opt(sh.desk.bo_sheet.map(str::to_string)))];
     if let Some(r) = r {
-        let (title, sub, say, shade) = head(r, lang);
-        m.push(("head", obj(vec![("say", s(say)), ("shade", s(shade.word())), ("sub", s(sub)), ("title", s(title))])));
+        let (title, _, say, shade) = head(r, lang);
+        let c = head_cells(r, lang);
+        m.push(("head", obj(vec![("amount", s(c.amount)), ("number", s(c.number)), ("placed", s(c.placed)), ("say", s(say)), ("shade", s(shade.word())), ("title", s(title))])));
         let locked = super::order::past_locked(r.row.past);
         let cause = if locked { None } else { sh.write_cause(crate::house::shell::Write::order(co, r.row.chain_id)) };
         let can = !locked && cause.is_none();
@@ -518,6 +528,10 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
         m.push(("ops", keys(lang, &ops, can, &why, &|_| false, "")));
         m.push(("basics", obj(vec![
             ("deadline", s(super::figure::day_or(r.row.deadline))),
+            ("explorer", opt(eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance))),
+            ("chain", s(crate::house::coin::chain_name(r.row.chain_id, None))),
+            ("instance", s(r.row.instance.clone())),
+            ("number", s(r.row.number.clone())),
             ("goodsDoc", if r.pack.is_some() { s(goods_doc_say(r, lang)) } else { Out::Null }),
             ("goodsMissing", s(w(lang, Key::BoTermsMissing))),
             ("judge", s(jsay)),
@@ -533,6 +547,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
                 _ => Out::Null,
             }),
             ("seller", s(r.seller.clone())),
+            ("sellerLabel", s(r.row.label.clone())),
             ("sellerShort", s(if r.seller.is_empty() { "·".to_string() } else { eravon_orders::table::short(&r.seller) })),
         ])));
         m.push(("details", rows_out(&detail_rows(r, &judge, lang))));
@@ -631,7 +646,7 @@ fn inner_out(sh: &crate::shell::Shell, o: &Open, r: &BRow, inner: crate::house::
     let coin = |x: &str| if x.is_empty() { String::new() } else { crate::house::coin::amount(r.row.chain_id, lang, x, r.row.decimals, &r.row.token, crate::house::coin::Form::Full) };
     match inner {
         Inner::Judge(tab) => obj(vec![("bench", super::case::bench_out(lang, tab, o, r, &coin)), ("kind", s("judge")), ("tab", Out::N(u64::from(tab)))]),
-        Inner::Docs(tab) => obj(vec![("docs", super::case::papers_out(lang, tab, o.papers.as_ref(), &goods(r, lang), &crate::house::orders::row_label(&r.row), &coin)), ("kind", s("docs")), ("tab", Out::N(u64::from(tab)))]),
+        Inner::Docs(tab) => obj(vec![("docs", super::case::papers_out(lang, tab, o.papers.as_ref(), &goods(r, lang), &r.row.number, &coin)), ("kind", s("docs")), ("tab", Out::N(u64::from(tab)))]),
         Inner::History => obj(vec![("history", super::pay::history_out(lang, &r.seller, &o.history, sh.house_in_flight(crate::task::Kind::History))), ("kind", s("history"))]),
         Inner::Lapse => {
             let lapse = o.bench.as_ref().and_then(|b| b.as_ref().ok()).and_then(|b| {
@@ -691,6 +706,7 @@ pub(crate) mod tests {
                 record: "kept".into(),
                 number: "7".into(),
                 buyer: String::new(),
+                party: String::new(),
                 label: String::new(),
                 product: String::new(),
                 amount: "1".into(),
@@ -703,6 +719,7 @@ pub(crate) mod tests {
                 local: None,
                 handed: false,
                 note: String::new(),
+                seen: Default::default(),
                 terms_hash: String::new(),
                 decimals: None,
                 past: false,
@@ -725,7 +742,7 @@ pub(crate) mod tests {
     fn the_cancel_sheet_says_the_fee_once_and_only_the_shortfall_when_short() {
         use crate::house::i18n::Lang;
         let r = row(Word::AwaitPay, 1);
-        let cost = |balance: &str, need: &str| eravon_cli::send::Cost { gas_limit: 21_000, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", balance: balance.into(), need: need.into() };
+        let cost = |balance: &str, need: &str| eravon_cli::send::Cost { gas_limit: 21_000, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", balance: balance.into(), need: need.into(), l1_fee: [0; 32] };
         for lang in [Lang::Zh, Lang::En] {
             let mut o = super::Open::default();
             let (line, short) = super::cancel_line(&r, &o, lang);

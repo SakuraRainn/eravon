@@ -49,15 +49,22 @@ pub fn mark_configured(sh: &mut Shell, chain: u64, n: usize) {
     }
 }
 
-pub fn chains_of(data: &str, addr: &str) -> Vec<u64> {
+pub const ALL: Option<eravon_vault::chains::Kind> = None;
+pub const TRADE: Option<eravon_vault::chains::Kind> = Some(eravon_vault::chains::Kind::Trade);
+
+pub fn chains_of(data: &str, addr: &str, kind: Option<eravon_vault::chains::Kind>) -> Vec<u64> {
     match eravon_vault::store::home_settings(data, addr) {
-        Ok(Some(h)) if !h.chains.is_empty() => h.chains.iter().map(|c| c.chain_id).collect(),
+        Ok(Some(h)) if !h.chains.is_empty() => eravon_vault::chains::of_kind(&h, kind),
         _ => vec![crate::house::coin::here(data, addr)],
     }
 }
 
+pub fn wallet_chains_of(data: &str, addr: &str) -> Vec<u64> {
+    eravon_vault::store::home_settings(data, addr).ok().flatten().map(|h| eravon_vault::chains::wallet_chains(&h)).unwrap_or_default()
+}
+
 pub fn forget(sh: &mut Shell, data: &str, addr: &str, reads: bool, only: Option<u64>) {
-    let chains = chains_of(data, addr);
+    let chains = chains_of(data, addr, ALL);
     if only.is_none() {
         sh.chains_are(&chains);
     }
@@ -377,6 +384,10 @@ pub fn task_key(k: crate::task::Kind) -> crate::house::i18n::Key {
         Kind::Keep => Key::TaskKeep,
         Kind::ChainCheck => Key::TaskChainCheck,
         Kind::ChainGas => Key::TaskChainGas,
+        Kind::Flows => Key::TaskFlows,
+        Kind::UpdateCheck => Key::TaskUpdateCheck,
+        Kind::UpdateFetch => Key::TaskUpdateFetch,
+        Kind::Addrbook => Key::NavAddrbook,
         Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => task_key(k.page_of()),
         k => task_key(k.page_of()),
     }

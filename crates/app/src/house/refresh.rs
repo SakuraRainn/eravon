@@ -69,6 +69,7 @@ pub struct Plan {
     pub cause: Cause,
     pub now: u64,
     pub left: bool,
+    pub wallet: bool,
     session: eravon_vault::session::Session,
     ticket: crate::house::Ticket,
 }
@@ -92,6 +93,7 @@ pub fn plan(s: &eravon_vault::session::Session, data: &str, me: &str, seat: Seat
         cause,
         now,
         left: false,
+        wallet: false,
         session,
         ticket,
     })
@@ -167,7 +169,7 @@ fn keys_of(p: &Plan) -> Result<(Side, Vec<String>), a2::fault::Fault> {
     let refused = |e: eravon_vault::vfault::Fault| a2::fault::Fault::Usage(format!("{}:{}", e.name(), e.detail()));
     match p.seat {
         Seat::Seller => eravon_watch::scan::party_keys(&p.data, &p.me).map(|k| (Side::Seller, k)).map_err(|(n, d)| a2::fault::Fault::Usage(format!("{n}:{d}"))),
-        Seat::Buyer => eravon_vault::keyset::buyer(&p.session, &p.me).map(|b| (Side::Buyer, b.keys)).map_err(refused),
+        Seat::Buyer => eravon_vault::keyset::buyer_all(&p.session, &p.me).map(|b| (Side::Buyer, b.keys)).map_err(refused),
     }
 }
 
@@ -388,8 +390,12 @@ struct Summary {
 }
 
 fn summary(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Result<Summary, a2::fault::Fault> {
-    let sw = eravon_scan::scan::by_keys(t, table, &p.logic, side, keys, 0, a2::seam::Upto::Latest, &[]).map_err(|e| back(&e.name(), e.detail()))?;
-    let cases: Vec<Case> = sw.cases.iter().map(|c| Case { case_id: c.case_id.clone(), instance: c.instance.to_ascii_lowercase(), seller: c.seller.clone(), buyer: c.buyer.clone(), block: c.block, tx: c.tx.clone() }).collect();
+    let (cases, foreign, scan) = if p.wallet {
+        (Vec::new(), 0, "agreed")
+    } else {
+        let sw = eravon_scan::scan::by_keys(t, table, &p.logic, side, keys, 0, a2::seam::Upto::Latest, &[]).map_err(|e| back(&e.name(), e.detail()))?;
+        (sw.cases.iter().map(|c| Case { case_id: c.case_id.clone(), instance: c.instance.to_ascii_lowercase(), seller: c.seller.clone(), buyer: c.buyer.clone(), block: c.block, tx: c.tx.clone() }).collect::<Vec<Case>>(), sw.foreign, sw.agreement)
+    };
     let tokens = tokens_of(&p.data, table.on);
     let mut asks = vec![multi::eth_balance(&p.me).map_err(fault_of)?];
     for tok in &tokens {
@@ -436,26 +442,32 @@ fn summary(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Re
             (c.instance.clone(), code, cols, w)
         })
         .collect();
-    Ok(Summary { cases, foreign: sw.foreign, scan: sw.agreement, balances: Some((native, coins, word)), states })
+    Ok(Summary { cases, foreign, scan, balances: Some((native, coins, word)), states })
 }
 
 fn build(t: &Auto, table: &Table, p: &Plan, side: Side, keys: &[String]) -> Result<Summary, a2::fault::Fault> {
     match p.seat {
         Seat::Seller => {
-            let _ = crate::house::home::Home::open_on(&p.data, &p.me, table.on);
-            let _ = crate::house::seller::Goods::read_on(&p.data, &p.me, table.on, p.now);
-            let _ = eravon_cands::view::list_on(&p.data, &p.me, &eravon_watch::wire_parts(&p.data, &p.me, table.on), &[], p.now, &[]);
-            let _ = crate::house::orders::Orders::table_only_on(&p.data, &p.me, table.on);
-            let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, false);
-            let _ = crate::house::settings::gas_on(&p.data, &p.me, table.on);
+            if !p.wallet {
+                let _ = crate::house::home::Home::open_on(&p.data, &p.me, table.on);
+                let _ = crate::house::seller::Goods::read_on(&p.data, &p.me, table.on, p.now);
+                let _ = eravon_cands::view::list_on(&p.data, &p.me, &eravon_watch::wire_parts(&p.data, &p.me, table.on), &[], p.now, &[]);
+                let _ = crate::house::orders::Orders::table_only_on(&p.data, &p.me, table.on);
+                let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, false);
+                let _ = crate::house::settings::gas_on(&p.data, &p.me, table.on);
+            }
             let mut w = crate::house::wallet::Wallet::open(&p.session, &p.data, &p.me, true);
-            w.read_vault(&p.data, &p.me);
+            if !p.wallet {
+                w.read_vault(&p.data, &p.me);
+            }
         }
         Seat::Buyer => {
             let _ = crate::house::buyer_home::BHome::open_on(&p.session, &p.data, &p.me, table.on);
-            let _ = crate::house::buyer_orders::BOrders::load(&p.session, &p.data, &p.me);
+            if !p.wallet {
+                let _ = crate::house::buyer_orders::BOrders::load(&p.session, &p.data, &p.me);
+                let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, true);
+            }
             let _ = crate::house::wallet::Wallet::open(&p.session, &p.data, &p.me, false);
-            let _ = crate::house::export::Export::open(&p.session, &p.data, &p.me, true);
         }
     }
     summary(t, table, p, side, keys)
@@ -656,7 +668,7 @@ fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
     };
     let balances = sm.balances.map(|(native, coins, w)| Balances { holder: p.me.clone(), native, coins, meta: kept_meta(None, meta(w)) });
     let states: Vec<State> = sm.states.into_iter().map(|(instance, code, columns, w)| State { meta: kept_meta(Some(&instance), meta(w)), instance, code, columns }).collect();
-    if only.is_none() {
+    if only.is_none() && !p.wallet {
         book.cursor = Some(h);
         book.scanned = keys.iter().map(|k| k.to_ascii_lowercase()).collect();
         book.scan = Some(meta(sm.scan));

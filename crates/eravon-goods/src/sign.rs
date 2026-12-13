@@ -33,7 +33,7 @@ impl Signer {
 }
 
 pub fn stale() -> Why {
-    ("E_GOODS_STALE".to_string(), "情况已变,这一手没有执行".to_string())
+    ("E_GOODS_STALE".to_string(), "状态已变化,操作未执行".to_string())
 }
 
 impl Drop for Signer {

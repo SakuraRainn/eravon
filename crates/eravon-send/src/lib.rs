@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod agree;
 pub mod batch;
 pub mod behind;
 pub mod checked;
@@ -34,7 +35,7 @@ pub enum Code {
     ProxyUnreachable,
     ProxyCredentialsMissing,
     ProxyCredentialsRefused,
-
+    ScanRefused,
 }
 
 impl Code {
@@ -42,7 +43,7 @@ impl Code {
         matches!(self, Code::WrongChain)
     }
 
-    pub const ALL: [Code; 25] = [
+    pub const ALL: [Code; 26] = [
         Code::NoEndpoint,
         Code::SettingsShape,
         Code::Unreachable,
@@ -68,6 +69,7 @@ impl Code {
         Code::ProxyUnreachable,
         Code::ProxyCredentialsMissing,
         Code::ProxyCredentialsRefused,
+        Code::ScanRefused,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -97,13 +99,15 @@ impl Code {
             Code::ProxyUnreachable => "PROXY_UNREACHABLE",
             Code::ProxyCredentialsMissing => "PROXY_CREDENTIALS_MISSING",
             Code::ProxyCredentialsRefused => "PROXY_CREDENTIALS_REFUSED",
+            Code::ScanRefused => "SCAN_REFUSED",
         }
     }
 
-    pub const NETWORK: [Code; 18] = [
+    pub const NETWORK: [Code; 19] = [
         Code::Unreachable,
         Code::NoEndpoint,
         Code::Disagree,
+        Code::ScanRefused,
         Code::ChainShape,
         Code::NodeTls,
         Code::ProxyUnreachable,
@@ -133,6 +137,7 @@ pub enum Why {
     Port { node: String },
     NotAddress { node: String },
     NotSpec { node: String },
+    AtChain { chain: u64, why: Box<Why> },
     NoHeadNode { chain: u64 },
     NoTimeNode { chain: u64 },
     NotHeight { node: String, text: String },
@@ -140,10 +145,13 @@ pub enum Why {
     NoTime { node: String },
     NotYetAt { has: String, not_yet: String },
     Differ { count: usize, sources: String },
+    NoHistory { nodes: String },
     WrongChainNode { node: String, serves: u64, chain: u64 },
     BalanceNotText(String),
     BalanceNotQty(String),
     Funds { need: u128, have: u128 },
+    NoNodes,
+    Scan { unanswered: Vec<Why>, refused: Vec<eravon_chain::scan::Refusal> },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -176,6 +184,56 @@ impl Trouble {
 pub enum Note {
     Stage(u8),
     Balance,
+}
+
+pub trait Facts {
+    fn known(&self) -> eravon_chain::scan::Known;
+    fn known_single(&self) -> eravon_chain::scan::Known {
+        self.known()
+    }
+    fn add(&self, runs: &[(Vec<u64>, eravon_chain::scan::Sightings)], thin: &[u64]);
+}
+
+type Added = (Vec<(Vec<u64>, eravon_chain::scan::Sightings)>, Vec<u64>);
+
+pub struct Collected {
+    known: eravon_chain::scan::Known,
+    single: eravon_chain::scan::Known,
+    added: std::sync::Mutex<Vec<Added>>,
+}
+
+impl Collected {
+    pub fn of(f: &dyn Facts) -> Collected {
+        Collected { known: f.known(), single: f.known_single(), added: std::sync::Mutex::new(Vec::new()) }
+    }
+
+    pub fn replay(&self, f: &dyn Facts) {
+        let added = std::mem::take(&mut *self.added.lock().unwrap_or_else(|e| e.into_inner()));
+        for (runs, thin) in added {
+            f.add(&runs, &thin);
+        }
+    }
+}
+
+impl Facts for Collected {
+    fn known(&self) -> eravon_chain::scan::Known {
+        self.known.clone()
+    }
+    fn known_single(&self) -> eravon_chain::scan::Known {
+        self.single.clone()
+    }
+    fn add(&self, runs: &[(Vec<u64>, eravon_chain::scan::Sightings)], thin: &[u64]) {
+        self.added.lock().unwrap_or_else(|e| e.into_inner()).push((runs.to_vec(), thin.to_vec()));
+    }
+}
+
+pub struct Bare;
+
+impl Facts for Bare {
+    fn known(&self) -> eravon_chain::scan::Known {
+        eravon_chain::scan::Known::default()
+    }
+    fn add(&self, _runs: &[(Vec<u64>, eravon_chain::scan::Sightings)], _thin: &[u64]) {}
 }
 
 pub fn node_said(t: &eravon_chain::rpc::Trouble) -> Option<&str> {

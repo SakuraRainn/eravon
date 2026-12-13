@@ -19,7 +19,7 @@ use crate::task::Kind;
 
 pub const WAKE_BUSY_MS: u64 = 100;
 
-pub const PAGES: [&str; 11] = ["home", "alerts", "orders", "paylink", "wallet", "export", "queue", "settings", "shell", "vault", "wizard"];
+pub const PAGES: [&str; 12] = ["home", "alerts", "orders", "paylink", "wallet", "export", "queue", "addrbook", "settings", "shell", "vault", "wizard"];
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -87,6 +87,7 @@ pub fn boot(s: &Start, wake: Wake) -> Result<Hand, String> {
     let settled = crate::home::settle_machine();
     eravon_scan::evidence::keep_blocks_on_machine();
     eravon_scan::judged::keep_by(|| crate::chainx::sealed_room().map(|r| r as Arc<eravon_scan::judged::Room>));
+    crate::own::update_host_taken();
     if let Some(l) = s.lang {
         crate::house::i18n::set(l);
         crate::lang::set(l);
@@ -700,6 +701,7 @@ impl Hand {
             "paylink" => &["paylink"],
             "wallet" => &["wallet"],
             "export" => &["export"],
+            "addrbook" => &["addrbook"],
             "settings" => &["settings"],
             "queue" => &[],
             "vault" => return Ok(bare(vault_out(sh))),
@@ -815,7 +817,11 @@ fn wizard_out(sh: &Shell) -> Out {
         ("fixed", crate::house::shown::pay::fixed_out(crate::lang::lang())),
         ("held", held.map_or(Out::Null, Out::N)),
         ("heldTest", Out::B(sh.home.is_some() && sh.settings.test_mode())),
-        ("picked", d.wiz_chain.map_or(Out::Null, Out::N)),
+        ("picked", match d.wiz_chain {
+            Some(eravon_vault::chains::Ground::On(c)) => Out::N(c),
+            Some(eravon_vault::chains::Ground::Factory) => Out::A(eravon_vault::chains::factory_ids(d.wiz_test).into_iter().map(Out::N).collect()),
+            None => Out::Null,
+        }),
         ("said", Out::S(d.first.as_ref().map(|f| f.line(crate::lang::lang())).unwrap_or_default())),
         ("test", Out::B(d.wiz_test)),
     ]);
@@ -847,6 +853,7 @@ pub fn face_of(sh: &Shell) -> (&'static str, bool) {
         Route::Root(Place::View(View::Wallet, _)) => ("wallet", true),
         Route::Root(Place::View(View::Export, _)) => ("export", true),
         Route::Root(Place::View(View::Queue, _)) => ("queue", true),
+        Route::Root(Place::View(View::Addrbook, _)) => ("addrbook", true),
         _ => ("home", false),
     }
 }
@@ -860,6 +867,7 @@ fn shown_out(sh: &Shell, page: &str) -> Out {
         "paylink" => m.extend(crate::house::shown::pay::shown(sh)),
         "wallet" => m.extend(crate::house::shown::wallet::shown(sh)),
         "queue" => m.extend(crate::house::shown::queue::shown(sh)),
+        "addrbook" => m.extend(crate::house::shown::addrbook::shown(sh)),
         "export" => m.extend(crate::house::shown::export::shown(sh)),
         "settings" => m.extend(crate::house::shown::settings::shown(sh)),
         "shell" => {

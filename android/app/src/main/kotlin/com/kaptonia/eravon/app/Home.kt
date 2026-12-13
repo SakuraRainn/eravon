@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,7 +38,7 @@ import org.json.JSONObject
 
 val NOTE_ICON = mapOf(
     "confirm" to Sym.taskAlt, "disputed" to Sym.gavel, "offer" to Sym.handshake, "redraw" to Sym.autorenew, "pay" to Sym.payments,
-    "deploy" to Sym.hourglassTop, "expire" to Sym.undo, "owed" to Sym.download, "unread" to Sym.cloudOff, "backup" to Sym.backup,
+    "deploy" to Sym.hourglassTop, "expire" to Sym.undo, "owed" to Sym.download, "unread" to Sym.cloudOff,
 )
 
 @Composable
@@ -84,17 +85,15 @@ fun NoteRow(host: Host, n: JSONObject, full: Boolean) {
             Text(n.optString("line"), fontSize = 14.sp, lineHeight = 20.sp)
             if (n.optString("sub").isNotEmpty()) Text(n.optString("sub"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (full) TextButton(onClick = { host.step("note-handle", "key" to n.optString("key")) }, modifier = Modifier.padding(start = 8.dp)) { Text(w("HomeHandle")) }
+        if (full && !n.optBoolean("keeps")) TextButton(onClick = { host.step("note-handle", "key" to n.optString("key")) }, modifier = Modifier.padding(start = 8.dp)) { Text(w("HomeHandle")) }
     }
 }
 
 fun noteGo(host: Host, g: JSONObject) {
     when (g.optString("to")) {
         "order" -> host.step("home-order", "i" to g.optString("instance"))
-        "data" -> {
-            host.go("settings")
-            host.step("set-section", "s" to "data")
-        }
+        "wallet" -> host.step("page", "to" to "wallet", "flow" to g.optString("flow"))
+        "identity" -> { host.family(JSONObject().put("do", "SwitchIdentity").put("id", g.optString("identity")), "home"); host.go("home") }
     }
 }
 
@@ -233,7 +232,7 @@ fun HomePage(host: Host) {
 @Composable
 fun OrderLine(host: Host, o: JSONObject, home: Boolean) {
     val sub = if (home) listOf(o.optString("deadline"), o.optString("turn")).filter { it.isNotEmpty() }.joinToString(" · ")
-    else listOf(o.optString("seller"), o.optString("deadline")).filter { it.isNotEmpty() }.joinToString(" · ")
+    else listOf(o.optString("number"), listOf(o.optString("seller"), o.optString("deadline")).filter { it.isNotEmpty() }.joinToString(" · ")).filter { it.isNotEmpty() }.joinToString("\n")
     val name = o.optString("name") + if (home && o.optBoolean("readOnly")) " · ${w("BoReadOnly")}" else ""
     Item(
         name,
@@ -241,9 +240,9 @@ fun OrderLine(host: Host, o: JSONObject, home: Boolean) {
         maxLines = 1,
         onClick = { if (home) host.step("home-order", "i" to o.optString("instance")) else host.step("bo-open", "instance" to o.optString("instance")) },
         trailing = {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(o.obj("amount")?.optString("shown") ?: "", fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
-                Pill(o.optString("say"), o.optString("shade"))
+            Column(Modifier.widthIn(max = 160.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(o.obj("amount")?.optString("shown") ?: "", fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
+                Tag(o.optString("say"), o.optString("shade"))
             }
         },
     )

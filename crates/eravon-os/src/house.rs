@@ -22,8 +22,20 @@ pub fn bundle_resources(exe_dir: &Path) -> Option<std::path::PathBuf> {
     Some(exe_dir.parent()?.join(BUNDLE_RESOURCES))
 }
 
+pub use crate::own::machine_default;
+
 pub fn data_folder() -> &'static str {
     DATA_FOLDER
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn app_data_dir(user_home: &Path) -> std::path::PathBuf {
+    user_home.join(".local").join("share").join(data_folder())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn app_data_dir(user_home: &Path) -> std::path::PathBuf {
+    user_home.join("Library").join("Application Support").join(data_folder())
 }
 
 #[cfg(unix)]

@@ -692,7 +692,7 @@ mod group_tests {
         assert_eq!(selling_on(&at.data, &at.me, 1, NOW + 101).expect("读"), 0, "a lapsed listing no longer holds its chain");
         let home = eravon_vault::store::home_settings(&at.data, &at.me).expect("读").expect("有家");
         let left = eravon_vault::chains::Left { orders: 0, selling: selling_on(&at.data, &at.me, 10, NOW).expect("读"), owed: Some(false), rotating: false };
-        assert_eq!(eravon_vault::chains::removable(&home, 10, Some(left)), Err(eravon_vault::chains::Kept::Selling(1)), "victim: a buyer paying into a chain the seller removed");
+        assert_eq!(eravon_vault::chains::removable(&home, 10, eravon_vault::chains::Here::default(), Some(left)), Err(eravon_vault::chains::Kept::Selling(1)), "victim: a buyer paying into a chain the seller removed");
     }
 
     #[test]

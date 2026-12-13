@@ -108,6 +108,18 @@ impl Settings {
         self.reload(data, env);
     }
 
+    pub fn set_notify_others(&mut self, data: &str, env: &Env, on: bool, word: &str) {
+        let done = eravon_vault::store::global_to_change(data).map_err(|e| (e.name(), e.detail())).and_then(|mut g| {
+            g.others_off = !on;
+            eravon_vault::store::write_global(data, &g).map_err(|e| (e.name(), e.detail()))
+        });
+        self.said = Some(match done {
+            Ok(()) => ok(word),
+            Err((n, d)) => bad(&n, d),
+        });
+        self.reload(data, env);
+    }
+
     pub fn set_notify_all(&mut self, data: &str, env: &Env, on: bool, word: &str) {
         let done = eravon_vault::store::global_to_change(data).map_err(|e| (e.name(), e.detail())).and_then(|mut g| {
             g.notify_all = on;

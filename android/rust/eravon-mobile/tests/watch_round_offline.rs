@@ -59,7 +59,7 @@ fn a_round_with_the_app_shut_reads_the_node_once_and_tells_a_delivery_once() {
     let path = dir.join(app::house::lookout::LOGICAL);
     let key = [9u8; 32];
     let entry = Entry { chain: 31337, instance: instance.clone(), case_id: format!("0x{}", "11".repeat(32)), seller: "0x00000000000000000000000000000000000000b2".into(), from: 0x10, phase: 1, seats: 1, accepted: 1_758_412_800, name: "精品文具钢笔".into(), acts: vec![Ev::Delivered, Ev::Offer], opened_tx: "0xopen".into(), ..Entry::default() };
-    let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: app::house::i18n::Lang::Zh, all: false, reach: vec![Reach { chain: 31337, nodes: vec![url], floor: 0, pace_ms: None, logic: "0x00000000000000000000000000000000000000d1".into() }], orders: vec![entry], sent: Vec::new() };
+    let list = List { me: "0x00000000000000000000000000000000000000c1".into(), lang: app::house::i18n::Lang::Zh, all: false, reach: vec![Reach { chain: 31337, nodes: vec![url], floor: 0, pace_ms: None, logic: "0x00000000000000000000000000000000000000d1".into() }], orders: vec![entry], sent: Vec::new(), flows: Vec::new() };
     write(&path, &key, &list).expect("writes");
     let got = eravon_mobile::watch_round(path.display().to_string(), key.to_vec(), 1_758_412_800_000).expect("a round");
     assert_eq!(got.said, None, "{:?}", asked.lock().expect("log"));

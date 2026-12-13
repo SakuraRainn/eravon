@@ -29,7 +29,8 @@ use orders::*;
 mod actions;
 pub use actions::{Pull, candidate_gate, pull_calls, refund_after};
 use actions::*;
-pub(crate) use actions::{wallet_former_move, withdraw_to};
+pub(crate) use actions::{wallet_former_move, wallet_tx_any};
+pub use actions::E_WALLET_NO_TX;
 mod company;
 pub use company::{CoDraft, CoOrder, co_draft, co_keep, co_registered, expire_export, expire_plan, open_plan, seat_party, E_COMPANY_GUILD, E_COMPANY_PROPOSES};
 use company::*;
@@ -81,11 +82,11 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "advance" => Ok(one(f, advance)?),
         "redraw" => Ok(one(f, redraw)?),
         "sweep" => Ok(one(f, sweep)?),
-        "withdraw-to" => Ok(one(f, withdraw_to)?),
-        "wallet-balance" => Ok(one(f, wallet_balance)?),
-        "wallet-send" => Ok(one(f, wallet_send)?),
+        "withdraw-to" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
+        "wallet-balance" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
+        "wallet-send" => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
         "wallet-former-move" => Ok(one(f, wallet_former_move)?),
-        "wallet-tx" => Ok(one(f, wallet_tx)?),
+        "wallet-tx" => Ok(one(f, |c, f| wallet_tx_any(verb, c, f))?),
         "expire" => Ok(one(f, expire)?),
         _ => Err(Misuse::verb(Some(verb))),
     }

@@ -31,64 +31,6 @@ impl Win {
         self.house_settle(ui.ctx(), open, act);
     }
 
-    pub(in crate::window) fn house_gas_fact(&self) -> Option<(eravon_ui::mark::Mark, eravon_ui::layer::Amount)> {
-        use eravon_ui::mark::Mark;
-        let s = self.shell.desk.sh.seller.settings.as_ref()?;
-        let lang = crate::lang::lang();
-        let t = move |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let empty = |wei: &str| wei.trim_start_matches('0').is_empty();
-        let chains: Vec<u64> = s.chains.clone();
-        let many = chains.len() > 1;
-        let rows: Vec<(Mark, String)> = chains
-            .iter()
-            .map(|c| {
-                let coin = |wei: &str| crate::house::coin::native(*c, lang, wei, crate::house::coin::Form::Full);
-                let read = s.gas_chains.iter().find(|(x, _)| x == c).map(|(_, g)| g);
-                let book = s.gas_books.iter().find(|(x, _)| x == c).map(|(_, b)| b).or(if Some(c) == chains.first() { s.gas_book.as_ref() } else { None });
-                let (mark, said) = match (read.or(if Some(c) == chains.first() { s.gas.as_ref() } else { None }), book) {
-                    (Some(Ok((wei, _, _))), _) => (if empty(wei) { Mark::Bad } else { Mark::Ok }, coin(wei)),
-                    (Some(Err(e)), _) => (Mark::Bad, crate::house::refusal::line(lang, &e.name, &e.detail)),
-                    (None, Some((wei, _, at))) => {
-                        let stale = crate::house::book::stale(*at, crate::house::desk::wall_now());
-                        (if stale { Mark::Warn } else if empty(wei) { Mark::Bad } else { Mark::Ok }, coin(wei))
-                    }
-                    (None, None) => (Mark::Todo, t(crate::house::i18n::Key::SetNotRead)),
-                };
-                let said = if many { format!("{said} · {}", crate::house::coin::chain_name(*c, self.shell.settings.chain(*c).and_then(|x| x.name.as_deref()))) } else { said };
-                (mark, said)
-            })
-            .collect();
-        let mark = rows.iter().map(|(m, _)| *m).max_by_key(|m| match m {
-            Mark::Bad => 3,
-            Mark::Warn => 2,
-            Mark::Todo => 1,
-            _ => 0,
-        }).unwrap_or(Mark::Todo);
-        let said = rows.iter().map(|(_, x)| x.clone()).collect::<Vec<_>>().join("\n");
-        Some((mark, eravon_ui::layer::Amount::new(said.clone(), said)))
-    }
-
-    pub(in crate::window) fn house_gas_line(&self) -> Option<String> {
-        let s = self.shell.desk.sh.seller.settings.as_ref()?;
-        let lang = crate::lang::lang();
-        let t = move |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let read = match (&s.gas, &s.gas_book) {
-            (Some(Ok((_, a, n))), _) => format!("{} · {}", t(if a == "agreed" { crate::house::i18n::Key::SyncAgreed } else { crate::house::i18n::Key::SyncSingle }), crate::fill!(crate::house::i18n::Key::SetNodesN; n.to_string())),
-            (None, Some((_, a, at))) => {
-                let mut line = crate::fill!(crate::house::i18n::Key::SyncReadAt; eravon_orders::when::hm(*at));
-                if a == "single" {
-                    line.push_str(&format!(" · {}", t(crate::house::i18n::Key::SyncSingle)));
-                }
-                if crate::house::book::stale(*at, crate::house::desk::wall_now()) {
-                    line.push_str(&format!(" · {}", t(crate::house::i18n::Key::SyncStale)));
-                }
-                line
-            }
-            _ => return None,
-        };
-        Some(format!("{} {read}", t(crate::house::i18n::Key::IdGas)))
-    }
-
     pub(in crate::window) fn house_primary_how(&self, primary: Option<&crate::identity::Row>) -> Option<(String, String)> {
         let p = primary?;
         let (cur, _) = self.shell.identities.as_ref()?.now()?;
@@ -131,6 +73,20 @@ impl Win {
                 save = f.setting(ui, t(Key::SetRefresh), edit, &stored, 110.0, words, check);
             });
         });
+        let others = self.shell.desk.sh.seller.settings.as_ref().is_none_or(|x| x.notify_others);
+        let live = self.shell.unlocked() && self.shell.desk.sh.seller.settings.is_some();
+        let mut flip = false;
+        stagger(ui, 1, |ui| {
+            card::form(ui, |ui, f| {
+                f.key("notify-others");
+                f.row_with(ui, None, &t(Key::SetNotifyOthers), "", card::Value::None, |ui| {
+                    flip = eravon_ui::toggle::switch(ui, others, live).clicked();
+                });
+            });
+        });
+        if flip {
+            self.step(crate::house::action::Action::SetNotifyOthers, &[("v", if others { "off" } else { "on" })]);
+        }
         if let Some(x) = save {
             if !matches!(self.act(Action::SetRefreshEvery { typed: x }, now), Applied::Trouble(_)) {
                 self.hx.every.land();
@@ -524,7 +480,7 @@ impl Win {
                             *act = Some(Act::with(Step::SetToken, &[("c", &chain.to_string()), ("a", &r.address)]));
                         }
                     }
-                    if f.go(ui, &t(crate::house::i18n::Key::SetTokensAddNav), "", live && !busy, "").clicked() {
+                    if f.go(ui, &t(crate::house::i18n::Key::SetTokensAdd), "", live && !busy, "").clicked() {
                         *open = Some(SetCard::TokenAdd { chain: *chain, address: s.token_form.address.clone(), label: s.token_form.label.clone(), decimals: String::new() });
                     }
                 });
@@ -604,27 +560,139 @@ impl Win {
     }
 
     pub(in crate::window) fn house_chain_contracts(&self, chain: u64) -> Vec<(String, String)> {
-        let _ = chain;
+        if eravon_vault::chains::is_wallet(&self.shell.settings, chain) {
+            return Vec::new();
+        }
         vec![(t(Key::SetStandardContract).to_string(), eravon_literals::constants::STANDARD_TABLE.logic.to_string()), (t(Key::SetJudgeRegistry).to_string(), eravon_literals::constants::judge_registry().to_string())]
     }
 
     pub(in crate::window) fn house_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<super::super::own::OwnChainPress> {
+        let mut press = None;
+        if let Some(flows) = &self.shell.desk.sh.flows {
+            let lines: Vec<crate::ethbridge::Line> = flows
+                .on(&self.shell.desk.addr, chain)
+                .into_iter()
+                .map(|r| {
+                    let (head, sub) = crate::house::flows::row_words(r);
+                    let warn = matches!(r.state, eravon_wallet::flows::State::Late | eravon_wallet::flows::State::Failed | eravon_wallet::flows::State::Unfinished);
+                    let late = matches!(r.state, eravon_wallet::flows::State::Late | eravon_wallet::flows::State::Unfinished) && r.explorer.is_some();
+                    crate::ethbridge::Line { id: r.flow.id.clone(), head, sub, warn, late }
+                })
+                .collect();
+            if let Some(i) = super::super::ethbridge::flow_lines(ui, f, chain, &lines, &t(Key::OrdersExplorer)) {
+                press = Some(super::super::own::OwnChainPress::Explorer(chain, i));
+            }
+        }
         if let Err(k) = crate::action::chain::removable(&self.shell, chain) {
-            if let Some(w) = crate::action::chain::kept_word(k) {
+            if let Some(w) = (k != eravon_vault::chains::Kept::Only).then(|| crate::action::chain::kept_word(k)).flatten() {
                 f.note(ui, &w);
             }
         }
-        None
+        press
+    }
+
+    pub(in crate::window) fn house_gas_tail(&self, chain: u64) -> Option<super::super::own::GasTail> {
+        let b = crate::house::flows::bridge_at(&self.shell, chain)?;
+        Some(super::super::own::GasTail {
+            word: t(crate::house::flows::to_word(&crate::house::flows::home_of(&self.shell), chain)).to_string(),
+            lit: b.why.is_none(),
+            why: b.why.as_ref().map(crate::house::flows::why_words).unwrap_or_default(),
+            press: super::super::own::OwnChainPress::Bridge(b.from, b.to),
+        })
+    }
+
+    pub(in crate::window) fn house_net_frame(&mut self, ctx: &egui::Context, now: f64) {
+        let _ = now;
+        let Some(form) = self.shell.desk.bridge_form.clone().filter(|f| f.entry == crate::house::desk::Entry::Network) else { return };
+        let lang = crate::lang::lang();
+        let tt = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let busy = self.shell.key_busy(crate::task::Kind::Wallet, crate::house::action::Action::FlowDeposit);
+        let w = self.shell.desk.sh.wallet.clone().unwrap_or_default();
+        let dry = w.bridge.as_ref().filter(|(k, _, _)| *k == form.key()).map(|(_, _, d)| d.clone());
+        let all_text = match &dry {
+            Some(Ok(d)) => Some(eravon_literals::units::units_text(&d.available, eravon_literals::constants::NATIVE_DECIMALS, false)),
+            _ => None,
+        };
+        let shown = crate::house::cross::amount_shown(&form, all_text.as_deref());
+        let mut amount = shown.clone();
+        let coin = crate::house::coin::native_name(form.from, lang);
+        let have = dry.as_ref().and_then(|d| d.as_ref().ok()).map(|d| crate::house::coin::native_tip(form.from, lang, &d.balance));
+        let mut all = false;
+        let all_word = tt(crate::house::i18n::Key::WlMax);
+        let home = crate::house::flows::home_of(&self.shell);
+        let targets: Vec<(u64, String, String)> = crate::house::flows::eth_targets(&home, form.from)
+            .into_iter()
+            .map(|c| (c, crate::house::coin::chain_name_in(lang, c, self.shell.settings.chain(c).and_then(|x| x.name.as_deref())), crate::house::flows::target_sub(&self.shell, lang, c)))
+            .collect();
+        let to_name = targets.iter().find(|(c, _, _)| *c == form.to).map(|(_, n, _)| n.clone()).unwrap_or_default();
+        let target_items: Vec<eravon_ui::menu::Item> = targets.iter().map(|(c, n, sub)| eravon_ui::menu::Item::Row(eravon_ui::menu::Row { label: n, sub, check: Some(*c == form.to), ..Default::default() })).collect();
+        let mut pick_to: Option<u64> = None;
+        let (_, send, close) = Self::sheet_with(ctx, "flow-bridge", eravon_ui::metrics::MODAL_W, |ui, keys| {
+            Self::sheet_head(ui, &tt(crate::house::flows::sheet_title(&home, form.from)), "");
+            eravon_ui::fields::stack(ui, |ui, st| {
+                if targets.len() > 1 {
+                    st.field(ui, &tt(crate::house::i18n::Key::FlowTo), None, None, |ui, _| {
+                        if let Some(i) = eravon_ui::house::select(ui, "flow-bridge-to", &to_name, !busy, &target_items).filter(|i| targets.get(*i).is_some_and(|(c, _, _)| *c != form.to)) {
+                            pick_to = targets.get(i).map(|(c, _, _)| *c);
+                        }
+                    });
+                }
+                let said = have.as_ref().map(|h| format!("{} {}", tt(crate::house::i18n::Key::WlHave), h.shown));
+                st.field(ui, &tt(crate::house::i18n::Key::OrdersAmount), None, said.as_deref().map(|s| (s, false)), |ui, _| {
+                    let (_, hit) = width::then(
+                        ui,
+                        |ui| {
+                            let hit = key::key(ui, &all_word, Role::Secondary, !busy && matches!(dry, Some(Ok(_)))).clicked();
+                            paint::text(ui, &coin, Type::Note, c(C::Ink2));
+                            hit
+                        },
+                        |ui, room| input::line_w(ui, &mut amount, "0", room),
+                    );
+                    all |= hit;
+                });
+            });
+            let mut rows: Vec<(String, kv::Val)> = crate::house::flows::sheet_rows(lang, form.from, form.to).into_iter().map(|(k, v)| (k, kv::Val::Text(v))).collect();
+            if let Some(Ok(d)) = &dry {
+                rows.push((tt(crate::house::i18n::Key::WlFee), kv::Val::Amount(crate::house::gasusd::fee(form.from, lang, &d.fee))));
+            }
+            let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            eravon_ui::house::notes(ui, |ui| kv::kv(ui, &refs));
+            if let Some(Err(e)) = &dry {
+                said_hint(ui, "flow-bridge-dry", lang, &e.name, &e.detail, false);
+            }
+            Self::sheet_said(ui, "flow-bridge-said", w.said.as_ref());
+            let ready = !busy && matches!(dry, Some(Ok(_))) && !amount.trim().is_empty();
+            Self::sheet_keys(keys, &tt(crate::house::i18n::Key::CfBack), Some((&tt(crate::house::i18n::Key::FlowDepositKey), Role::Commit, ready)));
+        });
+        let (from, to) = (form.from.to_string(), form.to.to_string());
+        if let Some(c) = pick_to {
+            self.step(Step::FlowDeposit, &[("sheet", "edit"), ("to-chain", &c.to_string())]);
+            return;
+        }
+        if close {
+            self.step(Step::FlowDeposit, &[("sheet", "close")]);
+            return;
+        }
+        if amount != shown || all {
+            let mut args: Vec<(&str, &str)> = vec![("sheet", "edit"), ("amount", amount.as_str())];
+            if all {
+                args = vec![("sheet", "edit"), ("all", "true")];
+            }
+            self.step(Step::FlowDeposit, &args);
+        }
+        if send {
+            self.step(Step::FlowDeposit, &[("from-chain", &from), ("to-chain", &to), ("amount", amount.trim()), ("send", "true")]);
+        }
     }
 
     pub(in crate::window) fn house_global_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<super::super::own::OwnChainPress> {
-        if !crate::house::shown::settings::past_cases_shown(&self.shell.settings) {
-            return None;
-        }
         let lang = crate::lang::lang();
+        let mut press = None;
+        if !crate::house::shown::settings::past_cases_shown(&self.shell.settings) {
+            return press;
+        }
         let t = move |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let past = eravon_literals::constants::past_switch();
-        let mut press = None;
         f.key("past-cases");
         f.row_with(ui, None, &t(crate::house::i18n::Key::SetPastCases), "", card::Value::None, |ui| {
             if eravon_ui::toggle::switch(ui, past, self.shell.unlocked()).clicked() {
@@ -637,6 +705,11 @@ impl Win {
     pub(in crate::window) fn house_chain_pressed(&mut self, p: super::super::own::OwnChainPress) {
         let a = match p {
             super::super::own::OwnChainPress::PastCases(on) => Act::with(Step::SetPastCases, &[("v", if on { "on" } else { "off" })]),
+            super::super::own::OwnChainPress::Bridge(from, to) => Act::with(Step::FlowDeposit, &[("from-chain", &from.to_string()), ("to-chain", &to.to_string()), ("send", "false"), ("sheet", "open")]),
+            super::super::own::OwnChainPress::Explorer(chain, i) => {
+                let Some(id) = self.shell.desk.sh.flows.as_ref().and_then(|f| f.on(&self.shell.desk.addr, chain).get(i).map(|r| r.flow.id.clone())) else { return };
+                Act::with(Step::UrlOpen, &[("k", crate::house::opens::FLOW_EXPLORER), ("a", &id)])
+            }
         };
         self.run(a);
     }

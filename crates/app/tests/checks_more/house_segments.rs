@@ -11,7 +11,7 @@ fn seller_shell(tag: &str) -> app::shell::Shell {
     std::fs::create_dir_all(&home).expect("home");
     let (pin, now) = ("Qw7Rt2Lp", "1758412800");
     let data_s = data.display().to_string();
-    let argv: Vec<String> = ["--data", &data_s, "--writer", "j", "--now", now, "--passcode", pin, "--phrase", "test test test test test test test test test test test junk"].iter().map(|x| x.to_string()).collect();
+    let argv: Vec<String> = ["--chain", "1", "--data", &data_s, "--writer", "j", "--now", now, "--passcode", pin, "--phrase", "test test test test test test test test test test test junk"].iter().map(|x| x.to_string()).collect();
     let flags = eravon_cli::shared::Flags::read(&argv).expect("the init's flags");
     let made = eravon_cli::seller::run("vault-init", &flags).expect("vault-init runs");
     let made = String::from_utf8_lossy(&eravon_literals::json::write(&made)).into_owned();
@@ -106,7 +106,7 @@ fn a_seat_with_no_key_says_so_and_not_that_no_data_folder_is_open() {
         let made = String::from_utf8_lossy(&eravon_literals::json::write(&made)).into_owned();
         assert!(made.contains("\"ok\":true"), "{v}: {made}");
     };
-    verb("vault-init", &["--phrase", "test test test test test test test test test test test junk"]);
+    verb("vault-init", &["--chain", "1", "--phrase", "test test test test test test test test test test test junk"]);
     verb("vault-import", &["--label", "单钥"]);
     let script = r#"{"steps":[{"do":"set-way","to":"http://127.0.0.1:9"},{"do":"seat","to":"buyer"}]}"#;
     let r = app::house::drive::Run { data: &data_s, lang: Lang::Zh, budget_ms: 4000, now: 1_758_412_800, door_tallied: Default::default(), registries: Vec::new(), home: home.display().to_string(), passcode: Some(pin.to_string()) };
@@ -136,9 +136,16 @@ fn the_network_step_puts_the_home_on_the_row_and_keeps_the_nodes_on_disk() {
     use eravon_literals::constants::{default_network, factory_of, PRESETS};
     let mut s = seller_shell("netstep");
     let (data, me) = (s.desk.data.clone(), s.desk.addr.clone());
-    assert!(eravon_vault::store::write_factory_endpoints(&data, &me, default_network().chain_id).expect("born"), "written");
+    assert!(eravon_vault::store::write_factory_endpoints(&data, &me, eravon_vault::chains::Ground::On(default_network().chain_id)).expect("born"), "written");
     let file = s.home.as_ref().expect("the seat's home").dir(app::home::Slot::Settings).join(app::settings::FILE);
-    for n in PRESETS {
+    for n in PRESETS.into_iter().filter(|n| !n.kind.trades()) {
+        let ids = || eravon_vault::store::home_settings(&data, &me).expect("reads").map(|h| eravon_vault::chains::all_chains(&h));
+        let before = ids();
+        let said = app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", &n.chain_id.to_string())])).expect_err("a wallet chain alone is no home");
+        assert!(said.contains("E_WALLET_CHAIN"), "victim: one whose home would stand on {} alone, a chain with no contracts of this product: {said}", n.name);
+        assert_eq!(ids(), before, "nothing written");
+    }
+    for n in PRESETS.into_iter().filter(|n| n.kind.trades()) {
         let chain = n.chain_id;
         app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", &chain.to_string())])).expect("the network step");
         for t in 0..4 {
@@ -150,6 +157,18 @@ fn the_network_step_puts_the_home_on_the_row_and_keeps_the_nodes_on_disk() {
         let before = std::fs::read(&file).expect("the settings file");
         app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", &chain.to_string())])).expect("the network step again");
         assert_eq!(std::fs::read(&file).expect("the settings file"), before, "{}: nothing written", n.name);
+    }
+    for (test, want) in [(false, vec![1, 10]), (true, vec![11_155_111])] {
+        let args: &[(&str, &str)] = if test { &[("test", "on")] } else { &[] };
+        app::house::act::apply(&mut s, Act::with(Step::Network, args)).expect("the network step with no chain");
+        for t in 0..4 {
+            let _ = s.drain_at(f64::from(t));
+        }
+        let h = eravon_vault::store::home_settings(&data, &me).expect("reads").expect("the home");
+        assert_eq!((h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing), (want, test), "victim: a first run whose home stands on another set than the command line's");
+        let before = std::fs::read(&file).expect("the settings file");
+        app::house::act::apply(&mut s, Act::with(Step::Network, args)).expect("the network step again");
+        assert_eq!(std::fs::read(&file).expect("the settings file"), before, "a second run of the wizard leaves the set as it stands");
     }
 }
 
@@ -169,7 +188,7 @@ fn custom_cells(chain: u64, token: &str) -> Vec<String> {
 
 fn checked(cells: Vec<String>, token: &str, then: app::action::chain::Then) -> app::action::chain::Checked {
     let asked = eravon_vault::chains::asked_of(&cells).expect("a whole sheet");
-    app::action::chain::Checked { cells, asked, presence: passing(token), then, former_on: None }
+    app::action::chain::Checked { cells, asked, presence: passing(token), then, former_on: None, wallet: None }
 }
 
 #[test]
@@ -191,7 +210,7 @@ fn a_custom_chain_founds_the_home_where_no_machine_settings_file_is_yet_and_the_
     assert!(eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(&data), 4_242).iter().any(|r| r.address.eq_ignore_ascii_case(TOKEN)), "its settlement token row is kept");
     let rec = h.chains[0].clone();
     let m = eravon_vault::chains::record(&h, 4_242).map(|r| r.measured).unwrap_or_default();
-    eravon_vault::onboard::found_row(&data, &me, 4_242, false, Some((rec, m))).expect("the seat lands");
+    eravon_vault::onboard::found_row(&data, &me, eravon_vault::chains::Ground::On(4_242), false, Some((rec, m))).expect("the seat lands");
     let after = eravon_vault::store::home_settings(&data, &me).expect("reads").expect("the home");
     assert_eq!((after.chains.iter().map(|c| (c.chain_id, c.nodes.clone())).collect::<Vec<_>>(), after.testing), (vec![(4_242, vec!["http://127.0.0.1:9".to_string()])], false), "after the seat lands the home is still that chain, its nodes as given");
 }
@@ -293,4 +312,49 @@ fn the_deposit_vault_switch_pressed_on_the_seller_wallet_page_is_saved() {
     let (s, _) = run(s, steps);
     assert_eq!(own(), !before, "victim: a seller pressing the deposit vault switch and nothing happening");
     assert!(String::from_utf8_lossy(&eravon_literals::json::write(&s.desk.tr.rows())).contains("wl-fund-own"), "the step went through the house");
+}
+
+#[test]
+fn each_key_typed_into_a_sheets_amount_goes_in_while_the_sheet_reads_and_none_while_it_sends() {
+    if super::alone_in(module_path!(), "each_key_typed_into_a_sheets_amount_goes_in_while_the_sheet_reads_and_none_while_it_sends") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let _ = eravon_ui::skin::dress(&ctx);
+    let mut s = seller_shell("keys");
+    for (cross, sheet) in [(true, "cross-chain"), (false, "swap")] {
+        let (back, typed) = app::window::probe_sheet_keys(&ctx, s, cross, false, &["1", "2", "0"], 1180.0, 820.0);
+        assert_eq!(typed, "120", "the {sheet} sheet: every key typed while the sheet reads its fee goes in");
+        s = back;
+    }
+    let (_, typed) = app::window::probe_sheet_keys(&ctx, s, true, true, &["7"], 1180.0, 820.0);
+    assert_eq!(typed, "", "the cross-chain sheet: no key goes in while the transfer is being sent");
+}
+
+#[test]
+fn an_amount_with_a_trailing_space_is_sent_once_and_idle_frames_send_nothing() {
+    if super::alone_in(module_path!(), "an_amount_with_a_trailing_space_is_sent_once_and_idle_frames_send_nothing") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let _ = eravon_ui::skin::dress(&ctx);
+    let mut s = seller_shell("quiet");
+    for (cross, sheet) in [(true, "cross-chain"), (false, "swap")] {
+        let (back, typed, idle) = app::window::probe_sheet_quiet(&ctx, s, cross, false, &["1", "2", " "], 1180.0, 820.0);
+        assert_eq!(typed, "12", "the {sheet} sheet: the model holds the trimmed amount");
+        assert_eq!(idle, 0, "victim: one whose {sheet} sheet resends the amount every frame and loses its red line");
+        s = back;
+    }
+}
+
+#[test]
+fn the_network_sheet_keeps_its_max_through_the_frames() {
+    if super::alone_in(module_path!(), "the_network_sheet_keeps_its_max_through_the_frames") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let _ = eravon_ui::skin::dress(&ctx);
+    let (_, fill, sent) = app::window::probe_net_fill(&ctx, seller_shell("net-max"), 3);
+    assert!(fill, "victim: one who pressed Max on the network sheet and saw it turn into a fixed amount the next frame");
+    assert_eq!(sent, 0, "drawing the sheet sends nothing");
 }

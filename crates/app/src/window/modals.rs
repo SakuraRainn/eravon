@@ -83,6 +83,8 @@ impl Win {
             return;
         }
         self.chain_add_sheet(ctx, now);
+        self.chain_rm_sheet(ctx, now);
+        self.find_sheet(ctx);
         self.dir_sheet(ctx, now);
         self.id_sheets(ctx, now);
         self.cli_sheet(ctx, now);

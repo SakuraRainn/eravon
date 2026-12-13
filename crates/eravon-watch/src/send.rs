@@ -137,7 +137,8 @@ fn ready_panel(w: &Wire<'_>, d: &Deal) -> Result<Option<crate::pool::Panel>, Why
 
 pub const NO_KEY_NOTE: &str = "未发送:请先解锁";
 
-pub const OPEN_OFF_NOTE: &str = "已到款,待开案";
+pub const OPEN_OFF_NOTE: &str = "已到账,待开案";
+pub const DEPLOYED_NOTE: &str = "订单合约已部署,将在下次刷新时开案";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opens {
@@ -335,7 +336,7 @@ pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str
                     sent = Some(("init", tx));
                 }
                 _ => {
-                    o.note = format!("实例已部署({tx}),下一轮发 init");
+                    o.note = format!("{DEPLOYED_NOTE} · {tx}");
                     sent = Some(("deploy", tx));
                 }
             }
@@ -445,6 +446,52 @@ fn void_judged(said: &[(eravon_chain::seam::NodeAt, Option<eravon_chain::read::V
 }
 
 
+pub const TURN_STALE_SECS: u64 = 600;
+pub const TURN_NOTE: &str = "这一单正在轮";
+
+pub fn turn_path(home: &std::path::Path, id: &str) -> std::path::PathBuf {
+    home.join(format!("ticking-{id}.lock"))
+}
+
+struct Turn(std::path::PathBuf);
+
+impl Turn {
+    fn take(data: &str, me: &str, id: &str, now: u64) -> Option<Turn> {
+        let Ok(Some(home)) = eravon_vault::store::home_at(data, me) else {
+            return Some(Turn(std::path::PathBuf::new()));
+        };
+        Turn::take_at(turn_path(&home, id), now)
+    }
+
+    fn take_at(at: std::path::PathBuf, now: u64) -> Option<Turn> {
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&at) {
+                Ok(mut f) => {
+                    let _ = std::io::Write::write_all(&mut f, now.to_string().as_bytes());
+                    return Some(Turn(at));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let since = std::fs::read_to_string(&at).ok().and_then(|x| x.trim().parse::<u64>().ok()).unwrap_or(0);
+                    if now.saturating_sub(since) < TURN_STALE_SECS {
+                        return None;
+                    }
+                    let _ = std::fs::remove_file(&at);
+                }
+                Err(_) => return Some(Turn(std::path::PathBuf::new())),
+            }
+        }
+        None
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     data: &str,
@@ -457,6 +504,11 @@ pub fn tick(
     post: Option<&mut dyn Post>,
 ) -> Result<Ticked, Why> {
     crate::mark::mark(crate::mark::FEATURE);
+    let Some(_turn) = Turn::take(data, me, id, now) else {
+        let mut o = order::load(data, me, id)?;
+        o.note = TURN_NOTE.to_string();
+        return Ok(Ticked { order: o, sent: None, refused: None });
+    };
     let mut o = order::load(data, me, id)?;
     if poll::past_held(data, me, &o) {
         return Ok(Ticked { order: o, sent: None, refused: None });
@@ -540,20 +592,23 @@ pub fn tick(
                 o.note = NO_KEY_NOTE.to_string();
                 refused = Some(("E_VAULT_LOCKED".to_string(), NO_KEY_NOTE.to_string()));
             }
-            (Some(p), Ok(panel)) => match deploy(data, writer, now, me, w, &d, &mut o, panel.as_ref(), p) {
-                Ok(tx) => {
-                    o.deployed(&tx);
-                    sent = Some(("init", tx));
-                }
-                Err((n, detail)) => {
-                    let landed = o.pending().is_some();
-                    if !landed {
-                        held(&mut o, &n, PENDING_INIT, p);
+            (Some(p), Ok(panel)) => {
+                order::save(data, writer, now, me, &o, &[])?;
+                match deploy(data, writer, now, me, w, &d, &mut o, panel.as_ref(), p) {
+                    Ok(tx) => {
+                        o.deployed(&tx);
+                        sent = Some(("init", tx));
                     }
-                    o.note = missed("未发送", &n, &detail, landed);
-                    refused = missed_parts(&o.note).map(|(n, d)| (n.to_string(), d.to_string()));
+                    Err((n, detail)) => {
+                        let landed = o.pending().is_some();
+                        if !landed {
+                            held(&mut o, &n, PENDING_INIT, p);
+                        }
+                        o.note = missed("未发送", &n, &detail, landed);
+                        refused = missed_parts(&o.note).map(|(n, d)| (n.to_string(), d.to_string()));
+                    }
                 }
-            },
+            }
         },
         State::Expired | State::Revoked if !r.balance.is_zero() && opens == Opens::Read => {}
         State::Expired | State::Revoked if !r.balance.is_zero() => match post {
@@ -666,5 +721,23 @@ mod missed_tests {
         assert_eq!(missed_parts(&missed("未发送", "E_CHAIN_FUNDS", "x", true)), None, "signed and kept: outcome unknown");
         assert_eq!(missed_parts(super::NO_KEY_NOTE), None);
         assert_eq!(missed_parts("未发送:E_A1_PAST_LISTING"), Some(("E_A1_PAST_LISTING", "")));
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    #[test]
+    fn a_second_round_of_the_same_order_waits_its_turn_and_a_stale_turn_is_taken_over() {
+        let dir = std::env::temp_dir().join(format!("eravon-turn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let at = super::turn_path(&dir, "o1");
+        let first = super::Turn::take_at(at.clone(), 1_000).expect("first round takes the turn");
+        assert!(super::Turn::take_at(at.clone(), 1_010).is_none(), "victim: a seller whose two rounds sign two deploys for one paid order");
+        assert!(super::Turn::take_at(super::turn_path(&dir, "o2"), 1_010).is_some(), "another order is not held up");
+        drop(first);
+        assert!(!at.exists(), "the turn is given back when the round ends");
+        std::fs::write(&at, "1000").expect("left by a crash");
+        assert!(super::Turn::take_at(at.clone(), 1_000 + super::TURN_STALE_SECS).is_some(), "a turn left by a crashed round does not hold the order forever");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

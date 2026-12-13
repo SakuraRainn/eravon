@@ -54,6 +54,46 @@ pub struct Flying {
     pub word: crate::house::i18n::Key,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Entry {
+    #[default]
+    Network,
+    Wallet,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeKey {
+    pub from: u64,
+    pub to: u64,
+    pub coin: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BridgeForm {
+    pub from: u64,
+    pub to: u64,
+    pub amount: String,
+    pub fill: bool,
+    pub token: Option<String>,
+    pub entry: Entry,
+}
+
+impl BridgeForm {
+    pub fn key(&self) -> BridgeKey {
+        BridgeKey { from: self.from, to: self.to, coin: self.token.clone() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwapForm {
+    pub chain: u64,
+    pub pay: Option<String>,
+    pub get: Option<String>,
+    pub amount: String,
+    pub slippage: u32,
+    pub minutes: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WlForm {
     pub on: Option<(u64, Option<String>)>,
@@ -67,6 +107,15 @@ pub struct Remind {
     pub key: String,
     pub say: String,
     pub title: Option<String>,
+}
+
+pub struct DoorLocal {
+    pub answer: std::sync::mpsc::Sender<eravon_cli::door::Reply>,
+    pub asked: eravon_cli::deskport::Asked,
+    pub kind: Kind,
+    pub also: Vec<Kind>,
+    pub then: Option<crate::house::act::Act>,
+    pub until: std::time::Instant,
 }
 
 pub struct Desk {
@@ -89,8 +138,12 @@ pub struct Desk {
     pub pending_export: Option<String>,
     pub wl_form: WlForm,
     pub wl_again: String,
-    pub wl_again_focus: bool,
+    pub wl_from: Option<(String, String)>,
     pub wl_all_fill: bool,
+    pub bridge_form: Option<BridgeForm>,
+    pub bridge_sends: bool,
+    pub lit_flow: Option<String>,
+    pub swap_form: Option<SwapForm>,
     pub vault_fund: Option<String>,
     pub vault_adjust: Option<(u64, String, String)>,
     pub wl_receive: bool,
@@ -98,14 +151,15 @@ pub struct Desk {
     pub bo_first: String,
     pub bo_note: String,
     pub wiz_role: Option<Seat>,
-    pub wiz_chain: Option<u64>,
+    pub wiz_chain: Option<eravon_vault::chains::Ground>,
     pub wiz_chain_done: bool,
     pub wiz_test: bool,
     pub chain_check: Option<crate::chainpages::Judged<eravon_standard::present::Verdict>>,
+    pub wallet_check: Option<(Vec<String>, eravon_cli::deskops::chain::WalletCheck)>,
     pub chain_saved: Option<Result<u64, crate::house::seller::Said>>,
     pub reading: std::sync::Arc<std::sync::Mutex<Vec<(String, u64)>>>,
     pub chain_last: Option<(u64, eravon_standard::present::Presence)>,
-    pub door_local: Option<(std::sync::mpsc::Sender<eravon_cli::door::Reply>, eravon_cli::deskport::Asked, Kind)>,
+    pub door_local: Option<DoorLocal>,
     pub nodes_touched: Vec<u64>,
     pub new_chain: Option<u64>,
     pub new_test: bool,
@@ -120,7 +174,10 @@ pub struct Desk {
     pub reminded: Vec<(String, String)>,
     pub remind_told: Option<Vec<(String, String)>>,
     pub queue_query: String,
-    pub order_label: Option<String>,
+    pub book_q: String,
+    pub book_form: Option<crate::house::addrbook::Form>,
+    pub book_bad: Option<(String, String, String)>,
+    pub book_wrote: Option<(String, String)>,
     pub complaint: Option<crate::house::complaint::Form>,
     pub add_form: Option<(eravon_cands::table::Side, String, String)>,
     pub info: Option<(&'static str, Vec<(String, String, bool)>)>,
@@ -152,12 +209,14 @@ pub struct Desk {
     pub sync_asked: bool,
     pub sync_said_at: Option<u64>,
     pub catch_up_due: bool,
+    pub one_act: bool,
     pub quiet: bool,
     pub lookout: Option<(String, Vec<crate::house::lookout::Entry>)>,
     pub watch_at: Option<(std::path::PathBuf, [u8; 32])>,
     pub bo_sweep_due: bool,
     pub act_open: Option<(String, u64, String)>,
     pub acts: Option<crate::house::home::Find>,
+    pub wl_txs: Option<crate::house::home::Find>,
     pub pl_confirm: bool,
     pub pl_seek: bool,
     pub bo_opening: Option<String>,
@@ -205,8 +264,12 @@ impl Default for Desk {
             pending_export: None,
             wl_form: WlForm::default(),
             wl_again: String::new(),
-            wl_again_focus: false,
+            wl_from: None,
             wl_all_fill: false,
+            bridge_form: None,
+            bridge_sends: false,
+            lit_flow: None,
+            swap_form: None,
             vault_fund: None,
             vault_adjust: None,
             wl_receive: false,
@@ -218,6 +281,7 @@ impl Default for Desk {
             wiz_chain_done: false,
             wiz_test: false,
             chain_check: None,
+            wallet_check: None,
             chain_saved: None,
             reading: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             chain_last: None,
@@ -236,7 +300,10 @@ impl Default for Desk {
             reminded: Vec::new(),
             remind_told: None,
             queue_query: String::new(),
-            order_label: None,
+            book_q: String::new(),
+            book_form: None,
+            book_bad: None,
+            book_wrote: None,
             complaint: None,
             add_form: None,
             info: None,
@@ -268,12 +335,14 @@ impl Default for Desk {
             sync_asked: false,
             sync_said_at: None,
             catch_up_due: false,
+            one_act: false,
             quiet: false,
             lookout: None,
             watch_at: None,
             bo_sweep_due: false,
             act_open: None,
             acts: None,
+            wl_txs: None,
             pl_confirm: false,
             pl_seek: false,
             bo_opening: None,
@@ -305,6 +374,52 @@ impl Default for Desk {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WalletSheet {
+    Swap,
+    Cross,
+}
+
+impl Desk {
+    pub fn wallet_sheet(&self) -> Option<WalletSheet> {
+        if self.swap_form.is_some() {
+            Some(WalletSheet::Swap)
+        } else if self.bridge_form.as_ref().is_some_and(|f| f.entry == Entry::Wallet) {
+            Some(WalletSheet::Cross)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn open_swap(&mut self, f: SwapForm) {
+        self.bridge_form = self.bridge_form.take().filter(|b| b.entry != Entry::Wallet);
+        self.swap_form = Some(f);
+    }
+
+    pub(crate) fn open_cross(&mut self, f: BridgeForm) {
+        if f.entry == Entry::Wallet {
+            self.swap_form = None;
+        }
+        self.bridge_form = Some(f);
+    }
+
+    pub(crate) fn drop_typed(&mut self) {
+        self.wl_form = WlForm::default();
+        if let Some(f) = self.swap_form.as_mut() {
+            f.amount.clear();
+        }
+        if let Some(f) = self.bridge_form.as_mut() {
+            f.amount.clear();
+            f.fill = false;
+        }
+        self.wl_again.clear();
+        self.wl_from = None;
+        self.book_q.clear();
+        self.book_form = None;
+        self.book_bad = None;
+    }
+}
+
 impl Desk {
     pub fn seat(&self) -> Seat {
         self.sh.seat()
@@ -321,7 +436,7 @@ impl Desk {
     }
 
     pub fn shown(&mut self) -> Vec<Arc<eravon_chain::recall::Recall>> {
-        crate::house::seller::goods::chains_of(&self.data, &self.addr).into_iter().map(|chain| self.shown_on(chain)).collect()
+        crate::house::sync::chains_of(&self.data, &self.addr, crate::house::sync::ALL).into_iter().map(|chain| self.shown_on(chain)).collect()
     }
 
     pub fn shown_on(&mut self, chain: u64) -> Arc<eravon_chain::recall::Recall> {
@@ -456,7 +571,7 @@ mod remind_tests {
     use super::Remind;
 
     fn note(key: &str) -> eravon_home::notes::Note {
-        eravon_home::notes::Note { kind: eravon_home::notes::Kind::Deliver, chain: 1, key: key.to_string(), subject: String::new(), instance: String::new(), say: key.to_string(), deadline: 1, items: Vec::new(), act: true }
+        eravon_home::notes::Note { kind: eravon_home::notes::Kind::Deliver, chain: 1, key: key.to_string(), subject: String::new(), instance: String::new(), say: key.to_string(), deadline: 1, items: Vec::new(), act: true, ring_at: Some(0), flow: String::new() }
     }
 
     fn keys(v: &[Remind]) -> Vec<String> {

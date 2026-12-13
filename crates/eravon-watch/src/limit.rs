@@ -5,7 +5,7 @@ use crate::send::{PENDING_DEPLOY, PENDING_INIT};
 use crate::{Why, why};
 
 pub const LIMIT_FULL: &str = "E_ORDERS_LIMIT_FULL";
-pub const LIMIT_FULL_SAYS: &str = "这件商品的下单次数已满";
+pub const LIMIT_FULL_SAYS: &str = "该商品的下单次数已满";
 pub const E_LIMIT_LEFT: &str = "E_GOODS_ORDERS_LEFT";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1743,13 +1743,14 @@ fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
     }
     let head = head_of(&heights).unwrap_or(0);
     let high = heights.iter().map(|(_, h)| *h).max().unwrap_or(head);
-    if lagging(high, head) {
-        let behind: Vec<String> = heights.iter().filter(|(_, h)| high - *h > seam::HEIGHT_SLACK).map(|(e, h)| format!("{e}(块 {h})")).collect();
+    let slack = seam::height_slack(table.facts.block_ms);
+    if high - head > slack {
+        let behind: Vec<String> = heights.iter().filter(|(_, h)| high - *h > slack).map(|(e, h)| format!("{e}(块 {h})")).collect();
         let what = if tag == seam::TAG_LATEST { "块高".to_string() } else { format!(" {tag} 块") };
         return Err(Fault::Disagree(format!(
             "behind 端点{what}相差 {} 块,过了 {} 块的界(最高 {high}):落在后面的是 {}",
             high - head,
-            seam::HEIGHT_SLACK,
+            slack,
             behind.join("、")
         )));
     }
@@ -1782,10 +1783,6 @@ fn reached<T: Transport>(t: &T, e: &NodeAt, tag: &str) -> R<u64> {
     };
     let s = v.as_str().ok_or_else(|| Fault::Endpoint(format!("malformed 块高该答一串文本,给的是 {v:?}")))?;
     seam::read_quantity(s)
-}
-
-fn lagging(high: u64, low: u64) -> bool {
-    high - low > seam::HEIGHT_SLACK
 }
 
 pub fn height<T: Transport>(t: &T, table: &Table) -> R<(u64, Reading)> {
@@ -2524,7 +2521,8 @@ mod tests {
 
     #[test]
     fn an_endpoint_more_than_the_slack_behind_is_named() {
-        assert_eq!(seam::HEIGHT_SLACK, 64);
+        assert_eq!((seam::height_slack(None), seam::height_slack(Some(12_000)), seam::height_slack(Some(2_000))), (64, 64, 64), "mainnet, OP and a chain not measured keep 64 blocks");
+        assert_eq!((seam::height_slack(Some(200)), seam::height_slack(Some(250))), (640, 512), "victim: one on Base or Arbitrum whose every read is called nodes apart");
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         for (gap, ok) in [(63u64, true), (64, true), (65, false)] {
             let rule: fn(u16, &str) -> String = match gap {

@@ -86,7 +86,7 @@ fn lower(s: &str) -> Value {
 
 fn body(d: &Draft) -> Result<Vec<(String, Value)>, Why> {
     if d.text.trim().is_empty() {
-        return Err(why(E_TEXT, "投诉内容是空的"));
+        return Err(why(E_TEXT, "投诉内容为空"));
     }
     let guild = destination(d)?;
     let atts = d

@@ -88,9 +88,9 @@ pub(super) fn fresh_win(shell: Shell, typed: Typed, ux: Ux) -> Win {
 }
 
 pub struct UnseenProbe {
-    win: Win,
-    t: f64,
-    frame: eframe::Frame,
+    pub(super) win: Win,
+    pub(super) t: f64,
+    pub(super) frame: eframe::Frame,
 }
 
 impl UnseenProbe {
@@ -108,15 +108,6 @@ impl UnseenProbe {
         let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.t), ..Default::default() };
         let (win, frame) = (&mut self.win, &mut self.frame);
         let _ = ctx.run_ui(input, |ui| eframe::App::logic(win, ui.ctx(), frame));
-    }
-
-    pub fn pass_wakes(&mut self, ctx: &egui::Context, step: f64) -> std::time::Duration {
-        self.t += step;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(super::W, super::H));
-        let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.t), ..Default::default() };
-        let (win, frame) = (&mut self.win, &mut self.frame);
-        let out = ctx.run_ui(input, |ui| eframe::App::logic(win, ui.ctx(), frame));
-        out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay)
     }
 
     pub fn drawn(&mut self, ctx: &egui::Context, step: f64) {

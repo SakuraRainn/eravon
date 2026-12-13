@@ -5,6 +5,8 @@ pub mod check;
 pub mod constants;
 pub mod durable;
 pub mod echo;
+pub mod ethbridge;
+pub mod factory;
 pub mod foreign;
 pub mod json;
 pub mod literals;

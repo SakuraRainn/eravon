@@ -260,6 +260,14 @@ pub const AGGREGATE3: Fun = Fun { name: "aggregate3", sig: "aggregate3((address,
 pub const MULTICALL3_ETH_BALANCE: Fun = Fun { name: "getEthBalance", sig: "getEthBalance(address)" };
 pub const MULTICALL3_TIMESTAMP: Fun = Fun { name: "getCurrentBlockTimestamp", sig: "getCurrentBlockTimestamp()" };
 pub const MULTICALL3_BLOCK_NUMBER: Fun = Fun { name: "getBlockNumber", sig: "getBlockNumber()" };
+pub const UNI_QUOTE: Fun = Fun { name: "quoteExactInputSingle", sig: "quoteExactInputSingle((address,address,uint256,uint24,uint160))" };
+pub const UNI_QUOTE_RETURNS: &str = "(uint256,uint160,uint32,uint256)";
+pub const UNI_SWAP: Fun = Fun { name: "exactInputSingle", sig: "exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))" };
+pub const UNI_MULTICALL: Fun = Fun { name: "multicall", sig: "multicall(uint256,bytes[])" };
+pub const UNI_UNWRAP: Fun = Fun { name: "unwrapWETH9", sig: "unwrapWETH9(uint256,address)" };
+pub const UNI_SELF_PERMIT: Fun = Fun { name: "selfPermitIfNecessary", sig: "selfPermitIfNecessary(address,uint256,uint256,uint8,bytes32,bytes32)" };
+pub const WETH_DEPOSIT: Fun = Fun { name: "deposit", sig: "deposit()" };
+pub const WETH_WITHDRAW: Fun = Fun { name: "withdraw", sig: "withdraw(uint256)" };
 pub const MULTICALL3_BLOCK_HASH: Fun = Fun { name: "getBlockHash", sig: "getBlockHash(uint256)" };
 
 #[cfg(test)]
@@ -312,6 +320,18 @@ mod tests {
         evs.dedup();
         assert_eq!(evs.len(), m, "事件名在表上该各出现一次");
         assert_eq!(m, 21, "实例十四、逻辑四、venue 三");
+    }
+
+    #[test]
+    fn the_router_and_weth_selectors_are_the_ones_the_deployed_contracts_answer() {
+        let hex = |f: Fun| f.selector().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(UNI_QUOTE), "c6a5026a");
+        assert_eq!(hex(UNI_SWAP), "04e45aaf");
+        assert_eq!(hex(UNI_MULTICALL), "5ae401dc");
+        assert_eq!(hex(UNI_UNWRAP), "49404b7c");
+        assert_eq!(hex(UNI_SELF_PERMIT), "c2e3140a");
+        assert_eq!(hex(WETH_DEPOSIT), "d0e30db0");
+        assert_eq!(hex(WETH_WITHDRAW), "2e1a7d4d");
     }
 
     #[test]

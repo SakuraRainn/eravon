@@ -1,6 +1,6 @@
 use crate::lang::Key;
 
-pub const ALIAS: [(&str, Key); 498] = [
+pub const ALIAS: [(&str, Key); 510] = [
     ("err.E_ACT_JUDGE_PARTY", Key::PlParty),
     ("err.E_ACT_JUDGE_PARTY.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("cands.add", Key::ReadNetAdd),
@@ -279,7 +279,7 @@ pub const ALIAS: [(&str, Key); 498] = [
     ("goods.exportProposal", Key::OrdersCompanyExportKey),
     ("goods.proposalExported", Key::SetExported),
     ("first.payout", Key::SetPayout),
-    ("first.retry", Key::ErrEVAULTPASSCODENext),
+    ("first.retry", Key::ErrESTORESTALENext),
     ("first.idLabel", Key::IdLabel),
     ("first.seller", Key::IdSeatAuthor),
     ("first.buyer", Key::IdSeatGrantee),
@@ -372,7 +372,7 @@ pub const ALIAS: [(&str, Key); 498] = [
     ("err.E_POOL_PANEL_WORD.next", Key::ErrEPOOLNOPANELNext),
     ("err.E_GOODS_NOT_ACCEPTING", Key::ErrEACTJUDGEPAUSED),
     ("err.E_GOODS_NOT_ACCEPTING.next", Key::ErrEACTJUDGEPAUSEDNext),
-    ("err.E_GOODS_LEDGER_UNREAD.next", Key::ErrEPOOLBOOKUNREADNext),
+    ("err.E_GOODS_LEDGER_UNREAD.next", Key::ErrECHAINDISAGREENext),
     ("err.E_GOODS_NO_QUOTE.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_GOODS_QUOTE_UNREAD.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("cands.address", Key::Address),
@@ -393,6 +393,8 @@ pub const ALIAS: [(&str, Key); 498] = [
     ("date.clear", Key::PickClear),
     ("set.chainMain", Key::DeployMainnet),
     ("set.chainOp", Key::ChainOpMainnet),
+    ("set.chainBase", Key::ChainBase),
+    ("set.chainArbitrum", Key::ChainArbitrumOne),
     ("set.backupExport", Key::BackupExportTitle),
     ("first.fromBackup", Key::BackupRestoreTitle),
     ("set.resetup", Key::DoWizardAgain),
@@ -499,4 +501,14 @@ pub const ALIAS: [(&str, Key); 498] = [
     ("orders.txSheet", Key::SendTx),
     ("err.E_ACT_LEDGER_BROKEN.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("err.E_POOL_NO_LANE.next", Key::ErrEPOOLNOGUILDTERMSNext),
+    ("err.E_VAULT_PASSCODE.left", Key::PinWrongLeft),
+    ("home.goIdentity", Key::IdSwitchTitle),
+    ("err.E_FLOW_ATTEST_DOWN.next", Key::SyncTryLater),
+    ("bo.kitPick", Key::ExPickKey),
+    ("err.E_P7_OVER", Key::ErrESWAPOVER),
+    ("err.E_P4_NOT_OPENED", Key::ErrECASENOTOPEN),
+    ("pl.segUnread", Key::GateFileUnreadable),
+    ("set.tokens.addNav", Key::SetTokensAdd),
+    ("err.E_POOL_BOOK_UNREAD.next", Key::ErrECHAINDISAGREENext),
+    ("err.E_VAULT_PASSCODE.next", Key::ErrESTORESTALENext),
 ];

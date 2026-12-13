@@ -119,7 +119,7 @@ pub struct Reach {
 
 impl Reach {
     pub fn of(f: &crate::shared::Flags, home: u64) -> R<Reach> {
-        let (inline, file) = (f.many("--endpoint"), f.one("--table"));
+        let (inline, file) = crate::shared::nodes_given(f);
         let asked = f.opt_int("--chain")?;
         let given = if inline.is_empty() && file.is_none() {
             None
@@ -162,7 +162,7 @@ pub fn home_chain(data: &str, key: &str) -> Option<u64> {
 
 pub fn nets_of(data: &str, key: &str) -> Vec<(u64, String)> {
     let Ok(Some(s)) = eravon_vault::store::home_settings(data, key) else { return Vec::new() };
-    s.chains.iter().map(|c| (c.chain_id, name_of(&s, c.chain_id))).collect()
+    eravon_vault::chains::trade_chains(&s).into_iter().map(|c| (c, name_of(&s, c))).collect()
 }
 
 fn name_of(s: &eravon_vault::settings::Settings, chain: u64) -> String {
@@ -190,6 +190,25 @@ fn walked(i: &In<'_>, new: Option<&str>) -> Vec<(u64, String)> {
     set
 }
 
+pub fn chain_leaving(data: &str, key: &str, chain: u64) -> R<()> {
+    if home_chain(data, key) != Some(chain) {
+        return Ok(());
+    }
+    for k in std::iter::once(key.to_ascii_lowercase()).chain(other_seat_key(data, key)) {
+        let formers: Vec<String> = eravon_vault::store::keys_of(data, &k).unwrap_or_default().into_iter().skip(1).filter(|f| passed_of(data, &k, f).is_empty()).collect();
+        if formers.is_empty() {
+            continue;
+        }
+        eravon_vault::store::change_identity(data, &k, |t| {
+            for f in &formers {
+                t.rotation.push(eravon_store::settings::Passed { from: f.to_ascii_lowercase(), chain, done: true, ..eravon_store::settings::Passed::default() });
+            }
+        })
+        .map_err(|e| named(E_ROTATE_RECORD, format!("{k} 换钥走过的链没能记进本机,这条链没移除:{}", e.detail())))?;
+    }
+    Ok(())
+}
+
 pub fn passed_of(data: &str, new: &str, from: &str) -> Vec<eravon_store::settings::Passed> {
     eravon_vault::store::read_identity(data, new).map(|t| t.rotation.into_iter().filter(|p| p.from.eq_ignore_ascii_case(from)).collect()).unwrap_or_default()
 }
@@ -203,6 +222,9 @@ fn passed_by(data: &str, key: &str) -> bool {
 pub fn on_home(i: &In<'_>) -> R<()> {
     let Some(c) = i.reach.asked.or(i.reach.given.as_ref().map(|g| g.0)) else { return Ok(()) };
     let home = eravon_vault::store::home_settings(i.data, &nodes_of(i)).map_err(|e| Fault::State(e.detail()))?.unwrap_or_default();
+    if eravon_vault::chains::is_wallet(&home, c) {
+        return Err(named(crate::deskops::chain::E_WALLET_CHAIN, format!("--chain {c} 是钱包链:换钥只走这个家的交易链,一笔不发")));
+    }
     eravon_vault::chains::open_on(&home, c).map_err(|x| off_set(c, x))
 }
 
@@ -781,7 +803,7 @@ fn add_new(i: &In<'_>, writer: &str) -> R<(String, String, Vec<Left>)> {
     let st = eravon_vault::store::open_write(i.data, writer, i.now)?;
     let (new, phrase) = eravon_vault::accounts::new_words_as(i.s, i.seat, "换钥新钥", false, i.now).map_err(|e| Fault::State(e.detail()))?;
     eravon_vault::accounts::switch(i.data, i.seat, i.old).map_err(|e| Fault::State(e.detail()))?;
-    let b = eravon_vault::onboard::born_added(&st, i.data, &new, eravon_vault::store::network(i.data, i.old).unwrap_or(k7::default_network().chain_id), i.now);
+    let b = eravon_vault::onboard::born_added(&st, i.data, &new, eravon_vault::chains::Ground::On(eravon_vault::store::network(i.data, i.old).unwrap_or(k7::default_network().chain_id)), i.now);
     b.own.map_err(|e| Fault::State(e.detail()))?;
     let mut left: Vec<Left> = b.others.into_iter().filter_map(|o| o.err()).map(|e| Left { what: new.clone(), chain: None, name: e.name().to_string(), detail: e.detail() }).collect();
     let own = i.old.to_ascii_lowercase();
@@ -796,7 +818,7 @@ fn add_new(i: &In<'_>, writer: &str) -> R<(String, String, Vec<Left>)> {
     let home = eravon_vault::store::home_settings(i.data, i.old).map_err(|e| Fault::State(e.detail()))?;
     if home.as_ref().is_some_and(|h| h.testing) {
         let chain = home.as_ref().map(eravon_vault::store::chain_of).unwrap_or(k7::NETWORK_SEPOLIA.chain_id);
-        eravon_vault::onboard::found_row(i.data, &new, chain, true, None).map_err(|e| Fault::State(e.detail()))?;
+        eravon_vault::onboard::found_row(i.data, &new, eravon_vault::chains::Ground::On(chain), true, None).map_err(|e| Fault::State(e.detail()))?;
     }
     eravon_vault::onboard::new_defaults(i.data, &new).map_err(|e| Fault::State(e.detail()))?;
     Ok((new, phrase, left))
@@ -847,10 +869,10 @@ mod tests {
 
     #[test]
     fn a_stop_keeps_its_name_apart_and_the_answer_joins_them() {
-        let f = crate::fault::Fault::State("没有一条链读得出换钥簿".into());
+        let f = crate::fault::Fault::State("所有链均无法读取换钥簿".into());
         let l = super::Left::of("0x01", Some(1), &f);
-        assert_eq!((l.name.as_str(), l.detail.as_str()), ("E_V_STATE", "没有一条链读得出换钥簿"));
-        assert_eq!(l.why(), "E_V_STATE:没有一条链读得出换钥簿");
+        assert_eq!((l.name.as_str(), l.detail.as_str()), ("E_V_STATE", "所有链均无法读取换钥簿"));
+        assert_eq!(l.why(), "E_V_STATE:所有链均无法读取换钥簿");
     }
 
     fn flags(v: &[&str]) -> crate::shared::Flags {
@@ -921,7 +943,7 @@ mod tests {
         s.unlock(PIN).expect("开得了");
         let (row, _) = eravon_vault::records::seat_of(&seller).expect("身份");
         let buyer = row.address(eravon_vault::vault::role_of(Seat::Buyer)).expect("买家席地址").hex();
-        onboard::seat(&data, Seat::Buyer, &buyer, eravon_literals::constants::default_network().chain_id, NOW).expect("买家席就绪");
+        onboard::seat(&data, Seat::Buyer, &buyer, eravon_vault::chains::Ground::On(eravon_literals::constants::default_network().chain_id), NOW).expect("买家席就绪");
         for (k, node, chain) in [(&seller, "http://127.0.0.1:18501", 1), (&buyer, "http://127.0.0.1:18502", 11_155_111)] {
             eravon_vault::store::change_home(&data, k, |h| {
                 eravon_vault::chains::only(h, eravon_seal::ground::Chain { nodes: vec![node.to_string()], ..eravon_seal::ground::Chain::new(chain, eravon_seal::ground::Standing::Earlier, [0x11; 20], 0) });
@@ -1066,24 +1088,6 @@ mod tests {
         assert!(stops.is_empty());
         assert_eq!(floors, vec![None, None], "each chain starts with no receipt read");
         assert_eq!(eravon_chain::action::floor_among([NODE]), Some(7), "the action around them comes back as it was");
-    }
-
-    #[test]
-    fn nodes_given_through_the_door_for_another_chain_keep_the_homes_own_network() {
-        let (data, s, _seller, buyer) = both_seats();
-        let here = eravon_literals::constants::default_network().chain_id;
-        let other = if here == 1 { 11_155_111 } else { 1 };
-        eravon_vault::store::change_home(&data, &buyer, |h| {
-            let n = eravon_literals::constants::network_of(here).expect("a network");
-            eravon_vault::chains::only(h, eravon_seal::ground::Chain { nodes: vec!["http://127.0.0.1:18502".to_string()], ..eravon_vault::store::factory_record(&n) });
-        })
-        .expect("节点落得下");
-        let args = [("writer", WRITER.to_string()), ("now", NOW.to_string()), ("chain", other.to_string()), ("nodes", "http://127.0.0.1:18503".to_string())];
-        let req = crate::door::Request { verb: "buyer-settings-endpoints".into(), home: data.clone(), args: args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect() };
-        let body = crate::deskwire::run_for_desktop(&req, crate::deskwire::Lent { session: s.fork().expect("借得出") }).expect("门答得出");
-        assert!(body.contains("\"ok\":false") && body.contains("E_CHAIN_NOT_ADDED"), "a chain the home has not is refused by name: {body}");
-        let h = eravon_vault::store::home_settings(&data, &buyer).unwrap().expect("买家的家");
-        assert_eq!(h.chains.iter().map(|c| (c.chain_id, c.nodes.clone())).collect::<Vec<_>>(), vec![(here, vec!["http://127.0.0.1:18502".to_string()])], "the home's own chain keeps its node and no other chain is written: {:?}", h.chains);
     }
 
     #[test]
@@ -1274,6 +1278,34 @@ mod tests {
         assert_eq!(super::unfinished(&j).expect("读得出").as_deref(), Some(seller.as_str()), "a chain of the pass left undone, unread now, is part way");
         let w = super::walked(&super::In { old: &seller, ..super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &new, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS } }, Some(&new));
         assert_eq!(w.iter().map(|x| x.0).collect::<Vec<_>>(), vec![home, 10], "going on walks the pass's own chains");
+    }
+
+    #[test]
+    fn a_one_key_carry_on_keeps_its_chain_when_the_first_chain_leaves() {
+        let (data, s, seller, _) = both_seats();
+        let reach = super::Reach::default();
+        let i = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
+        let (new, _, _) = super::make_new(&i, WRITER).expect("造得出新钥");
+        let new = new.to_ascii_lowercase();
+        eravon_vault::accounts::hand_over(&data, &new).expect("新钥接任");
+        let first = super::home_chain(&data, &new).expect("家的网");
+        eravon_vault::store::change_identity(&data, &new, |t| {
+            t.former = vec![seller.clone()];
+            t.rotation.clear();
+        })
+        .expect("记录落得下");
+        add_chain(&data, &new, 10, "http://127.0.0.1:18595");
+        let j = super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS };
+        let walks = || super::walked(&j, Some(&new)).iter().map(|x| x.0).collect::<Vec<_>>();
+        let k = super::In { old: &new, ..super::In { data: &data, s: &s, reach: &reach, seat: Seat::Seller, old: &seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &super::BOTH_SEATS } };
+        let before = (walks(), super::unfinished(&k).expect("读得出"));
+        assert_eq!(before.0, vec![first], "a one-key carry on with no pass walks the chain it ran on");
+        super::chain_leaving(&data, &new, first).expect("记得下");
+        eravon_vault::store::change_home(&data, &new, |h| eravon_vault::chains::remove(h, first)).expect("头一条移除");
+        assert_eq!(super::home_chain(&data, &new), Some(10), "the next chain moves up");
+        assert_eq!((walks(), super::unfinished(&k).expect("读得出")), before, "victim: a person whose key was carried on before chains were recorded, told the rotation is not done, or walked onto a chain it never ran on, once the first chain is removed");
+        super::chain_leaving(&data, &new, 10).expect("记得下");
+        assert_eq!(walks(), vec![first], "a second leave adds nothing to a carry on already pinned");
     }
 
     #[test]
@@ -1656,6 +1688,11 @@ fn continue_key(i: &In<'_>, new: &str, writer: &str, done: &mut Done) -> (Took, 
         match eravon_vault::store::change_identity(i.data, new, |t| t.take_over(i.old, &carried)) {
             Ok(()) => {
                 took = Took::Landed;
+                if !carried.flows.is_empty() && !eravon_vault::store::one_identity_file(i.data, i.old, new).unwrap_or(true) {
+                    if let Err(e) = eravon_vault::store::change_identity(i.data, i.old, eravon_store::settings::Identity::hand_flows_on) {
+                        done.left.push(Left { what: i.old.to_string(), chain: None, name: e.name().to_string(), detail: e.detail() });
+                    }
+                }
                 if let Err(f) = eravon_cands::table::carry(i.data, writer, i.now, i.old, new) {
                     done.left.push(Left { what: i.old.to_string(), chain: None, name: f.name().to_string(), detail: f.detail() });
                 }

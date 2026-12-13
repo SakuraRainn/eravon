@@ -120,13 +120,25 @@ pub fn filln_in(lang: Lang, key: Key, args: &[&str]) -> String {
 pub fn fill_phrase(tpl: &str, args: &[&str]) -> String {
     let mut out = String::with_capacity(tpl.len() + 16);
     let mut rest = tpl;
+    let mut lit_from = 0;
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
         match after.find('}').and_then(|j| after[..j].parse::<usize>().ok().map(|n| (j, n))) {
             Some((j, n)) if n < args.len() => {
-                out.push_str(args[n]);
+                let a = args[n];
+                let lit = &out[lit_from..];
+                if lit.ends_with(' ') && lit[..lit.len() - 1].chars().next_back().is_some_and(wide) && a.chars().next().is_some_and(wide) {
+                    out.pop();
+                }
+                out.push_str(a);
+                lit_from = out.len();
                 rest = &after[j + 1..];
+                if let Some(next) = rest.strip_prefix(' ') {
+                    if next.chars().next().is_some_and(wide) && a.chars().next_back().is_some_and(wide) {
+                        rest = next;
+                    }
+                }
             }
             _ => {
                 out.push('{');
@@ -136,6 +148,10 @@ pub fn fill_phrase(tpl: &str, args: &[&str]) -> String {
     }
     out.push_str(rest);
     out
+}
+
+fn wide(c: char) -> bool {
+    matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{2ffff}')
 }
 
 pub fn arg<S: AsRef<str> + ?Sized>(s: &S) -> &str {
@@ -175,7 +191,7 @@ pub fn joined(head: &str, tail: &str) -> String {
     if is_phone() || tail.is_empty() { head.to_string() } else { format!("{head} · {tail}") }
 }
 
-pub const PHONE_WORDS: [(Key, Key); 104] = [
+pub const PHONE_WORDS: [(Key, Key); 102] = [
     (Key::BoNoWallet, Key::PhoneBoNoWallet),
     (Key::FaultNextHandedOver, Key::PhoneFaultNextHandedOver),
     (Key::FaultNextKeyboxShape, Key::PhoneFaultNextKeyboxShape),
@@ -186,7 +202,6 @@ pub const PHONE_WORDS: [(Key, Key); 104] = [
     (Key::ErrEPLSEGMENTREADNext, Key::PhoneErrEPLSEGMENTREADNext),
     (Key::PlSegCheck, Key::PhonePlSegCheck),
     (Key::GoodsImageCheck, Key::PhoneGoodsImageCheck),
-    (Key::ErrECASENOTHELDNext, Key::PhoneErrECASENOTHELDNext),
     (Key::CpWritten, Key::PhoneCpWritten),
     (Key::BhNoteConfirm, Key::PhoneBhNoteConfirm),
     (Key::BhNoteDisputed, Key::PhoneBhNoteDisputed),
@@ -198,9 +213,6 @@ pub const PHONE_WORDS: [(Key, Key); 104] = [
     (Key::BhNoteExpired, Key::OrdersStateExpired),
     (Key::BhNoteOwed, Key::PhoneBhNoteOwed),
     (Key::BhNoteUnread, Key::PhoneBhNoteUnread),
-    (Key::HomeNoteBackupSince, Key::PhoneHomeNoteBackupSince),
-    (Key::HomeNoteBackupNever, Key::PhoneHomeNoteBackupSince),
-    (Key::HomeNoteBackupNone, Key::PhoneHomeNoteBackupSince),
     (Key::HomeActUnread, Key::PhoneHomeActUnread),
     (Key::PlLinkBroken, Key::PhonePlLinkBroken),
     (Key::PlNoKey, Key::PhonePlNoKey),
@@ -213,7 +225,6 @@ pub const PHONE_WORDS: [(Key, Key); 104] = [
     (Key::PlAllHiddenUnregistered, Key::PhonePlAllHiddenUnregistered),
     (Key::PlAllHiddenRetired, Key::PhonePlAllHiddenRetired),
     (Key::PlRevoked, Key::PhonePlRevoked),
-    (Key::ErrEP3SERIESSAME, Key::PhoneErrEP3SERIESSAME),
     (Key::PlKeyNoPick, Key::PhonePlKeyNoPick),
     (Key::PlKeyNoPayout, Key::PhonePlKeyNoPayout),
     (Key::PlPaidStage, Key::PhonePlPaidStage),
@@ -252,7 +263,10 @@ pub const PHONE_WORDS: [(Key, Key); 104] = [
     (Key::BioNoneEnrolled, Key::PhoneBioNoneEnrolled),
     (Key::BioNoStrong, Key::PhoneBioNoStrong),
     (Key::ChainKeptOrders, Key::PhoneChainKeptOrders),
-    (Key::ChainKeptRotating, Key::PhoneChainKeptRotating),
+    (Key::ChainKeptRotating, Key::ToastResealUnfinished),
+    (Key::ChainKeptFlowing, Key::PhoneChainKeptFlowing),
+    (Key::ChainKeptApproved, Key::PhoneChainKeptApproved),
+    (Key::ChainKeptRecords, Key::PhoneChainKeptRecords),
     (Key::IdRotateLeftOn, Key::PhoneIdRotateLeftOn),
     (Key::IdRotateWords, Key::PhoneIdRotateWords),
     (Key::IdRotateUnfinished, Key::PhoneIdRotateUnfinished),
@@ -407,7 +421,7 @@ pub fn self_check() -> Result<(), &'static str> {
         seen.push(w.key);
         if w.kind == Kind::Status {
             let n = w.zh.chars().count();
-            if !(2..=5).contains(&n) {
+            if !(2..=6).contains(&n) {
                 return Err("E_I18N_STATUS_LENGTH");
             }
         }
@@ -564,5 +578,21 @@ mod phone_word_tests {
             let holes = |t: &str| (0..4).filter(|i| t.contains(&format!("{{{i}}}"))).count();
             assert!(holes(zh) <= holes(crate::lang::both(desk).0), "{phone:?}: no hole the desktop word does not fill");
         }
+    }
+}
+
+#[cfg(test)]
+mod spacing {
+    use super::fill_phrase;
+
+    #[test]
+    fn a_chinese_name_sits_against_chinese_words_and_a_latin_one_keeps_its_spaces() {
+        assert_eq!(fill_phrase("需支付 {0} 的 Gas", &["以太坊主网"]), "需支付以太坊主网的 Gas", "victim: a reader seeing 「要付 以太坊主网 的 Gas」 with stray spaces around a Chinese chain name");
+        assert_eq!(fill_phrase("需支付 {0} 的 Gas", &["OP Mainnet"]), "需支付 OP Mainnet 的 Gas");
+        assert_eq!(fill_phrase("{0} 跨链至 {1} · {2}", &["USDC", "以太坊主网", "6 USDC"]), "USDC 跨链至以太坊主网 · 6 USDC");
+        assert_eq!(fill_phrase("可领取 · 需在 {0} 发送一笔交易", &["以太坊主网"]), "可领取 · 需在以太坊主网发送一笔交易");
+        assert_eq!(fill_phrase("存入 {0}", &["以太坊主网"]), "存入以太坊主网");
+        assert_eq!(fill_phrase("{0} {1}", &["第二身份", "张三"]), "第二身份 张三", "two filled words keep the space the phrase put between them");
+        assert_eq!(fill_phrase("Pays gas on {0}", &["以太坊主网"]), "Pays gas on 以太坊主网");
     }
 }

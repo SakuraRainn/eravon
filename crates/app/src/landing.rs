@@ -49,7 +49,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 120] = [
+pub const TABLE: [Landing; 129] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     row(Kind::Keystore, TOAST, SAID),
@@ -82,8 +82,12 @@ pub const TABLE: [Landing; 120] = [
     row(Kind::ExportRead, QUIET, SAID),
     row(Kind::GoodsRead, QUIET, SAID),
     row(Kind::CandsLocal, QUIET, SAID),
+    row(Kind::Addrbook, QUIET, SAID),
     row(Kind::ChainCheck, TOAST, SAID),
     row(Kind::ChainGas, QUIET, SAID),
+    row(Kind::Flows, QUIET, SAID),
+    row(Kind::UpdateCheck, QUIET, SAID),
+    row(Kind::UpdateFetch, QUIET, SAID),
     row(Kind::GoodsSave, QUIET, SAID),
     row(Kind::GoodsPublish, QUIET, SAID),
     row(Kind::GoodsFees, QUIET, SAID),
@@ -151,7 +155,12 @@ pub const TABLE: [Landing; 120] = [
     row(Kind::WalletVault, QUIET, SAID),
     row(Kind::WalletFormer, QUIET, SAID),
     row(Kind::WalletSend, QUIET, SAID),
+    row(Kind::WalletDeposit, QUIET, SAID),
     row(Kind::WalletDirect, QUIET, SAID),
+    row(Kind::WalletQuote, QUIET, SAID),
+    row(Kind::WalletSwap, QUIET, SAID),
+    row(Kind::WalletWrap, QUIET, SAID),
+    row(Kind::WalletRevoke, QUIET, SAID),
     row(Kind::SettingsGas, QUIET, SAID),
     row(Kind::SettingsCompanyCheck, QUIET, SAID),
     row(Kind::SettingsCompany, QUIET, SAID),

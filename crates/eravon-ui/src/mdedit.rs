@@ -681,8 +681,8 @@ mod tests {
         let mut src = String::from("ab");
         let frame = |events: Vec<egui::Event>, src: &mut String| {
             let raw = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() };
-            let _ = ctx.run_ui(raw, |root| {
-                egui::CentralPanel::default().show_inside(root, |ui| {
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
                     let id = ui.make_persistent_id((ID_HEAD, "ime"));
                     ui.memory_mut(|m| m.request_focus(id));
                     md_editor(ui, "ime", src, tools, 200.0, |_| {});
@@ -706,16 +706,16 @@ mod tests {
         let tools = ["h", "b", "i", "l", "n", "q", "c"];
         let raw = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() };
         let mut id = None;
-        let out = ctx.run_ui(raw, |root| {
-            egui::CentralPanel::default().show_inside(root, |ui| {
-                let edit = ui.make_persistent_id((ID_HEAD, "b471"));
+        let out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                let edit = ui.make_persistent_id((ID_HEAD, "t45"));
                 ui.memory_mut(|m| m.request_focus(edit));
                 if let Some((a, b)) = set {
                     let mut st = egui::text_edit::TextEditState::load(ui.ctx(), edit).unwrap_or_default();
                     st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
                     st.store(ui.ctx(), edit);
                 }
-                md_editor(ui, "b471", src, tools, 200.0, |_| {});
+                md_editor(ui, "t45", src, tools, 200.0, |_| {});
                 id = Some(edit);
             });
         });

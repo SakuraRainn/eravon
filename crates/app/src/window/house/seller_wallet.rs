@@ -66,6 +66,7 @@ impl Win {
                 }
                 TopCards::None => {}
             }
+            self.swap_flows(ui);
             for (chain, _, _) in &sums.chains {
                 let chain = *chain;
                 let pressable = !send_busy && open.contains(&chain);
@@ -124,6 +125,7 @@ impl Win {
                 }
             }
         } else {
+            self.swap_flows(ui);
             self.company_vaults(ui, &w, &mut set_vault, &mut adjust, vault_busy, syncing);
         }
         if set_vault {
@@ -191,6 +193,7 @@ impl Win {
         if w.sheet {
             self.wallet_sheet(ui.ctx(), &w, true);
         }
+        self.open_sheet(ui.ctx());
         self.payout_card(ui.ctx());
         self.vault_fund_card(ui.ctx(), vault_busy);
         self.vault_adjust_card(ui.ctx(), &w, vault_busy);
@@ -497,7 +500,8 @@ pub(crate) fn money_card(ui: &mut egui::Ui, m: &Money, lines: usize) -> bool {
             }
         });
         f.free(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.spacing_mut().item_spacing.y = FIGURE_GAP;
+            ui.add_space(-FIGURE_LIFT);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(egui::RichText::new(&m.figure).font(egui::FontId::new(30.0, eravon_ui::fonts::strong())).color(c(C::Ink)));
@@ -529,10 +533,15 @@ pub(crate) fn money_card(ui: &mut egui::Ui, m: &Money, lines: usize) -> bool {
             for _ in used..lines {
                 line(ui, &|_| {});
             }
+            ui.add_space(FOOT_ROOM - FIGURE_GAP);
         });
     });
     hit
 }
+
+const FIGURE_LIFT: f32 = 5.0;
+const FIGURE_GAP: f32 = 5.0;
+const FOOT_ROOM: f32 = 3.0;
 
 const USD: &str = "USD";
 const SMALL_LINE: f32 = 18.0;
@@ -602,6 +611,10 @@ enum VaultHit {
     Send(String),
 }
 
+const VAULT_COIN_W: f32 = 88.0;
+const VAULT_FIG_W: f32 = 112.0;
+const VAULT_LAST_W: f32 = 120.0;
+
 fn vault_table(ui: &mut egui::Ui, id: &str, generation: u64, chain: u64, v: &crate::house::wallet::Vault, pressable: bool, adjustable: bool) -> Option<VaultHit> {
     let lang = crate::lang::lang();
     let t = |k: Key| crate::house::i18n::get(lang, k).0;
@@ -618,8 +631,10 @@ fn vault_table(ui: &mut egui::Ui, id: &str, generation: u64, chain: u64, v: &cra
     }
     heads.extend([t(Key::PlStepBalance), t(Key::WlAllowance)]);
     let auto = |min: f32| table::Col::Auto { min, max: f32::MAX };
-    let mut cols: Vec<table::Column> = vec![table::col(&heads[0], eravon_ui::house::REST)];
-    cols.extend(heads[1..].iter().map(|h| table::col_r(h, auto(eravon_ui::house::COL_NARROW))));
+    let mut cols: Vec<table::Column> = vec![table::col(&heads[0], table::Col::Px(VAULT_COIN_W))];
+    let n = heads.len() - 1;
+    cols.extend(heads[1..].iter().enumerate().map(|(i, h)| table::col_r(h, auto(if i + 1 == n { VAULT_LAST_W } else { VAULT_FIG_W }))));
+    cols.push(table::col("", eravon_ui::house::REST));
     let adjust_at = cols.len();
     cols.push(table::col_r("", auto(eravon_ui::house::COL_NARROW)));
     let send_at = cols.len();
@@ -643,6 +658,7 @@ fn vault_table(ui: &mut egui::Ui, id: &str, generation: u64, chain: u64, v: &cra
                 }
                 cells.push(tip(&s.balance.to_dec()));
                 cells.push(tip(&s.allowance.to_dec()));
+                cells.push(table::Cell::Empty);
                 cells.push(if adjustable { table::Cell::Key(adjust_word.clone()) } else { table::Cell::Empty });
                 if own {
                     cells.push(if pressable && !s.balance.is_zero() { table::Cell::Key(send_word.clone()) } else { table::Cell::Empty });

@@ -18,6 +18,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::SetTimeCheck
             | Step::SetPastCases
             | Step::SetNotifyAll
+            | Step::SetNotifyOthers
             | Step::SetRotate
             | Step::SetRotateGo
             | Step::SetCompanyCheck
@@ -94,6 +95,9 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
             if moved && to == Some(Section::Tokens) && x.tokens.iter().any(|r| r.source == eravon_vault::tokens::FROM_PENDING) {
                 sh.spawn_settings(step, false, move |s, d| s.fill_pending(d, now));
             }
+            if moved && to == Some(Section::Network) {
+                let _ = sh.ensure(crate::house::run::Due::NetGas);
+            }
             sh.desk.flush();
             return Ok(name);
         }
@@ -125,14 +129,7 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
     if step == Step::SetEndpoints {
         let on = step_chain(sh, a)?;
         let got = crate::house::settings::Settings::endpoint_specs(on, &crate::house::settings::nodes_of(a.opt("v").unwrap_or_default()))
-            .and_then(|typed| crate::chainx::typed_all(&typed).map_err(|f| crate::house::said_fault(&f)))
-            .and_then(|typed| {
-                let kept = eravon_vault::store::specs_on(on, &sh.settings.chain(on).map(|c| c.nodes.clone()).unwrap_or_default());
-                let mut specs = eravon_vault::store::typed_on(&kept, on, typed);
-                if eravon_vault::store::urls_on(&specs, on).is_empty() {
-                    specs.push(format!("{on}="));
-                }
-                let specs = specs.join(" ");
+            .and_then(|specs| {
                 match crate::action::apply_settled(sh, crate::action::Action::SetEndpoints { specs }) {
                     crate::action::Applied::Trouble(f) => Err(crate::house::said_fault(&f)),
                     _ => Ok(()),
@@ -143,6 +140,14 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         x.endpoints_set(&data, &env, got, &crate::fill!(crate::house::i18n::Key::EndpointsSaid; n.to_string()));
         let said = x.said.as_ref().map_or(String::new(), |s| format!("{} · {}", s.name, s.detail));
         set_after_on(sh, step, &[on]);
+        return Ok(format!("{} · {said}", step.name()));
+    }
+    if step == Step::SetNotifyOthers {
+        let on = on_off(a, "v")?;
+        let x = sh.desk.sh.seller.settings.as_mut().ok_or_else(|| "先打开设置那一页".to_string())?;
+        x.set_notify_others(&data, &env, on, &w(crate::house::i18n::Key::SettingSaved));
+        let said = x.said.as_ref().map_or(String::new(), |s| format!("{} · {}", s.name, s.detail));
+        sh.reread_home_after_setting();
         return Ok(format!("{} · {said}", step.name()));
     }
     if step == Step::SetNotifyAll {

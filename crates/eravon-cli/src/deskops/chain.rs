@@ -11,6 +11,7 @@ use eravon_vault::chainx::Checked;
 use eravon_vault::settings::Settings;
 
 pub const E_CHAIN_NOT_ADDED: &str = "E_CHAIN_NOT_ADDED";
+pub const E_WALLET_CHAIN: &str = "E_WALLET_CHAIN";
 pub const E_TEST_MODE_FIXED: &str = "E_TEST_MODE_FIXED";
 pub const E_CHAIN_KEPT: &str = "E_CHAIN_KEPT";
 pub const E_CONTRACT_CHECK: &str = "E_CONTRACT_CHECK";
@@ -56,6 +57,175 @@ pub fn nodes_for(home: &Settings, c: &eravon_seal::ground::Chain) -> Vec<String>
     eravon_vault::chainx::chain_nodes(&g, c.chain_id)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WalletCheck {
+    pub chain: u64,
+    pub nodes: usize,
+    pub reached: usize,
+    pub other: Option<u64>,
+    pub agreed: bool,
+    pub base_fee: Option<bool>,
+    pub coins: Vec<(String, Option<u8>)>,
+    pub block_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WalletRow {
+    Reach,
+    Chain,
+    Agree,
+    BaseFee,
+    Coins,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judged {
+    Passed,
+    Partly,
+    Failed,
+    Unjudged,
+}
+
+impl Judged {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Judged::Passed => "ok",
+            Judged::Partly => "warn",
+            Judged::Failed => "bad",
+            Judged::Unjudged => "todo",
+        }
+    }
+}
+
+impl WalletRow {
+    pub const ALL: [WalletRow; 5] = [WalletRow::Reach, WalletRow::Chain, WalletRow::Agree, WalletRow::BaseFee, WalletRow::Coins];
+
+    pub const fn word(self) -> &'static str {
+        match self {
+            WalletRow::Reach => "reach",
+            WalletRow::Chain => "chainId",
+            WalletRow::Agree => "agree",
+            WalletRow::BaseFee => "baseFee",
+            WalletRow::Coins => "decimals",
+        }
+    }
+}
+
+impl WalletCheck {
+    pub fn passes(&self, row: WalletRow) -> bool {
+        match row {
+            WalletRow::Reach => self.reached > 0,
+            WalletRow::Chain => self.reached > 0 && self.other.is_none(),
+            WalletRow::Agree => self.agreed,
+            WalletRow::BaseFee => self.base_fee == Some(true),
+            WalletRow::Coins => !self.coins.is_empty() && self.coins.iter().all(|(_, d)| d.is_some()),
+        }
+    }
+
+    pub fn passed(&self) -> bool {
+        WalletRow::ALL.iter().all(|r| self.passes(*r))
+    }
+
+    pub fn first_failed(&self) -> Option<WalletRow> {
+        [WalletRow::Chain, WalletRow::Reach, WalletRow::Agree, WalletRow::BaseFee, WalletRow::Coins].into_iter().find(|r| match r {
+            WalletRow::Chain => self.other.is_some(),
+            r => !self.passes(*r),
+        })
+    }
+
+    pub fn judged(&self, row: WalletRow) -> Judged {
+        let at = |r: WalletRow| WalletRow::ALL.iter().position(|x| *x == r);
+        match self.first_failed() {
+            Some(f) if f == row => Judged::Failed,
+            Some(f) if at(row) > at(f) => Judged::Unjudged,
+            _ if row == WalletRow::Reach && self.reached < self.nodes => Judged::Partly,
+            _ => Judged::Passed,
+        }
+    }
+
+    pub fn unread_coins(&self) -> Vec<String> {
+        self.coins.iter().filter(|(_, d)| d.is_none()).map(|(a, _)| a.clone()).collect()
+    }
+
+    pub fn decimals(&self) -> Vec<(String, u8)> {
+        self.coins.iter().filter_map(|(a, d)| d.map(|d| (a.clone(), d))).collect()
+    }
+
+    pub fn out(&self) -> Out {
+        let rows = WalletRow::ALL.iter().map(|r| Out::O(vec![("judged", Out::S(self.judged(*r).word().to_string())), ("ok", Out::B(self.passes(*r))), ("row", Out::S(r.word().to_string()))])).collect();
+        Out::O(vec![
+            ("agreed", Out::B(self.agreed)),
+            ("baseFee", self.base_fee.map_or(Out::Null, Out::B)),
+            ("blockMs", self.block_ms.map_or(Out::Null, Out::N)),
+            ("chainId", Out::N(self.chain)),
+            ("coins", Out::A(self.coins.iter().map(|(a, d)| Out::O(vec![("address", Out::S(a.clone())), ("decimals", d.map_or(Out::Null, |d| Out::N(u64::from(d))))])).collect())),
+            ("nodes", Out::N(self.nodes as u64)),
+            ("otherChain", self.other.map_or(Out::Null, Out::N)),
+            ("passed", Out::B(self.passed())),
+            ("reached", Out::N(self.reached as u64)),
+            ("rows", Out::A(rows)),
+        ])
+    }
+}
+
+fn served_chain(said: &str) -> Option<u64> {
+    said.split_once("节点在链 ").and_then(|(_, n)| n.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse().ok())
+}
+
+pub fn wallet_check(chain: u64, nodes: Vec<String>, coins: &[String], done: &dyn Fn(usize)) -> WalletCheck {
+    let mut w = WalletCheck { chain, nodes: nodes.len(), coins: coins.iter().map(|c| (c.to_ascii_lowercase(), None)).collect(), ..WalletCheck::default() };
+    let Ok(t) = eravon_chain::transport::Auto::web_roots() else { return w };
+    for n in &nodes {
+        let Ok(one) = Table::new(chain, vec![n.clone()]) else { continue };
+        match eravon_chain::read::height(&t, &one) {
+            Ok(_) => w.reached += 1,
+            Err(eravon_chain::fault::Fault::WrongChain(said)) => {
+                w.reached += 1;
+                w.other = w.other.or(served_chain(&said)).or(Some(0));
+            }
+            Err(_) => {}
+        }
+    }
+    done(1);
+    if w.reached == 0 || w.other.is_some() {
+        return w;
+    }
+    let Ok(table) = Table::new(chain, nodes) else { return w };
+    let Ok((head, r)) = eravon_chain::read::height(&t, &table) else { return w };
+    w.agreed = r.endpoints >= 2 && eravon_chain::endpoints::distinct_places(table.list.iter().map(String::as_str)) >= 2;
+    done(2);
+    w.base_fee = eravon_chain::read::block_by_number(&t, &table, head).ok().map(|(b, _)| b.get("baseFeePerGas").is_some_and(|x| !matches!(x, eravon_literals::json::In::Null)));
+    done(3);
+    for (at, d) in w.coins.iter_mut() {
+        if let eravon_standard::chain::TokenProbe::Decimals { decimals, .. } = eravon_standard::chain::token_probe(&t, &table, at) {
+            *d = Some(decimals);
+        }
+    }
+    done(4);
+    w.block_ms = eravon_standard::present::block_ms(&t, &table);
+    done(5);
+    w
+}
+
+pub fn wallet_measured(w: &WalletCheck) -> cs::Measured {
+    cs::Measured { guild_lane: Some(false), block_ms: w.block_ms, wallet: true }
+}
+
+pub fn wallet_token_rows(a: &Asked, w: &WalletCheck) -> Vec<TokenRow> {
+    let chain = a.chain.chain_id;
+    match eravon_literals::constants::network_of(chain) {
+        Some(n) => n.tokens.iter().map(|t| TokenRow { chain, address: t.address.to_ascii_lowercase(), label: t.symbol.to_string(), decimals: Some(t.decimals), source: eravon_vault::tokens::FROM_FACTORY.to_string() }).collect(),
+        None => a
+            .coins
+            .iter()
+            .map(|c| {
+                let decimals = w.coins.iter().find(|(x, _)| x.eq_ignore_ascii_case(c)).and_then(|(_, d)| *d);
+                TokenRow { chain, address: c.to_ascii_lowercase(), label: eravon_literals::units::short(c), decimals, source: if decimals.is_some() { eravon_vault::tokens::FROM_CHAIN.to_string() } else { eravon_vault::tokens::FROM_PENDING.to_string() } }
+            })
+            .collect(),
+    }
+}
+
 pub fn presence(chain: u64, nodes: Vec<String>, token: &str) -> Presence {
     presence_each(chain, nodes, token, &|_| {})
 }
@@ -78,7 +248,7 @@ pub fn passed(p: &Presence) -> bool {
 
 
 pub fn measured(p: &Presence) -> cs::Measured {
-    cs::Measured { guild_lane: Some(p.guild_lane == Some(true)), block_ms: p.block_ms }
+    cs::Measured { guild_lane: Some(p.guild_lane == Some(true)), block_ms: p.block_ms, wallet: false }
 }
 
 pub fn token_rows(a: &Asked, p: &Presence) -> Vec<TokenRow> {
@@ -143,14 +313,53 @@ pub fn failed_words(p: &Presence) -> Vec<String> {
     p.verdicts.iter().filter(|v| !v.checked.passed()).map(|v| format!("{}: {}", v.contract.word(), v.lack.map_or("failed", lack_word))).collect()
 }
 
-pub fn cells_of(preset: Option<&str>, chain: Option<u64>, label: Option<&str>, from: Option<u64>, nodes: &[String], token: Option<&str>) -> Result<Vec<String>, No> {
-    let mut cells = match preset {
-        Some(name) => {
-            let n = eravon_literals::constants::preset_named(name.trim()).filter(|n| n.kind == eravon_literals::constants::PresetKind::Sheet).ok_or_else(|| No::new(E_CHAIN_PRESET, vec![name.to_string()]))?;
-            cs::of_preset_cells(&n)
-        }
-        None => cs::blank_cells(),
+pub const KIND_WALLET: &str = "wallet";
+pub const KIND_TRADE: &str = "trade";
+
+#[allow(clippy::too_many_arguments)]
+pub fn cells_of(preset: Option<&str>, kind: Option<&str>, chain: Option<u64>, label: Option<&str>, from: Option<u64>, nodes: &[String], token: Option<&str>, coins: &[String]) -> Result<Vec<String>, No> {
+    use eravon_literals::constants::PresetKind;
+    let named = match preset {
+        Some(name) => Some(eravon_literals::constants::preset_named(name.trim()).filter(|n| n.kind != PresetKind::Test).ok_or_else(|| No::new(E_CHAIN_PRESET, vec![name.to_string()]))?),
+        None => None,
     };
+    let wallet = match (kind.map(str::trim), named) {
+        (Some(KIND_WALLET), Some(n)) if n.kind.trades() => return Err(No::new(E_CHAIN_PRESET, vec![format!("{} is a trade chain", n.name)])),
+        (Some(KIND_TRADE), Some(n)) if !n.kind.trades() => return Err(No::new(E_CHAIN_PRESET, vec![format!("{} is a wallet chain", n.name)])),
+        (Some(KIND_WALLET), _) => true,
+        (Some(KIND_TRADE) | None, Some(n)) => !n.kind.trades(),
+        (Some(KIND_TRADE) | None, None) => false,
+        (Some(other), _) => return Err(No::new(E_CHAIN_CELL, vec![format!("kind {other} is neither trade nor wallet")])),
+    };
+    if wallet {
+        if from.is_some() {
+            return Err(No::new(E_CHAIN_CELL, vec!["from-block is not asked for a wallet chain".into()]));
+        }
+        if token.is_some() {
+            return Err(No::new(E_CHAIN_CELL, vec!["token is not asked for a wallet chain: give --coins".into()]));
+        }
+        if let (Some(n), false) = (named.as_ref(), coins.is_empty()) {
+            return Err(No::new(E_CHAIN_CELL, vec![format!("the coins of {} are its preset table: give no --coins", n.name)]));
+        }
+        let mut cells = named.as_ref().map_or_else(cs::blank_wallet_cells, cs::of_wallet_cells);
+        if let Some(c) = chain {
+            cells[cs::CELL_CHAIN] = c.to_string();
+        }
+        if let Some(l) = label {
+            cells[cs::CELL_NAME] = l.to_string();
+        }
+        if !nodes.is_empty() {
+            cells[cs::CELL_NODES] = nodes.join("\n");
+        }
+        if !coins.is_empty() {
+            cells[cs::CELL_COINS] = coins.join("\n");
+        }
+        return Ok(cells);
+    }
+    if !coins.is_empty() {
+        return Err(No::new(E_CHAIN_CELL, vec!["coin is asked for a wallet chain only: give --token".into()]));
+    }
+    let mut cells = named.as_ref().map_or_else(cs::blank_cells, cs::of_preset_cells);
     if let Some(c) = chain {
         cells[cs::CELL_CHAIN] = c.to_string();
     }
@@ -169,27 +378,6 @@ pub fn cells_of(preset: Option<&str>, chain: Option<u64>, label: Option<&str>, f
     Ok(cells)
 }
 
-pub fn save(data: &str, writer: &str, now: u64, me: &str, a: &Asked, p: &Presence) -> Result<(), No> {
-    let home = eravon_vault::store::home_settings(data, me).map_err(No::store)?.unwrap_or_default();
-    cs::may_add(&home, a.chain.chain_id).map_err(|r| no_of(&r))?;
-    stamp_first(data, writer, now, me)?;
-    super::tokens::put_rows(data, writer, now, &token_rows(a, p))?;
-    let (record, m) = (a.chain.clone(), measured(p));
-    eravon_vault::store::change_home(data, me, |s| cs::put(s, record, m)).map_err(No::store)?;
-    if let Ok(held) = crate::vaultverbs::rotate::former_on_ask(data, me, a.chain.chain_id, None) {
-        let _ = crate::vaultverbs::rotate::former_on_keep(data, me, a.chain.chain_id, &held);
-    }
-    Ok(())
-}
-
-pub fn remove(data: &str, me: &str, chain: u64, left: Option<Left>) -> Result<Vec<String>, No> {
-    let home = eravon_vault::store::home_settings(data, me).map_err(No::store)?.unwrap_or_default();
-    cs::removable(&home, chain, left).map_err(|k| kept_no(chain, k))?;
-    let mut services = Vec::new();
-    eravon_vault::store::change_home(data, me, |s| services = cs::take_out(s, chain)).map_err(No::store)?;
-    Ok(services)
-}
-
 pub fn open_word(w: Word) -> bool {
     !(w.done() || w == Word::Revoked)
 }
@@ -200,7 +388,7 @@ fn nonzero(w: &[u8; 32]) -> bool {
 
 pub fn stamp_first(data: &str, writer: &str, now: u64, me: &str) -> Result<usize, No> {
     let home = eravon_vault::store::home_settings(data, me).map_err(No::store)?.unwrap_or_default();
-    if home.chains.len() != 1 {
+    if cs::trade_chains(&home).len() != 1 {
         return Ok(0);
     }
     let chain = cs::home_chain(&home);
@@ -256,7 +444,7 @@ pub fn left_live(data: &str, me: &str, side: Side, chain: u64) -> Left {
     left(&t, &table, data, me, side, rows, now.0)
 }
 
-pub fn list_out(home: &Settings, left_of: impl Fn(u64) -> Option<Left>) -> Out {
+pub fn list_out(home: &Settings, here_of: impl Fn(u64) -> cs::Here, left_of: impl Fn(u64) -> Option<Left>) -> Out {
     let rows = home
         .chains
         .iter()
@@ -270,8 +458,10 @@ pub fn list_out(home: &Settings, left_of: impl Fn(u64) -> Option<Left>) -> Out {
                 ("name", Out::S(c.name.clone().or_else(|| eravon_literals::constants::network_of(c.chain_id).map(|n| n.name.to_string())).unwrap_or_default())),
                 ("guildLane", Out::B(r.as_ref().is_some_and(|r| r.guild_lane()))),
                 ("blockMs", r.as_ref().and_then(|r| r.block_ms()).map_or(Out::Null, Out::N)),
+                ("kind", Out::S(cs::kind_of(home, c.chain_id).word().to_string())),
+                ("can", Out::O(cs::abilities(home, c.chain_id).into_iter().map(|(k, why)| (k, Out::O(vec![("ok", Out::B(why.is_none())), ("why", why.map_or(Out::Null, |w| Out::S(w.to_string())))]))).collect())),
             ];
-            match cs::removable(home, c.chain_id, left_of(c.chain_id)) {
+            match cs::removable(home, c.chain_id, here_of(c.chain_id), left_of(c.chain_id)) {
                 Ok(()) => m.push(("removable", Out::B(true))),
                 Err(Kept::Unread) if left_of(c.chain_id).is_none() => {}
                 Err(k) => {
@@ -293,23 +483,60 @@ mod tests {
     #[test]
     fn an_order_holds_its_chain_until_it_ended_or_was_revoked_before_it_stood() {
         let open: Vec<Word> = Word::ALL.into_iter().filter(|w| open_word(*w)).collect();
-        assert_eq!(open, vec![Word::AwaitPay, Word::AwaitDeploy, Word::AwaitAccept, Word::AwaitDelivery, Word::AwaitConfirm, Word::ConfirmHanded, Word::Disputed, Word::AwaitRedraw], "victim: a buyer whose order still waits on a chain that would be removed");
+        assert_eq!(open, vec![Word::Reading, Word::AwaitPay, Word::Opening, Word::PaidAwaitOpen, Word::AwaitDeploy, Word::AwaitAccept, Word::AwaitDelivery, Word::AwaitConfirm, Word::ConfirmHanded, Word::Disputed, Word::AwaitRedraw], "victim: a buyer whose order still waits on a chain that would be removed");
         assert!(!open_word(Word::Revoked), "a listing revoked before it stood leaves nothing on the chain");
     }
 
     #[test]
     fn the_op_preset_fills_every_cell_and_a_custom_sheet_takes_the_flags_given() {
-        let op = cells_of(Some("op-mainnet"), None, None, None, &[], None).expect("the OP sheet");
+        let op = cells_of(Some("op-mainnet"), None, None, None, None, &[], None, &[]).expect("the OP sheet");
         let a = cs::asked_of(&op).expect("a whole sheet");
         assert_eq!((a.chain.chain_id, a.chain.from_block), (10, eravon_literals::constants::OP_RECORDS_FIRST_BLOCK));
         assert_eq!(a.token, "0x0b2c639c533813f4aa9d7837caf62653d097ff85", "the ninth cell is OP's USDC");
-        assert_eq!(cells_of(Some("mainnet"), None, None, None, &[], None).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_PRESET.to_string()), "only the sheet's preset is offered");
+        let main = cs::asked_of(&cells_of(Some("mainnet"), None, None, None, None, &[], None, &[]).expect("the mainnet sheet")).expect("a whole sheet");
+        assert_eq!(main.chain.chain_id, 1, "victim: one who removed the mainnet and adds it back by name");
+        assert_eq!(cells_of(Some("sepolia"), None, None, None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_PRESET.to_string()), "only the factory chains are offered");
+        let base = cs::asked_of(&cells_of(Some("base"), None, None, None, None, &[], None, &[]).expect("the Base sheet")).expect("a whole wallet sheet");
+        assert_eq!((base.kind, base.chain.chain_id, base.coins.len()), (cs::Kind::Wallet, 8453, 5), "victim: one who adds Base by name from the command line");
+        let arb = cs::asked_of(&cells_of(Some("arbitrum"), Some(KIND_WALLET), None, None, None, &[], None, &[]).expect("the Arbitrum sheet")).expect("a whole wallet sheet");
+        assert_eq!((arb.kind, arb.chain.chain_id), (cs::Kind::Wallet, 42_161));
+        assert_eq!(cells_of(Some("base"), Some(KIND_TRADE), None, None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_PRESET.to_string()), "Base is no trade chain");
+        let coins = vec!["0x00000000000000000000000000000000000000aa".to_string()];
+        let own = cs::asked_of(&cells_of(None, Some(KIND_WALLET), Some(59_144), Some("Linea"), None, &["http://127.0.0.1:5".to_string(), "http://127.0.0.2:5".to_string()], None, &coins).expect("cells")).expect("a whole wallet sheet");
+        assert_eq!((own.kind, own.chain.chain_id, own.coins.clone()), (cs::Kind::Wallet, 59_144, coins.clone()));
+        assert_eq!(cells_of(None, Some(KIND_WALLET), Some(59_144), None, Some(5), &[], None, &coins).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_CELL.to_string()), "a start block is not asked of a wallet chain");
+        assert_eq!(cells_of(None, None, Some(4242), None, None, &[], None, &coins).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_CELL.to_string()), "coins belong to a wallet chain");
+        assert_eq!(cells_of(None, Some("both"), Some(4242), None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_CELL.to_string()));
+        assert_eq!(cells_of(Some("base"), None, None, None, None, &[], None, &coins).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_CELL.to_string()), "victim: a person who gives coins with a preset and sees them dropped without a word");
         let nodes = vec!["http://127.0.0.1:5".to_string()];
-        let mine = cells_of(None, Some(4242), Some("私链"), Some(9), &nodes, Some("0x00000000000000000000000000000000000000aa")).expect("cells");
+        let mine = cells_of(None, None, Some(4242), Some("私链"), Some(9), &nodes, Some("0x00000000000000000000000000000000000000aa"), &[]).expect("cells");
         let a = cs::asked_of(&mine).expect("a whole custom sheet");
         assert_eq!((a.chain.chain_id, a.chain.from_block, a.chain.name.clone(), a.chain.nodes.clone()), (4242, 9, Some("私链".to_string()), nodes));
-        let bare = cells_of(None, Some(4242), None, None, &[], None).expect("cells");
+        let bare = cells_of(None, None, Some(4242), None, None, &[], None, &[]).expect("cells");
         assert_eq!(cs::asked_of(&bare).map_err(|r| no_of(&r).name), Err(E_CHAIN_CELL.to_string()), "a sheet missing cells is refused by its cells");
+    }
+
+    #[test]
+    fn the_rows_after_the_first_that_failed_stay_unjudged() {
+        use Judged::{Failed as F, Partly as W, Passed as P, Unjudged as U};
+        let w = |reached: usize, other: Option<u64>, agreed: bool, base_fee: Option<bool>, coins: &[Option<u8>]| WalletCheck {
+            chain: 59_144,
+            nodes: 2,
+            reached,
+            other,
+            agreed,
+            base_fee,
+            coins: coins.iter().enumerate().map(|(i, d)| (format!("0x{i:040x}"), *d)).collect(),
+            block_ms: None,
+        };
+        let marks = |c: &WalletCheck| WalletRow::ALL.map(|r| c.judged(r));
+        assert_eq!(marks(&w(2, Some(59_141), false, None, &[None])), [P, F, U, U, U], "victim: one who typed a wrong chain ID and sees the node agreement and base fee crossed out though the nodes agree and the blocks carry a base fee");
+        assert_eq!(marks(&w(0, None, false, None, &[None])), [F, U, U, U, U]);
+        assert_eq!(marks(&w(1, None, false, Some(true), &[Some(6)])), [W, P, F, U, U]);
+        assert_eq!(marks(&w(2, None, true, Some(false), &[Some(6)])), [P, P, P, F, U]);
+        assert_eq!(marks(&w(2, None, true, Some(true), &[Some(6), None])), [P, P, P, P, F]);
+        assert_eq!(marks(&w(2, None, true, Some(true), &[Some(6)])), [P; 5]);
+        assert_eq!(w(2, None, true, Some(true), &[Some(6), None, Some(18), None]).unread_coins(), vec![format!("0x{:040x}", 1), format!("0x{:040x}", 3)], "the banner names the coins that were not read");
     }
 
     #[derive(Clone)]
@@ -362,7 +589,7 @@ mod tests {
         let empty = owed(&Node { word: 0 }, &table, &data, &me, Side::Seller, &[]);
         assert_eq!((full, empty), (Some(true), Some(false)), "the fund's coin on that chain is read");
         let home = eravon_vault::store::home_settings(&data, &me).expect("read").expect("a home");
-        assert_eq!(cs::removable(&home, 10, Some(Left { orders: 0, selling: 0, owed: full, rotating: false })), Err(Kept::Owed), "victim: a seller who removes a chain while the fund there still holds coin");
-        assert_eq!(cs::removable(&home, 10, Some(Left { orders: 0, selling: 0, owed: empty, rotating: false })), Ok(()));
+        assert_eq!(cs::removable(&home, 10, cs::Here { flowing: false, unread: false, approved: false }, Some(Left { orders: 0, selling: 0, owed: full, rotating: false })), Err(Kept::Owed), "victim: a seller who removes a chain while the fund there still holds coin");
+        assert_eq!(cs::removable(&home, 10, cs::Here { flowing: false, unread: false, approved: false }, Some(Left { orders: 0, selling: 0, owed: empty, rotating: false })), Ok(()));
     }
 }

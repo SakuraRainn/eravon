@@ -64,8 +64,8 @@ impl Win {
         let mut link = pl.link.clone();
         let mut open = false;
         let reading = self.shell.tasks.in_flight(crate::task::Kind::PayLinkOpen) || self.shell.tasks.in_flight(crate::task::Kind::PayLink);
-        if let Some(held) = pl.again() {
-            let head = crate::house::i18n::filln(crate::house::i18n::Key::PlAgainHead, &[&eravon_orders::table::short(&held.signed.instance)]);
+        if let Some(number) = pl.again_number() {
+            let head = crate::house::i18n::filln(crate::house::i18n::Key::PlAgainHead, &[&number]);
             let can = pl.pay_key().is_ok() && self.shell.write_cause(self.shell.pay_write()).is_none() && !self.shell.key_busy(crate::task::Kind::PayLink, Step::PlPay);
             let mut asked = None;
             card::form(ui, |ui, f| {
@@ -677,11 +677,10 @@ mod refund_cell {
 impl Win {
     pub(super) fn open_add_chain(&mut self, chain: u64, now: f64) {
         self.go(crate::nav::Place::Settings(crate::nav::Section::Network), now);
-        let preset = eravon_literals::constants::network_of(chain).is_some_and(|n| n.kind == eravon_literals::constants::PresetKind::Sheet) && !self.own_chain_presets().is_empty();
         let mut cells = eravon_vault::chains::blank_cells();
         if let Some(c) = cells.get_mut(eravon_vault::chains::CELL_CHAIN) {
             *c = chain.to_string();
         }
-        self.chain_sheet_open(if preset { None } else { Some(cells) });
+        self.chain_sheet_open(Some(cells));
     }
 }

@@ -82,28 +82,7 @@ pub fn over_asks_line() -> String {
     format!("{} {}", say(what.0, what.1), say(next.0, next.1))
 }
 
-fn over_asks_in(value: &Value) -> bool {
-    let over = eravon_chain::fault::Fault::OverAsks(String::new()).name();
-    let named = [Key::Reason, Key::Token].iter().any(|k| value.member(k.as_str()).and_then(Value::as_str) == Some(over));
-    named || value.member(Key::Detail.as_str()).and_then(Value::as_str).and_then(crate::fault::down_of).is_some_and(|(_, token, _)| token == over)
-}
-
-pub fn unanswered_as_is(value: Value) -> Answer {
-    let asked = value.member(Key::Detail.as_str()).and_then(Value::as_str).and_then(eravon_chain::rpc::proxy_credentials_of);
-    let over = over_asks_in(&value);
-    let a = verbatim(Exit::Unanswered, value);
-    match asked {
-        Some(true) => a.telling(Said::ProxyCredentialsRefused.text().to_string()),
-        Some(false) => a.telling(Said::ProxyCredentialsMissing.text().to_string()),
-        None if over => a.telling(over_asks_line()),
-        None => match eravon_chain::rpc::script_trouble_last() {
-            Some(x) => a.telling(script_line(x)),
-            None => a,
-        },
-    }
-}
-
-fn script_line(x: eravon_chain::rpc::PacTrouble) -> String {
+pub(crate) fn script_line(x: eravon_chain::rpc::PacTrouble) -> String {
     match x {
         eravon_chain::rpc::PacTrouble::RemoteHttp => Said::PacRemoteHttp.text().to_string(),
         eravon_chain::rpc::PacTrouble::Unfetched => Said::PacUnfetched.text().to_string(),

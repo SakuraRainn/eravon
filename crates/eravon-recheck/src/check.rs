@@ -324,7 +324,7 @@ fn untraced(read: String, why: &str) -> Said {
 }
 
 
-pub const WHY_UNTRACED: &str = "端点不供这一笔的调用追踪";
+pub const WHY_UNTRACED: &str = "节点不提供该交易的调用追踪";
 pub const WHY_OTHER_DIGEST: &str = "Consented 的摘要不在 §5.1 的三对之内(其余摘要,非故障)";
 pub const WHY_NO_QUOTE: &str = "定 P 与 lf 的报价字节未读到(init 调用未读)";
 pub const WHY_BEYOND: &str = "链上有而卷宗之外,非故障:§6 的完整性读它";
@@ -405,17 +405,31 @@ fn witness<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen, row: &Row, tx
     })
 }
 
-fn fund(c: &Case, tx: &Tx) -> R<Said> {
-    let token = c.listing.token.as_str();
+pub fn paid_to(token: &str, instance: &str, tx: &Tx) -> R<Option<k2::u256::U256>> {
     let t0 = a1::sol::ERC20_TRANSFER_EV.topic0();
+    let mut acc: Option<k2::u256::U256> = None;
     for l in tx.logs.iter().filter(|l| same(&l.address, token) && l.topics.first() == Some(&t0) && l.topics.len() == 3) {
-        if same(&l.topic_address(2)?, &c.instance) {
+        if same(&l.topic_address(2)?, instance) {
             let word: &[u8; 32] = l.data.get(..32).and_then(|w| w.try_into().ok()).ok_or_else(|| Fault::Form("Transfer 的 data 该有一枚字".into()))?;
-            let n = k2::u256::U256::from_be(word).to_dec();
-            return Ok(ok(format!("这一笔回执里 {token} 向实例转了 {}", fund_word(c, &n))));
+            let n = k2::u256::U256::from_be(word);
+            acc = Some(match acc {
+                None => n,
+                Some(a) => match a.overflowing_add(&n) {
+                    (s, false) => s,
+                    (_, true) => return Err(Fault::Form("转入实例的金额之和溢出".into())),
+                },
+            });
         }
     }
-    Ok(no(format!("这一笔回执里没有 {token} 付给实例的 Transfer")))
+    Ok(acc)
+}
+
+fn fund(c: &Case, tx: &Tx) -> R<Said> {
+    let token = c.listing.token.as_str();
+    match paid_to(token, &c.instance, tx)? {
+        Some(n) => Ok(ok(format!("这一笔回执里 {token} 向实例转了 {}", fund_word(c, &n.to_dec())))),
+        None => Ok(no(format!("这一笔回执里没有 {token} 付给实例的 Transfer"))),
+    }
 }
 
 fn fund_word(c: &Case, raw: &str) -> String {

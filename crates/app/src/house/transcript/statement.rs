@@ -19,6 +19,7 @@ pub struct Tx {
     pub at: u64,
     pub kind: String,
     pub amount: Option<String>,
+    pub unread: bool,
     pub block: u64,
     pub tx: String,
 }
@@ -63,7 +64,7 @@ pub fn read(file: &str, compliance: Option<&str>, f: &Facts) -> Result<Read, Str
         .and_then(form::as_arr)
         .unwrap_or_default()
         .iter()
-        .map(|r| Tx { at: n_of(r, "timestamp"), kind: s_of(r, "kind"), amount: r.get("amount").and_then(k1::Value::as_str).map(str::to_string), block: n_of(r, "block"), tx: s_of(r, "tx") })
+        .map(|r| Tx { at: n_of(r, "timestamp"), kind: s_of(r, "kind"), amount: r.get("amount").and_then(k1::Value::as_str).map(str::to_string), unread: r.get("amountRead").and_then(form::as_bool) == Some(false), block: n_of(r, "block"), tx: s_of(r, "tx") })
         .collect();
     let split = v.get("split").map(|x| [s_of(x, "buyerPaid"), s_of(x, "sellerPaid"), s_of(x, "judgePaid"), s_of(x, "bondToBuyer")]);
     let judge = v.get("received").and_then(form::as_arr).unwrap_or_default().iter().find(|x| s_of(x, "role") == "judge").map(|x| s_of(x, "address")).unwrap_or_default();
@@ -133,7 +134,7 @@ pub fn compose(s: &Read, f: &Facts) -> Result<(super::pdf::Doc, String), String>
     fl.masthead(&title, &[seat_said(lang, f.buyer, f.now)]);
 
     fl.section(1, &t(Key::TrSecOrder), true);
-    let mut rows = vec![(t(Key::TrOrderAddr), Cell::mono(&s.instance))];
+    let mut rows = vec![(t(Key::OrdersColNo), Cell::mono(&eravon_literals::constants::order_number(f.chain, &s.instance))), (t(Key::TrOrderAddr), Cell::mono(&s.instance))];
     if !s.judge.is_empty() {
         rows.push((t(Key::OrdersKvJudgeAddr), Cell::mono(&s.judge)));
     }
@@ -179,7 +180,7 @@ pub fn compose(s: &Read, f: &Facts) -> Result<(super::pdf::Doc, String), String>
 
     fl.section(4, &t(Key::ExRows), false);
     let head = [(format!("{} \u{b7} UTC", t(Key::WlColTime)), false), (t(Key::BoEvent), false), (amount_head.clone(), true), (t(Key::SyncBlock), true)];
-    let rows: Vec<Row> = s.rows.iter().map(|r| Row::of(vec![Cell::text(&utc(r.at)), Cell::text(&kind_word(lang, &r.kind)), Cell::figure(&r.amount.as_deref().map(fig).unwrap_or_default()), Cell::figure(&r.block.to_string())]).hashed(&r.tx)).collect();
+    let rows: Vec<Row> = s.rows.iter().map(|r| Row::of(vec![Cell::text(&utc(r.at)), Cell::text(&kind_word(lang, &r.kind)), Cell::figure(&if r.unread { t(Key::SetNotRead) } else { r.amount.as_deref().map(fig).unwrap_or_default() }), Cell::figure(&r.block.to_string())]).hashed(&r.tx)).collect();
     fl.table(&[flow::label_w(), 0.0, mm(40.0), mm(28.0)], Some(&head), &rows);
 
     if !s.conv.is_empty() {
@@ -247,7 +248,7 @@ fn table(s: &Read, f: &Facts) -> Vec<Vec<String>> {
         }
     }
     for (i, r) in s.rows.iter().enumerate() {
-        let amount = r.amount.as_deref().map(|a| plain(a, s.token.decimals)).unwrap_or_default();
+        let amount = if r.unread { w(lang, Key::SetNotRead) } else { r.amount.as_deref().map(|a| plain(a, s.token.decimals)).unwrap_or_default() };
         let token = if r.amount.is_some() { s.token.name.clone() } else { String::new() };
         let (unit, rate, val, src) = match at[i] {
             Some((c, u)) => (

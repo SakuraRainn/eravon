@@ -89,20 +89,32 @@ fn plain_copies(code: &str) -> usize {
 }
 
 #[test]
+fn the_door_weighs_every_request_by_the_card_before_the_desktop_runs_it() {
+    let door = code_only(&read_src_file("app/src/door.rs").expect("读得出"));
+    let body = method_of(&door, "pub(crate) fn door_do(").expect("the door's turn");
+    let gate = body.find("approve::gate(").expect("the card's gate");
+    let local = body.find("cli_port::at_desk(").expect("the local actions");
+    let borrowed = body.find("cli_port::run(").expect("the borrowed run");
+    assert!(method_of(&code_only(&read_src_file("app/src/cli_port.rs").expect("读得出")), "pub(crate) fn run(").expect("the borrowed run's body").contains("run_for_desktop("), "the borrowed run hands the request to the command line's engine");
+    assert!(gate < local && gate < borrowed, "the card weighs a request before either way runs it");
+    let gated: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("approve::gate(").count())).filter(|(_, k)| *k > 0).collect();
+    assert_eq!(gated, vec![("app/src/door.rs".to_string(), 1)], "the card's gate is called in one place");
+}
+
+#[test]
 fn the_places_are_set_only_where_the_data_root_is_bound() {
     let mut found: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("places::set(").count())).filter(|(_, k)| *k > 0).collect();
     found.sort();
     assert_eq!(found, vec![("app/src/cli_port.rs".to_string(), 1), ("eravon-vault/src/records.rs".to_string(), 1)], "places are set where the data root is bound, by the command line's --data on the desktop's actions");
     let mut held: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("hold_for_run(").count())).filter(|(_, k)| *k > 0).collect();
     held.sort();
-    assert_eq!(held, vec![("eravon-vault/src/places.rs".to_string(), 1), ("eravon-vault/src/testing.rs".to_string(), 1)], "the test support's hold is made in places and called by the test support alone");
+    assert_eq!(held, vec![("eravon-vault/src/testing.rs".to_string(), 2)], "the test support's hold is made and called by the test support alone");
     let places = code_only(&read_src_file("eravon-vault/src/places.rs").expect("读得出"));
     let gate = "#[cfg(any(test, feature = \"testing\"))]\n";
-    assert!(places.contains(&format!("{gate}static RUN: OnceLock<Places>")) && places.contains(&format!("{gate}pub(crate) fn hold_for_run(")), "the hold is built in test builds alone");
-    assert!(body_of(&places, "pub fn get()").is_some_and(|b| b.matches("RUN.").count() == 1 && b.contains(&format!("    {gate}    if let Some(p) = RUN.get()"))), "the shipped reading of places skips the hold");
-    assert_eq!(places.matches("RUN.").count(), 2, "the hold is set once and read once");
+    assert!(body_of(&places, "pub fn get()").is_some_and(|b| b.contains(&format!("    {gate}    if let Some(p) = crate::testing::held()"))), "the shipped reading of places skips the hold");
     let support = code_only(&read_src_file("eravon-vault/src/testing.rs").expect("读得出"));
-    assert!(body_of(&support, "pub fn fresh()").is_some_and(|b| b.contains("crate::places::hold_for_run(")), "the test support holds its run's places");
+    assert!(support.contains("static RUN: std::sync::OnceLock<crate::places::Places>") && support.matches("RUN.").count() == 2, "the hold is set once and read once, in the test support");
+    assert!(body_of(&support, "pub fn fresh()").is_some_and(|b| b.contains("hold_for_run(")), "the test support holds its run's places");
     let records = code_only(&read_src_file("eravon-vault/src/records.rs").expect("读得出"));
     assert!(body_of(&records, "pub fn bind(").is_some_and(|b| b.contains("places::set(")), "the one shipped call is `bind`'s");
     let lib = read_src_file("eravon-vault/src/lib.rs").expect("读得出");

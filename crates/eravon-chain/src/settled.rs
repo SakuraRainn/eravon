@@ -64,12 +64,16 @@ fn keeper() -> Option<Arc<dyn Keep>> {
     crate::action::keeper()
 }
 
+fn judged_keeper() -> Option<Arc<dyn Keep>> {
+    crate::action::judged_keeper()
+}
+
 pub fn keeps() -> bool {
     keeper().is_some()
 }
 
 pub fn spell(place: &str) -> String {
-    let public = keeper().is_some_and(|k| k.public());
+    let public = keeper().is_some_and(|k| k.public()) || judged_keeper().is_some_and(|k| k.public());
     if !public {
         return place.to_string();
     }
@@ -288,6 +292,11 @@ pub fn entry(key: &Key) -> Option<Entry> {
     crate::action::entry(key, || load_entry(&*k, key))
 }
 
+pub(crate) fn judged_entry(key: &Key) -> Option<Entry> {
+    let k = judged_keeper()?;
+    crate::action::entry(key, || load_entry(&*k, key))
+}
+
 pub fn notes() -> Option<Notes> {
     let k = keeper()?;
     Some(crate::action::notes(|| load_notes(&*k)))
@@ -494,6 +503,16 @@ pub fn settle(runs: &[Vec<Settling>], held_back: &[u64]) {
     }
 }
 
+pub(crate) fn settle_judged(runs: &[Vec<Settling>]) {
+    if crate::endpoints::stopped() {
+        return;
+    }
+    for (key, e, base) in decided(runs, &[]) {
+        crate::action::judged_keep(&key, e.clone());
+        keep_on_in(judged_keeper(), &key, e, base);
+    }
+}
+
 fn decided(runs: &[Vec<Settling>], held_back: &[u64]) -> Vec<(Key, Entry, Option<(u64, u64)>)> {
     let mut out = Vec::new();
     let mut keys: Vec<&Key> = runs.iter().flatten().filter(|s| s.entry.is_some()).map(|s| &s.key).collect();
@@ -517,6 +536,29 @@ fn decided(runs: &[Vec<Settling>], held_back: &[u64]) -> Vec<(Key, Entry, Option
     }
     out
 }
+
+const JUDGED: &str = "judged";
+
+pub(crate) fn judged_log(log: &W, record: Option<&Value>) -> W {
+    let mut kept = crate::wire::project(log, &LOG_FACTS);
+    let judged = match record {
+        Some(r) => crate::wire::parse(&json::canon_bytes(r)).unwrap_or(W::of(crate::wire::Body::Null)),
+        None => W::of(crate::wire::Body::Null),
+    };
+    if let crate::wire::Body::Obj(ms) = &mut kept.body {
+        ms.push((JUDGED.to_string(), judged));
+    }
+    kept
+}
+
+pub(crate) fn judgement(kept: &W) -> Option<Option<Value>> {
+    let j = kept.member(JUDGED)?;
+    if j.is_null() {
+        return Some(None);
+    }
+    crate::wire::to_core(j).filter(|v| matches!(v, Value::Obj(_))).map(Some)
+}
+
 
 #[cfg(test)]
 mod tests {

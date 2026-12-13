@@ -67,6 +67,9 @@ fun goBack(host: Host) {
         ui.licences -> ui.licences = false
         ui.proxyPage -> ui.proxyPage = false
         ui.complain.open -> ui.complain.clear()
+        ui.page == "wallet" && swapOpen(ui) -> if (!swapBusy(ui)) host.step("wl-swap-form", "open" to "false")
+        ui.page == "wallet" && crossOpen(ui) -> if (!crossBusy(ui)) host.step("flow-deposit", "sheet" to "close", face = "wallet")
+        ui.page == "addrbook" && ui.book.mode.isNotEmpty() -> ui.book.close()
         ui.page == "settings" && settingsAt(ui) != "home" -> host.section("home")
         ui.page == "queue" && ui.queue?.obj("shown")?.has("open") == true -> host.step("queue-direct-open", "open" to "false")
         ui.page == "paylink" && pay.has("inner") && pay.obj("opened") != null -> host.step("inner-back")
@@ -116,9 +119,10 @@ private fun titleOf(ui: Ui, page: String, shell: JSONObject): String {
             settingsAt(ui) != "home" -> settingsWord(settingsAt(ui))
             else -> w("NavSettings")
         }
-        "wallet" -> w("TaskWallet")
+        "wallet" -> if (swapOpen(ui)) w("WlSwap") else if (crossOpen(ui)) w("XCross") else w("TaskWallet")
         "queue" -> w("NavQueue")
         "export" -> w("IdExportGroup")
+        "addrbook" -> w("NavAddrbook")
         "orders" -> w("NavOrders")
         "alerts" -> w("NavAlerts")
         "acts" -> w("HomeActivity")
@@ -137,7 +141,7 @@ fun MainScreen(host: Host, act: MainActivity) {
     }
     val page = if (ui.security) "security" else if (ui.actsPage && ui.page == "home") "acts" else ui.page
     val shell = ui.shell?.obj("shown") ?: JSONObject()
-    val sub = page == "settings" && (settingsAt(ui) != "home" || ui.proxyPage || ui.licences || ui.wordsPage.isNotEmpty())
+    val sub = (page == "settings" && (settingsAt(ui) != "home" || ui.proxyPage || ui.licences || ui.wordsPage.isNotEmpty())) || (page == "wallet" && (swapOpen(ui) || crossOpen(ui)))
     val tab = TABS.any { it.first == page } && !sub
     if (tab) ui.lastTab = page
     val back = ui.security || page == "acts" || sub || (!tab && shell.optBoolean("back", true))
@@ -168,6 +172,20 @@ fun MainScreen(host: Host, act: MainActivity) {
                             val n = ui.home?.obj("shown")?.optInt("badge") ?: 0
                             IconButton(onClick = { host.go("alerts") }) {
                                 BadgedBox(badge = { if (n > 0) Badge { Text("$n") } }) { Icon(Sym.notifications, contentDescription = w("NavAlerts")) }
+                            }
+                        }
+                        if (page == "wallet" && !swapOpen(ui) && !crossOpen(ui)) {
+                            val k = ui.wallet?.obj("shown")?.obj("swapKey")
+                            if (k != null) IconButton(onClick = { ui.swapAmount = ""; ui.swapTake = true; host.step("wl-swap-form", "open" to "true", face = "wallet") }, enabled = k.optBoolean("lit")) { Icon(Sym.swapVert, contentDescription = k.optString("word")) }
+                            CrossKey(host)
+                            val wm = ui.wallet?.obj("shown")?.obj("more")
+                            val find = wm?.obj("find")
+                            if (find != null) Box {
+                                var wlMore by remember { mutableStateOf(false) }
+                                IconButton(onClick = { wlMore = true }) { Icon(Sym.moreVert, contentDescription = wm.optString("word")) }
+                                DropdownMenu(expanded = wlMore, onDismissRequest = { wlMore = false }) {
+                                    DropdownMenuItem(text = { Text(find.optString("title")) }, leadingIcon = { Icon(Sym.search, contentDescription = null) }, onClick = { wlMore = false; ui.findTx = true })
+                                }
                             }
                         }
                         if (page == "orders") {
@@ -213,6 +231,7 @@ fun MainScreen(host: Host, act: MainActivity) {
                 "wallet" -> WalletPage(host, act)
                 "queue" -> QueuePage(host, act)
                 "export" -> ExportPage(host, act)
+                "addrbook" -> AddrbookPage(host, act)
                 else -> HomePage(host)
             }
         }

@@ -1,3 +1,4 @@
+pub mod addrbook;
 pub mod bo;
 pub mod case;
 pub mod complaint;
@@ -10,6 +11,7 @@ pub mod pay;
 pub mod queue;
 pub mod said;
 pub mod settings;
+pub mod swap;
 pub mod wallet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

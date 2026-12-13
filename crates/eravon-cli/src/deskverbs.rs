@@ -13,12 +13,12 @@ pub fn run(verb: &str, c: &Ctx, f: &Flags) -> Option<R<Out>> {
         "seat-set" => seat_set(c, f),
         "backup-export" => backup_export(c, f),
         "backup-restore" => backup_restore(c, f),
-        "settings-endpoints" => endpoints(c, f),
-        "chain-list" | "chain-check" | "chain-add" | "chain-remove" | "settings-rest-add" | "settings-rest-remove" | "settings-rest-mode" | "settings-log-asks" | "face-consent" | "home-measure" | "home-change" | "self-check" => crate::deskport::run(verb, c, f),
+        "settings-endpoints" | "chain-list" | "chain-check" | "chain-add" | "chain-remove" | "settings-rest-add" | "settings-rest-remove" | "settings-rest-mode" | "settings-log-asks" | "face-consent" | "home-measure" | "home-change" | "self-check" | "note-list" | "book-list" | "book-add" | "book-rename" | "book-readdress" | "book-remove" | "wallet-flows" | "wallet-bridge" | "wallet-bridge-next" | "wallet-quote" | "wallet-swap" | "wallet-wrap" | "wallet-unwrap" | "wallet-allowance-revoke" => crate::deskport::run(verb, c, f),
         "settings-zikaron" => zikaron(c, f),
         "settings-zikaron-link" => zikaron_link(c, f),
         "settings-zone" => zone(c, f),
         "settings-cli-path" => cli_path(c, f),
+        "update-check" | "update-fetch" | "update-cancel" | "update-install" | "settings-update-check" | "settings-update-fetch" => on_desktop(verb),
         "settings-proxy" => proxy(c, f),
         "settings-token-add" => token_add(c, f),
         "settings-token-remove" => token_remove(c, f),
@@ -31,6 +31,7 @@ pub fn run(verb: &str, c: &Ctx, f: &Flags) -> Option<R<Out>> {
         "seal" => seal(c, f),
         "direct-check" => direct_check(c, f),
         "direct-give-up" => direct_give_up(c, f),
+        "direct-resend" => direct_resend(c, f),
         _ => return None,
     })
 }
@@ -53,10 +54,30 @@ pub const VERBS: &[&str] = &[
     "home-measure",
     "home-change",
     "self-check",
+    "note-list",
+    "book-list",
+    "book-add",
+    "book-rename",
+    "book-readdress",
+    "book-remove",
+    "wallet-flows",
+    "wallet-bridge",
+    "wallet-bridge-next",
+    "wallet-quote",
+    "wallet-swap",
+    "wallet-wrap",
+    "wallet-unwrap",
+    "wallet-allowance-revoke",
     "settings-zikaron",
     "settings-zikaron-link",
     "settings-zone",
     "settings-cli-path",
+    "update-check",
+    "update-fetch",
+    "update-cancel",
+    "update-install",
+    "settings-update-check",
+    "settings-update-fetch",
     "settings-proxy",
     "settings-token-add",
     "settings-token-remove",
@@ -69,6 +90,7 @@ pub const VERBS: &[&str] = &[
     "seal",
     "direct-check",
     "direct-give-up",
+    "direct-resend",
 ];
 
 fn need(f: &Flags, k: &str) -> R<String> {
@@ -107,9 +129,24 @@ pub(crate) fn seat_set(c: &Ctx, f: &Flags) -> R<Out> {
             h2::accounts::primary_of(&v, c.seat).map(|i| i.address.clone()).ok_or_else(|| Fault::State(format!("{} 这一席还没有当前钥:先跑 vault-init", c.seat.word())))?
         }
     };
-    let chain = h2::store::birth_chain(f.opt_int("--chain")?)?;
+    let chain = home::birth_on(f.opt_int("--chain")?)?;
+    if let (h2::chains::Ground::On(asked), Some(h)) = (chain, h2::store::home_settings(&c.data, &who)?) {
+        let here = h2::chains::all_chains(&h);
+        if here != [asked] {
+            return Err(chains_kept(c.seat.word(), asked, &here));
+        }
+    }
     let born = h2::onboard::seat(&c.data, c.seat, &who, chain, c.now).map_err(home::down)?;
     Ok(ok(vec![("address", Out::S(who)), ("endpointCount", Out::N(born.endpoints as u64)), ("seat", Out::S(c.seat.word().to_string()))]))
+}
+
+fn chains_kept(seat: &str, asked: u64, here: &[u64]) -> Fault {
+    let listed: Vec<String> = here.iter().map(u64::to_string).collect();
+    let said = match crate::out::lang() {
+        crate::out::Lang::Zh => format!("这把钥的家已在链 {} 上,--chain 给的是 {asked}:换链请用 {seat}-chain-add 与 {seat}-chain-remove", listed.join("、")),
+        crate::out::Lang::En => format!("This key's home is already on chain {}, and --chain gives {asked}: change chains with {seat}-chain-add and {seat}-chain-remove", listed.join(", ")),
+    };
+    Fault::Down { layer: "desk", token: shared::E_CHAIN_PICK.into(), why: said }
 }
 
 fn backup_export(c: &Ctx, f: &Flags) -> R<Out> {
@@ -132,13 +169,6 @@ fn backup_restore(c: &Ctx, f: &Flags) -> R<Out> {
     h2::keybox::unlock(&pin).map_err(vault)?;
     let done = h2::backup::restore(std::path::Path::new(&file), &pw, h2::backup::From::Settings(&pin)).map_err(vault)?;
     Ok(ok(vec![("file", Out::S(file)), ("count", Out::N(done.summary.records as u64))]))
-}
-
-fn endpoints(c: &Ctx, f: &Flags) -> R<Out> {
-    let who = c.who(f.one("--address"))?;
-    let _open = c.session(None)?;
-    let n = deskops::home::endpoints(&c.data, &who, f.opt_int("--chain")?, &need(f, "--nodes")?).map_err(no)?;
-    Ok(ok(vec![("address", Out::S(who)), ("endpointCount", Out::N(n as u64))]))
 }
 
 fn zikaron(c: &Ctx, f: &Flags) -> R<Out> {
@@ -167,6 +197,12 @@ fn cli_path(_c: &Ctx, f: &Flags) -> R<Out> {
     let st = deskops::home::cli_path(on).map_err(no)?;
     Ok(ok(vec![("on", Out::B(on)), ("state", Out::S(format!("{st:?}")))]))
 }
+
+fn on_desktop(verb: &str) -> R<Out> {
+    Err(Fault::Down { layer: "desk", token: E_V_ON_DESKTOP.to_string(), why: verb.to_string() })
+}
+
+pub const E_V_ON_DESKTOP: &str = "E_V_ON_DESKTOP";
 
 fn proxy(_c: &Ctx, f: &Flags) -> R<Out> {
     let written = deskops::home::proxy(&need(f, "--way")?).map_err(no)?;
@@ -309,10 +345,24 @@ fn direct_check(c: &Ctx, f: &Flags) -> R<Out> {
     let key = c.key(&who, f.one("--passcode"))?;
     let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
     let w = direct_wire(c, f, &who, &d)?;
-    Ok(ok(match deskops::direct::check(&w, &d, &key, c.chains.len() < 2).map_err(no)? {
-        deskops::direct::Checked::Done { tx, block, status } => vec![("block", Out::N(block)), ("state", Out::S(if status == 1 { "included" } else { "reverted" }.into())), ("tx", Out::S(tx))],
-        deskops::direct::Checked::Void(tx) => vec![("state", Out::S("void".into())), ("tx", Out::S(tx))],
-        deskops::direct::Checked::Pending(tx) => vec![("state", Out::S("submitted".into())), ("tx", Out::S(tx))],
+    let got = deskops::direct::check(&w, &d, &key, c.chains.len() < 2).map_err(no)?;
+    let state = ("state", Out::S(got.word().into()));
+    Ok(ok(match got {
+        deskops::direct::Checked::Done { tx, block, .. } => vec![("block", Out::N(block)), state, ("tx", Out::S(tx))],
+        deskops::direct::Checked::Void(tx) | deskops::direct::Checked::Pending(tx) | deskops::direct::Checked::Lost(tx) => vec![state, ("tx", Out::S(tx))],
+    }))
+}
+
+fn direct_resend(c: &Ctx, f: &Flags) -> R<Out> {
+    let who = c.who(f.one("--address"))?;
+    let key = c.key(&who, f.one("--passcode"))?;
+    let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
+    let w = direct_wire(c, f, &who, &d)?;
+    let got = deskops::direct::resend(&c.data, &who, &w, &d, &key, c.chains.len() < 2).map_err(no)?;
+    let (state, was) = (("state", Out::S(got.word().into())), ("was", Out::S(d.last().to_string())));
+    Ok(ok(match got {
+        deskops::direct::Checked::Done { tx, block, .. } => vec![("block", Out::N(block)), state, ("tx", Out::S(tx)), was],
+        deskops::direct::Checked::Void(tx) | deskops::direct::Checked::Pending(tx) | deskops::direct::Checked::Lost(tx) => vec![state, ("tx", Out::S(tx)), was],
     }))
 }
 
@@ -321,6 +371,6 @@ fn direct_give_up(c: &Ctx, f: &Flags) -> R<Out> {
     let key = c.key(&who, f.one("--passcode"))?;
     let d = deskops::direct::find(&who, &key, &need(f, "--tx")?).map_err(no)?;
     let w = direct_wire(c, f, &who, &d)?;
-    deskops::direct::give_up(&w, &d, &key, c.chains.len() < 2).map_err(no)?;
+    deskops::direct::give_up(&c.data, &who, &w, &d, &key, c.chains.len() < 2).map_err(no)?;
     Ok(ok(vec![("state", Out::S("void".into())), ("tx", Out::S(d.last().to_string()))]))
 }

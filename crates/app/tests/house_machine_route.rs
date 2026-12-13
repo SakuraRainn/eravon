@@ -16,7 +16,7 @@ fn a_read_by_the_homes_nodes_goes_the_machines_way_and_never_the_terminals() {
     let env = [("http_proxy", format!("http://127.0.0.1:{terminal}")), ("https_proxy", format!("http://127.0.0.1:{terminal}"))];
     way(&h, "none");
     let r = balance(&h, None, &env);
-    assert_eq!(r.code, 4, "straight, as the machine is set: {} {}", r.text, r.err);
+    assert!(r.text.contains("E_CHAIN_TRANSPORT") && !r.text.contains("\"0x10\""), "straight, as the machine is set, the node's name does not resolve and the read says so: {} {}", r.text, r.err);
     assert!(terminal_seen.lock().expect("seen").is_empty(), "the terminal's proxy is never asked by a home's read");
     let (machine, machine_seen) = stub(n);
     way(&h, &format!("http://127.0.0.1:{machine}"));

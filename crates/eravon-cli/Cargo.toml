@@ -35,6 +35,7 @@ eravon-watch = { path = "../eravon-watch" }
 eravon-deliver = { path = "../eravon-deliver" }
 eravon-dispute = { path = "../eravon-dispute" }
 eravon-orders = { path = "../eravon-orders" }
+eravon-addrbook = { path = "../eravon-addrbook" }
 eravon-galeed = { path = "../eravon-galeed" }
 
 [dev-dependencies]

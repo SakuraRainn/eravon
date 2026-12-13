@@ -29,6 +29,9 @@ impl Win {
         if let Some(s) = &e.said {
             said_hint(ui, "export-said-1", lang, &s.name, &s.detail, s.tone == crate::house::seller::Tone::Bad);
         }
+        if let Some(line) = crate::house::shown::home::chains_short(&self.shell, &e.short) {
+            states::hint(ui, &line);
+        }
         let busy = self.shell.key_busy(crate::task::Kind::Export, Step::ExRun);
         let picking = self.shell.tasks.in_flight(crate::task::Kind::Export);
         let reading = self.shell.page_in_flight(crate::task::Kind::Export) && !self.shell.page_acting(crate::task::Kind::Export);

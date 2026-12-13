@@ -63,6 +63,15 @@ impl Orders {
         o
     }
 
+    pub(crate) fn landed_now(&self, data: &str, addr: &str) {
+        let mut now = self.clone();
+        if let Some(fresh) = now.order.as_ref().and_then(|o| order::load(data, addr, &o.id).ok()) {
+            now.order = Some(fresh);
+        }
+        now.list(data, addr);
+        super::shown_now(&now);
+    }
+
     pub fn list(&mut self, data: &str, addr: &str) {
         self.list_table(data, addr);
         if self.sel.is_some() {
@@ -86,7 +95,7 @@ impl Orders {
         }
     }
 
-    pub(super) fn row(&self) -> Option<&Row> {
+    pub(crate) fn row(&self) -> Option<&Row> {
         let sel = self.sel.as_ref()?;
         self.table.as_ref()?.as_ref().ok()?.iter().find(|r| r.instance.eq_ignore_ascii_case(sel))
     }
@@ -182,7 +191,7 @@ impl Orders {
             }
             eravon_standard::chain::code_matches(&w.t, &w.table, &r.instance, &w.logic).map_err(|f| Said::bad(&f.name(), f.detail()))?;
             let call = eravon_standard::call::Action::Advance { case_id, seat }.call(&r.instance).map_err(|f| Said::bad(&f.name(), f.detail()))?;
-            let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
             p.post(&call).map_err(said)
         })();
         self.said = Some(match sent {
@@ -261,16 +270,6 @@ impl Orders {
         hits.into_iter().filter(|r| eravon_orders::table::done_in(rows, r) == self.done_tab).collect()
     }
 
-    pub fn set_label(&mut self, data: &str, addr: &str, now: u64, buyer: &str, name: &str) {
-        match eravon_orders::label::set(data, seam::WRITER, now, addr, buyer, name) {
-            Ok(()) => {
-                self.said = Some(Said::ok(if name.trim().is_empty() { crate::house::i18n::t(crate::house::i18n::Key::OrdersLabelCleared) } else { crate::fill!(crate::house::i18n::Key::OrdersLabelSaved; name.trim().to_string()) }));
-                self.list(data, addr);
-            }
-            Err(e) => self.said = Some(said(e)),
-        }
-    }
-
     pub fn save_originals(&mut self, data: &str, addr: &str, dir: &str) {
         let Some(o) = self.order.clone() else {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersNoOriginal)));
@@ -324,7 +323,8 @@ impl Orders {
                 .unwrap_or_default();
             let got = match key.get() {
                 Some(k) => {
-                    let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+                    let moved = || self.landed_now(data, addr);
+                    let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: Some(&moved) };
                     eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, Some(&mut p))
                 }
                 None => eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, None),
@@ -366,27 +366,54 @@ impl Orders {
         }
     }
 
-    pub fn paste(&mut self, data: &str, addr: &str, now: u64, text: &str) {
-        let t = text.trim();
+    pub fn paste(&mut self, data: &str, addr: &str, now: u64, ask: &super::PasteAsk, key: &Key, part: &dyn Fn(&Self)) {
+        self.pasted = None;
+        let t = ask.text.trim();
         let bytes = if t.starts_with('{') {
             Ok(t.as_bytes().to_vec())
         } else {
             eravon_cli::seller::decode_receipt_field(t).map_err(|e| Said::bad(e.name(), e.detail()))
         };
         let wire_of = |c: u64| wire_on(data, addr, c).ok().map(|w| super::sw(&w).held());
-        let r = bytes.and_then(|b| eravon_watch::paste::paste_receipt(data, seam::WRITER, now, addr, &b, None, &wire_of).map_err(said));
-        match r {
-            Ok(o) => {
-                self.said = Some(Said::ok(crate::fill!(crate::house::i18n::Key::OrdersReceiptIn; crate::house::orders::order_label(&o.instance))));
-                self.paste.clear();
-                self.paste_open = false;
-                self.sel = Some(o.instance.to_ascii_lowercase());
-                self.sel_chain = Some(eravon_watch::poll::order_chain(data, addr, &o));
-                self.show(data, addr, o);
-                self.list(data, addr);
+        let r = bytes.and_then(|b| {
+            match &ask.docs {
+                Some((listing, terms)) => eravon_watch::paste::paste(data, seam::WRITER, now, addr, listing.as_bytes(), &b, terms.as_bytes(), ask.id.as_deref(), &wire_of),
+                None => eravon_watch::paste::paste_receipt(data, seam::WRITER, now, addr, &b, ask.id.as_deref(), &wire_of),
             }
-            Err(s) => self.said = Some(s),
+            .map_err(said)
+        });
+        let o = match r {
+            Ok(o) => o,
+            Err(s) => {
+                self.said = Some(s);
+                return;
+            }
+        };
+        let chain = eravon_watch::poll::order_chain(data, addr, &o);
+        let took = Said::ok(crate::fill!(crate::house::i18n::Key::OrdersReceiptIn; eravon_literals::constants::order_number(chain, &o.instance)));
+        self.paste.clear();
+        self.paste_open = false;
+        self.sel = Some(o.instance.to_ascii_lowercase());
+        self.sel_chain = Some(chain);
+        self.order = Some(o.clone());
+        self.list(data, addr);
+        part(self);
+        let opens = if key.get().is_some() { super::opens() } else { eravon_watch::send::Opens::Read };
+        let sent = self.round_sent(data, addr, now, key, opens, true, &ask.opts);
+        let fresh = order::load(data, addr, &o.id).unwrap_or(o);
+        let why = match fresh.state {
+            State::Ready if fresh.note == eravon_watch::send::OPEN_OFF_NOTE => Some(crate::house::i18n::Key::OrdersWhyOpenOff),
+            State::Ready if fresh.note == eravon_watch::limit::LIMIT_FULL_SAYS => Some(crate::house::i18n::Key::OrdersLimitFull),
+            State::DepositShort => Some(crate::house::i18n::Key::OrdersWhyDeposit),
+            _ => None,
+        };
+        if self.said.is_none() {
+            self.said = Some(match why {
+                Some(k) => Said::ok(format!("{} · {}", took.detail, crate::house::i18n::t(k))),
+                None => took,
+            });
         }
+        self.pasted = Some(super::Pasted { order: fresh, chain, sent, opens: opens != eravon_watch::send::Opens::Read });
     }
 
     pub(super) fn show(&mut self, data: &str, addr: &str, o: Order) {
@@ -447,7 +474,7 @@ impl Orders {
             self.said = Some(Said::bad("E_VAULT_LOCKED", crate::house::i18n::t(crate::house::i18n::Key::OrdersBumpLocked)));
             return;
         };
-        let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+        let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
         match eravon_watch::send::bump(data, seam::WRITER, now, addr, &sw(&w), &id, &mut p) {
             Ok(t) => {
                 self.said = Some(match &t.sent {
@@ -499,26 +526,33 @@ impl Orders {
     }
 
     fn round(&mut self, data: &str, addr: &str, now: u64, key: &Key, opens: eravon_watch::send::Opens, quiet: bool) {
+        let _ = self.round_sent(data, addr, now, key, opens, quiet, &eravon_cli::send::Opts::default());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn round_sent(&mut self, data: &str, addr: &str, now: u64, key: &Key, opens: eravon_watch::send::Opens, quiet: bool, opts: &eravon_cli::send::Opts) -> Option<String> {
         let Some(id) = self.order.as_ref().map(|o| o.id.clone()) else {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersPasteFirst)));
-            return;
+            return None;
         };
         let w = match self.wire_sel(data, addr) {
             Ok(w) => w,
             Err(s) => {
                 self.said = Some(s);
-                return;
+                return None;
             }
         };
         let got = match key.get() {
             Some(k) => {
-                let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+                let moved = || self.landed_now(data, addr);
+                let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: opts.clone(), moved: Some(&moved) };
                 eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, Some(&mut p))
             }
             None => eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, None),
         };
         match got {
             Ok(t) => {
+                let sent = t.sent.as_ref().map(|(_, tx)| tx.clone());
                 self.said = Some(match (&t.sent, &t.refused) {
                     (Some((what, tx)), _) => Said::ok(format!("{} · {tx}", sent_say(what))),
                     (None, Some((name, detail))) => Said::bad(name, detail.clone()),
@@ -538,8 +572,12 @@ impl Orders {
                 let fresh = order::load(data, addr, &o.id).unwrap_or(o);
                 self.show(data, addr, fresh);
                 self.list(data, addr);
+                sent
             }
-            Err(e) => self.said = Some(said(e)),
+            Err(e) => {
+                self.said = Some(said(e));
+                None
+            }
         }
     }
 
@@ -649,7 +687,7 @@ impl Orders {
 }
 
 pub(crate) fn home_views(data: &str, addr: &str) -> Vec<(u64, String, Option<std::sync::Arc<eravon_chain::recall::Recall>>)> {
-    let chains = crate::house::sync::chains_of(data, addr);
+    let chains = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
     let named = chains.len() > 1;
     chains.into_iter().map(|c| (c, if named { crate::house::coin::chain_name(c, None) } else { String::new() }, None)).collect()
 }

@@ -42,7 +42,7 @@ fn rows_of(w: &Wire<'_>, data: &str, me: &str, r: &table::Row) -> Result<Vec<Act
 fn local(w: &Wire<'_>, r: &table::Row, o: Option<&eravon_watch::order::Order>) -> Result<Vec<Act>, Why> {
     let Some(o) = o else { return Ok(Vec::new()) };
     let mut out = Vec::new();
-    for (say, tx) in [("部署", &o.deploy_tx), ("过期分支,退回买家", &o.expire_tx)] {
+    for (say, tx) in [("部署", &o.deploy_tx), ("已过期,退回买家", &o.expire_tx)] {
         if tx.is_empty() {
             continue;
         }

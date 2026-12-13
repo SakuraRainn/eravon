@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn post_of<'a>(key: &Key, addr: &'a str, w: &'a eravon_cli::shared::Wire) -> Option<ShellPost<'a>> {
-    key.get().map(|k| ShellPost { key: k, addr, w, sent: None })
+    key.get().map(|k| ShellPost { key: k, addr, w, sent: None, opts: Default::default(), moved: None })
 }
 
 pub(super) fn locked() -> Said {
@@ -15,20 +15,25 @@ pub(super) fn why_said(r: &Result<String, eravon_watch::Why>, what: &str) -> Sai
     }
 }
 
+pub(super) const SENT: [(&str, crate::house::i18n::Key); 10] = {
+    use crate::house::i18n::Key as K;
+    [
+        (eravon_watch::send::PENDING_DEPLOY, K::OrdersSentDeployed),
+        (eravon_watch::send::PENDING_INIT, K::OrdersSentDeploy),
+        (eravon_watch::send::PENDING_EXPIRE, K::OrdersSentExpire),
+        ("refund", K::OrdersSentRefund),
+        ("commit", K::OrdersSentCommit),
+        ("settle", K::OrdersSentSettle),
+        ("confirmBySig", K::OrdersSentConfirmBySig),
+        ("claimDelivery", K::OrdersSentClaimDelivery),
+        ("redraw", K::OrdersSentRedraw),
+        ("sweep", K::OrdersSentSweep),
+    ]
+};
+
 pub(super) fn sent_say(what: &str) -> String {
-    let key = match what {
-        "deploy" => "orders.sent.deploy",
-        "expire" => "orders.sent.expire",
-        "refund" => "orders.sent.refund",
-        "commit" => "orders.sent.commit",
-        "settle" => "orders.sent.settle",
-        "confirmBySig" => "orders.sent.confirmBySig",
-        "claimDelivery" => "orders.sent.claimDelivery",
-        "redraw" => "orders.sent.redraw",
-        "sweep" => "orders.sent.sweep",
-        other => return other.to_string(),
-    };
-    crate::house::i18n::t_named(key)
+    let key = SENT.iter().find(|(w, _)| *w == what).map_or(crate::house::i18n::Key::OrdersSentAny, |(_, k)| *k);
+    crate::house::i18n::get(crate::lang::lang(), key).0
 }
 
 fn key_for(_company: bool) -> bool {
@@ -175,7 +180,7 @@ impl Orders {
         };
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         let r = deliver::sheet(&m.path, addr, &o, w.chain_id, &w.logic, note).and_then(|s| {
-            let mut p = ShellPost { key: k, addr, w: &w, sent: None };
+            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
             deliver::claim(data, seam::WRITER, now, addr, &sw(&w), &o, &s, &m.method, &m.note, &m.path, &mut p).map(|tx| (tx, s.bytes.clone()))
         });
         self.said = Some(match r {
@@ -192,5 +197,22 @@ impl Orders {
 
     pub fn deliver_close(&mut self) {
         self.open.deliver = None;
+    }
+}
+
+#[cfg(test)]
+mod sent_tests {
+    #[test]
+    fn every_sent_kind_has_its_own_words_and_none_shows_the_raw_kind() {
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            let words: Vec<String> = super::SENT.iter().map(|(_, k)| crate::house::i18n::get(lang, *k).0).collect();
+            for ((what, _), said) in super::SENT.iter().zip(&words) {
+                assert!(!said.is_empty() && !said.contains(what), "victim: a seller reading {what} on the screen: {said}");
+            }
+            let mut uniq = words.clone();
+            uniq.sort();
+            uniq.dedup();
+            assert_eq!(uniq.len(), words.len(), "each sent kind says what it sent");
+        }
     }
 }

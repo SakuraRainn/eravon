@@ -87,7 +87,7 @@ macro_rules! lands {
                     return;
                 }
                 let key = $key;
-                let held = same(&key(&*live), &key(from));
+                let held = same(&key(&*live), &key(from)) || same(&key(&*live), &key(&got));
                 let $T { $($w: _,)* $($d,)* $($lead, $($more,)*)? $($p,)* $($g,)* $($n,)* } = got;
                 $( if !same(&from.$d, &$d) { live.$d = $d; } )*
                 $( if !read || $lead.is_some() { live.$lead = $lead; $( live.$more = $more; )* } )?
@@ -107,6 +107,7 @@ macro_rules! lands {
                 $( if $lead.is_some() { live.$lead = $lead; $( live.$more = $more; )* } )?
             }
         }
+
     };
 }
 
@@ -188,6 +189,46 @@ mod tests {
         let act = ran(&slot, |o| o.open.tab = Tab::Record, false);
         land(&mut slot, act);
         assert_eq!(slot.expect("kept").open.tab, Tab::Record, "an action of the seller's still moves the tab");
+    }
+
+    fn pasted(state: eravon_watch::order::State) -> eravon_watch::order::Order {
+        eravon_watch::order::Order {
+            id: "o1".into(),
+            case_id: String::new(),
+            instance: "i1".into(),
+            buyer_key: String::new(),
+            buyer_payout: String::new(),
+            verdict: String::new(),
+            token: String::new(),
+            need: String::new(),
+            open_by: 0,
+            candidate: 0,
+            expiry: 0,
+            state,
+            balance: String::new(),
+            gap: String::new(),
+            note: String::new(),
+            notice: String::new(),
+            notice_at: 0,
+            deploy_tx: String::new(),
+            expire_tx: String::new(),
+            source: String::new(),
+            opened: 0,
+            extra: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_paste_that_landed_its_row_first_lands_the_opened_order_after() {
+        use eravon_watch::order::State;
+        let mut slot = Some(crate::house::orders::Orders { me: "0xa".into(), ..Default::default() });
+        let from = slot.clone().expect("a model");
+        let part = crate::house::orders::Orders { me: "0xa".into(), sel: Some("i1".into()), order: Some(pasted(State::Awaiting)), ..Default::default() };
+        land(&mut slot, Pass::new(None, part.clone(), false));
+        let done = crate::house::orders::Orders { order: Some(pasted(State::Deployed)), said: Some(Said::ok("opened".to_string())), ..part };
+        land(&mut slot, Pass::new(Some(from), done, false));
+        let o = slot.expect("kept");
+        assert_eq!(o.order.map(|x| x.state), Some(State::Deployed), "victim: a seller whose pasted order opened while the row still says awaiting payment");
     }
 
     #[test]

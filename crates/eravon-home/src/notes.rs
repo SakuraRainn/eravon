@@ -17,7 +17,6 @@ pub enum Kind {
     Stale,
     Todo,
     Link,
-    Backup,
     Pay,
     Deploy,
     Confirm,
@@ -25,6 +24,8 @@ pub enum Kind {
     Owed,
     Offer,
     Unread,
+    Identity,
+    Claim,
 }
 
 impl Kind {
@@ -38,7 +39,6 @@ impl Kind {
             Kind::Stale => "stale",
             Kind::Todo => "todo",
             Kind::Link => "link",
-            Kind::Backup => "backup",
             Kind::Pay => "pay",
             Kind::Deploy => "deploy",
             Kind::Confirm => "confirm",
@@ -46,8 +46,22 @@ impl Kind {
             Kind::Owed => "owed",
             Kind::Offer => "offer",
             Kind::Unread => "unread",
+            Kind::Identity => "identity",
+            Kind::Claim => "claim",
         }
     }
+
+    pub fn keeps(self) -> bool {
+        KEEPING.contains(&self)
+    }
+}
+
+const KEEPING: [Kind; 2] = [Kind::Identity, Kind::Claim];
+
+pub const E_NOTE_KEEPS: &str = "E_NOTE_KEEPS";
+
+pub fn keeps_key(key: &str) -> bool {
+    KEEPING.iter().any(|k| key.starts_with(k.word()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +75,8 @@ pub struct Note {
     pub deadline: u64,
     pub items: Vec<(String, String)>,
     pub act: bool,
+    pub ring_at: Option<u64>,
+    pub flow: String,
 }
 
 impl Note {
@@ -69,8 +85,8 @@ impl Note {
     }
 }
 
-pub fn listed(v: Vec<Note>, phone: bool) -> Vec<Note> {
-    v.into_iter().filter(|n| n.act && !(phone && n.kind == Kind::Backup)).collect()
+pub fn listed(v: Vec<Note>) -> Vec<Note> {
+    v.into_iter().filter(|n| n.act).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +123,23 @@ pub fn note(kind: Kind, subject: &str, instance: &str, say: String, deadline: u6
 }
 
 pub fn note_on(chain: u64, kind: Kind, subject: &str, instance: &str, say: String, deadline: u64) -> Note {
-    Note { kind, chain, key: key(kind, if instance.is_empty() { subject } else { instance }, deadline, chain), subject: subject.to_string(), instance: instance.to_string(), say, deadline, items: Vec::new(), act: true }
+    let ring_at = (deadline != 0).then(|| deadline.saturating_sub(LEAD));
+    Note { kind, chain, key: key(kind, if instance.is_empty() { subject } else { instance }, deadline, chain), subject: subject.to_string(), instance: instance.to_string(), say, deadline, items: Vec::new(), act: true, ring_at, flow: String::new() }
+}
+
+pub fn claim_key(flow: &str) -> String {
+    key(Kind::Claim, flow, 0, 0)
+}
+
+pub fn claims(flows: &[eravon_store::settings::Flow], head: impl Fn(&eravon_store::settings::Flow) -> String) -> Vec<Note> {
+    flows
+        .iter()
+        .filter(|f| eravon_store::settings::FlowClaim::claim_due(*f))
+        .map(|f| {
+            let h = head(f);
+            Note { ring_at: Some(0), flow: f.id.clone(), ..note_on(0, Kind::Claim, &f.id, "", fill1(Key::NoteClaim, &h), 0) }
+        })
+        .collect()
 }
 
 fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Result<Vec<Note>, Why> {
@@ -147,38 +179,8 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
         };
         out.push(note_on(0, Kind::Link, &g.id, "", say, g.expiry));
     }
-    if let Some(n) = backup_lag(data)? {
-        out.push(n);
-    }
     Ok(out)
 }
-
-pub fn backup_lag(data: &str) -> Result<Option<Note>, Why> {
-    let fam = |f: eravon_vault::fault::Fault| a5w(eravon_vault::records::store_fault(f));
-    eravon_vault::records::bind(data).map_err(fam)?;
-    let m = eravon_vault::machine::read().map_err(fam)?;
-    if let Some(t) = m.backup_failed {
-        let say = fill1(Key::HomeNoteBackupFailed, &eravon_orders::when::minute(t));
-        let mut out = note(Kind::Backup, BACKUP_SUBJECT, "", say, 0);
-        out.key = key(Kind::Backup, BACKUP_SUBJECT, t, 0);
-        return Ok(Some(out));
-    }
-    let now = eravon_vault::backup::measured(m.backup.as_ref()).map_err(fam)?;
-    let n = eravon_vault::machine::backup_behind(m.backup.as_ref(), Some(now)).unwrap_or(now);
-    let say = match (&m.backup, n) {
-        (Some(_), 0) => return Ok(None),
-        (Some(b), n) => fill2(Key::HomeNoteBackupSince, &eravon_orders::when::minute(b.at), &n.to_string()),
-        (None, 0) => t(Key::HomeNoteBackupNone).to_string(),
-        (None, n) => fill1(Key::HomeNoteBackupNever, &n.to_string()),
-    };
-    let at = m.backup.as_ref().map_or(0, |b| b.at);
-    let mut out = note(Kind::Backup, BACKUP_SUBJECT, "", say, 0);
-    out.key = key(Kind::Backup, BACKUP_SUBJECT, at, 0);
-    Ok(Some(out))
-}
-
-
-pub const BACKUP_SUBJECT: &str = "backup";
 
 fn disputed(out: &mut Vec<Note>, name: &str, r: &table::Row) {
     out.push(note_on(r.chain_id, Kind::Disputed, name, &r.instance, fill2(Key::HomeNoteDisputed, name, &eravon_orders::when::day(r.deadline)), r.deadline));
@@ -252,12 +254,15 @@ fn put(data: &str, writer: &str, now: u64, me: &str, key: &str, handled: bool, s
 
 pub fn handle(data: &str, writer: &str, now: u64, me: &str, key: &str) -> Result<(), Why> {
     crate::mark::mark(crate::mark::FEATURE);
+    if keeps_key(key) {
+        return Err(why(E_NOTE_KEEPS, "该通知在事项完成后自动消除,不能标为已处理"));
+    }
     let sent = marks(data, me)?.into_iter().any(|(k, _, s)| k == key && s);
     put(data, writer, now, me, key, true, sent)
 }
 
 pub fn open<'a>(notes: &'a [Note], marks: &[(String, bool, bool)]) -> Vec<&'a Note> {
-    notes.iter().filter(|n| !marks.iter().any(|(k, h, _)| *k == n.key && *h)).collect()
+    notes.iter().filter(|n| n.kind.keeps() || !marks.iter().any(|(k, h, _)| *k == n.key && *h)).collect()
 }
 
 pub fn badge(notes: &[Note], marks: &[(String, bool, bool)]) -> u64 {
@@ -278,13 +283,13 @@ pub fn orders_to_handle(notes: &[Note], marks: &[(String, bool, bool)]) -> u64 {
 pub const LEAD: u64 = 86_400;
 
 pub fn due<'a>(notes: &'a [Note], now: u64, marks: &[(String, bool, bool)]) -> Vec<&'a Note> {
-    notes
-        .iter()
-        .filter(|n| n.deadline != 0 && now <= n.deadline && n.deadline - now <= LEAD)
-        .filter(|n| !marks.iter().any(|(k, _, s)| *k == n.key && *s))
-        .collect()
+    notes.iter().filter(|n| rings(n, now)).filter(|n| !marks.iter().any(|(k, _, s)| *k == n.key && *s)).collect()
 }
 
+
+fn rings(n: &Note, now: u64) -> bool {
+    n.ring_at.is_some_and(|r| now >= r) && (n.deadline == 0 || now <= n.deadline)
+}
 
 pub fn sent(data: &str, writer: &str, now: u64, me: &str, keys: &[String]) -> Result<(), Why> {
     if keys.is_empty() {
@@ -311,13 +316,10 @@ mod tests {
             note(Kind::Redraw, "3", &i, String::new(), 10).waiting(),
             note(Kind::Stale, "4", &i, String::new(), 0).waiting(),
             note(Kind::Unread, "5", &i, String::new(), 0),
-            note(Kind::Backup, "6", "", String::new(), 0),
         ];
-        let desk: Vec<Kind> = listed(all.clone(), false).into_iter().map(|n| n.kind).collect();
-        assert_eq!(desk, vec![Kind::Deliver, Kind::Unread, Kind::Backup], "victim: a seat shown notices for what the other side or the judge must do");
-        let phone = listed(all, true);
-        assert_eq!(phone.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Deliver, Kind::Unread], "the phone keeps backup off the list");
-        assert_eq!(badge(&phone, &[]), 2, "the count is what is listed");
+        let shown = listed(all);
+        assert_eq!(shown.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Deliver, Kind::Unread], "victim: a seat shown notices for what the other side or the judge must do");
+        assert_eq!(badge(&shown, &[]), 2, "the count is what is listed");
     }
 
     #[test]
@@ -339,12 +341,12 @@ mod tests {
             note(Kind::Deliver, "1", &a, String::new(), 10),
             note(Kind::Deposit, "1", &a, String::new(), 20),
             note(Kind::Disputed, "2", &b, String::new(), 30),
-            note(Kind::Backup, "backup", "", String::new(), 0),
+            note(Kind::Link, "g", "", String::new(), 0),
         ];
-        assert_eq!(orders_to_handle(&notes, &[]), 2, "two orders; the backup alert is no order");
+        assert_eq!(orders_to_handle(&notes, &[]), 2, "two orders; a goods alert is no order");
         let handled = vec![(notes[2].key.clone(), true, false)];
         assert_eq!(orders_to_handle(&notes, &handled), 1, "a handled alert is not to handle");
-        assert_eq!(orders_to_handle(&notes[3..], &[]), 0, "a backup behind alone is nothing to handle");
+        assert_eq!(orders_to_handle(&notes[3..], &[]), 0, "a goods alert alone is nothing to handle");
     }
 
     #[test]
@@ -376,14 +378,14 @@ mod tests {
         };
         assert_eq!(stale_said("单 1", &o), format!("单 1 {}", o.notice), "no facts: as written");
         let round = eravon_watch::poll::Facts::Round { feed: feed.clone(), answer: "100".into(), updated_at: 1_700_000_000, max_stale: 3600 };
-        for (facts, want) in [(round.line(), "3700"), (eravon_watch::poll::Facts::Shape { feed: feed.clone() }.line(), "not a price round")] {
+        for (facts, want) in [(round.line(), "3700"), (eravon_watch::poll::Facts::Shape { feed: feed.clone() }.line(), "not a valid price round")] {
             o.set_extra(eravon_watch::order::STALE_FACTS, &facts);
             eravon_vault::lang::set(eravon_vault::lang::Lang::En);
             let en = stale_said("Order 1", &o);
             eravon_vault::lang::set(eravon_vault::lang::Lang::Zh);
             let zh = stale_said("单 1", &o);
             assert!(en.contains(&feed) && en.contains(want) && !en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{en}");
-            assert!(zh.contains(&feed) && zh.contains("陈旧"), "{zh}");
+            assert!(zh.contains(&feed) && zh.contains("已过期"), "{zh}");
         }
     }
 

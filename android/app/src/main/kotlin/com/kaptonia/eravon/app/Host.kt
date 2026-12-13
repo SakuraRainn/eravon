@@ -44,7 +44,7 @@ class Dirs(ctx: Context) {
 fun snapOf(face: String): String? = when (face) {
     "home", "alerts" -> "home"
     "orders", "order" -> "orders"
-    "paylink", "wallet", "queue", "export", "settings" -> face
+    "paylink", "wallet", "queue", "export", "addrbook", "settings" -> face
     else -> null
 }
 
@@ -222,6 +222,10 @@ class Host(private val app: Context) : Listener {
             ui.wizard = wizard
             ui.card = card
             ui.page = face
+            if (!unlocked) {
+                ui.swapAmount = ""
+                ui.swapTake = false
+            }
             when (snap) {
                 "home" -> ui.home = page
                 "orders" -> ui.orders = page
@@ -229,6 +233,7 @@ class Host(private val app: Context) : Listener {
                 "wallet" -> ui.wallet = page
                 "queue" -> ui.queue = page
                 "export" -> ui.exports = page
+                "addrbook" -> ui.addrbook = page
                 "settings" -> ui.settings = page
             }
             val said = ui.settings?.optJSONObject("shown")?.optJSONObject("said")

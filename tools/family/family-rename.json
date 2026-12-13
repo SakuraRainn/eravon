@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "foreign": "ZIKARON",
- "foreignCommit": "33331b002de9191700f47cf259fe1f8b6afc6d2a",
+ "foreignCommit": "186fdb92463a9314c08af1e36ac14e65a3040982",
  "words": [
   [
    "zikaron",
@@ -73,7 +73,7 @@
   ],
   [
    "zikaron_kit",
-   "eravon_kit"
+   "eravon_recordkit"
   ],
   [
    "CARGO_BIN_EXE_zikaron",
@@ -2127,7 +2127,7 @@
   },
   {
    "component": "log-scan",
-   "home": null,
+   "home": "crates/eravon-chain/src/scan/notice_tests.rs",
    "from": "crates/zikaron-anchor/src/scan/notice_tests.rs"
   },
   {
@@ -2509,6 +2509,136 @@
    "component": "read-together",
    "home": "crates/eravon-together/tests/together.rs",
    "from": "crates/zikaron-together/tests/together.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "crates/eravon-pack/src/art.rs",
+   "from": "crates/zikaron-pack/src/art.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "crates/eravon-pack/src/installcheck.rs",
+   "from": "crates/zikaron-pack/src/installcheck.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "crates/eravon-pack/src/msidb.rs",
+   "from": "crates/zikaron-pack/src/msidb.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "crates/eravon-pack/tests/art.rs",
+   "from": "crates/zikaron-pack/tests/art.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "crates/eravon-pack/tests/msi.rs",
+   "from": "crates/zikaron-pack/tests/msi.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "crates/eravon-pack/tests/msidb.rs",
+   "from": "crates/zikaron-pack/tests/msidb.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "packaging/windows/installer.wxs",
+   "from": "packaging/windows/installer.wxs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "packaging/windows/zh-CN.wxl",
+   "from": "packaging/windows/zh-CN.wxl"
+  },
+  {
+   "component": "transport",
+   "home": "crates/eravon-net/tests/pull.rs",
+   "from": "crates/zikaron-net/tests/pull.rs"
+  },
+  {
+   "component": "tx-send",
+   "home": "crates/eravon-send/tests/data_fee.rs",
+   "from": "crates/zikaron-send/tests/data_fee.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-chain/src/input.rs",
+   "from": "crates/zikaron-anchor/src/input.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-record/src/book.rs",
+   "from": "crates/zikaron-glue/src/book.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-record/src/recordanchor.rs",
+   "from": "crates/zikaron-glue/src/recordanchor.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-record/src/recordcheck.rs",
+   "from": "crates/zikaron-glue/src/recordcheck.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-record/tests/record_anchor.rs",
+   "from": "crates/zikaron-glue/tests/record_anchor.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/kitdir.rs",
+   "from": "crates/zikaron-kit/src/kitdir.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/reading.rs",
+   "from": "crates/zikaron-kit/src/reading.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/v2/dispatch.rs",
+   "from": "crates/zikaron-kit/src/v2/dispatch.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/v2/doc.rs",
+   "from": "crates/zikaron-kit/src/v2/doc.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/v2/kit.rs",
+   "from": "crates/zikaron-kit/src/v2/kit.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/v2/mod.rs",
+   "from": "crates/zikaron-kit/src/v2/mod.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/v2/read.rs",
+   "from": "crates/zikaron-kit/src/v2/read.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/v2/tokens.rs",
+   "from": "crates/zikaron-kit/src/v2/tokens.rs"
+  },
+  {
+   "component": "update-check",
+   "home": "crates/app/src/update.rs",
+   "from": "crates/app/src/update.rs"
+  },
+  {
+   "component": "update-check",
+   "home": "crates/app/src/window/update.rs",
+   "from": "crates/app/src/window/update.rs"
+  },
+  {
+   "component": "update-check",
+   "home": "crates/app/tests/update_check.rs",
+   "from": "crates/app/tests/update_check.rs"
   }
  ]
 }

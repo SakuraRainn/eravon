@@ -20,6 +20,10 @@ pub const H: f32 = 760.0;
 pub const MIN_W: f32 = eravon_ui::tokens::RAIL_W + 2.0 * eravon_ui::tokens::PAGE_PAD + eravon_ui::tokens::MAIN_MIN_W;
 pub const MIN_H: f32 = 560.0;
 
+const UPDATE_FETCH_TAG: u64 = u64::MAX - 2;
+
+const UPDATE_OPEN_TAG: u64 = u64::MAX - 3;
+
 #[derive(Default)]
 struct Typed {
     proxy: crate::proxycells::Cells,
@@ -28,6 +32,7 @@ struct Typed {
     rest_new: std::collections::BTreeMap<u64, (String, crate::secret::Secret)>,
     chain_cells: Vec<String>,
     wiz_cells: Vec<String>,
+    find_tx: String,
 }
 
 struct Win {
@@ -78,7 +83,7 @@ impl Win {
         let quiet = self.ux.wizard.is_some();
         if self.ux.wizard_asked && !quiet {
             if let Some(n) = crate::house::notice::moved() {
-                self.toasts.say(n.head, notice_tone(n.tone), now);
+                self.toasts.say(n.head, house::notice_tone(n.tone), now);
             }
         }
         self.own_turn(ctx, now);
@@ -132,10 +137,20 @@ impl Win {
         let left = if self.rail_shown() { tk::RAIL_W } else { 0.0 };
         let drawn = self.toasts.draw(ctx, left);
         if let Some(tag) = drawn.pressed {
-            self.view_task(tag, now);
+            self.toast_pressed(tag, now);
         }
         eravon_ui::layer::fade_out(ctx);
         self.keep_draining(ctx);
+    }
+
+    fn toast_pressed(&mut self, tag: u64, now: f64) {
+        if tag == UPDATE_FETCH_TAG {
+            self.own_update_go(update::Press::Fetch, now, false);
+        } else if tag == UPDATE_OPEN_TAG {
+            self.own_update_go(update::Press::Open, now, false);
+        } else {
+            self.view_task(tag, now);
+        }
     }
 
     fn appearance(&self) -> skin::Appearance {
@@ -331,7 +346,7 @@ impl Win {
         let deleting = if matches!(applied, Applied::IdentityDeleted { .. }) { self.ux.id_deleting.take() } else { None };
         let typed = crate::house::notice::applied::Typed { new_label: &self.ux.id_new_label, deleting, home_seen: &mut self.hx.home_seen };
         if let Some(n) = crate::house::notice::applied::of_applied(&self.shell, &applied, typed) {
-            self.toasts.say(n.head, notice_tone(n.tone), now);
+            self.toasts.say(n.head, house::notice_tone(n.tone), now);
         }
         if let Applied::Trouble(f) = &applied {
             if self.ux.id_modal.is_some() {
@@ -437,13 +452,6 @@ impl Win {
     }
 }
 
-pub(super) fn notice_tone(t: crate::house::seller::Tone) -> Tone {
-    match t {
-        crate::house::seller::Tone::Bad => Tone::Bad,
-        crate::house::seller::Tone::Ok | crate::house::seller::Tone::Note => Tone::Note,
-    }
-}
-
 fn id_sheet_stays(r: &Applied) -> bool {
     use crate::task::Kind;
     match r {
@@ -484,7 +492,7 @@ impl Win {
 
     fn say_fault(&mut self, f: &crate::fault::Fault, now: f64) {
         let n = crate::house::notice::of_fault(&self.shell, f);
-        self.toasts.say_with(n.head, &n.next, &n.detail, notice_tone(n.tone), now, n.copy);
+        self.toasts.say_with(n.head, &n.next, &n.detail, house::notice_tone(n.tone), now, n.copy);
     }
 
     fn tell_faults(&mut self, now: f64) {
@@ -492,7 +500,7 @@ impl Win {
         let said = crate::house::notice::faults(&self.shell, &mut told, &|f| self.sheet_shows(f));
         self.faults_told = told;
         for n in said {
-            self.toasts.say_with(n.head, &n.next, &n.detail, notice_tone(n.tone), now, n.copy);
+            self.toasts.say_with(n.head, &n.next, &n.detail, house::notice_tone(n.tone), now, n.copy);
         }
     }
 
@@ -503,6 +511,7 @@ impl Win {
             .flatten()
             .any(|x| x == f)
             || ((ux.chain_sheet || ux.wiz_own_page) && matches!(f.which(), Some(crate::fault::Known::ContractCheck) | Some(crate::fault::Known::Unreachable)))
+            || (ux.chain_sheet && ux.chain_wallet && matches!(f.which(), Some(crate::fault::Known::ChainShape)))
     }
 
 }
@@ -586,6 +595,10 @@ struct Ux {
     node_err: std::collections::BTreeMap<u64, String>,
     rest_err: std::collections::BTreeMap<u64, (bool, String)>,
     chain_sheet: bool,
+    chain_wallet: bool,
+    chain_rm: Option<u64>,
+    find_from: Option<u64>,
+    find_asked: bool,
     chain_tab: usize,
     chain_asked: bool,
     chain_trouble: Option<crate::fault::Fault>,
@@ -765,8 +778,10 @@ mod about;
 mod backup;
 mod chainpages;
 mod chrome;
+pub use chrome::{doing_now, Doing};
 mod common;
 mod drive;
+mod ethbridge;
 mod faces;
 mod gate;
 mod landing;
@@ -780,14 +795,12 @@ mod settings;
 mod skeleton;
 mod watch;
 mod wizard;
+mod update;
 pub(crate) mod house;
 pub use self::faces::*;
 pub use self::house::pageframes::Target as FrameTarget;
 pub use self::house::form_answer;
 
-pub fn page_frames(shell: Shell, pages: &[FrameTarget], width: f32, dark: bool) -> Result<eravon_literals::json::Out, String> {
-    house::pageframes::read(shell, pages, width, dark)
-}
 pub use self::drive::*;
 pub use self::probes::*;
 use self::chrome::stagger;

@@ -26,7 +26,7 @@ impl Win {
         }
         if s.test_mode() {
             Pick::Test
-        } else if crate::house::coin::home(s) == eravon_literals::constants::NETWORK_MAINNET.chain_id {
+        } else if eravon_literals::constants::network_of(crate::house::coin::home(s)).is_some() {
             Pick::Main
         } else {
             Pick::Custom
@@ -39,7 +39,7 @@ impl Win {
             Pick::Test
         } else if d.wiz_custom {
             Pick::Custom
-        } else if d.wiz_chain == Some(eravon_literals::constants::NETWORK_MAINNET.chain_id) {
+        } else if d.wiz_chain == Some(eravon_vault::chains::Ground::Factory) {
             Pick::Main
         } else if d.wiz_chain.is_some() {
             Pick::Custom
@@ -55,7 +55,7 @@ impl Win {
         self.ux.wiz_empty.clear();
         self.ux.wiz_tab = 0;
         let s = &self.shell.settings;
-        let own = s.chains.first().filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !s.test_mode());
+        let own = eravon_vault::chains::home_record(s).filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !s.test_mode());
         self.typed.wiz_cells = match own {
             Some(c) => {
                 let mut cells = eravon_vault::chains::blank_cells();
@@ -84,21 +84,22 @@ impl Win {
             return;
         }
         let pick = self.wiz_pick();
-        let rows = [t(Key::DeployMainnet).to_string(), t(Key::SetTokensCustom).to_string()];
+        let rows = [t(Key::ChainFactoryPick).to_string(), t(Key::SetTokensCustom).to_string()];
         let at = usize::from(pick == Pick::Custom);
-        match self.chain_pick(ui, &rows, at, pick == Pick::Test) {
+        let sub = if pick == Pick::Test { t(Key::ChainSepoliaFull) } else { "" };
+        match self.chain_pick(ui, &rows, at, pick == Pick::Test, sub) {
             Some(super::super::chainpages::PickHit::Row(i)) => {
                 self.shell.desk.wiz_test = false;
                 self.shell.desk.wiz_custom = i == 1;
                 if i == 0 {
-                    self.shell.desk.wiz_chain = Some(eravon_literals::constants::NETWORK_MAINNET.chain_id);
+                    self.shell.desk.wiz_chain = Some(eravon_vault::chains::Ground::Factory);
                 }
             }
             Some(super::super::chainpages::PickHit::Test(on)) => {
                 self.shell.desk.wiz_test = on;
                 self.shell.desk.wiz_custom = false;
                 if !on {
-                    self.shell.desk.wiz_chain = Some(eravon_literals::constants::NETWORK_MAINNET.chain_id);
+                    self.shell.desk.wiz_chain = Some(eravon_vault::chains::Ground::Factory);
                 }
             }
             None => {}
@@ -110,7 +111,7 @@ impl Win {
         let landed = match self.wiz_pick() {
             Pick::Custom => return self.wiz_custom_open(),
             Pick::Test => self.stepped(Step::Network, &[("test", "on")]),
-            Pick::Main => self.stepped(Step::Network, &[("chain", &eravon_literals::constants::NETWORK_MAINNET.chain_id.to_string())]),
+            Pick::Main => self.stepped(Step::Network, &[]),
         };
         self.ux.wiz_asked = landed;
     }

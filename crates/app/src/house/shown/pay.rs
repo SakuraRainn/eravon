@@ -31,7 +31,7 @@ pub fn step_rows(o: &Opened, lang: Lang) -> Vec<StepRow> {
             match st {
                 State::Pass => StepRow { name, title, word: w(lang, Key::PlPass), pass: true, due: false, code: String::new(), why: String::new() },
                 State::Due => StepRow { name, title, word: w(lang, Key::PlDue), pass: false, due: true, code: String::new(), why: String::new() },
-                State::Fail(n, d) => StepRow { name, title, word: w(lang, Key::PlFail), pass: false, due: false, code: super::said::raw_of(n, d), why: super::case::step_why(lang, name, n, d, o.series_held.as_deref()) },
+                State::Fail(n, d) => StepRow { name, title, word: w(lang, Key::PlFail), pass: false, due: false, code: super::said::raw_of(n, d), why: super::case::step_why(lang, name, n, d, o.series_held.as_deref().map(|h| (o.chain_id, h))) },
             }
         })
         .collect()
@@ -402,7 +402,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ])
     });
     obj(vec![
-        ("again", pl.again().map_or(Out::Null, |t| obj(vec![("enabled", Out::B(key.is_ok() && write.is_none())), ("head", s(filln_in(lang, Key::PlAgainHead, &[&eravon_orders::table::short(&t.signed.instance)]))), ("instance", s(t.signed.instance.clone()))]))),
+        ("again", pl.again().zip(pl.again_number()).map_or(Out::Null, |(t, number)| obj(vec![("enabled", Out::B(key.is_ok() && write.is_none())), ("head", s(filln_in(lang, Key::PlAgainHead, &[&number]))), ("instance", s(t.signed.instance.clone()))]))),
         ("amount", amount_pair(o, lang, &o.amount)),
         ("amountFull", s(money(o, lang, &o.amount))),
         ("back", back),
@@ -572,7 +572,7 @@ mod tests {
     fn a_stop_after_the_order_is_signed_names_the_order_and_one_before_it_does_not() {
         use crate::house::i18n::Lang;
         let o = opened(10, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85");
-        let fee = crate::house::seller::Said::bad("E_V_PRECHECK", eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: format!("ETH 余额 0 wei 付不起这一笔最多要花的 {} wei(费率上限 × gas 上限 + 随附金额)", 25u128 * 10u128.pow(14)) }.detail());
+        let fee = crate::house::seller::Said::bad("E_V_PRECHECK", eravon_cli::fault::Fault::Precheck { gate: eravon_cli::fault::GATE_FEE.into(), why: format!("ETH 余额 0 wei 付不起这一笔最多要花的 {} wei", 25u128 * 10u128.pow(14)) }.detail());
         for stop in ["short", "feeShort", "depositShort"] {
             let mut v = short("2500000");
             v.stop = stop;
@@ -597,10 +597,55 @@ pub fn fixed_out(lang: Lang) -> Out {
     Out::A(labels.zip(eravon_vault::chains::fixed()).map(|(k, a)| Out::A(vec![s(k), s(a)])).collect())
 }
 
+pub fn wallet_add_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
+    use eravon_cli::deskops::chain::WalletRow as R;
+    let presets: Vec<Out> = eravon_vault::chains::wallet_presets_left(&sh.settings)
+        .into_iter()
+        .map(|n| {
+            let mut cells = eravon_vault::chains::of_wallet_cells(&n);
+            let label = crate::house::coin::chain_name_in(lang, n.chain_id, None);
+            cells[eravon_vault::chains::CELL_NAME] = label.clone();
+            obj(vec![
+                ("cells", Out::A(cells.into_iter().map(s).collect())),
+                ("chainId", Out::N(n.chain_id)),
+                ("coins", s(n.tokens.iter().map(|t| t.symbol).collect::<Vec<_>>().join("\u{3001}"))),
+                ("label", s(label)),
+                ("nodes", Out::A(eravon_literals::constants::factory_of(&n).iter().map(|u| s(*u)).collect())),
+            ])
+        })
+        .collect();
+    let check = sh.desk.wallet_check.as_ref().map_or(Out::Null, |(cells, c)| {
+        let rows: Vec<Out> = [(R::Reach, Key::WcRowReach), (R::Chain, Key::WcRowChain), (R::Agree, Key::SyncAgreed), (R::BaseFee, Key::WcRowBaseFee), (R::Coins, Key::WcRowDecimals)]
+            .into_iter()
+            .map(|(r, k)| {
+                let judged = c.judged(r);
+                let tail = match r {
+                    _ if judged == eravon_cli::deskops::chain::Judged::Unjudged => String::new(),
+                    R::Reach => format!("{} / {}", c.reached, c.nodes),
+                    R::Chain => c.other.map_or_else(|| c.chain.to_string(), |o| filln_in(lang, Key::WcChainAnswered, &[&o.to_string()])),
+                    R::Coins if c.passes(r) => filln_in(lang, Key::WcCoinsN, &[&c.coins.len().to_string()]),
+                    _ => String::new(),
+                };
+                obj(vec![("judged", s(judged.word())), ("ok", Out::B(c.passes(r))), ("tail", s(tail)), ("word", s(w(lang, k)))])
+            })
+            .collect();
+        let banner = crate::action::chain::wallet_banner(lang, c);
+        obj(vec![("banner", banner.map_or(Out::Null, s)), ("cells", Out::A(cells.iter().cloned().map(s).collect())), ("passed", Out::B(c.passed())), ("rows", Out::A(rows))])
+    });
+    obj(vec![
+        ("blank", Out::A(eravon_vault::chains::blank_wallet_cells().into_iter().map(s).collect())),
+        ("check", check),
+        ("coinsAt", Out::N(eravon_vault::chains::CELL_COINS as u64)),
+        ("listed", s(w(lang, Key::WcListed))),
+        ("presets", Out::A(presets)),
+        ("says", s(w(lang, Key::ErrEWALLETCHAIN))),
+    ])
+}
+
 pub fn chain_add_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
     let d = &sh.desk;
-    let presets: Vec<Out> = eravon_literals::constants::presets_of(eravon_literals::constants::PresetKind::Sheet)
-        .filter(|n| sh.settings.chain(n.chain_id).is_none())
+    let presets: Vec<Out> = eravon_vault::chains::presets_left(&sh.settings)
+        .into_iter()
         .map(|n| {
             let mut cells = eravon_vault::chains::of_preset_cells(&n);
             if let Some(c) = cells.get_mut(eravon_vault::chains::CELL_NAME) {
@@ -611,6 +656,7 @@ pub fn chain_add_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
             obj(vec![
                 ("cells", Out::A(cells.into_iter().map(s).collect())),
                 ("chainId", Out::N(n.chain_id)),
+                ("label", s(crate::house::coin::chain_name_in(lang, n.chain_id, None))),
                 ("name", s(n.name)),
                 ("nodes", Out::A(nodes.lines().map(s).collect())),
                 ("token", s(format!("{} {}", crate::house::coin::name(n.chain_id, lang, &token), eravon_orders::table::short(&token)))),
@@ -618,6 +664,8 @@ pub fn chain_add_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
         })
         .collect();
     obj(vec![
+        ("wallet", wallet_add_out(sh, lang)),
+        ("testMode", Out::B(sh.settings.test_mode())),
         ("at", Out::N(d.chain_at.load(std::sync::atomic::Ordering::SeqCst) as u64)),
         ("checking", Out::B(sh.tasks.in_flight(crate::task::Kind::ChainCheck))),
         ("contracts", Out::A(eravon_standard::present::Contract::ALL.into_iter().map(|c| s(w(lang, crate::action::chain::label(c)))).collect())),

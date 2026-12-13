@@ -32,7 +32,7 @@ impl Face {
             Face::Strong => "Inter-SemiBold.ttf",
             Face::Mono => "JetBrainsMono-Regular.ttf",
             Face::MonoBold => eravon_ui::fonts::MONO_BOLD_FILE,
-            Face::Cjk => eravon_ui::fonts::CJK_FILE,
+            Face::Cjk => eravon_ui::house::CJK_FILE,
         }
     }
 

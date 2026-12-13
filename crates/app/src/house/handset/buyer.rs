@@ -34,22 +34,23 @@ pub fn step(a: Step) -> Side {
         | Step::WizardExit | Step::Selfcheck | Step::Verify | Step::Cells | Step::PickFile | Step::FirstFilePass | Step::SetPin | Step::FirstLabel
         | Step::CandAudit | Step::BoEvidenceJudge | Step::BoEvidenceJudgeClose | Step::BoHistory | Step::BoEvidenceSeal | Step::ComplaintOpen |
         Step::ComplaintWrite | Step::CaseJudge | Step::CaseDocs | Step::InnerBack | Step::LapseOpen | Step::PdDoc | Step::PdImageCheck |
-        Step::SetSwitch | Step::SetRemove | Step::SetNew | Step::SetNewReveal | Step::SetNewAsk | Step::SetNewVerify | Step::SetNewClose |
+        Step::SetSwitch | Step::SetRemove | Step::SetPrimary | Step::SetNew | Step::SetNewReveal | Step::SetNewAsk | Step::SetNewVerify | Step::SetNewClose |
         Step::SetImport | Step::SetGas | Step::SetPasscode | Step::SetPhrase | Step::SetPhraseClose | Step::SetExport | Step::SetRestore |
-        Step::SetEndpoints | Step::SetLang | Step::SetZone | Step::SetEvery | Step::QueueDirectCheck | Step::QueueDirectGiveUp |
+        Step::SetEndpoints | Step::SetLang | Step::SetZone | Step::SetEvery | Step::QueueDirectCheck | Step::QueueDirectGiveUp | Step::QueueDirectResend |
         Step::QueueDirectOpen | Step::SetWay | Step::SetLook | Step::SetResetup | Step::SetSection | Step::SetTokenAdd | Step::SetToken |
         Step::SetTokenClose | Step::SetTokenRemove | Step::SetTokenDecimals | Step::SetKey | Step::SetSwitchOpen | Step::SetRename |
-        Step::SetKeyClose | Step::SetPastCases | Step::SetNotifyAll | Step::SetRotate | Step::SetRotateGo | Step::SetAutolock | Step::SetBackup | Step::SetBackupRestore
+        Step::SetKeyClose | Step::SetPastCases | Step::SetNotifyAll | Step::SetNotifyOthers | Step::SetRotate | Step::SetRotateGo | Step::SetAutolock | Step::SetBackup | Step::SetBackupRestore
         | Step::SetRestMode | Step::SetRestAdd | Step::SetChainAdd | Step::SetChainCheck | Step::SetChainRemove | Step::SetRestRemove | Step::Input
         | Step::Tick | Step::HomeOrder | Step::Page | Step::PageMarked | Step::Seat | Step::IdOpen | Step::IdClose | Step::IdMove | Step::IdHover |
         Step::IdEnter | Step::IdItem | Step::Mode | Step::Close | Step::Url | Step::Refresh | Step::NoteHandle | Step::NoteCopy | Step::HomeRefresh | Step::HomeActs
         | Step::TimeAsk | Step::BoListTab | Step::BoOpen | Step::BoTab | Step::BoReload | Step::BoConfirmOpen | Step::BoConfirm |
         Step::BoConfirmHand | Step::BoRefundOpen | Step::BoDispute | Step::BoCommit | Step::BoOffer | Step::BoOffersScan | Step::BoSettle |
         Step::BoAdvance | Step::BoExpire | Step::BoCancel | Step::BoOpenCase | Step::BoPay | Step::BoOwed | Step::BoSweep | Step::BoEvidenceOpen | Step::BoSearch
-        | Step::BoSheet | Step::BoSheetClose | Step::WlReload | Step::WlSend | Step::WlFormerMove | Step::WlAll | Step::WlSheet | Step::WlTx |
-        Step::WlCopy | Step::ExTab | Step::ExPicker | Step::ExSearch | Step::ExPick | Step::ExDir | Step::ExRun | Step::ExReload | Step::BoExport |
+        | Step::BoSheet | Step::BoSheetClose | Step::WlReload | Step::WlSend | Step::WlFormerMove | Step::WlAll | Step::WlSheet | Step::WlTx | Step::WlTxs |
+        Step::WlCopy | Step::FlowList | Step::FlowDeposit | Step::FlowNext | Step::WlSwapForm | Step::WlQuote | Step::WlSwap | Step::WlWrap | Step::WlUnwrap | Step::WlRevoke | Step::ExTab | Step::ExPicker | Step::ExSearch | Step::ExPick | Step::ExDir | Step::ExRun | Step::ExReload | Step::BoExport |
         Step::PlTab | Step::PlOpen | Step::PlPick | Step::PlFile | Step::PlImport | Step::PlHistory | Step::PlPayout | Step::PlAttach | Step::PlPay
         | Step::PlBack | Step::PlFresh | Step::PlForm | Step::PlCompanyOpen | Step::RecoverCancel | Step::UrlOpen | Step::OrderBack
+        | Step::BookList | Step::BookAdd | Step::BookRename | Step::BookReaddress | Step::BookRemove | Step::OrderLabel
         => Side::Buyer,
         Step::Payout | Step::Fund | Step::OpenWindow | Step::OpenAuto | Step::OpenBuyer | Step::OpeningSave | Step::CandsTab | Step::CandAdd |
         Step::CandOpen | Step::CandTab | Step::CandRename | Step::CandRemove | Step::CandBack | Step::PeNew | Step::PeOpen | Step::PeSet |
@@ -62,14 +63,14 @@ pub fn step(a: Step) -> Side {
         Step::HomeCand | Step::OrderInfo | Step::OrderPaste | Step::OrderOpen | Step::OrderPoll | Step::OrderCompanyOpen | Step::OrderDeploy |
         Step::OrderAdvance | Step::OrderScan | Step::PendingBump | Step::PendingVoid | Step::DeliverOpen | Step::DeliverPick | Step::DeliverNote |
         Step::DeliverMethod | Step::DeliverSend | Step::DeliverClose | Step::TodoCopy | Step::OrderTab | Step::OrderListTab |
-        Step::OrderSearch | Step::OrderSearchOff | Step::OrderRow | Step::OrderLabel | Step::OrderTerms | Step::OrderHistory | Step::OrderPasteOpen
+        Step::OrderSearch | Step::OrderSearchOff | Step::OrderRow | Step::OrderTerms | Step::OrderHistory | Step::OrderPasteOpen
         | Step::OrderPasteClose | Step::DeliverSave | Step::EvidenceOwn | Step::RefundOpen | Step::RefundSend | Step::RefundClose |
         Step::EvidenceOpen | Step::EvidenceKit | Step::EvidencePick | Step::EvidenceNote | Step::EvidenceSend | Step::EvidenceClose |
         Step::SettleOpen | Step::SettleMake | Step::SettlePreview | Step::SettleClose | Step::SigSettle | Step::SigConfirm | Step::WlVaultSetup |
         Step::WlVaultClose | Step::WlFund | Step::WlFundOwn | Step::OrderExport
         => Side::Seller,
         Step::Skin | Step::Stand | Step::Identity | Step::Passcode | Step::Import | Step::Done | Step::Land | Step::DoorWait | Step::ReadCliPath |
-        Step::SetCliPath | Step::SetCliDesktop | Step::SetCliAlone | Step::SetCliAnchor | Step::SetCliPassAdd | Step::SetCliPassDrop |
+        Step::SetCliPath | Step::SetCliDesktop | Step::UpdateCheck | Step::UpdateFetch | Step::UpdateCancel | Step::UpdateInstall | Step::SetUpdateCheck | Step::SetUpdateFetch | Step::SetCliAlone | Step::SetCliAnchor | Step::SetCliPassAdd | Step::SetCliPassDrop |
         Step::SetCliPassRead | Step::Word | Step::DoorApprove | Step::DoorDecline | Step::Win | Step::WinPage | Step::WinRail | Step::WinLock |
         Step::WinUnlock | Step::WinKey | Step::WinEndpoints | Step::WinSync | Step::WinGas | Step::WinWalletForm | Step::WinWalletSend |
         Step::WinAwait | Step::WinRelease | Step::WinPick | Step::WinJoin | Step::WinFrame | Step::WinSettle | Step::WinVault | Step::I18nMiss |
@@ -138,7 +139,13 @@ pub fn fam(a: &Fam) -> Side {
         | Fam::CliAloneOff
         | Fam::FaceConsent { .. }
         | Fam::CliPassAdd { .. }
-        | Fam::CliPassDrop { .. } => Side::Desk,
+        | Fam::CliPassDrop { .. }
+        | Fam::CheckUpdate
+        | Fam::FetchUpdate
+        | Fam::CancelUpdate
+        | Fam::OpenUpdate
+        | Fam::SetUpdateFetch { .. } => Side::Desk,
+        Fam::SetUpdateCheck { .. } | Fam::CheckPhoneUpdate { .. } => Side::Buyer,
         Fam::OpenHome { .. } | Fam::ChangeHome { .. } | Fam::TakeWriter => Side::Held,
     }
 }
@@ -151,9 +158,9 @@ mod tests {
     #[test]
     fn every_step_has_one_side_and_the_buyer_side_is_the_closed_list() {
         let n = |s: Side| Step::ALL.iter().filter(|a| step(**a) == s).count();
-        assert_eq!(Step::ALL.len(), 320);
-        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (163, 110, 40, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
-        for (s, want) in [(Step::PePublish, Side::Seller), (Step::PePublishNow, Side::Seller), (Step::BoSheet, Side::Buyer), (Step::BoSheetClose, Side::Buyer), (Step::QueueDirectOpen, Side::Buyer), (Step::PlBack, Side::Buyer), (Step::UrlOpen, Side::Buyer), (Step::OrderBack, Side::Buyer), (Step::PlBump, Side::Held), (Step::TakeOver, Side::Held), (Step::Word, Side::Desk)] {
+        assert_eq!(Step::ALL.len(), 344);
+        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (182, 109, 46, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
+        for (s, want) in [(Step::PePublish, Side::Seller), (Step::PePublishNow, Side::Seller), (Step::BoSheet, Side::Buyer), (Step::BoSheetClose, Side::Buyer), (Step::QueueDirectOpen, Side::Buyer), (Step::PlBack, Side::Buyer), (Step::UrlOpen, Side::Buyer), (Step::OrderBack, Side::Buyer), (Step::BookAdd, Side::Buyer), (Step::OrderLabel, Side::Buyer), (Step::WlTxs, Side::Buyer), (Step::PlBump, Side::Held), (Step::TakeOver, Side::Held), (Step::Word, Side::Desk)] {
             assert_eq!(step(s), want, "{}", s.name());
         }
     }
@@ -163,7 +170,7 @@ mod tests {
         for name in Fam::NAMES {
             let got = super::super::fam::of(&In::Obj(vec![(super::super::fam::NAME.to_string(), In::Str(name.to_string()))]));
             let by_name = matches!(&got, Err(e) if *e == refused(name));
-            let off = ["Show", "Quit", "ReadCliPath", "SetCliPath", "SetCliAnchor", "SetCliDesktop", "SetCliAlone", "CliAloneOff", "FaceConsent", "CliPassAdd", "CliPassDrop", "OpenHome", "ChangeHome", "TakeWriter"].contains(name);
+            let off = ["Show", "Quit", "ReadCliPath", "SetCliPath", "SetCliAnchor", "SetCliDesktop", "SetCliAlone", "CliAloneOff", "FaceConsent", "CliPassAdd", "CliPassDrop", "OpenHome", "ChangeHome", "TakeWriter", "CheckUpdate", "FetchUpdate", "CancelUpdate", "OpenUpdate", "SetUpdateFetch"].contains(name);
             assert_eq!(by_name, off, "{name}: {got:?}");
             if let Ok(f) = &got {
                 assert_eq!(fam(f), Side::Buyer, "{name}");

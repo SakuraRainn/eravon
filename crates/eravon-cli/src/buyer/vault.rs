@@ -8,7 +8,7 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
         return crate::deskverbs::seat_set(c, f);
     }
     let label = f.opt("--label").unwrap_or_else(|| "买家钥".to_string());
-    let chain = h2::store::birth_chain(f.opt_int("--chain")?)?;
+    let chain = crate::home::birth_on(f.opt_int("--chain")?)?;
     let s = c.write()?;
     let passcode = f.opt("--passcode").ok_or_else(|| Fault::Arg("要 --passcode".into()))?;
     let phrase = f.opt("--phrase").ok_or_else(|| {
@@ -29,7 +29,7 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
     s.init(&g)?;
     s.init_identity(&born.address, c.now)?;
     h2::firstseat::mark(&c.data, &born.address).map_err(home::down)?;
-    h2::store::change_home(&c.data, &born.address, |h| h2::store::found(h, chain, false))?;
+    h2::store::change_home(&c.data, &born.address, |h| h2::store::found_on(h, chain, false))?;
     let (params, ms) = born.sealed_at;
     Ok(ok(vec![
         ("address", Out::S(born.address.clone())),

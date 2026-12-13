@@ -484,6 +484,10 @@ pub fn identity_to_change(data: &str, addr: &str) -> R<Identity> {
     to_change(read_identity(data, addr))
 }
 
+pub fn others_on(data: &str) -> bool {
+    read_global(data).map_or(true, |g| !g.others_off)
+}
+
 pub fn read_global(data: &str) -> R<Global> {
     records::bind(data).map_err(sf)?;
     Global::open(&get_file(&records::global_path().map_err(sf)?, Doc::GlobalSettings)?)
@@ -494,6 +498,11 @@ pub fn write_identity(data: &str, addr: &str, s: &Identity) -> R<()> {
     write_gate(data)?;
     records::bind(data).map_err(sf)?;
     put_file(&records::single_path(addr, Doc::IdentitySettings).map_err(sf)?, Doc::IdentitySettings, &s.seal())
+}
+
+pub fn one_identity_file(data: &str, a: &str, b: &str) -> R<bool> {
+    records::bind(data).map_err(sf)?;
+    Ok(records::single_path(a, Doc::IdentitySettings).map_err(sf)? == records::single_path(b, Doc::IdentitySettings).map_err(sf)?)
 }
 
 pub fn read_identity(data: &str, addr: &str) -> R<Identity> {
@@ -608,8 +617,11 @@ pub fn found_home(data: &str, addr: &str, chain: u64, testing: bool) -> R<()> {
 }
 
 pub fn found(s: &mut crate::settings::Settings, chain: u64, testing: bool) {
-    switch_record(s, chain);
-    s.testing = testing;
+    crate::chains::lay(s, crate::chains::Ground::On(chain), testing);
+}
+
+pub fn found_on(s: &mut crate::settings::Settings, ground: crate::chains::Ground, testing: bool) {
+    crate::chains::lay(s, ground, testing);
 }
 
 pub fn write_endpoints(data: &str, addr: &str, urls: &[String]) -> R<()> {
@@ -624,23 +636,22 @@ pub fn write_endpoints(data: &str, addr: &str, urls: &[String]) -> R<()> {
     s.write(&home).map_err(sf)
 }
 
-pub fn switch_record(s: &mut crate::settings::Settings, chain: u64) {
-    if home_record(s).is_some_and(|c| c.chain_id == chain) {
-        return;
-    }
-    let Some(n) = eravon_literals::constants::network_of(chain) else { return };
-    let rest = home_record(s).map(|c| c.rest.clone()).unwrap_or_default();
-    crate::chains::only(s, eravon_seal::ground::Chain { rest, ..crate::chains::factory(&n) });
-}
-
-pub fn write_factory_endpoints(data: &str, addr: &str, chain: u64) -> R<bool> {
+pub fn write_factory_endpoints(data: &str, addr: &str, ground: crate::chains::Ground) -> R<bool> {
     write_gate(data)?;
     let (home, mut s) = settings_to_write(data, addr)?;
     if own_table(&s) {
         return Ok(false);
     }
-    let Some(n) = eravon_literals::constants::network_of(chain) else { return Ok(false) };
-    crate::chains::only(&mut s, crate::chains::factory(&n));
+    match ground {
+        crate::chains::Ground::Factory => {
+            let testing = s.testing;
+            crate::chains::lay_factory(&mut s, testing);
+        }
+        crate::chains::Ground::On(chain) => {
+            let Some(n) = eravon_literals::constants::trade_network_of(chain) else { return Ok(false) };
+            crate::chains::only(&mut s, crate::chains::factory(&n));
+        }
+    }
     s.write(&home).map_err(sf)?;
     Ok(true)
 }
@@ -666,10 +677,24 @@ pub fn tx_hints(data: &str, owner: &str) -> R<Vec<(String, String, String)>> {
         .collect())
 }
 
+static IDENTITY_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn identity_turn<T>(data: &str, addr: &str, read: impl FnOnce(&str, &str) -> R<Identity>, f: impl FnOnce(&mut Identity) -> (bool, R<T>)) -> R<(Identity, T)> {
+    let _turn = IDENTITY_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut t = read(data, addr)?;
+    let (write, got) = f(&mut t);
+    if write {
+        write_identity(data, addr, &t)?;
+    }
+    got.map(|x| (t, x))
+}
+
 pub fn change_identity(data: &str, addr: &str, f: impl FnOnce(&mut Identity)) -> R<()> {
-    let mut t = identity_to_change(data, addr)?;
-    f(&mut t);
-    write_identity(data, addr, &t)
+    identity_turn(data, addr, identity_to_change, |t| {
+        f(t);
+        (true, Ok(()))
+    })
+    .map(|_| ())
 }
 
 pub fn change_home(data: &str, addr: &str, f: impl FnOnce(&mut crate::settings::Settings)) -> R<()> {
@@ -686,15 +711,11 @@ fn settings_to_write(data: &str, addr: &str) -> R<(crate::home::Home, crate::set
     Ok((home, s))
 }
 
-pub fn birth_chain(asked: Option<u64>) -> R<u64> {
-    asked.map_or(Ok(eravon_literals::constants::default_network().chain_id), known_chain)
-}
-
 fn known_chain(c: u64) -> R<u64> {
-    if eravon_literals::constants::network_of(c).is_some() {
-        Ok(c)
-    } else {
-        Err(Fault::Form(format!("链 {c} 不是已知的网")))
+    match eravon_literals::constants::network_of(c) {
+        Some(n) if n.kind.trades() => Ok(c),
+        Some(n) => Err(Fault::Form(format!("链 {c}({})是钱包链,不能单独建家", n.name))),
+        None => Err(Fault::Form(format!("链 {c} 不是已知的网"))),
     }
 }
 
@@ -747,11 +768,8 @@ mod birth_network {
 
     #[test]
     fn a_home_is_made_on_the_row_chosen_with_that_rows_factory_nodes() {
-        assert_eq!(super::birth_chain(None).unwrap(), eravon_literals::constants::PRESETS[0].chain_id);
-        assert!(super::birth_chain(Some(5)).is_err(), "no network lives on chain 5");
-        for n in eravon_literals::constants::PRESETS {
+        for n in eravon_literals::constants::PRESETS.into_iter().filter(|n| n.kind.trades()) {
             let chain = n.chain_id;
-            assert_eq!(super::birth_chain(Some(chain)).unwrap(), chain);
             let d = crate::testing::fresh();
             crate::onboard::land(&d, crate::onboard::Mode::First, eravon_store::vault::Seat::Seller, "主钥", false, crate::onboard::Source::Words(PHRASE), PIN, None, None, 900).unwrap();
             let mut open = crate::session::Session::locked(&d);
@@ -759,7 +777,7 @@ mod birth_network {
             let at = super::home_at(&d, SELLER).unwrap().expect("the seat's home");
             let file = crate::home::Home::open(&at).unwrap().dir(crate::home::Slot::Settings).join(crate::settings::FILE);
             std::fs::remove_file(&file).unwrap();
-            assert!(super::write_factory_endpoints(&d, SELLER, chain).unwrap(), "{}: written", n.name);
+            assert!(super::write_factory_endpoints(&d, SELLER, crate::chains::Ground::On(chain)).unwrap(), "{}: written", n.name);
             assert_eq!(super::network(&d, SELLER).unwrap(), chain, "{}: on the row chosen", n.name);
             let s = super::home_settings(&d, SELLER).unwrap().expect("settings");
             let want: Vec<String> = eravon_literals::constants::factory_of(&n).iter().map(|u| (*u).to_string()).collect();

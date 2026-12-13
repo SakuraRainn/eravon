@@ -49,7 +49,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,37 +66,37 @@ private val ROW_PAD = Modifier.padding(start = 16.dp, end = 24.dp, top = 12.dp, 
 fun Selectable(modifier: Modifier = Modifier, content: @Composable () -> Unit) = SelectionContainer(modifier = modifier, content = content)
 
 @Composable
-fun shadeColor(shade: String): Pair<Color, Color> {
-    val c = MaterialTheme.colorScheme
-    val t = LocalTones.current
-    return when (shade) {
-        "ok" -> t.okC to t.onOkC
-        "warn" -> t.warnC to t.onWarnC
-        "bad" -> c.errorContainer to c.onErrorContainer
-        "blue", "you" -> c.primaryContainer to c.onPrimaryContainer
-        else -> c.surfaceContainerHigh to c.onSurfaceVariant
+fun shadeTint(shade: String): Color = if (shade == "bad") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+
+@Composable
+fun Tag(say: String, shade: String) {
+    if (say.isEmpty()) return
+    Text(say, color = shadeTint(shade), fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1)
+}
+
+@Composable
+fun TagLine(tags: List<Pair<String, String>>, modifier: Modifier = Modifier) {
+    val shown = tags.filter { it.first.isNotEmpty() }
+    if (shown.isEmpty()) return
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        shown.forEachIndexed { i, (say, shade) ->
+            if (i > 0) Text(" · ", fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (shade == "bad") {
+                Icon(Sym.warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(say, fontSize = 13.sp, lineHeight = 18.sp, color = shadeTint(shade), maxLines = 1)
+        }
     }
 }
 
 @Composable
-fun Pill(say: String, shade: String, big: Boolean = false) {
-    if (say.isEmpty()) return
-    val (bg, fg) = shadeColor(shade)
-    Text(
-        say,
-        color = fg,
-        fontSize = if (big) 14.sp else 12.sp,
-        lineHeight = if (big) 20.sp else 16.sp,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        modifier = Modifier.background(bg, RoundedCornerShape(8.dp)).padding(horizontal = if (big) 12.dp else 8.dp, vertical = if (big) 4.dp else 4.dp),
-    )
-}
-
-@Composable
-fun Head(text: String, trailing: (@Composable () -> Unit)? = null) {
+fun Head(text: String, tags: List<Pair<String, String>> = emptyList(), trailing: (@Composable () -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp, top = 24.dp, bottom = 8.dp)) {
-        Text(text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+            TagLine(tags, Modifier.padding(top = 2.dp))
+        }
         trailing?.invoke()
     }
 }
@@ -232,7 +235,7 @@ fun Item(text: String, sub: String = "", lead: ImageVector? = null, trailing: (@
 fun Chev() = Icon(Sym.chevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-fun AddRow(text: String, enabled: Boolean = true, onClick: () -> Unit) = Item(text, lead = Sym.add, enabled = enabled, onClick = onClick)
+fun AddRow(text: String, sub: String = "", enabled: Boolean = true, onClick: () -> Unit) = Item(text, sub = sub, lead = Sym.add, enabled = enabled, onClick = onClick)
 
 @Composable
 fun Divided(n: Int, item: @Composable (Int) -> Unit) {
@@ -435,13 +438,14 @@ fun splitAmount(shown: String): Pair<String, String> {
 @Composable
 fun BigAmount(shown: String, size: Int = 32) {
     val (n, unit) = splitAmount(shown)
-    Row(verticalAlignment = Alignment.Bottom) {
-        Text(n, fontSize = size.sp, lineHeight = (size + 8).sp)
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(buildAnnotatedString {
+        append(n)
         if (unit.isNotEmpty()) {
-            Spacer(Modifier.width(8.dp))
-            Text(unit, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            append("  ")
+            withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium, color = dim)) { append(unit) }
         }
-    }
+    }, fontSize = size.sp, lineHeight = (size + 8).sp)
 }
 
 @Composable

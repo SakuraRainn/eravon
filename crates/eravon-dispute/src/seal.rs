@@ -54,15 +54,22 @@ pub fn pick_of_input(bytes: &[u8]) -> Pick {
 fn seal_one(to: &k6::recipients::Binding, name: &str, media_type: &str, b: &[u8]) -> Result<Vec<u8>, Why> {
     match k6::recipients::seal(to, name, media_type, b) {
         Ok(s) => Ok(s.ciphertext),
-        Err(k6::recipients::Unsealed::Recipient(r)) => Err(why(E_SEAL_RECIPIENT, format!("判官的收件钥不能用({}):不导出,也不发明文", r.name()))),
+        Err(k6::recipients::Unsealed::Recipient(r)) => Err(unusable(r)),
         Err(k6::recipients::Unsealed::Listing(u)) => Err(why(E_SEAL_CHANGED, format!("{name} 列不进清单({})", u.name()))),
     }
 }
 
 
+fn unusable(r: Refused) -> Why {
+    why(E_SEAL_RECIPIENT, format!("判官的收件钥不能用({}):不导出,也不发明文", r.name()))
+}
+
 pub fn recipient(seats: &[Pick]) -> Result<k6::recipients::Binding, Why> {
     match seats {
-        [Pick::One(b)] => Ok(b.clone()),
+        [Pick::One(b)] => match usable(&seats[0]) {
+            Some(Err(r)) => Err(unusable(r)),
+            _ => Ok(b.clone()),
+        },
         [] => Err(why(E_SEAL_RECIPIENT, "这一案还没有在席的判官:没有收件钥")),
         [Pick::Candidates { list, .. }] => on_candidates(list, &seats[0]),
         [_] => Err(why(E_SEAL_RECIPIENT, format!("判官的收件钥挑不出唯一一把({}):不导出,也不发明文", said(&seats[0])))),
@@ -77,10 +84,15 @@ fn on_candidates(_list: &[k6::recipients::Binding], p: &Pick) -> Result<k6::reci
 
 pub fn usable(p: &Pick) -> Option<Result<(), Refused>> {
     match p {
-        Pick::One(b) => Some(k6::recipients::usable(b.recipient())),
+        Pick::One(b) => Some(recipient_usable(b)),
         _ => None,
     }
 }
+
+fn recipient_usable(b: &k6::recipients::Binding) -> Result<(), Refused> {
+    k6::recipients::usable(b.recipient())
+}
+
 
 pub fn said(p: &Pick) -> String {
     match p {

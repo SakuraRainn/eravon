@@ -2,11 +2,16 @@
 
 extern crate self as eravon_glue;
 
+pub const V2: &str = "V2";
+
+pub fn seam_v2() {
+    zikaron_core::trace::mark(V2);
+}
+
 pub mod book;
 pub mod codes;
 pub mod container;
 pub mod face;
-pub mod kitpath;
 pub mod landing;
 pub mod layout;
 pub mod ledger;

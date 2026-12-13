@@ -7,7 +7,7 @@ use std::sync::Arc;
 const SECRET: &str = "S3CRETk3y";
 
 fn read(h: &Home, values: &[&str]) -> common::Ran {
-    let mut a = vec!["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", "1", "--chain", "31337", "--address", &h.address, "--passcode", PIN];
+    let mut a = vec!["buyer-wallet-tx", "--tx", "0xabababababababababababababababababababababababababababababababab", "--data", h.data_s(), "--writer", "t", "--now", "1", "--chain", "31337", "--address", &h.address, "--passcode", PIN];
     for v in values {
         a.extend(["--endpoint", v]);
     }

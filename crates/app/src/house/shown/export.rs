@@ -11,19 +11,19 @@ fn w(lang: Lang, k: Key) -> String {
 pub fn pick_cols(p: &eravon_export::pick::Pick, buyer_seat: bool, lang: crate::lang::Lang) -> (String, String, String) {
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     let r = &p.row;
-    let no = crate::house::orders::row_label(r);
+    let no = r.number.clone();
     let product = if r.product.is_empty() { t(crate::house::i18n::Key::ExNoProduct) } else { r.product.clone() };
-    let party = if buyer_seat { &r.label } else { &r.buyer };
+    let party = if !r.party.is_empty() { &r.party } else if buyer_seat { &r.label } else { &r.buyer };
     let at = if r.placed == 0 { t(crate::house::i18n::Key::OrdersStateUnread) } else { eravon_orders::when::when(r.placed) };
-    (format!("#{no}"), format!("{product} · {}", eravon_orders::table::short(party)), at)
+    (no, format!("{product} · {}", eravon_orders::table::short(party)), at)
 }
 
 pub fn pick_lines(p: &eravon_export::pick::Pick, buyer_seat: bool, lang: crate::lang::Lang) -> (String, String) {
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     let r = &p.row;
-    let no = crate::house::orders::row_label(r);
+    let no = r.number.clone();
     let product = if r.product.is_empty() { t(crate::house::i18n::Key::ExNoProduct) } else { r.product.clone() };
-    let party = if buyer_seat { &r.label } else { &r.buyer };
+    let party = if !r.party.is_empty() { &r.party } else if buyer_seat { &r.label } else { &r.buyer };
     let head = format!("{no} · {product} · {}", eravon_orders::table::short(party));
     let state = r.status.as_ref().map(|s| crate::house::i18n::order_word(lang, s.word)).unwrap_or_else(|e| super::order::unread_say(lang, e).0);
     (head, format!("{state} · {}", eravon_orders::when::day(r.placed)))
@@ -193,6 +193,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     let reading = sh.page_in_flight(crate::task::Kind::Export) && !sh.page_acting(crate::task::Kind::Export);
     m.push(("busy", Out::B(busy)));
     m.push(("runnable", Out::B(!busy && !reading && e.sel.is_some())));
+    m.push(("short", opt(super::home::chains_short(sh, &e.short))));
     match &e.picks {
         Some(Ok(p)) if p.is_empty() => m.push(("picks", obj(vec![("empty", s(w(lang, Key::ExNoOrders)))]))),
         Some(Err(x)) => m.push(("picks", obj(vec![("box", super::face::err_box(lang, Key::SyncNever, Key::HomeUnsyncedNext, x))]))),
@@ -310,6 +311,7 @@ mod tests {
                 record: String::new(),
                 number: String::new(),
                 buyer: String::new(),
+                party: String::new(),
                 label: String::new(),
                 product: String::new(),
                 amount: String::new(),
@@ -322,6 +324,7 @@ mod tests {
                 local: None,
                 handed: false,
                 note: String::new(),
+                seen: Default::default(),
                 terms_hash: String::new(),
                 decimals: None,
                 past: false,

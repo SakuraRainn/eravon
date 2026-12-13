@@ -198,7 +198,7 @@ pub(crate) fn terminal_word(lang: Lang, name: &str) -> String {
 pub(crate) fn kind_word(lang: Lang, kind: &str) -> String {
     match crate::house::i18n::get_named(lang, &format!("ex.kind.{kind}")) {
         (k, true) => k,
-        _ => kind.to_string(),
+        _ => w(lang, Key::SendTx),
     }
 }
 

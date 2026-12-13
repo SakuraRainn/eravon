@@ -159,7 +159,7 @@ pub fn by_keys<T: Transport>(
             crate::codes::keep(c, &settled);
         }
     }
-    in_order(&mut cases, |c| (c.block, c.case_id.clone()));
+    cases.sort_by_key(|c| (c.block, c.case_id.clone()));
     Ok(Sweep { cases, foreign, agreement: if single { "single" } else { "agreed" } })
 }
 
@@ -531,75 +531,6 @@ fn settle_digest<T: Transport>(t: &T, table: &Table, tx_hash: &str, chain_id: u6
     let v = a1::abi::decode(&a1::abi::args_of(a1::sol::SETTLE.sig)?, input.get(4..).unwrap_or_default())?;
     let h = k2::derive::Action::Settle { buyer_bps: v[0].small()?, expiry: k2::u256::U256::from_be(&v[1].word()?) }.struct_hash();
     Ok(Some(k2::derive::digest(chain_id, instance, &h)))
-}
-
-#[derive(Clone, Debug)]
-pub struct OrderNo {
-    pub case_id: String,
-    pub instance: String,
-    pub month: String,
-    pub seq: u64,
-}
-
-fn in_order<T>(rows: &mut [T], key: impl Fn(&T) -> (u64, String)) {
-    rows.sort_by_key(key);
-}
-
-
-pub fn order_numbers(cases: &[Case], stamps: &[u64]) -> R<Vec<OrderNo>> {
-    if cases.len() != stamps.len() {
-        return Err(Fault::Form("案与时刻两表要等长".into()));
-    }
-    let mut rows: Vec<(u64, String, u64, String)> = cases
-        .iter()
-        .zip(stamps)
-        .map(|(c, s)| (c.block, c.case_id.clone(), *s, c.instance.clone()))
-        .collect();
-    in_order(&mut rows, |r| (r.0, r.1.clone()));
-    let mut out = Vec::new();
-    let mut seen: Vec<(String, u64)> = Vec::new();
-    for (_, case_id, stamp, instance) in rows {
-        let month = month_of(stamp);
-        let seq = match seen.iter_mut().find(|(m, _)| *m == month) {
-            Some((_, n)) => {
-                *n += 1;
-                *n
-            }
-            None => {
-                seen.push((month.clone(), 1));
-                1
-            }
-        };
-        out.push(OrderNo { case_id, instance, month, seq });
-    }
-    Ok(out)
-}
-
-pub fn month_of(secs: u64) -> String {
-    let mut days = secs / 86_400;
-    let mut year = 1970u64;
-    loop {
-        let len = if leap(year) { 366 } else { 365 };
-        if days < len {
-            break;
-        }
-        days -= len;
-        year += 1;
-    }
-    let lens = [31u64, if leap(year) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let mut month = 1usize;
-    for l in lens {
-        if days < l {
-            break;
-        }
-        days -= l;
-        month += 1;
-    }
-    format!("{year:04}-{month:02}")
-}
-
-fn leap(y: u64) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
 
 pub fn block_stamp<T: Transport>(t: &T, table: &Table, block: u64) -> R<u64> {

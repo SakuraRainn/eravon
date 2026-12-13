@@ -18,7 +18,7 @@ fn the_window_start_takes_the_platform_home() {
     let boot = window.find("Shell::boot(dressed)").expect("the window starts through Shell::boot");
     assert!(boot < window.find("action::start(&mut shell)").expect("then the family's start"), "Shell::boot comes first");
     let drive = src("src/house/drive.rs");
-    let at = drive.find("fn boot(r: &Run<'_>)").expect("the drive door's start");
+    let at = drive.find("fn boot(r: &Run<'_>,").expect("the drive door's start");
     let body = &drive[at..at + drive[at..].find("\n}").expect("end")];
     assert!(body.contains("boot_bare()") && body.contains("if !r.home.is_empty()"), "the drive door starts the same shell and overrides the home only when injected: {body}");
 }

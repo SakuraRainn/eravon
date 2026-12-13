@@ -8,9 +8,9 @@ const NOW: &str = "1758412800";
 fn a_seller_home_enters_the_buyer_seat_with_its_own_words_key() {
     let fresh = Home::new("bseat-words");
     let h = Home::bare("bseat-seller");
-    let made = h.run(&["seller-vault-init", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
     assert_eq!(made.code, 0, "{}", made.text);
-    let got = h.run(&["buyer-vault-init", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN], |_| {});
+    let got = h.run(&["buyer-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN], |_| {});
     assert_eq!(got.code, 0, "{}", got.text);
     assert_eq!(got.get("address"), fresh.address, "the buyer key is the one the same words give a fresh home");
     let list = h.run(&["buyer-vault-list", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN], |_| {});
@@ -81,7 +81,7 @@ fn a_sweep_without_a_refund_address_is_refused() {
 #[test]
 fn the_zikaron_verbs_follow_the_identitys_switch() {
     let h = Home::bare("zk");
-    let made = h.run(&["seller-vault-init", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
+    let made = h.run(&["seller-vault-init", "--chain", "1", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--phrase", PHRASE], |_| {});
     assert_eq!(made.code, 0, "{}", made.text);
     let off = h.run(&["seller-settings-zikaron-link", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--on", "false", "--passcode", PIN], |_| {});
     assert_eq!(off.code, 0, "{}", off.text);

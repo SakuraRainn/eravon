@@ -3,11 +3,13 @@
 
 pub mod action;
 pub mod app_name;
+pub mod auditx;
 pub mod chainpages;
 pub mod cli_local;
 pub mod cli_port;
 pub mod about;
 pub mod door;
+pub mod ethbridge;
 pub mod firstrun;
 pub mod landing;
 pub mod house;
@@ -33,5 +35,7 @@ pub use eravon_qr as qr;
 pub mod shell;
 pub mod steps;
 pub mod task;
+pub mod update;
+pub mod update_phone;
 #[cfg(feature = "desktop")]
 pub mod window;

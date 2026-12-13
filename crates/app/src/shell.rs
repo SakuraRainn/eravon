@@ -176,6 +176,8 @@ pub struct Shell {
     pub keeps: Vec<Keep>,
     pub keep_inline: bool,
     pub copies: crate::reads::Held,
+    pub update: crate::update::State,
+    pub update_phone: crate::update_phone::State,
     pub archive_asked: bool,
     pub chain_gas: crate::chainpages::GasReads,
 }
@@ -265,6 +267,8 @@ impl Shell {
             keeps: Vec::new(),
             keep_inline: false,
             copies: crate::reads::Held::default(),
+            update: crate::update::State::default(),
+            update_phone: crate::update_phone::State::default(),
             archive_asked: false,
             chain_gas: Default::default(),
         }
@@ -587,6 +591,8 @@ impl Shell {
             keeps: _,
             keep_inline: _,
             copies: _,
+            update: _,
+            update_phone: _,
             archive_asked,
             chain_gas,
             vault_said: _,
@@ -739,6 +745,12 @@ impl Shell {
                 Ok(Done::Path(_)) => {}
                 Ok(Done::Kept(all)) => self.kept(all),
                 Ok(Done::CliPath(s)) => self.cli_path = Some(s.clone()),
+                Ok(Done::PhoneUpdate(seen, at)) => crate::update_phone::landed(self, seen, *at),
+                Ok(Done::Updated(l)) => {
+                    if let Some(r) = self.update.landed(l, self.machine.update_check && self.machine.update_fetch) {
+                        let _ = crate::action::update_fetch_of(self, r);
+                    }
+                }
                 Ok(Done::Seated(_)) => {}
                 Ok(Done::Check(r)) => self.last = Some(r.clone()),
                 Ok(Done::Archive { bytes, records, machine_items }) => {
@@ -762,10 +774,10 @@ impl Shell {
                 }
                 Ok(Done::BackupSeen { path, summary }) => self.backup_peek = Some((path.clone(), summary.clone())),
                 Ok(Done::Door(_)) => {}
-                Ok(Done::ChainGas { who, chain, gas }) => self.chain_gas.landed(*who, *chain, gas.clone()),
-                Ok(Done::ChainsGas { who, each }) => {
+                Ok(Done::ChainGas { who, chain, gas, turn }) => self.chain_gas.landed_in(*who, *chain, gas.clone(), *turn),
+                Ok(Done::ChainsGas { who, each, turn }) => {
                     for (chain, gas) in each {
-                        self.chain_gas.landed(*who, *chain, gas.clone());
+                        self.chain_gas.landed_in(*who, *chain, gas.clone(), *turn);
                     }
                 }
                 Err(f) => self.faults.push(f.clone()),

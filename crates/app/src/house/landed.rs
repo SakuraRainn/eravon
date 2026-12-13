@@ -1,3 +1,4 @@
+use eravon_store::settings::FlowClaim;
 use crate::house::desk::{Flying, Remind, Site};
 use crate::house::flow::{origin_keeps, sync_done};
 use crate::house::merge::{land as merge_in, Pass};
@@ -20,6 +21,8 @@ pub enum Landed {
     Wallet(Box<Pass<crate::house::wallet::Wallet>>),
     Settings(Box<Pass<crate::house::settings::Settings>>),
     Export(Box<Pass<crate::house::export::Export>>),
+    Book(Box<crate::house::addrbook::Book>),
+    Flows(Box<crate::house::flows::Flows>),
     FirstSeat(eravon_store::vault::Seat, Result<eravon_vault::onboard::Born, Said>),
     FirstPayout(Result<Result<usize, Said>, Said>),
     Direct(crate::house::action::Action, Said),
@@ -43,6 +46,8 @@ impl std::fmt::Debug for Landed {
             Landed::Wallet(_) => "wallet",
             Landed::Settings(_) => "settings",
             Landed::Export(_) => "export",
+            Landed::Book(_) => "addrbook",
+            Landed::Flows(_) => "flows",
             Landed::History(..) => "history",
             Landed::FirstSeat(..) => "first-seat",
             Landed::FirstPayout(_) => "first-payout",
@@ -309,12 +314,27 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 sh.refresh_for(crate::house::refresh::Cause::Landed, None);
             }
             let ok = w.said.as_ref().is_none_or(|s| s.tone == Tone::Ok);
+            let deposited = kind == Kind::WalletDeposit && act && site != Site::Page && w.said.as_ref().is_some_and(|s| s.tone == Tone::Ok);
             match origin_keeps(&mut w.said) {
                 Some(s) => sh.desk.slot_toast("wallet", read, Toast { tone: s.tone, head: s.detail.clone(), next: crate::house::sync::next_of(&s), detail: Some(s.name.clone()) }),
                 None => sh.desk.slot_ok("wallet", read),
             }
             merge_in(&mut sh.desk.sh.wallet, p);
             sh.site_done(site, ok);
+            if deposited {
+                sh.desk.bridge_form = None;
+            }
+            if site == Site::Sheet(crate::house::swap::SWAP_ALL) {
+                crate::house::swap::all_landed(sh);
+            }
+            if site == Site::Sheet(crate::house::swap::SWAP_QUOTE) || site == Site::Sheet(crate::house::swap::SWAP_SHEET) {
+                crate::house::swap::requote(sh);
+            }
+            if site == Site::Sheet(crate::house::cross::X_SHEET) || site == Site::Sheet(crate::house::wallet::BRIDGE_SHEET) {
+                sh.desk.bridge_sends = false;
+                crate::house::cross::redry(sh);
+            }
+            sh.reread_after(kind);
             if let Some(e) = failed {
                 sh.desk.slot_toast("wallet", read, crate::house::sync::fault_toast(&e));
                 let mut w = sh.desk.sh.wallet.clone().unwrap_or_default();
@@ -324,6 +344,37 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                 w.txs = Some(Err(why));
                 sh.desk.sh.wallet = Some(w);
             }
+            sh.desk.flush();
+        }
+        Landed::Flows(f) => {
+            if stale {
+                sh.land_stale(kind, act, None);
+                return;
+            }
+            let gone: Vec<u64> = sh.desk.sh.flows.as_ref().map(|old| old.live().iter().filter(|r| !f.live().iter().any(|n| n.flow.id == r.flow.id)).flat_map(|r| [r.flow.from, r.flow.to]).collect()).unwrap_or_default();
+            let proofs = |x: &crate::house::flows::Flows| -> Vec<String> { x.live().iter().filter(|r| r.flow.claim_due()).map(|r| r.flow.id.clone()).collect() };
+            let fresh = sh.desk.sh.flows.as_ref().map_or(!proofs(&f).is_empty(), |old| proofs(&f).iter().any(|id| !proofs(old).contains(id)));
+            if let Some((_, _, Ok(id))) = &f.found {
+                sh.desk.lit_flow = Some(id.clone());
+                sh.desk.sh.toast(Toast { tone: Tone::Ok, head: crate::house::i18n::t(crate::house::i18n::Key::FindOk), next: String::new(), detail: None });
+            }
+            sh.desk.sh.flows = Some(*f);
+            if !gone.is_empty() {
+                sh.reread_gas(&gone);
+            }
+            if !gone.is_empty() || fresh {
+                sh.spawn_bhome();
+                sh.spawn_home();
+            }
+            sh.desk.flush();
+        }
+        Landed::Book(b) => {
+            if stale {
+                sh.land_stale(kind, act, None);
+                return;
+            }
+            sh.desk.sh.addrbook = Some(*b);
+            sh.site_done(site, true);
             sh.desk.flush();
         }
         Landed::Export(e) => {
@@ -794,5 +845,29 @@ mod receipt_pop_tests {
         let mut sh = buyer_on_pay_page();
         orders_land(&mut sh, Kind::Bo, "0x00000000000000000000000000000000000000b2", Some(I));
         assert_eq!((sh.desk.bo_sheet, sh.desk.bo_receipt_owed.as_deref()), (None, None), "another order is open: its receipt is not this one");
+    }
+}
+
+#[cfg(test)]
+mod flow_gone_tests {
+    use super::*;
+    use eravon_literals::constants as k7;
+
+    #[test]
+    fn a_deposit_that_arrives_and_leaves_the_flows_rereads_gas_on_both_chains() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let who = crate::key::Address::parse("0x00000000000000000000000000000000000000a1").expect("an address");
+        sh.anchor = Some(who);
+        sh.settings.chains = vec![eravon_vault::store::factory_record(&k7::NETWORK_MAINNET), eravon_vault::store::factory_record(&k7::NETWORK_OP)];
+        for c in [1, 10] {
+            sh.chain_gas.landed(who, c, crate::chainpages::Gas::Held(1));
+        }
+        let flow = eravon_store::settings::Flow { id: "d1".into(), kind: k7::FLOW_ETH_DEPOSIT.into(), from: 1, to: 10, ..Default::default() };
+        let row = eravon_wallet::flows::Row { flow, state: eravon_wallet::flows::State::Arriving, ..eravon_wallet::flows::Row::default() };
+        sh.desk.sh.flows = Some(crate::house::flows::Flows { rows: Some(Ok(vec![row])), ..Default::default() });
+        let arrived = crate::house::flows::Flows { rows: Some(Ok(Vec::new())), ..Default::default() };
+        land(&mut sh, Kind::Flows, Landed::Flows(Box::new(arrived)), false, Flying { site: Site::Page, act: false, shown: false, word: crate::house::i18n::Key::PlPaidToast }, None);
+        assert!(sh.chain_gas.of(1, &who).is_none() && sh.chain_gas.of(10, &who).is_none(), "both chains of the arrived deposit drop their old balance");
+        assert!(sh.tasks.in_flight(Kind::ChainGas), "victim: a phone that shows both Gas balances as unread after the deposit lands on OP and never reads them again");
     }
 }

@@ -34,6 +34,8 @@ pub fn node() -> u16 {
                     "\"0x20\""
                 } else if body.contains("eth_getBalance") {
                     "\"0x10\""
+                } else if body.contains("eth_getTransactionByHash") {
+                    TX_BODY
                 } else {
                     "null"
                 };
@@ -96,11 +98,15 @@ pub fn clean(c: &mut std::process::Command, env: &[(&str, String)]) {
     }
 }
 
+pub const TX: &str = "0xabababababababababababababababababababababababababababababababab";
+
+const TX_BODY: &str = r#"{"hash":"0xabababababababababababababababababababababababababababababababab","from":"0x00000000000000000000000000000000000000f1","to":"0x00000000000000000000000000000000000000f2","value":"0x2a","blockNumber":"0x5","nonce":"0x0","input":"0x"}"#;
+
 pub fn balance(h: &Home, endpoint: Option<&str>, env: &[(&str, String)]) -> common::Ran {
-    let mut args = vec!["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--chain", "31337", "--address", &h.address, "--passcode", PIN];
-    if let Some(e) = endpoint {
-        args.extend(["--endpoint", e]);
-    }
+    let args = match endpoint {
+        None => vec!["buyer-wallet-balance", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--chain", "31337", "--address", &h.address, "--passcode", PIN],
+        Some(e) => vec!["buyer-wallet-tx", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--chain", "31337", "--address", &h.address, "--passcode", PIN, "--tx", TX, "--endpoint", e],
+    };
     h.run(&args, |c| clean(c, env))
 }
 

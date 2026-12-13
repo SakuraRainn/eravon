@@ -27,6 +27,7 @@ pub enum Page {
     Wallet,
     Export,
     Queue,
+    Addrbook,
 }
 
 impl Page {
@@ -42,6 +43,7 @@ impl Page {
             Page::Wallet => seam::PAGE_WALLET,
             Page::Export => seam::PAGE_EXPORT,
             Page::Queue => seam::PAGE_QUEUE,
+            Page::Addrbook => seam::PAGE_ADDRBOOK,
         }
     }
     pub fn of(s: &str) -> Option<Option<Page>> {
@@ -56,6 +58,7 @@ impl Page {
             seam::PAGE_WALLET => Some(Some(Page::Wallet)),
             seam::PAGE_EXPORT => Some(Some(Page::Export)),
             seam::PAGE_QUEUE => Some(Some(Page::Queue)),
+            seam::PAGE_ADDRBOOK => Some(Some(Page::Addrbook)),
             seam::PAGE_HOME => Some(None),
             _ => None,
         }

@@ -2,6 +2,7 @@
 
 pub mod abi;
 pub mod call;
+pub mod cctp;
 pub mod chain;
 pub mod company;
 pub mod consent;

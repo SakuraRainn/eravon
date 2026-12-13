@@ -31,6 +31,7 @@ fn main() -> ExitCode {
     eravon_literals::trace::entry("eravon-app", app::house::mark::FEATURE, args.first().map(String::as_str).unwrap_or(""));
     eravon_scan::evidence::keep_blocks_on_machine();
     eravon_scan::judged::keep_by(|| app::chainx::sealed_room().map(|r| r as std::sync::Arc<eravon_scan::judged::Room>));
+    app::own::update_host_taken();
     if args.is_empty() || args[0].starts_with("--") {
         return if launched_as_window() || !console { gui(&args) } else { misuse(&Misuse::verb(None)) };
     }
@@ -135,7 +136,7 @@ mod register {
         Verb::plain(seam::V_FORM, &[]),
         Verb::plain(seam::V_SKIN, &[]),
         Verb::new(seam::V_I18N, &[Arg::opt("--lang", T_STR)], &["E_APP_I18N"], &[]),
-        Verb::new(seam::V_DRIVE, scene!(), &["E_APP_SCRIPT"], &[C_CHAIN]),
+        Verb::new(seam::V_DRIVE, scene!(Arg::opt("--roots", T_PATH)), &["E_APP_SCRIPT"], &[C_CHAIN]),
         Verb::new(seam::V_PAGE_FRAMES, scene!(Arg::need("--page", T_ARR), Arg::opt("--width", T_INT), Arg::opt("--look", T_STR)), &["E_APP_SCRIPT"], &[]),
         Verb::new(seam::V_TRACE, &[Arg::need("--data", T_PATH)], &["E_APP_IO"], &[]),
         Verb::new(
@@ -400,7 +401,14 @@ fn scene(f: &Flags) -> Result<Scene, Misuse> {
     Ok(Scene { data, bytes, lang, budget_ms, now, registries, home, passcode })
 }
 
+fn trust_given(f: &Flags) -> Result<(), Misuse> {
+    let Some(p) = f.one("--roots") else { return Ok(()) };
+    let pem = read_bounded(p)?;
+    eravon_chain::transport::Auto::with_pem_roots(&pem).map(|_| ()).map_err(|_| Misuse::bad("--roots", p, eravon_literals::misuse::said("要是恰一张 PEM 根证书", "exactly one PEM root certificate")))
+}
+
 fn drive_answer(f: &Flags) -> Result<Out, Misuse> {
+    trust_given(f)?;
     let sc = scene(f)?;
     let (r, bytes, budget_ms) = (sc.run(), &sc.bytes, sc.budget_ms);
     if let Err(e) = watch(budget_ms) {
@@ -452,6 +460,7 @@ fn page_frames_answer(f: &Flags) -> Result<Out, Misuse> {
             "wallet" => Some(Page::Wallet),
             "export" => Some(Page::Export),
             "queue" => Some(Page::Queue),
+            "addrbook" => Some(Page::Addrbook),
             _ => return Err(bad_page()),
         };
         pages.push(app::window::FrameTarget::Page(seat, page));

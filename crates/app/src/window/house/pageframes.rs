@@ -35,6 +35,7 @@ fn page_name(seat: Seat, p: Option<Page>) -> &'static str {
         (Seat::Seller, Some(Page::Wallet)) => "seller.wallet",
         (Seat::Seller, Some(Page::Export)) => "seller.export",
         (Seat::Seller, Some(Page::Queue)) => "seller.queue",
+        (Seat::Seller, Some(Page::Addrbook)) => "seller.addrbook",
         (Seat::Buyer, None) => "buyer.home",
         (Seat::Buyer, Some(Page::Orders)) => "buyer.orders",
         (Seat::Buyer, Some(Page::Goods)) => "buyer.goods",
@@ -46,6 +47,7 @@ fn page_name(seat: Seat, p: Option<Page>) -> &'static str {
         (Seat::Buyer, Some(Page::Wallet)) => "buyer.wallet",
         (Seat::Buyer, Some(Page::Export)) => "buyer.export",
         (Seat::Buyer, Some(Page::Queue)) => "buyer.queue",
+        (Seat::Buyer, Some(Page::Addrbook)) => "buyer.addrbook",
     }
 }
 

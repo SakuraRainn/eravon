@@ -1,4 +1,5 @@
-use eravon_os::machine::{default_dir, default_for, of, Layer, APP_DIR, POINTER};
+use eravon_os::machine::{default_dir, of, Layer, APP_DIR, POINTER};
+use eravon_os::machine_default as default_for;
 use eravon_vault::home::{pointer_dir, settle_machine, write_machine_pointer};
 
 fn scratch() -> std::path::PathBuf {

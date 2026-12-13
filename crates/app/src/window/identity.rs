@@ -21,7 +21,8 @@ impl Win {
             Some(ref c) if c != crate::identity::NO_CREATED => c.get(0..10).unwrap_or(c).to_string(),
             _ => t(Key::IdCreatedNone).to_string(),
         };
-        let addr = self.shell.anchor.filter(|_| !unseated).map(|a| a.hex());
+        let shown = self.own_id_address(current.as_ref().map(|(r, _)| r), seat).filter(|_| !unseated);
+        let addr = shown.map(|a| a.hex());
         let middle = self.own_id_middle();
         let seen = self.shell.backup_seen.clone();
         let file = seen.as_ref().map(file_backup);
@@ -163,7 +164,7 @@ impl Win {
         let registry = self.ux.register_at.get_or_insert_with(|| crate::register::path().map(|p| p.display().to_string()).unwrap_or_default()).clone();
         let seat_addr = |which: crate::roles::Role| current.as_ref().and_then(|(r, _)| r.current(which)).map(|a| Val::mono(a.hex())).unwrap_or_else(|| Val::text(t(Key::IdSeatEmpty)));
         let mut raw: Vec<(&str, Val)> = Vec::new();
-        if let Some(a) = self.shell.anchor.filter(|_| !unseated) {
+        if let Some(a) = shown {
             raw.push((t(Key::IdAddress), Val::mono(a.hex())));
             raw.extend(self.own_key_rows(current.as_ref().map(|(r, _)| r), seat));
         }

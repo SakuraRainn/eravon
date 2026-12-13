@@ -78,7 +78,7 @@ fn asking(sh: &Shell, who: &str) -> Option<(crate::chainx::audit::Key, crate::ho
     let same = |a: &str| a.eq_ignore_ascii_case(who);
     let (data, now) = (sh.desk.data.clone(), sh.desk.now());
     let me = sh.cands_key();
-    let settled: Vec<u64> = sh.settings.chains.iter().map(|c| c.chain_id).collect();
+    let settled: Vec<u64> = eravon_vault::chains::trade_chains(&sh.settings);
     let ask = |root: &str, basis: &eravon_galeed::Value, me: &str, chains: &[u64]| {
         (crate::house::audits::key_of(root, basis, chains), crate::house::audits::Ask { data: data.clone(), me: me.to_string(), registries: crate::house::orders::injected(), now, root: root.to_string(), basis: basis.clone(), chain: None })
     };

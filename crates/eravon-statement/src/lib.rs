@@ -40,7 +40,7 @@ pub struct Statement {
     pub rows: Vec<Row>,
 }
 
-pub type Row = (String, String, u64, u64, Option<String>);
+pub type Row = (String, String, u64, u64, Option<String>, bool);
 
 pub fn cause_word(c: u64) -> &'static str {
     match c {
@@ -74,7 +74,7 @@ pub fn statement<T: Transport>(t: &T, table: &Table, index: &[u8], listing: &[u8
         .and_then(k2::form::as_arr)
         .unwrap_or_default()
         .iter()
-        .map(|r| (s_of(r, "kind"), s_of(r, "tx"), n_of(r, "block"), n_of(r, "timestamp"), None))
+        .map(|r| (s_of(r, "kind"), s_of(r, "tx"), n_of(r, "block"), n_of(r, "timestamp"), None, false))
         .collect();
     let split = kv(&v, "terminal").map(|t| [s_of(t, "buyerPaid"), s_of(t, "sellerPaid"), s_of(t, "judgePaid"), s_of(t, "bondToBuyer")]);
     let opened = rows.iter().find(|r| r.0 == "init").map_or(0, |r| eravon_chain::read::instance_from(r.2));
@@ -95,6 +95,7 @@ pub fn statement<T: Transport>(t: &T, table: &Table, index: &[u8], listing: &[u8
     };
     let buyer = eravon_link::receipt::receipt(receipt).map(|r| r.buyer_key).unwrap_or_default();
     let pull = pulled(t, table, &p, &buyer, &idx.instance)?;
+    paid_of(t, table, &mut rows, &p.token, &idx.instance);
     amounts_of(&mut rows, &evs, pull.as_ref(), &p.token)?;
     let deposit = pull.map(|(_, d)| d);
     let premium = match (&deposit, k2::u256::U256::from_dec(&lf)) {
@@ -149,6 +150,15 @@ fn pulled<T: Transport>(t: &T, table: &Table, p: &eravon_link::listing::Listing,
     Ok(None)
 }
 
+fn paid_of<T: Transport>(t: &T, table: &Table, rows: &mut [Row], token: &str, instance: &str) {
+    for r in rows.iter_mut().filter(|r| r.0 == "fund") {
+        match read::tx(t, table, &r.1).ok().flatten().map(|x| eravon_recheck::check::paid_to(token, instance, &x)) {
+            Some(Ok(Some(n))) => r.4 = Some(n.to_dec()),
+            _ => r.5 = true,
+        }
+    }
+}
+
 fn amounts_of(rows: &mut [Row], evs: &[Event], pull: Option<&(String, k2::u256::U256)>, token: &str) -> Result<(), Why> {
     let mut swept: Vec<(String, k2::u256::U256)> = Vec::new();
     for e in evs.iter().filter(|e| e.ev.name == "Swept") {
@@ -180,7 +190,7 @@ fn place(rows: &mut [Row], swept: &[(String, k2::u256::U256)], pull: Option<&(St
         }
     }
     if let Some((tx, d)) = pull {
-        let at = rows.iter().position(|r| r.0 == "init" && r.1.eq_ignore_ascii_case(tx)).or_else(|| rows.iter().position(|r| r.1.eq_ignore_ascii_case(tx)));
+        let at = rows.iter().position(|r| r.0 == "init" && r.1.eq_ignore_ascii_case(tx)).or_else(|| rows.iter().position(|r| r.0 != "fund" && r.1.eq_ignore_ascii_case(tx)));
         if let Some(i) = at {
             let had = rows[i].4.as_deref().and_then(k2::u256::U256::from_dec);
             rows[i].4 = Some(match had {
@@ -250,9 +260,12 @@ pub fn statement_bytes(s: &Statement) -> Vec<u8> {
                 s.rows
                     .iter()
                     .map(|r| {
-                        let mut row = Vec::with_capacity(5);
+                        let mut row = Vec::with_capacity(6);
                         if let Some(a) = &r.4 {
                             row.push(("amount", Out::S(a.clone())));
+                        }
+                        if r.5 {
+                            row.push(("amountRead", Out::B(false)));
                         }
                         row.extend([("block", Out::N(r.2)), ("kind", Out::S(r.0.clone())), ("timestamp", Out::N(r.3)), ("tx", Out::S(r.1.clone()))]);
                         Out::O(row)
@@ -309,7 +322,7 @@ mod tests {
 
     #[test]
     fn an_expired_order_without_a_terminal_is_expired() {
-        let rows = vec![("expire".to_string(), "0x".to_string(), 1, 1, None)];
+        let rows = vec![("expire".to_string(), "0x".to_string(), 1, 1, None, false)];
         assert_eq!(state_of(None, &rows), "expired");
         assert_eq!(state_of(None, &[]), "open");
         assert_eq!(state_of(Some("Ruled"), &rows), "Ruled");
@@ -327,11 +340,15 @@ mod tests {
     #[test]
     fn each_row_carries_what_its_own_transaction_moved_in_the_order_coin() {
         let u = |x: &str| k2::u256::U256::from_dec(x).expect("dec");
-        let row = |kind: &str, tx: &str| (kind.to_string(), tx.to_string(), 1, 1, None);
+        let row = |kind: &str, tx: &str| (kind.to_string(), tx.to_string(), 1, 1, None, false);
         let mut rows = vec![row("fund", "0xa"), row("init", "0xb"), row("rule", "0xc"), row("withdraw", "0xc"), row("dispute", "0xd")];
         place(&mut rows, &[("0xc".into(), u("840")), ("0xC".into(), u("90"))], Some(&("0xb".into(), u("120")))).expect("places");
         let got: Vec<Option<&str>> = rows.iter().map(|r| r.4.as_deref()).collect();
         assert_eq!(got, vec![None, Some("120"), None, Some("930"), None], "victim: a seller handing the accountant a statement whose rows double one payout or name none");
+        let mut one = vec![row("fund", "0xf")];
+        one[0].4 = Some("500".into());
+        place(&mut one, &[], Some(&("0xf".into(), u("120")))).expect("places");
+        assert_eq!(one[0].4.as_deref(), Some("500"), "victim: an accountant whose payment row swallows a deposit pulled in the same transaction");
         let mut big = vec![row("withdraw", "0xe")];
         let max = k2::u256::U256::from_dec("115792089237316195423570985008687907853269984665640564039457584007913129639935").expect("max");
         assert!(place(&mut big, &[("0xe".into(), max), ("0xe".into(), u("1"))], None).is_err(), "an overflowing sum is named, not wrapped");
@@ -353,11 +370,12 @@ mod tests {
             judge_fee: String::new(),
             split: None,
             received: Vec::new(),
-            rows: vec![("init".into(), "0xb".into(), 2, 3, Some("120".into())), ("accept".into(), "0xc".into(), 4, 5, None)],
+            rows: vec![("init".into(), "0xb".into(), 2, 3, Some("120".into()), false), ("accept".into(), "0xc".into(), 4, 5, None, false), ("fund".into(), "0xd".into(), 1, 2, None, true)],
         };
         let text = String::from_utf8(statement_bytes(&s)).expect("utf8");
         assert!(text.contains(r#"{"amount":"120","block":2,"kind":"init","timestamp":3,"tx":"0xb"}"#), "{text}");
         assert!(text.contains(r#"{"block":4,"kind":"accept","timestamp":5,"tx":"0xc"}"#), "{text}");
+        assert!(text.contains(r#"{"amountRead":false,"block":1,"kind":"fund","timestamp":2,"tx":"0xd"}"#), "victim: an accountant who cannot tell an unread payment from no payment; {text}");
         assert!(k1::canon::accept(text.as_bytes()).is_ok(), "the statement stays canonical with the new key");
     }
 

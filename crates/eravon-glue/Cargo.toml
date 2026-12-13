@@ -9,4 +9,5 @@ description = "The family's storage primitives under the sealed layer: the ledge
 [dependencies]
 eravon-os = { path = "../eravon-os" }
 eravon-face = { path = "../eravon-face" }
+eravon-recordkit = { path = "../eravon-recordkit" }
 zikaron-core = { package = "zikaron", path = "../../vendor/zikaron-crates/crates/zikaron" }

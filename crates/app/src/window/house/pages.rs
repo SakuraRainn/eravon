@@ -38,9 +38,11 @@ impl Win {
             (Route::Root(Place::View(View::PayLink, _)) | Route::House(crate::nav::Detail::PayLink), Seat::Buyer) => self.paylink_page(ui),
             (Route::Root(Place::View(View::Export, _)), _) => self.export_page(ui),
             (Route::Root(Place::View(View::Queue, _)), _) => self.queue_page(ui),
+            (Route::Root(Place::View(View::Addrbook, _)), _) => self.addrbook_page(ui),
             (Route::Root(Place::View(View::Orders, _)) | Route::House(crate::nav::Detail::BuyerOrder(_)), Seat::Buyer) => self.buyer_orders_page(ui),
             _ => {}
         }
+        self.book_sheet(ui.ctx());
     }
 
     pub(in crate::window) fn house_title(&self, route: &Route) -> String {
@@ -55,6 +57,16 @@ impl Win {
         let page = self.shell.desk.sh.seller.page();
         if page == Some(HPage::Export) {
             self.export_seg(ui);
+            return;
+        }
+        if page == Some(HPage::Addrbook) {
+            self.addrbook_add_key(ui);
+            return;
+        }
+        if page == Some(HPage::Wallet) {
+            self.wallet_more_key(ui);
+            self.swap_key(ui);
+            self.cross_key(ui);
             return;
         }
         if seat == Seat::Buyer {
