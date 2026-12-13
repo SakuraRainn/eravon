@@ -16,9 +16,9 @@ fn root() -> std::path::PathBuf {
 }
 
 fn home_of(id: &str) -> Vec<String> {
-    let seeds = std::fs::read(root().join("tools/family/seeds.json")).expect("the seeds");
-    let seeds = eravon_literals::json::read(&seeds).expect("the seeds read");
-    let one = seeds.get("components").and_then(|c| c.as_arr()).expect("components").iter().find(|c| c.get("id").and_then(|x| x.as_str()) == Some(id)).expect("the component");
+    let list = std::fs::read(root().join("family-components.json")).expect("the component list");
+    let list = eravon_literals::json::read(&list).expect("the component list reads");
+    let one = list.get("components").and_then(|c| c.as_arr()).expect("components").iter().find(|c| c.get("id").and_then(|x| x.as_str()) == Some(id)).expect("the component");
     one.get("home").and_then(|h| h.as_arr()).expect("home").iter().filter_map(|h| h.as_str().map(str::to_string)).collect()
 }
 
