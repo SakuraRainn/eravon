@@ -189,4 +189,4 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 
 ## 许可
 
-MIT，见 [`LICENSE`](LICENSE)。随附的字体保留各自的许可：Inter 与 JetBrains Mono（SIL Open Font License 1.1，`crates/eravon-ui/fonts/OFL-Inter.txt`、`OFL-JetBrainsMono.txt`），Noto Sans SC（SIL Open Font License 1.1，`OFL-NotoSansSC.txt`，在 macOS 以外的系统上内嵌）。Rust 依赖与其他第三方组件的许可全文随每个安装包附带，也放在源码根目录的 `THIRD-PARTY-LICENSES.txt`；应用的「设置 > 关于」里同样列出。
+`base/` 下的规范文本、标准合约、一致性语料与参考实现，凡版权属 Kaptonia 的，由版权人 Kaptonia 以 CC0 1.0 放弃全部著作权及相关权利，归入公有领域，见 [`LICENSE-CC0`](LICENSE-CC0)；各档内若另有许可标注，此项放弃仍然适用。其中的第三方材料不在此列，保留其原有许可：`base/contracts/lib/forge-std`（Foundry 测试库）。`base/` 之外的代码与文档以 MIT 许可，见 [`LICENSE`](LICENSE)。随附的字体保留各自的许可：Inter 与 JetBrains Mono（SIL Open Font License 1.1，`crates/eravon-ui/fonts/OFL-Inter.txt`、`OFL-JetBrainsMono.txt`），Noto Sans SC（SIL Open Font License 1.1，`OFL-NotoSansSC.txt`，在 macOS 以外的系统上内嵌）。`vendor/galeed-crates` 里的 BIP-39 英文助记词表（出自 BIP-39 规范，MIT）保留其原有许可。Rust 依赖与其他第三方组件的许可全文随每个安装包附带，也放在源码根目录的 `THIRD-PARTY-LICENSES.txt`；应用的「设置 > 关于」里同样列出。

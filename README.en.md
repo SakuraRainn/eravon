@@ -253,8 +253,14 @@ No crate depends on `base/` by path.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE). The bundled fonts keep their own licences: Inter and JetBrains Mono (SIL Open Font
-License 1.1, `crates/eravon-ui/fonts/OFL-Inter.txt` and `OFL-JetBrainsMono.txt`), and Noto Sans SC (SIL Open Font
-License 1.1, `OFL-NotoSansSC.txt`, embedded on systems other than macOS). The full licence texts of the Rust
-dependencies and other third-party parts ship inside every package and as `THIRD-PARTY-LICENSES.txt` at the root of the
-source; the app's Settings > About lists them too.
+The specification texts, standard contracts, conformance corpora and reference implementations under `base/`, wherever
+the copyright in them belongs to Kaptonia, are dedicated to the public domain: the copyright holder, Kaptonia, waives
+all copyright and related rights in them under CC0 1.0, see [`LICENSE-CC0`](LICENSE-CC0). The waiver applies whatever
+licence line a file there carries. Third-party material there is not covered and keeps its own licence:
+`base/contracts/lib/forge-std` (the Foundry test library). Code and documents outside `base/` are under the MIT licence,
+see [`LICENSE`](LICENSE). The bundled fonts keep their own licences: Inter and JetBrains Mono (SIL Open Font License
+1.1, `crates/eravon-ui/fonts/OFL-Inter.txt` and `OFL-JetBrainsMono.txt`), and Noto Sans SC (SIL Open Font License 1.1,
+`OFL-NotoSansSC.txt`, embedded on systems other than macOS). The BIP-39 English word list in `vendor/galeed-crates`
+(from the BIP-39 specification, MIT) keeps its own licence. The full licence texts of the Rust dependencies and other
+third-party parts ship inside every package and as `THIRD-PARTY-LICENSES.txt` at the root of the source; the app's
+Settings > About lists them too.
