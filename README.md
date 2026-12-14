@@ -121,6 +121,16 @@ cargo build --release
 - 桌面客户端：`target/release/eravon-app window` 打开窗口（`--data <目录>` 指定数据目录，不给即用系统应用数据里的 `ERAVON` 目录；`--lang zh|en` 指定界面语言）。在 macOS 上，`eravon-app bundle --at <目录>` 排出一个登记 `eravon://` 链接的 `Eravon.app`。
 - 命令行：`target/release/eravon seller-<动词> ...` 与 `target/release/eravon buyer-<动词> ...`，每个动词在标准输出上答一个规范 JSON；`eravon contract` 打印机器可读的动词表。
 
+### 无界面的命令行（服务器）
+
+命令行不需要窗口。只构建它、不带窗口的任何库（eframe、winit、rfd 等），不必装上面的图形依赖：
+
+```
+cargo build --release --locked -p app --no-default-features --bin eravon
+```
+
+它的动词、JSON 输出、退出码与 `--data`、`--now`、`--passcode-file` 都与桌面包里的 `eravon` 一样；`--desktop` 仍交给本机正在运行的桌面客户端，服务器上没有，便照常拒绝。`packaging/linux/build-server.sh` 用 zig 和 `cargo-zigbuild` 把它打成 x86_64 与 aarch64 的静态（musl）程序，见“打包”。
+
 ### 安卓
 
 要 JDK 17、Android SDK（平台 35、build-tools 35.0.1）、NDK r27c 与 Rust 的 `aarch64-linux-android` 目标（`rustup target add aarch64-linux-android`）。设好 `JAVA_HOME`、`ANDROID_HOME` 与 `ANDROID_NDK_HOME` 后：
@@ -145,6 +155,7 @@ cargo test --workspace
 | `packaging/macos/build.sh [--identity NAME]` | 装在 `.dmg` 里的 `Eravon.app` 和一个 `.pkg`（macOS） |
 | `packaging/linux/build.sh` | 在 Linux 上本机构建：x86_64 出 `.deb` 和 AppImage；aarch64 只出 `.deb`（AppImage 一步报错停下） |
 | `packaging/linux/cross-build.sh` | 在别的主机上用 zig 和 `cargo-zigbuild` 交叉打出同样的 Linux x86_64 包（glibc 2.31 起） |
+| `packaging/linux/build-server.sh [x86_64\|aarch64]` | 无界面的命令行 `eravon`，静态（musl）、不加载任何库，x86_64 与 aarch64 各一个 `eravon-<版本>-linux-<架构>-musl.tar.gz`（内含程序、`LICENSE` 与第三方许可声明），附 `SHA256SUMS-server-linux.txt`；同一提交在任何机器上打出的字节相同。要 zig 和 `cargo-zigbuild`，在 Linux 或 macOS 上运行 |
 | `cargo run --release --locked -p eravon-pack -- windows --out dist` | Windows x86_64 包的文件夹：窗口程序、命令行、许可（在 Windows 上用 MSVC 工具链构建；`.github/workflows/package-windows.yml` 即调这一条） |
 
 macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构>.txt`；Windows 那一条命令只排出文件夹 `dist/ERAVON-<版本>-windows-x86_64/`，不打 zip，也不出校验和文件（发布页上的 zip 由这个文件夹压成）。每个包都带第三方许可声明（`THIRD-PARTY-LICENSES.txt`，按目标平台从 `Cargo.lock` 现生），不带构建机的用户名、属主、主机或系统版本。

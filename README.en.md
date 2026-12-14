@@ -182,6 +182,20 @@ Running from source:
 - Command line: `target/release/eravon seller-<verb> ...` and `target/release/eravon buyer-<verb> ...`; every verb
   answers one canonical JSON on stdout. `eravon contract` prints the machine-readable verb book.
 
+### The headless command line (servers)
+
+The command line needs no window. Built alone it carries none of the window's libraries (eframe, winit, rfd and the
+rest), and none of the graphical build dependencies above is needed:
+
+```
+cargo build --release --locked -p app --no-default-features --bin eravon
+```
+
+Its verbs, JSON answers, exit codes and `--data`, `--now` and `--passcode-file` are those of the `eravon` in the
+desktop packages; `--desktop` still hands a verb to a desktop app running on the same machine, and is refused as usual
+where none runs. `packaging/linux/build-server.sh` builds it with zig and `cargo-zigbuild` as static (musl) programs
+for x86_64 and aarch64; see "Packaging".
+
 ### Android
 
 You need JDK 17, the Android SDK (platform 35, build-tools 35.0.1), NDK r27c and Rust's `aarch64-linux-android` target (`rustup target add aarch64-linux-android`). With `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` set:
@@ -206,6 +220,7 @@ cargo test --workspace
 | `packaging/macos/build.sh [--identity NAME]` | `Eravon.app` in a `.dmg` and a `.pkg` (macOS) |
 | `packaging/linux/build.sh` | Built natively on Linux: `.deb` and AppImage on x86_64; only the `.deb` on aarch64 (the AppImage step stops with an error) |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages from another host, with zig and `cargo-zigbuild` (glibc 2.31 or later) |
+| `packaging/linux/build-server.sh [x86_64\|aarch64]` | The headless command line `eravon`, static (musl) and loading no library: one `eravon-<version>-linux-<arch>-musl.tar.gz` for x86_64 and one for aarch64 (the program, `LICENSE` and the third-party notices), with `SHA256SUMS-server-linux.txt`; the same commit gives the same bytes on any machine. Needs zig and `cargo-zigbuild`; runs on Linux or macOS |
 | `cargo run --release --locked -p eravon-pack -- windows --out dist` | The Windows x86_64 package folder: window binary, command line, licences (built on Windows with the MSVC toolchain; `.github/workflows/package-windows.yml` runs exactly this) |
 
 The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<os>-<arch>.txt`; the Windows command lays out

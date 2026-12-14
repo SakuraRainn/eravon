@@ -193,8 +193,9 @@ fn boot(r: &Run<'_>, one_act: bool) -> Result<Shell, String> {
 fn boot_bare() -> Shell {
     #[cfg(feature = "desktop")]
     return crate::window::house::shell_headless();
+    // Without a window the same faces are found (the PDF pages a verb writes take them); none is installed.
     #[cfg(not(feature = "desktop"))]
-    return Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+    return Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::find(), missing: Vec::new() });
 }
 
 impl Drive {

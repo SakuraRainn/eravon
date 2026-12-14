@@ -74,8 +74,11 @@ fn the_licence_summary_has_exactly_one_generator() {
     let generator = &files.iter().find(|(n, _)| n == GENERATOR).expect("the generator").1;
     assert!(generator.contains("\"--filter-platform\", target"), "the ask is filtered to the target it is given");
     assert_eq!(generator.matches("pub fn make(").count(), 1, "one entry");
+    assert_eq!(generator.matches("Command::new(").count(), 1, "one ask, whatever the features");
     let mut callers = holding(&files, "notices::make(");
+    callers.extend(holding(&files, "notices::make_with("));
     callers.sort();
+    callers.dedup();
     if let Some(i) = callers.iter().position(|c| c == "tools/release/src/main.rs") {
         let release = &files.iter().find(|(n, _)| n == "tools/release/src/main.rs").expect("the release tool").1;
         assert!(release.contains("notices::make(\"cargo\", &out.join(\"Cargo.toml\"), \"aarch64-apple-darwin\","), "the release tool makes the root summary for a named target");

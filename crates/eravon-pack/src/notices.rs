@@ -3,9 +3,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn make(cargo: &str, manifest: &Path, target: &str, roots: &[&str], extra: &[PathBuf]) -> Result<String, String> {
-    let out = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", target, "--manifest-path"])
-        .arg(manifest)
+    make_with(cargo, manifest, target, roots, extra, Features::Default)
+}
+
+/// Which features the roots are built with: the tree the summary names is the tree that build links.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Features {
+    Default,
+    /// `--no-default-features`: the headless command line, without the window's libraries.
+    NoDefault,
+}
+
+pub fn make_with(cargo: &str, manifest: &Path, target: &str, roots: &[&str], extra: &[PathBuf], features: Features) -> Result<String, String> {
+    let mut ask = Command::new(cargo);
+    ask.args(["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", target, "--manifest-path"]).arg(manifest);
+    if features == Features::NoDefault {
+        ask.arg("--no-default-features");
+    }
+    let out = ask
         .output()
         .map_err(|e| format!("cargo metadata did not start: {e}"))?;
     if !out.status.success() {

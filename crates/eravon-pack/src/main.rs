@@ -28,8 +28,13 @@ fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         Some("notices") => {
             let (mut target, mut out, mut roots, mut with) = (None, None, Vec::new(), Vec::new());
+            let mut features = eravon_pack::notices::Features::Default;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
+                if a == "--no-default-features" {
+                    features = eravon_pack::notices::Features::NoDefault;
+                    continue;
+                }
                 let v = it.next().ok_or_else(|| format!("{a} wants a value"))?;
                 match a.as_str() {
                     "--target" => target = Some(v.clone()),
@@ -47,7 +52,7 @@ fn run(args: &[String]) -> Result<String, String> {
             let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
             let r: Vec<&str> = roots.iter().map(String::as_str).collect();
-            let text = eravon_pack::notices::make(&cargo, &manifest, &target, &r, &with)?;
+            let text = eravon_pack::notices::make_with(&cargo, &manifest, &target, &r, &with, features)?;
             write(&out, text.as_bytes())?;
             Ok(format!("notices: {} crates for {target} written to {out}", text.lines().take_while(|l| !l.trim().is_empty()).count()))
         }
@@ -158,6 +163,23 @@ fn run(args: &[String]) -> Result<String, String> {
                 Err(format!("elf-needed: libraries past the table:\n{}", over.join("\n")))
             }
         }
+        Some("elf-static") if args.len() > 1 => {
+            let mut said = Vec::new();
+            let mut over = Vec::new();
+            for f in &args[1..] {
+                let all = eravon_pack::elf::needed(&read(f)?).map_err(|e| format!("{f}: {e}"))?;
+                if all.is_empty() {
+                    said.push(f.clone());
+                } else {
+                    over.push(format!("{f}: {}", all.join(" ")));
+                }
+            }
+            if over.is_empty() {
+                Ok(format!("elf-static: {} links no library", said.join(", ")))
+            } else {
+                Err(format!("elf-static: built to stand alone, yet linked to libraries:\n{}", over.join("\n")))
+            }
+        }
         Some("no-paths") if args.len() > 1 => {
             let cwd = std::env::current_dir().ok().map(|p| p.display().to_string());
             let needles = eravon_pack::paths::needles(|k| std::env::var(k).ok(), cwd);
@@ -173,6 +195,6 @@ fn run(args: &[String]) -> Result<String, String> {
                 Err(format!("no-paths: {} places carry this machine's paths:\n{}", hits.len(), hits.join("\n")))
             }
         }
-        _ => Err("usage: eravon-pack notices|hfs-owners|dmg-names|elf-comment|elf-needed|windows|windows-check|appimage-runtime|no-paths ...".into()),
+        _ => Err("usage: eravon-pack notices|hfs-owners|dmg-names|elf-comment|elf-needed|elf-static|windows|windows-check|appimage-runtime|no-paths ...".into()),
     }
 }

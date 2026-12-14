@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod unix;
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+mod musl;
 #[cfg(unix)]
 use unix as imp;
 

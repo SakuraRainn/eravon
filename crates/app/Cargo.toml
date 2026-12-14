@@ -10,10 +10,11 @@ description = "The ERAVON Desk window: the family's app skeleton (actions, tasks
 name = "app"
 path = "src/lib.rs"
 
+# The command line needs no window: built with `--no-default-features` it carries none of the window's
+# libraries (the headless server build, `eravon-pack server`).
 [[bin]]
 name = "eravon"
 path = "src/bin/eravon.rs"
-required-features = ["desktop"]
 
 [dependencies]
 eravon = { path = "../eravon" }
