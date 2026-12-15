@@ -613,6 +613,7 @@ mod count_tests {
             lf_gap: None,
             budget: None,
             receipt: None,
+            seller_page: None,
         }
     }
 

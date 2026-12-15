@@ -633,6 +633,11 @@ impl PayLink {
             let mut v = paid_view(r);
             v.chain = o.chain_id;
             v.receipt = receipt_kept(s.data(), &c.buyer, &v.id);
+            if let Some(BackSlot { link, to: Ok(b) }) = &self.back
+                && *link == self.opened_for
+            {
+                seller_page_kept(s.data(), &c.buyer, &v, &b.url, now);
+            }
             Ok(v)
         })());
         self.taken = took.map(|t| (self.opened_for.clone(), t));
@@ -839,6 +844,16 @@ pub fn back_url(to: &str, p: &PaidView) -> String {
         out.push_str(f);
     }
     out
+}
+
+/// Keeps the return address of a call with the order file it paid for, so the order page can offer the seller's
+/// page again once the result card is gone; best effort, as the return itself does not wait on it.
+fn seller_page_kept(data: &str, owner: &str, v: &PaidView, url: &str, now: u64) {
+    if v.id.is_empty() {
+        return;
+    }
+    let Ok(st) = eravon_vault::store::open_write(data, crate::house::seam::WRITER, now) else { return };
+    let _ = eravon_cli::buyer::keep_part_in(&st, owner, &v.id, &v.case_id, &v.instance, eravon_cli::deskops::buyerpage::SELLER_PAGE_PART, url.as_bytes().to_vec(), now);
 }
 
 fn receipt_kept(data: &str, owner: &str, id: &str) -> String {
@@ -1082,7 +1097,7 @@ mod reread_tests {
 mod back_tests {
     use super::*;
 
-    fn paid(stop: &'static str, funded: bool) -> PaidView {
+    pub(super) fn paid(stop: &'static str, funded: bool) -> PaidView {
         PaidView {
             buyer_key: "0xb0".into(),
             bumped: false,
@@ -1322,5 +1337,36 @@ mod onward_tests {
         for stop in ["opened", "awaitStage", "short", "locked", "stale"] {
             assert!(!super::receipt_pops(&view(stop, "eravon-receipt:AA"), false), "the case opened or nothing was paid ({stop})");
         }
+    }
+}
+
+#[cfg(test)]
+mod seller_page_tests {
+    #[test]
+    fn the_return_address_is_kept_with_the_order_file_it_paid_for_and_read_back_with_the_order() {
+        let data = eravon_vault::testing::fresh();
+        let mut vault = eravon_vault::vault::create("48261537", eravon_store::vault::Seat::Buyer, "主钥", None, 1_790_000_000).expect("建得出库");
+        vault.write(&data).expect("落得下盘");
+        let mut session = eravon_vault::session::Session::locked(&data);
+        session.unlock("48261537").expect("开得了");
+        let me = vault.address.clone();
+        let instance = format!("0x{}", "b7".repeat(20));
+        let s = eravon_vault::store::open_write(&data, "eravon-test", 1_790_000_000).expect("可写");
+        s.init(&eravon_store::settings::Global::default()).expect("铺得下");
+        s.init_identity(&me, 1_790_000_000).expect("登记身份");
+        s.put(&me, eravon_store::record::Kind::OrderFile, "c0", &[("instance".to_string(), instance.clone())], &[], 1_790_000_000).expect("落档");
+        let mut v = super::back_tests::paid("awaitSeller", true);
+        v.id = "c0".into();
+        v.instance = instance.clone();
+        let url = "https://shop.example/o/7f3c9a?k=secret";
+        super::seller_page_kept(&data, &me, &v, url, 1_790_000_001);
+        let st = eravon_vault::store::open_read(&data).expect("可读");
+        let kept = st.part(&me, eravon_store::seam::Box_::Packs, "c0", eravon_cli::deskops::buyerpage::SELLER_PAGE_PART).expect("kept with the order file");
+        assert_eq!(kept, url.as_bytes());
+        let rec = st.get(&me, eravon_store::seam::Box_::Packs, "c0").expect("the record");
+        assert_eq!(rec.field("instance"), Some(instance.as_str()), "the order file's own fields stay");
+        v.id.clear();
+        super::seller_page_kept(&data, &me, &v, "https://other.example/", 1_790_000_002);
+        assert_eq!(st.part(&me, eravon_store::seam::Box_::Packs, "c0", eravon_cli::deskops::buyerpage::SELLER_PAGE_PART).expect("still"), url.as_bytes(), "no order signed: nothing kept");
     }
 }

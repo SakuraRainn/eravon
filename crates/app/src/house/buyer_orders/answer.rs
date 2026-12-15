@@ -134,7 +134,7 @@ mod budget_acts_tests {
             logic: String::new(),
             series: None,
         };
-        BRow { row, owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None }
+        BRow { row, owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None, seller_page: None }
     }
 
     #[test]

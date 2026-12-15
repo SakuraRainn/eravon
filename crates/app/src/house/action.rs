@@ -299,6 +299,7 @@ pub enum Action {
     BoSearch,
     BoSheet,
     BoSheetClose,
+    BoSellerPage,
     WlReload,
     WlSend,
     WlFormerMove,
@@ -692,6 +693,7 @@ impl Action {
         Action::BoSearch,
         Action::BoSheet,
         Action::BoSheetClose,
+        Action::BoSellerPage,
         Action::WlReload,
         Action::WlSend,
         Action::WlFormerMove,
@@ -1063,6 +1065,7 @@ impl Action {
             Action::BoSearch => crate::house::seam::STEP_BO_SEARCH,
             Action::BoSheet => crate::house::seam::STEP_BO_SHEET,
             Action::BoSheetClose => crate::house::seam::STEP_BO_SHEET_CLOSE,
+            Action::BoSellerPage => crate::house::seam::STEP_BO_SELLER_PAGE,
             Action::WlReload => crate::house::seam::STEP_WL_RELOAD,
             Action::WlSend => crate::house::seam::STEP_WL_SEND,
             Action::WlFormerMove => crate::house::seam::STEP_WL_FORMER_MOVE,
@@ -1438,6 +1441,7 @@ impl Action {
             Action::BoSearch => Cli::View,
             Action::BoSheet => Cli::View,
             Action::BoSheetClose => Cli::View,
+            Action::BoSellerPage => Cli::View,
             Action::WlReload => Cli::Read(&["wallet-balance", "wallet-tx"]),
             Action::WlSend => Cli::Both(&["wallet-send"]),
             Action::WlFormerMove => Cli::Both(&["wallet-former-move"]),
@@ -1831,6 +1835,7 @@ impl Action {
             Action::BoSearch => p(false, false),
             Action::BoSheet => p(false, false),
             Action::BoSheetClose => p(false, false),
+            Action::BoSellerPage => p(false, false),
             Action::WlReload => p(false, true),
             Action::WlSend => p(true, false),
             Action::WlFormerMove => p(true, false),
@@ -2095,6 +2100,6 @@ mod tests {
     fn the_steps_with_no_verb_of_their_own_are_a_closed_list() {
         let named = |c: Cli| Action::ALL.iter().filter(|a| a.cli() == c).map(|a| a.name()).collect::<Vec<&str>>();
         assert_eq!(named(Cli::Window), ["skin", "pin", "unlock", "lock", "take-over", "aside", "use-key", "stand", "identity", "passcode", "import", "done", "door-wait", "set-cli-desktop", "set-cli-alone", "set-cli-anchor", "set-cli-pass-add", "set-cli-pass-drop", "seat", "door-approve", "door-decline", "win", "win-page", "win-rail", "win-lock", "win-unlock", "win-key", "win-endpoints", "win-sync", "win-gas", "win-wallet-form", "win-wallet-send", "win-await", "win-release", "win-pick", "win-join", "win-frame", "win-settle", "win-vault", "i18n-miss", "start", "recover-cancel", "door-send"], "a new step is not let into the window-only list");
-        assert_eq!(named(Cli::View), ["forget", "words", "recover", "key-file", "route", "pick", "file-pass", "first", "way", "reveal", "skip", "land", "wizard-exit", "verify", "pick-file", "first-label", "fund", "open-window", "open-auto", "open-buyer", "cands-tab", "cand-open", "cand-tab", "cand-back", "cand-audit", "pe-new", "pe-open", "pe-set", "pe-chains", "pe-chain-token", "pe-every", "pe-series", "pe-tier-add", "pe-tier-del", "pe-tier-set", "pe-cand", "pe-cands", "pe-tab", "pe-publish-read", "pe-publish-cancel", "pe-import", "pe-leave", "pe-ask", "goods-search", "pd-open", "pd-back", "pd-copy", "pd-preview", "pd-qr", "pd-qr-copy", "pd-qr-close", "evidence-judge-close", "bo-evidence-judge-close", "pd-edit", "case-docs", "inner-back", "lapse-open", "pd-doc", "pd-image-check", "pe-image", "pe-image-del", "url-open", "set-new", "set-new-reveal", "set-new-ask", "set-new-close", "set-phrase-close", "queue-direct-open", "set-resetup", "set-section", "set-token", "set-token-close", "set-key", "set-switch-open", "set-key-close", "input", "tick", "home-order", "home-cand", "order-info", "page", "page-marked", "id-open", "id-close", "id-move", "id-hover", "id-enter", "id-item", "mode", "close", "url", "word", "order-open", "deliver-open", "deliver-pick", "deliver-note", "deliver-method", "deliver-close", "todo-copy", "order-back", "order-tab", "order-list-tab", "order-search", "order-search-off", "order-row", "order-terms", "order-paste-open", "order-paste-close", "evidence-own", "note-copy", "home-acts", "refund-open", "refund-close", "evidence-open", "evidence-kit", "evidence-pick", "evidence-note", "evidence-close", "settle-open", "settle-preview", "settle-close", "time-ask", "bo-list-tab", "bo-open", "bo-tab", "bo-confirm-open", "bo-refund-open", "bo-offer", "bo-owed", "bo-evidence-open", "bo-search", "bo-sheet", "bo-sheet-close", "wl-vault-close", "wl-sheet", "wl-tx", "wl-txs", "wl-copy", "wl-swap-form", "ex-tab", "ex-picker", "ex-search", "ex-pick", "order-export", "bo-export", "pl-tab", "pl-pick", "pl-file", "pl-payout", "pl-back", "pl-fresh", "pl-form"], "a new step is not let into the look-only list: what it opens is read by a verb");
+        assert_eq!(named(Cli::View), ["forget", "words", "recover", "key-file", "route", "pick", "file-pass", "first", "way", "reveal", "skip", "land", "wizard-exit", "verify", "pick-file", "first-label", "fund", "open-window", "open-auto", "open-buyer", "cands-tab", "cand-open", "cand-tab", "cand-back", "cand-audit", "pe-new", "pe-open", "pe-set", "pe-chains", "pe-chain-token", "pe-every", "pe-series", "pe-tier-add", "pe-tier-del", "pe-tier-set", "pe-cand", "pe-cands", "pe-tab", "pe-publish-read", "pe-publish-cancel", "pe-import", "pe-leave", "pe-ask", "goods-search", "pd-open", "pd-back", "pd-copy", "pd-preview", "pd-qr", "pd-qr-copy", "pd-qr-close", "evidence-judge-close", "bo-evidence-judge-close", "pd-edit", "case-docs", "inner-back", "lapse-open", "pd-doc", "pd-image-check", "pe-image", "pe-image-del", "url-open", "set-new", "set-new-reveal", "set-new-ask", "set-new-close", "set-phrase-close", "queue-direct-open", "set-resetup", "set-section", "set-token", "set-token-close", "set-key", "set-switch-open", "set-key-close", "input", "tick", "home-order", "home-cand", "order-info", "page", "page-marked", "id-open", "id-close", "id-move", "id-hover", "id-enter", "id-item", "mode", "close", "url", "word", "order-open", "deliver-open", "deliver-pick", "deliver-note", "deliver-method", "deliver-close", "todo-copy", "order-back", "order-tab", "order-list-tab", "order-search", "order-search-off", "order-row", "order-terms", "order-paste-open", "order-paste-close", "evidence-own", "note-copy", "home-acts", "refund-open", "refund-close", "evidence-open", "evidence-kit", "evidence-pick", "evidence-note", "evidence-close", "settle-open", "settle-preview", "settle-close", "time-ask", "bo-list-tab", "bo-open", "bo-tab", "bo-confirm-open", "bo-refund-open", "bo-offer", "bo-owed", "bo-evidence-open", "bo-search", "bo-sheet", "bo-sheet-close", "bo-seller-page", "wl-vault-close", "wl-sheet", "wl-tx", "wl-txs", "wl-copy", "wl-swap-form", "ex-tab", "ex-picker", "ex-search", "ex-pick", "order-export", "bo-export", "pl-tab", "pl-pick", "pl-file", "pl-payout", "pl-back", "pl-fresh", "pl-form"], "a new step is not let into the look-only list: what it opens is read by a verb");
     }
 }
