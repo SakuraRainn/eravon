@@ -37,6 +37,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::BoSearch
             | Step::BoSheet
             | Step::BoSheetClose
+            | Step::BoSellerPage
             | Step::CaseJudge
             | Step::CaseDocs
     ) {
@@ -52,6 +53,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         Step::BoListTab | Step::BoTab | Step::BoSearch => local(sh, a),
         Step::BoSheet => sheet(sh, a),
         Step::BoSheetClose => sheet_close(sh, a),
+        Step::BoSellerPage => seller_page(sh),
         Step::BoOpen => a.arg("instance").and_then(|i| {
             let inst = i.clone();
             let go = sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |_, data, me, mut b| {
@@ -188,6 +190,20 @@ fn sheet(sh: &mut Shell, a: &Act) -> Said {
         });
     }
     Ok(v)
+}
+
+/// The seller's page the buyer came from, kept with the order file when it was paid through a call with a return
+/// address: handed to the system to open, never written to the trace (it reaches the buyer's order on the seller's
+/// site), the trace and the answer naming only its host.
+fn seller_page(sh: &mut Shell) -> Said {
+    let b = sh.desk.sh.buyer_orders.as_ref().ok_or_else(|| "先打开买家席订单页".to_string())?;
+    let o = b.open.as_ref().ok_or_else(|| "先打开一张订单".to_string())?;
+    let r = b.find(&o.instance).ok_or_else(|| format!("找不到订单 {}", o.instance))?;
+    let u = r.seller_page.clone().ok_or_else(|| "这张订单没有留下卖家页面".to_string())?;
+    let shown = crate::house::platform::back_ok(&u).map_err(|e| format!("{e}:留下的卖家页面不是可打开的地址"))?;
+    sh.desk.sh.back_out = Some(u);
+    sh.desk.tr.push(Step::BoSellerPage, crate::house::mark::FEATURE_P5, shown.clone());
+    Ok(shown)
 }
 
 fn sheet_close(sh: &mut Shell, a: &Act) -> Said {
@@ -413,5 +429,44 @@ mod sheet_tests {
         assert_eq!((sh.desk.bo_sheet, sh.desk.bo_kit.as_deref(), sh.desk.bo_note.as_str(), sh.desk.bo_first.as_str()), (None, None, "", "/f"), "the first evidence path stays as the window kept it");
         assert!(super::sheet_close(&mut sh, &Act::with(Step::BoSheetClose, &[("w", "nope")])).is_err());
         assert_eq!(super::sheet_close(&mut sh, &Act::with(Step::BoSheetClose, &[("w", "timeout")])), Ok("timeout".into()));
+    }
+}
+
+#[cfg(test)]
+mod seller_page_tests {
+    use crate::house::action::Action as Step;
+
+    fn shell() -> crate::shell::Shell {
+        crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() })
+    }
+
+    fn opened(page: Option<&str>) -> crate::shell::Shell {
+        let mut sh = shell();
+        let mut r = crate::house::shown::bo::tests::row(eravon_orders::status::Word::PaidAwaitOpen, 1);
+        r.seller_page = page.map(str::to_string);
+        let instance = r.row.instance.clone();
+        let b = crate::house::buyer_orders::BOrders { rows: Some(Ok(vec![r])), open: Some(crate::house::buyer_orders::Open { instance, ..Default::default() }), ..Default::default() };
+        sh.desk.sh.buyer_orders = Some(b);
+        sh
+    }
+
+    #[test]
+    fn the_sellers_page_kept_with_the_order_is_handed_to_the_system_and_the_trace_names_only_its_host() {
+        let url = "https://shop.example/o/7f3c9a?k=secret";
+        let mut sh = opened(Some(url));
+        assert_eq!(super::seller_page(&mut sh), Ok("shop.example".to_string()));
+        assert_eq!(sh.desk.sh.back_out.as_deref(), Some(url), "the address goes to the system whole");
+        assert!(sh.desk.tr.steps.iter().all(|s| !s.say.contains("secret") && !s.say.contains("/o/")), "victim: a buyer whose order address on the seller's site is written into the trace");
+        assert_eq!(sh.desk.tr.steps.last().map(|s| s.what.as_str()), Some(Step::BoSellerPage.name()));
+    }
+
+    #[test]
+    fn an_order_with_no_sellers_page_or_one_that_no_longer_passes_opens_nothing() {
+        let mut sh = opened(None);
+        assert!(super::seller_page(&mut sh).is_err());
+        assert!(sh.desk.sh.back_out.is_none());
+        let mut sh = opened(Some("javascript:alert(1)"));
+        assert!(super::seller_page(&mut sh).is_err(), "the kept address is checked again as a return address before it is opened");
+        assert!(sh.desk.sh.back_out.is_none());
     }
 }

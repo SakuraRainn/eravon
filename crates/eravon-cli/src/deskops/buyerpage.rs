@@ -141,7 +141,13 @@ pub struct BRow {
     pub lf_gap: Option<Result<String, Said>>,
     pub budget: Option<Result<Budget, Said>>,
     pub receipt: Option<String>,
+    /// The seller's page the order was paid from (a call's return address), kept with the order file; a bearer
+    /// address for the buyer's order on the seller's site, opened only on the buyer's press, never shown or exported.
+    pub seller_page: Option<String>,
 }
+
+/// The order file's part holding the seller's page the order was paid from.
+pub const SELLER_PAGE_PART: &str = "seller-page.txt";
 
 pub fn receipt_of(pack: Option<&[u8]>) -> Option<String> {
     let pk = eravon_link::pack::pack(pack?).ok()?;
@@ -269,7 +275,9 @@ pub fn company_of(w: &Wire, data: &str, me: &str, shut: &dyn Fn(String, String, 
     })
 }
 
-fn local(data: &str, owners: &[String], instance: &str) -> Option<(String, String, Access, Option<Vec<u8>>, String)> {
+type Local = (String, String, Access, Option<Vec<u8>>, String, Option<String>);
+
+fn local(data: &str, owners: &[String], instance: &str) -> Option<Local> {
     let st = eravon_vault::store::open_read(data).ok()?;
     for o in owners {
         let Ok(list) = st.list(o, Box_::Packs) else { continue };
@@ -280,7 +288,8 @@ fn local(data: &str, owners: &[String], instance: &str) -> Option<(String, Strin
                 .ok()
                 .and_then(|b| eravon_literals::json::read(&b).ok().and_then(|v| v.get("seller").and_then(|x| x.as_str()).map(str::to_string)))
                 .unwrap_or_default();
-            return Some((o.clone(), r.id.clone(), Access::of(r.field("mode").unwrap_or("key")), pack, seller));
+            let page = st.part(o, Box_::Packs, &r.id, SELLER_PAGE_PART).ok().and_then(|b| String::from_utf8(b).ok()).filter(|u| !u.is_empty());
+            return Some((o.clone(), r.id.clone(), Access::of(r.field("mode").unwrap_or("key")), pack, seller, page));
         }
     }
     None
@@ -303,7 +312,7 @@ fn fill_from_pack(row: &mut Row, pack: Option<&[u8]>) {
 }
 
 pub fn product_and_seller(data: &str, owners: &[String], instance: &str, private: &str) -> (String, String) {
-    let Some((_, _, _, pack, rebuilt_seller)) = local(data, owners, instance) else { return Default::default() };
+    let Some((_, _, _, pack, rebuilt_seller, _)) = local(data, owners, instance) else { return Default::default() };
     let (product, pack_seller) = facts(pack.as_deref(), private);
     (product, if pack_seller.is_empty() { rebuilt_seller } else { pack_seller })
 }
@@ -365,12 +374,12 @@ pub fn rows_unread(s: &eravon_vault::session::Session, data: &str, me: &str, cha
         .rows
         .into_iter()
         .map(|mut row| {
-            let (owner, record, access, pack, rebuilt_seller) = local(data, &owners, &row.instance).unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new()));
+            let (owner, record, access, pack, rebuilt_seller, seller_page) = local(data, &owners, &row.instance).unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new(), None));
             fill_from_pack(&mut row, pack.as_deref());
             let (product, pack_seller) = facts(pack.as_deref(), p.private_goods);
             let seller = if pack_seller.is_empty() { rebuilt_seller } else { pack_seller };
             let receipt = receipt_of(pack.as_deref());
-            let mut r = BRow { row, owner, record, access, pack, seller, product, lf_gap: None, budget: None, receipt };
+            let mut r = BRow { row, owner, record, access, pack, seller, product, lf_gap: None, budget: None, receipt, seller_page };
             worded(&mut r);
             r
         })
@@ -394,7 +403,7 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
         .into_iter()
         .map(|mut row| {
             let l = local(data, &owners, &row.instance);
-            let (owner, record, access, pack, rebuilt_seller) = l.unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new()));
+            let (owner, record, access, pack, rebuilt_seller, seller_page) = l.unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new(), None));
             fill_from_pack(&mut row, pack.as_deref());
             if row.decimals.is_none() && eravon_vault::tokens::find(p.tokens, w.table.on, &row.token).is_none() && !row.token.is_empty() {
                 row.decimals = eravon_standard::chain::side_decimals(&w.t, &w.table, &row.token);
@@ -410,7 +419,7 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
                 _ => None,
             };
             let receipt = receipt_of(pack.as_deref());
-            BRow { row, owner, record, access, pack, seller, product, lf_gap, budget: None, receipt }
+            BRow { row, owner, record, access, pack, seller, product, lf_gap, budget: None, receipt, seller_page }
         })
         .collect();
     let mut rows = rows;
@@ -671,7 +680,7 @@ pub(crate) mod page_tests {
             logic: String::new(),
             series,
         };
-        BRow { row, owner: String::new(), record: String::new(), access: Access::Key, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None }
+        BRow { row, owner: String::new(), record: String::new(), access: Access::Key, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None, seller_page: None }
     }
 
     fn budget(owe: &str, lapsed: bool, revoked: bool) -> Budget {
@@ -909,5 +918,31 @@ mod fee_line_tests {
         assert_eq!(super::fee_line(&late, earns(&late, 2_000), PREMIUM.into()), "0", "victim: a buyer settling after the judge let the ruling window pass, reckoning with a fee the judge no longer gets");
         let closed = on_chain(PHASE_DISPUTED, true, true);
         assert_eq!(super::fee_line(&closed, earns(&closed, 2_000), "40000".into()), "40000", "closed: the split's judge share, as read from S2");
+    }
+}
+
+#[cfg(test)]
+mod seller_page_tests {
+    use super::*;
+
+    #[test]
+    fn the_order_file_brings_its_sellers_page_back_and_an_order_without_one_has_none() {
+        let data = eravon_vault::testing::fresh();
+        let mut vault = eravon_vault::vault::create("48261537", eravon_store::vault::Seat::Buyer, "主钥", None, 1_790_000_000).expect("建得出库");
+        vault.write(&data).expect("落得下盘");
+        let mut session = eravon_vault::session::Session::locked(&data);
+        session.unlock("48261537").expect("开得了");
+        let me = vault.address.clone();
+        let (with, without) = (format!("0x{}", "b7".repeat(20)), format!("0x{}", "b8".repeat(20)));
+        let s = eravon_vault::store::open_write(&data, "eravon-test", 1_790_000_000).expect("可写");
+        s.init(&eravon_store::settings::Global::default()).expect("铺得下");
+        s.init_identity(&me, 1_790_000_000).expect("登记身份");
+        for (id, inst) in [("p1", &with), ("p2", &without)] {
+            s.put(&me, Kind::OrderFile, id, &[("instance".to_string(), inst.clone())], &[], 1_790_000_000).expect("落档");
+        }
+        crate::buyer::keep_part_in(&s, &me, "p1", "", &with, SELLER_PAGE_PART, b"https://shop.example/o/1".to_vec(), 1_790_000_001).expect("kept");
+        let owners = [me.clone()];
+        assert_eq!(local(&data, &owners, &with).and_then(|l| l.5).as_deref(), Some("https://shop.example/o/1"));
+        assert_eq!(local(&data, &owners, &without).map(|l| l.5), Some(None));
     }
 }

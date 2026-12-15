@@ -2795,6 +2795,7 @@ pub enum Key {
     BoOpenInWallet,
     BoWaitArrival,
     BoReceiptQr,
+    BoSellerPage,
     BoActCancel,
     BoActCancelRefund,
     BoWaitOpenBy,
@@ -3726,7 +3727,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 3612] = [
+    pub const ALL: [Key; 3613] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -6411,6 +6412,7 @@ impl Key {
         Key::BoOpenInWallet,
         Key::BoWaitArrival,
         Key::BoReceiptQr,
+        Key::BoSellerPage,
         Key::BoActCancel,
         Key::BoActCancelRefund,
         Key::BoWaitOpenBy,
@@ -7342,7 +7344,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 3612] = [
+pub const TABLE: [(Key, &str, &str); 3613] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -10039,6 +10041,7 @@ pub const TABLE: [(Key, &str, &str); 3612] = [
     (Key::BoOpenInWallet, "用外部钱包打开", "Open in external wallet"),
     (Key::BoWaitArrival, "等待到账 · {0} / {1}", "Waiting for the payment · {0} of {1}"),
     (Key::BoReceiptQr, "回执二维码", "Receipt QR code"),
+    (Key::BoSellerPage, "打开卖家页面", "Open the seller's page"),
     (Key::BoActCancel, "撤单", "Cancel order"),
     (Key::BoActCancelRefund, "撤单退款", "Cancel and refund"),
     (Key::BoWaitOpenBy, "等待开案 · {0} 前", "Waiting for the case to open · before {0}"),

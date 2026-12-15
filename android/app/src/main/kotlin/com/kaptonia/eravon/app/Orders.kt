@@ -282,6 +282,7 @@ private fun Overview(host: Host, act: MainActivity, o: JSONObject) {
         Kv(w("PlCopyReceipt"), "", onClick = { act.copy(rc) }, chevron = true)
         Kv(w("BoReceiptQr"), "", onClick = { host.step("bo-sheet", "v" to "receipt") }, chevron = true)
     }
+    if (b.optBoolean("sellerPage")) Kv(w("BoSellerPage"), "", onClick = { host.step("bo-seller-page") }, chevron = true)
     val ops = o.arr("ops").objects()
     val complain = o.optBoolean("canComplain")
     if (ops.isNotEmpty() || complain) {

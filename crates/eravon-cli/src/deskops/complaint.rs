@@ -317,7 +317,7 @@ mod tests {
                 status: Err((String::new(), String::new())), deadline: 0, placed: 0, block: None, chain: Some(view(seats)), local: None,
                 handed: false, note: String::new(), seen: Default::default(), terms_hash: String::new(), decimals: None, past: false, logic: String::new(), series: None,
             },
-            owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None,
+            owner: String::new(), record: String::new(), access, pack: None, seller: String::new(), product: String::new(), lf_gap: None, budget: None, receipt: None, seller_page: None,
         };
         let a = buyer_about(&row(Access::Key, 1)).map_err(|s| s.name).expect("持钥那一单该说得出去处");
         assert_eq!(a.judge, "0x2222222222222222222222222222222222222222");

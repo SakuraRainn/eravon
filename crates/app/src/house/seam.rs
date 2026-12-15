@@ -535,6 +535,7 @@ pub const STEP_BO_EVIDENCE_OPEN: &str = "bo-evidence-open";
 pub const STEP_BO_SEARCH: &str = "bo-search";
 pub const STEP_BO_SHEET: &str = "bo-sheet";
 pub const STEP_BO_SHEET_CLOSE: &str = "bo-sheet-close";
+pub const STEP_BO_SELLER_PAGE: &str = "bo-seller-page";
 
 pub const PAGE_WALLET: &str = "wallet";
 pub const PAGE_ADDRBOOK: &str = "addrbook";

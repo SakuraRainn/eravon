@@ -566,7 +566,7 @@ impl Win {
         }
         let held = r.pack.is_some();
         let (mut bench, mut goods_doc, mut history) = (false, false, false);
-        let (mut receipt_copy, mut receipt_qr) = (false, false);
+        let (mut receipt_copy, mut receipt_qr, mut seller_page) = (false, false, false);
         let (mut party, mut browse) = (false, false);
         let explorer = eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance);
         let mut seller_copied = None;
@@ -600,6 +600,9 @@ impl Win {
                     receipt_copy = f.go(ui, &t(crate::house::i18n::Key::PlCopyReceipt), "", true, "").clicked();
                     receipt_qr = f.go(ui, &t(crate::house::i18n::Key::BoReceiptQr), "", true, "").clicked();
                 }
+                if r.seller_page.is_some() {
+                    seller_page = f.go(ui, &t(crate::house::i18n::Key::BoSellerPage), "", true, "").clicked();
+                }
             });
         });
         tell_copied(ui.ctx(), seller_copied);
@@ -612,6 +615,9 @@ impl Win {
         }
         if receipt_qr {
             self.step(Step::BoSheet, &[("v", "receipt")]);
+        }
+        if seller_page {
+            self.step(Step::BoSellerPage, &[]);
         }
         if bench {
             self.step(Step::CaseJudge, &[("tab", "0")]);

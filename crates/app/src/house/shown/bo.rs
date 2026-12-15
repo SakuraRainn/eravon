@@ -547,6 +547,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
                 _ => Out::Null,
             }),
             ("seller", s(r.seller.clone())),
+            ("sellerPage", Out::B(r.seller_page.is_some())),
             ("sellerLabel", s(r.row.label.clone())),
             ("sellerShort", s(if r.seller.is_empty() { "·".to_string() } else { eravon_orders::table::short(&r.seller) })),
         ])));
@@ -735,6 +736,7 @@ pub(crate) mod tests {
             lf_gap: None,
             budget: None,
             receipt: None,
+            seller_page: None,
         }
     }
 
