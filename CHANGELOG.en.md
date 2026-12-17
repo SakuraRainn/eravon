@@ -49,7 +49,7 @@ In this release every order has messages: one group for the buyer, the seller an
 
 ### Identity
 
-- **Recovery words on a full page**: importing at first run, **Settings › Identity › Import** (on one page: recovery words, private key, key file) and **Recover the passcode with the recovery words** on the lock screen all use the same full page as creating an identity: 12 numbered boxes, a pasted phrase fills them all, hidden by default with an eye to show; a word not in the English word list is marked by its number, and the import key stays grey with the reason.
+- **Recovery words on a full page**: importing at first run, **Settings › Identity › Import** and **Recover the passcode with the recovery words** on the lock screen all use the same full page as creating an identity: 12 numbered boxes, a pasted phrase fills them all, hidden by default with an eye to show; a word not in the English word list is marked by its number, and the import key stays grey with the reason.
 
 ### Interface and desktop
 
@@ -69,7 +69,7 @@ In this release every order has messages: one group for the buyer, the seller an
 
 ### Android
 
-- **In-app update**: **Settings › About** can **Download update**: it fetches the package for this device's architecture, checks `SHA256SUMS.txt`, then checks the publisher's record on Ethereum mainnet, and only then offers **Install**, handing it to the system installer; an interrupted download resumes and can be cancelled. A failed check, an unreadable mainnet and a failed install (blocked by the system, a different signature, too little space, an unsupported device and so on) each have their own reason. The first install goes to system settings: please turn on **Allow from this source** for Eravon.
+- **In-app update**: **Settings › About** can **Download update**: it fetches the package for this device's architecture, checks `SHA256SUMS.txt`, then checks the publisher's record on Ethereum mainnet, and only then offers **Install**, handing it to the system installer; it can be cancelled; a download cut off midway starts over next time, and a package already downloaded and verified stays installable after a restart. A failed check, an unreadable mainnet and a failed install (blocked by the system, a different signature, too little space, an unsupported device and so on) each have their own reason. The first install goes to system settings: please turn on **Allow from this source** for Eravon.
 - **Background reminders are not lost**: a reminder from the background watch counts as given only once the system has really shown the notification; one that was not shown (notification permission withdrawn, channel turned off) is given again in the next round. When the background watch cannot read the chain, opening the app shows a reminder.
 - **Case messages**: a floating button at the bottom right of order details (with the unread count) opens that order's messages on a full page; the messages icon next to the bell in the home page's top bar opens the **Messages** page, listing the conversations of all open orders, newest first, with unread ones marked. Submitting as evidence and the **Messages and notifications** settings are as on the desktop. The phone does not receive messages in the background, only while the app is open.
 - **Other**: adding an identity can choose test mode; entering recovery words uses a full page; an order's overdue states are as on the desktop.

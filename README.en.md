@@ -132,8 +132,9 @@ those of the `eravon` in the desktop packages, and `eravon mcp` connects an AI a
 **Android.** Only an APK is published, outside any app store. Check its SHA-256 with `sha256sum <file>`, then check with the Android SDK's `apksigner verify --print-certs <file>` that the certificate's SHA-256 is the one the release page gives. Open the APK from the browser or a file manager to install it; the system asks you to allow installs from that source. Google has tightened installs of apps from developers who have not verified their identity: on a managed device the first install asks you to turn on developer mode, wait a day, and confirm with biometrics or the screen lock, once. A debug-signed package and a release-signed one cannot replace each other; uninstall before switching (uninstalling deletes the app's data, so export a whole-machine backup in "Settings > Local data" first). Data lives in the app's private storage and stays out of the system's cloud backup.
 
 **Windows.** On Windows 10 or 11 (x86_64) use `ERAVON-0.1.5-windows-x86_64.msi` or the zip; check the SHA-256 first in
-PowerShell with `Get-FileHash <file> -Algorithm SHA256`. Double-click the msi to install (its pages are in Chinese): for
-the current user (into `%LOCALAPPDATA%\Apps\Eravon`, no administrator rights needed) or for all users (into
+PowerShell with `Get-FileHash <file> -Algorithm SHA256`. Double-click the msi to install (its pages follow the Windows
+display language, Chinese or English): for the current user (into `%LOCALAPPDATA%\Apps\Eravon`, no administrator rights
+needed) or for all users (into
 `C:\Program Files\Eravon`), with options to add the command line to `PATH` and to create a desktop shortcut (both chosen
 by default); then open "Eravon" from the Start menu. The command line is `eravon-cli.exe` in the install folder, and the
 app is removed under Settings › Apps. Or unpack the zip into any folder and double-click `eravon-app.exe`; the command
