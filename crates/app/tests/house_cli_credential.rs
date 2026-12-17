@@ -27,7 +27,7 @@ impl Bench {
         if unlocked {
             args.extend(["--passcode".to_string(), PIN.to_string()]);
         }
-        let out = Command::new(env!("CARGO_BIN_EXE_eravon-app")).args(&args).env("HOME", &self.home).output().expect("the binary runs");
+        let out = Command::new(env!("CARGO_BIN_EXE_eravon-app")).args(&args).env(eravon_os::HOME_VAR, &self.home).output().expect("the binary runs");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         assert_eq!(out.status.code(), Some(0), "{tag}: {text}");
         eravon::json::parse_tests_1_3(text.as_bytes()).expect("the answer is JSON")
@@ -156,7 +156,7 @@ fn receipt_paste_and_the_buyers_signing_verbs_open_the_vault_by_the_credential_o
     std::fs::write(pointer.join(eravon_os::machine::POINTER), format!("{data}\n")).expect("this data root is the machine folder");
     let run = |verb: &str, pass: Option<&str>| -> String {
         let mut c = Command::new(env!("CARGO_BIN_EXE_eravon"));
-        c.args([verb, "--data", &data, "--now", NOW]).env("HOME", &b.home).env_remove("ERAVON_CLI_PASS");
+        c.args([verb, "--data", &data, "--now", NOW]).env(eravon_os::HOME_VAR, &b.home).env_remove("ERAVON_CLI_PASS");
         if let Some(p) = pass {
             c.env("ERAVON_CLI_PASS", p);
         }
