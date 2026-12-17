@@ -112,7 +112,6 @@ fn page(sh: &mut Shell, a: &Act) -> Said {
     use crate::house::i18n::Key as K;
     Ok(crate::house::i18n::t(match p {
         Some(Page::Settings) => K::NavSettings,
-        Some(Page::Payways) => K::NavPayways,
         Some(Page::Cands) => K::NavCands,
         Some(Page::Goods) => K::NavGoods,
         Some(Page::Orders) => K::NavOrders,
@@ -232,6 +231,10 @@ fn export_from(sh: &mut Shell, a: &Act) -> Said {
 }
 
 pub(crate) fn buyer_order(sh: &mut Shell, instance: &str) -> Result<(), String> {
+    buyer_order_at(sh, instance, crate::house::buyer_orders::Tab::Overview)
+}
+
+pub(crate) fn buyer_order_at(sh: &mut Shell, instance: &str, tab: crate::house::buyer_orders::Tab) -> Result<(), String> {
     if !sh.desk.sh.go(crate::house::seller::Leave::Page(Some(Page::Orders))) {
         return Err(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
     }
@@ -240,7 +243,7 @@ pub(crate) fn buyer_order(sh: &mut Shell, instance: &str) -> Result<(), String> 
     let v = instance.to_string();
     let go = sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |s, data, me, _| {
         let mut b = crate::house::buyer_orders::BOrders::load(s, data, me);
-        b.open_row(data, me, &v, crate::house::buyer_orders::Tab::Overview);
+        b.open_row(data, me, &v, tab);
         b
     });
     sh.desk.bo_open_owed = !go;
@@ -252,12 +255,18 @@ pub(crate) fn buyer_order(sh: &mut Shell, instance: &str) -> Result<(), String> 
 
 fn home_order(sh: &mut Shell, a: &Act) -> Said {
     let i = a.arg("i")?;
+    let to_messages = a.opt("tab") == Some("messages");
+    if let Some(l) = a.opt("line").filter(|l| !l.is_empty()) {
+        sh.desk.post.line = l.to_string();
+        sh.desk.post.instance.clear();
+    }
     if sh.desk.addr.is_empty() {
         return Err("这一席还没有当前钥,身份目录里的页开不了".to_string());
     }
     if sh.desk.seat() == Seat::Buyer {
         sh.desk.tr.push(Step::HomeOrder, crate::house::mark::FEATURE_P8, i.clone());
-        return match buyer_order(sh, &i) {
+        let tab = if to_messages { crate::house::buyer_orders::Tab::Messages } else { crate::house::buyer_orders::Tab::Overview };
+        return match buyer_order_at(sh, &i, tab) {
             Ok(()) => Ok(format!("首页订单那一行 · {i}")),
             Err(e) if e == crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave) => Ok(e),
             Err(e) => Err(e),
@@ -265,7 +274,7 @@ fn home_order(sh: &mut Shell, a: &Act) -> Said {
     }
     sh.desk.tr.push(Step::HomeOrder, eravon_home::mark::FEATURE, i.clone());
     sh.go_page_now(Some(Page::Orders));
-    let go = sh.orders_open_row(i.clone());
+    let go = sh.orders_open_row_at(i.clone(), to_messages);
     sh.started(go)?;
     Ok(format!("首页订单那一行 · {i}"))
 }

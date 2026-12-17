@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "foreign": "ZIKARON",
- "foreignCommit": "186fdb92463a9314c08af1e36ac14e65a3040982",
+ "foreignCommit": "999ae6ab9a76f653b6ee738191e06e6068b3179b",
  "words": [
   [
    "zikaron",
@@ -222,6 +222,10 @@
   [
    "zikaron_together",
    "eravon_together"
+  ],
+  [
+   "ZIKARON_OWN_LICENCE_FILES",
+   "ERAVON_OWN_LICENCE_FILES"
   ]
  ],
  "files": [
@@ -2639,6 +2643,231 @@
    "component": "update-check",
    "home": "crates/app/tests/update_check.rs",
    "from": "crates/app/tests/update_check.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": "crates/eravon-chain/tests/named_facts.rs",
+   "from": "crates/zikaron-anchor/tests/named_facts.rs"
+  },
+  {
+   "component": "update-check",
+   "home": "crates/app/tests/checks_more/update_turn.rs",
+   "from": "crates/app/tests/checks_more/update_turn.rs"
+  },
+  {
+   "component": "tx-send",
+   "home": null,
+   "from": "crates/zikaron-send/tests/gate_unread.rs"
+  },
+  {
+   "component": "ui-kit",
+   "home": "crates/eravon-ui/tests/note_row.rs",
+   "from": "crates/zikaron-ui/tests/note_row.rs"
+  },
+  {
+   "component": "os-platform",
+   "home": "crates/eravon-os/src/msi.rs",
+   "from": "crates/zikaron-os/src/msi.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "packaging/windows/en-US.wxl",
+   "from": "packaging/windows/en-US.wxl"
+  },
+  {
+   "component": "packaging-release",
+   "home": null,
+   "from": "crates/app/src/zlibx.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/b64.rs",
+   "from": "crates/zikaron-kit/src/b64.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/badge.rs",
+   "from": "crates/zikaron-kit/src/badge.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/check.rs",
+   "from": "crates/zikaron-kit/src/check.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/doc.rs",
+   "from": "crates/zikaron-kit/src/doc.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/lib.rs",
+   "from": "crates/zikaron-kit/src/lib.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/src/tokens.rs",
+   "from": "crates/zikaron-kit/src/tokens.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/tests/kit_corners.rs",
+   "from": "crates/zikaron-kit/tests/kit_corners.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": "crates/eravon-recordkit/tests/v2_kit.rs",
+   "from": "crates/zikaron-kit/tests/v2_kit.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron-kit/Cargo.toml"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron-kit/NOTES.md"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron-kit/src/bin/zkk.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron-kit/src/bin/zkk2.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron-kit/tests/v2_notices.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/Cargo.toml"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/NOTES.md"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/audit.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/bin/zk1.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/bin/zk2.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/cryptox.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/entry.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/hexfmt.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/json.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/lib.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/tokens.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/v2/audit.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/v2/entry.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/v2/mod.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/src/v2/tokens.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/tests/corners.rs"
+  },
+  {
+   "component": "record-anchor",
+   "home": null,
+   "from": "crates/zikaron/tests/v2_core.rs"
+  },
+  {
+   "component": "os-platform",
+   "home": "crates/eravon-os/src/musl.rs",
+   "from": "crates/zikaron-os/src/musl.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "crates/eravon-pack/tests/headless.rs",
+   "from": "crates/zikaron-pack/tests/headless.rs"
+  },
+  {
+   "component": "packaging-release",
+   "home": "packaging/linux/build-server.sh",
+   "from": "packaging/linux/build-server.sh"
+  },
+  {
+   "component": "packaging-release",
+   "home": "packaging/linux/make_tgz.py",
+   "from": "packaging/linux/make_tgz.py"
+  },
+  {
+   "component": "durable-write",
+   "home": "crates/eravon-glue/tests/writer_lock.rs",
+   "from": "crates/zikaron-store/tests/writer_lock.rs"
+  },
+  {
+   "component": "sealed-layer",
+   "home": null,
+   "from": "crates/app/tests/headless_vault.rs"
+  },
+  {
+   "component": "transport",
+   "home": "crates/eravon-net/tests/sent.rs",
+   "from": "crates/zikaron-net/tests/sent.rs"
+  },
+  {
+   "component": "transport",
+   "home": "crates/eravon-net/tests/headed.rs",
+   "from": "crates/zikaron-net/tests/headed.rs"
   }
  ]
 }

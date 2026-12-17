@@ -26,10 +26,14 @@ pub enum Kind {
     Unwrap,
     Swap,
     Revoke,
+    Gasless,
+    Withdraw,
+    Prove,
+    Finalize,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 22] = [
         Kind::Pay,
         Kind::Open,
         Kind::Fee,
@@ -48,6 +52,10 @@ impl Kind {
         Kind::Unwrap,
         Kind::Swap,
         Kind::Revoke,
+        Kind::Gasless,
+        Kind::Withdraw,
+        Kind::Prove,
+        Kind::Finalize,
     ];
 
     pub const fn word(self) -> &'static str {
@@ -70,6 +78,10 @@ impl Kind {
             Kind::Unwrap => "unwrap",
             Kind::Swap => "swap",
             Kind::Revoke => "revoke",
+            Kind::Gasless => "gasless",
+            Kind::Withdraw => "withdraw",
+            Kind::Prove => "prove",
+            Kind::Finalize => "finalize",
         }
     }
 
@@ -132,7 +144,37 @@ pub fn post(
     }
 }
 
-fn facts(w: &Wire, hash: &str) -> R<Option<(u64, u64, u64, U256, u64, Option<u64>)>> {
+struct Facts {
+    block: u64,
+    status: u64,
+    gas_used: u64,
+    price: U256,
+    at: u64,
+    index: Option<u64>,
+    l1_fee: Option<U256>,
+}
+
+static OP_FAMILY: std::sync::Mutex<Vec<(u64, bool)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn op_family_known(chain: u64) -> Option<bool> {
+    OP_FAMILY.lock().ok()?.iter().find(|(c, _)| *c == chain).map(|(_, b)| *b)
+}
+
+pub fn op_family(w: &Wire) -> Option<bool> {
+    if let Some(b) = op_family_known(w.chain_id) {
+        return Some(b);
+    }
+    let at = a1::order::hex_of(&eravon_chain::send::DATA_FEE_ORACLE);
+    let b = a1::chain::has_code(&w.t, &w.table, &at).ok()?;
+    if let Ok(mut g) = OP_FAMILY.lock() {
+        g.push((w.chain_id, b));
+    }
+    Some(b)
+}
+
+pub const PARTIAL_SECS: u64 = 86_400;
+
+fn facts(w: &Wire, hash: &str) -> R<Option<Facts>> {
     use eravon_chain::seam;
     let r = eravon_chain::read::read_agreed(&w.t, &w.table, seam::M_GET_RECEIPT, vec![Out::S(hash.to_string())])?;
     if matches!(r.value, In::Null) {
@@ -146,7 +188,8 @@ fn facts(w: &Wire, hash: &str) -> R<Option<(u64, u64, u64, U256, u64, Option<u64
     let price = r.value.get("effectiveGasPrice").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d)).ok_or_else(shape)?;
     let hash_at = r.value.get("blockHash").and_then(|x| x.as_str()).map(str::to_string);
     let at = eravon_scan::scan::block_stamp_at(&w.t, &w.table, block, hash_at.as_deref()).map_err(|e| Fault::new(&e.name(), e.detail()))?;
-    Ok(Some((block, status, gas_used, price, at, q(&r.value, "transactionIndex"))))
+    let l1_fee = r.value.get("l1Fee").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d));
+    Ok(Some(Facts { block, status, gas_used, price, at, index: q(&r.value, "transactionIndex"), l1_fee }))
 }
 
 fn ahead_facts(w: &Wire, hashes: &[String]) {
@@ -163,9 +206,10 @@ fn ahead_facts(w: &Wire, hashes: &[String]) {
     eravon_scan::scan::ahead_stamps(&w.t, &w.table, &blocks);
 }
 
-fn fee_of(gas_used: u64, price: &U256) -> String {
+fn fee_of(gas_used: u64, price: &U256, l1_fee: Option<&U256>) -> String {
     let w = price.mul_wide(&U256::from_u64(gas_used));
-    U256([w.0[0], w.0[1], w.0[2], w.0[3]]).to_dec()
+    let exec = U256([w.0[0], w.0[1], w.0[2], w.0[3]]);
+    l1_fee.map_or(exec, |l1| exec.overflowing_add(l1).0).to_dec()
 }
 
 pub(crate) fn keep(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, tag: &Tag) -> R<()> {
@@ -177,7 +221,7 @@ pub(crate) fn keep(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, tag
 fn write(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, kind: &str, order: &str, token: &str, amount: &str) -> R<()> {
     let f = facts(w, hash).ok().flatten();
     let now = match &f {
-        Some(x) => x.4,
+        Some(x) => x.at,
         None => eravon_chain::clock::now(&w.t, &w.table)?.0.timestamp,
     };
     let s = |x: &str| x.to_string();
@@ -191,21 +235,55 @@ fn write(k: &Keep<'_>, w: &Wire, from: &str, to: &str, hash: &str, kind: &str, o
         (s("to"), to.to_ascii_lowercase()),
         (s("token"), token.to_ascii_lowercase()),
     ];
-    if let Some((block, status, gas_used, price, at, index)) = &f {
-        fields.push((s("at"), at.to_string()));
-        fields.push((s("block"), block.to_string()));
-        if let Some(i) = index {
+    if let Some(x) = &f {
+        fields.push((s("at"), x.at.to_string()));
+        fields.push((s("block"), x.block.to_string()));
+        if let Some(i) = x.index {
             fields.push((s(eravon_cli::deskops::receipts::TX_INDEX), i.to_string()));
         }
-        fields.push((s("fee"), fee_of(*gas_used, price)));
-        fields.push((s("gasPrice"), price.to_dec()));
-        fields.push((s("gasUsed"), gas_used.to_string()));
-        fields.push((s("status"), status.to_string()));
+        let whole = x.l1_fee.is_some() || op_family(w) == Some(false);
+        fields.push((s("fee"), fee_of(x.gas_used, &x.price, x.l1_fee.as_ref())));
+        fields.push((s(eravon_cli::deskops::receipts::FEE_WHOLE), whole.to_string()));
+        fields.push((s("gasPrice"), x.price.to_dec()));
+        fields.push((s("gasUsed"), x.gas_used.to_string()));
+        if let Some(l1) = &x.l1_fee {
+            fields.push((s(eravon_cli::deskops::receipts::L1_FEE), l1.to_dec()));
+        }
+        fields.push((s("status"), x.status.to_string()));
     }
     fields.sort();
     let st = open_write_waiting(k, now)?;
     st.init_identity(k.owner, now)?;
     st.put(k.owner, K::TxReceipt, &record_id(hash), &fields, &[], now)?;
+    Ok(())
+}
+
+pub fn write_gasless(data: &str, owner: &str, w: &Wire, tx: &str, f: &eravon_store::settings::Flow, solver: &str) -> R<()> {
+    let kept = |k: &str| f.kept(k).unwrap_or_default().to_string();
+    let now = eravon_chain::clock::now(&w.t, &w.table).map(|(c, _)| c.timestamp).unwrap_or(f.began);
+    let s = |x: &str| x.to_string();
+    let mut fields = vec![
+        (s("amount"), f.amount.clone()),
+        (s(CHAIN_ID), w.chain_id.to_string()),
+        (s("at"), now.to_string()),
+        (s("bought"), kept(crate::gasless::KEEP_BOUGHT)),
+        (s("fee"), s("0")),
+        (s(eravon_cli::deskops::receipts::FEE_WHOLE), s("true")),
+        (s("from"), solver.to_ascii_lowercase()),
+        (s("hash"), tx.to_ascii_lowercase()),
+        (s("kind"), s(Kind::Gasless.word())),
+        (s("order"), String::new()),
+        (s(eravon_cli::deskops::receipts::SERVICE_FEE), kept(crate::gasless::KEEP_SERVICE_FEE)),
+        (s("status"), s("1")),
+        (s("to"), f.key.clone()),
+        (s("token"), f.coin.clone()),
+        (s("uid"), kept(crate::gasless::KEEP_UID)),
+    ];
+    fields.sort();
+    let k = Keep { data, writer: "wallet", owner };
+    let st = open_write_waiting(&k, now)?;
+    st.init_identity(owner, now)?;
+    st.put(owner, K::TxReceipt, &record_id(tx), &fields, &[], now)?;
     Ok(())
 }
 
@@ -232,10 +310,19 @@ pub fn list_on(data: &str, owner: &str, chain: u64) -> R<Vec<Tx>> {
     eravon_cli::deskops::receipts::list_on(data, owner, Some(chain)).map_err(|s| Fault::new(s.name, s.detail))
 }
 
+pub fn again(t: &Tx, head: u64) -> bool {
+    t.fee_whole == Some(false) && head < t.at.saturating_add(PARTIAL_SECS)
+}
+
 pub fn fill(k: &Keep<'_>, w: &Wire) -> R<(usize, Option<Fault>)> {
     let mut n = 0;
     let mut refused: Option<Fault> = None;
-    let open: Vec<Tx> = list_on(k.data, k.owner, w.chain_id)?.into_iter().filter(|t| !t.settled()).collect();
+    let all = list_on(k.data, k.owner, w.chain_id)?;
+    if !all.is_empty() {
+        let _ = op_family(w);
+    }
+    let head = eravon_chain::clock::now(&w.t, &w.table).map(|(c, _)| c.timestamp).unwrap_or(0);
+    let open: Vec<Tx> = all.into_iter().filter(|t| !t.settled() || again(t, head)).collect();
     ahead_facts(w, &open.iter().map(|t| t.hash.clone()).collect::<Vec<_>>());
     for t in open {
         match facts(w, &t.hash) {
@@ -255,6 +342,15 @@ pub fn fill(k: &Keep<'_>, w: &Wire) -> R<(usize, Option<Fault>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fee_without_its_l1_part_is_read_again_only_for_a_day_of_chain_time() {
+        let t = |whole: Option<bool>, at: u64| Tx { id: String::new(), hash: String::new(), from: String::new(), to: String::new(), kind: String::new(), order: String::new(), token: String::new(), amount: String::new(), block: "1".into(), status: "1".into(), gas_used: "1".into(), gas_price: "1".into(), fee: "1".into(), at, chain: 10, tx_index: None, l1_fee: String::new(), fee_whole: whole, service_fee: String::new(), bought: String::new() };
+        assert!(again(&t(Some(false), 1_000), 1_000 + PARTIAL_SECS - 1), "a partial fee is read again while young");
+        assert!(!again(&t(Some(false), 1_000), 1_000 + PARTIAL_SECS), "victim: one with a single endpoint, whose wallet reads the same receipts on every refresh for good");
+        assert!(!again(&t(Some(true), 1_000), 1_000), "a whole fee is not read again");
+        assert!(!again(&t(None, 1_000), 1_000), "a row written before this version is not filled back");
+    }
 
     #[test]
     fn record_ids_fit_the_store_name_gate() {
@@ -334,10 +430,15 @@ mod tests {
             at: 0,
             chain: 1,
             tx_index: None,
+            l1_fee: String::new(),
+            fee_whole: None,
+            service_fee: String::new(),
+            bought: String::new(),
         };
         let v = vec![t("0xaa", "100"), t("0xaa", "23"), t("0xaa", ""), t("0xbb", "7")];
         assert_eq!(fee_total(&v, "0xAA"), Some(("123".into(), 2)));
         assert_eq!(fee_total(&v, "0xcc"), None);
-        assert_eq!(fee_of(21_000, &U256::from_u64(2)), "42000");
+        assert_eq!(fee_of(21_000, &U256::from_u64(2), None), "42000");
+        assert_eq!(fee_of(21_000, &U256::from_u64(2), Some(&U256::from_u64(5))), "42005", "victim: one on OP whose recorded fee leaves out the data fee paid to mainnet");
     }
 }

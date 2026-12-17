@@ -271,7 +271,7 @@ fn every_scroll_area_goes_in_through_the_librarys_scroll() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 3, "the scan reaches the app's three scroll areas");
+    assert_eq!(seen, 5, "the scan reaches the app's five scroll areas");
 }
 
 #[test]
@@ -368,6 +368,30 @@ fn exactly_one_place_starts_a_thread() {
         bare += code_only(&text).matches("thread::spawn").count();
     }
     assert_eq!((built, bare), (1, 0), "起线程只许一处(它在单飞那一问之后),且不用会崩的那一口");
+    for (name, text) in case_post_files() {
+        let t = code_only(&text);
+        assert!(!t.contains("thread::"), "the case post component starts no thread of its own: {name}");
+    }
+}
+
+fn case_post_files() -> Vec<(String, String)> {
+    fn walk(dir: &Path, out: &mut Vec<(String, String)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "bin") {
+                    walk(&p, out);
+                }
+            } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                out.push((p.display().to_string(), std::fs::read_to_string(&p).expect("a source file reads")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&src().join("../../eravon-casepost/src"), &mut out);
+    assert!(out.len() > 10, "the case post component's files are read");
+    out
 }
 
 #[test]
@@ -424,10 +448,27 @@ fn the_known_table_is_closed_and_each_member_has_a_sentence() {
     use app::fault::{translate, Known};
     let mut said: Vec<&str> = Vec::new();
     for k in Known::ALL {
-        let s = translate(k);
-        assert!(!s.is_empty(), "{} 没有人话", k.as_str());
-        assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
-        said.push(s);
+        let (zh, en) = translate(k);
+        for s in [zh, en] {
+            assert!(!s.is_empty(), "{} 没有人话", k.as_str());
+            assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
+            said.push(s);
+        }
+    }
+}
+
+#[test]
+fn an_english_fault_says_no_chinese_in_its_details() {
+    use app::fault::{Fault, Known};
+    let cjk = |s: &str| s.chars().any(|c| ('\u{3000}'..='\u{9fff}').contains(&c) || ('\u{ff00}'..='\u{ffef}').contains(&c));
+    for k in Known::ALL {
+        let (zh, en) = app::fault::translate(k);
+        assert!(!cjk(en), "{}: the English sentence holds Chinese: {en}", k.as_str());
+        assert!(cjk(zh), "{}: the Chinese sentence: {zh}", k.as_str());
+    }
+    for k in Known::ALL {
+        let s = app::lang::both_of(|| Fault::known(k, String::new()).evidence()).en;
+        assert!(!cjk(&s), "{}: an English window's details hold Chinese; victim: one who reads no Chinese: {s}", k.as_str());
     }
 }
 
@@ -473,7 +514,8 @@ fn there_is_no_system_keychain_interface_anywhere() {
         assert!(!hits(zh) && !hits(en), "话册 {k:?} 的人话还说钥匙串");
     }
     for k in app::fault::Known::ALL {
-        assert!(!hits(app::fault::translate(k)), "拒因 {} 的人话还说钥匙串", k.as_str());
+        let (zh, en) = app::fault::translate(k);
+        assert!(!hits(zh) && !hits(en), "拒因 {} 的人话还说钥匙串", k.as_str());
     }
     let platform = code_only(&read_src_file("platform.rs").expect("平台接口那一处"));
     assert_eq!(platform.matches("pub fn ask_path(").count(), 1, "选档框只此一处");
@@ -1007,7 +1049,7 @@ fn the_two_seats_carry_the_prototype_rails() {
     use app::nav::{count, rail};
     use app::roles::Role;
     set(Lang::Zh);
-    assert_eq!(count(Role::Author), 10);
+    assert_eq!(count(Role::Author), 9);
     assert_eq!(count(Role::Grantee), 8);
     let shape = |r: Role| -> Vec<(String, Vec<String>)> {
         rail(r)
@@ -1015,8 +1057,8 @@ fn the_two_seats_carry_the_prototype_rails() {
             .map(|g| (g.title.map(t).unwrap_or("").to_string(), g.items.iter().map(|i| t(i.name).to_string()).collect()))
             .collect()
     };
-    let want_author = vec![("", vec!["首页", "订单", "待上链", "商品", "判官与行会", "钱包", "付款方式", "地址簿", "导出", "通知"])];
-    let want_grantee = vec![("", vec!["首页", "订单", "待上链", "付款链接", "钱包", "地址簿", "导出", "通知"])];
+    let want_author = vec![("", vec!["首页", "订单", "商品", "判官与行会", "钱包", "地址簿", "导出", "待上链", "通知"])];
+    let want_grantee = vec![("", vec!["首页", "订单", "付款链接", "钱包", "地址簿", "导出", "待上链", "通知"])];
     let own = |w: Vec<(&str, Vec<&str>)>| -> Vec<(String, Vec<String>)> {
         w.into_iter().map(|(g, i)| (g.to_string(), i.into_iter().map(str::to_string).collect())).collect()
     };
@@ -2035,6 +2077,10 @@ fn every_fetched_byte_goes_through_the_one_tls_client() {
         assert!(!t.contains("rustls::"), "{name} 自己碰了 TLS");
         assert!(!t.contains("drive_trust_root"), "{name} calls the trust root reserved for the test driver");
     }
+    for (name, text) in case_post_files() {
+        let t = code_only(&text);
+        assert!(!t.contains("TcpStream") && !t.contains("TcpListener") && !t.contains("rustls::"), "the case post component opens no connection of its own, only through the transport's line: {name}");
+    }
     let net = code_only(&std::fs::read_to_string(src().join("../../eravon-net/src/lib.rs")).expect("读不出 eravon-net"));
     assert_eq!(net.matches("ClientConfig::builder").count(), 1, "TLS 配置只建一处");
 }
@@ -2731,6 +2777,8 @@ mod first_run;
 mod settled_kept;
 #[path = "checks_more/wiring_points.rs"]
 mod wiring_points;
+#[path = "checks_more/update_turn.rs"]
+mod update_turn;
 #[path = "checks_more/network_page.rs"]
 mod network_page;
 #[path = "checks_more/chain_pages.rs"]

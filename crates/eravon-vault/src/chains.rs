@@ -104,7 +104,7 @@ pub fn abilities(s: &Settings, chain: u64) -> Vec<(&'static str, Option<&'static
     let orders = (kind_of(s, chain) == Kind::Wallet).then_some(WHY_WALLET);
     let swap = k7::swap_at(chain).is_none().then_some(WHY_NO_SWAP);
     let usdc = k7::cctp_at(chain).is_none().then_some(WHY_NO_LANE);
-    let eth_in = (!k7::LANES.iter().any(|l| l.to == chain && l.coin.is_none() && l.way != k7::Way::Later)).then_some(WHY_NO_BRIDGE);
+    let eth_in = (!k7::LANES.iter().any(|l| l.to == chain && l.coin.is_none() && l.way != k7::Way::Withdraw)).then_some(WHY_NO_BRIDGE);
     vec![(CAN_ETH_IN, eth_in), (CAN_ORDERS, orders), (CAN_SWAP, swap), (CAN_USDC, usdc)]
 }
 
@@ -141,7 +141,7 @@ pub fn home_chain(s: &Settings) -> u64 {
 
 
 pub fn publish_chain(s: &Settings) -> u64 {
-    let w = k7::WRITE_DEFAULT.chain_id;
+    let w = if s.test_mode() { k7::TEST_WRITE_DEFAULT.chain_id } else { k7::WRITE_DEFAULT.chain_id };
     if s.chain(w).is_some() { w } else { home_chain(s) }
 }
 
@@ -199,6 +199,9 @@ fn cells_of(m: Measured) -> Option<Value> {
 }
 
 fn settle(s: &mut Settings, mut map: std::collections::BTreeMap<u64, Measured>) {
+    for c in s.chains.iter_mut() {
+        crate::own::seed_log_indexes(c);
+    }
     map.retain(|chain, _| s.chains.iter().any(|c| c.chain_id == *chain));
     let members: Vec<(String, Value)> = map.into_iter().filter_map(|(chain, m)| Some((chain.to_string(), cells_of(m)?))).collect();
     s.extra.retain(|(k, _)| k != OWN);
@@ -232,6 +235,12 @@ pub fn settle_one(s: &mut Settings, chain: u64, m: Measured) {
 pub fn remove(s: &mut Settings, chain: u64) {
     let map = kept(s);
     s.chains.retain(|c| c.chain_id != chain);
+    settle(s, map);
+}
+
+pub fn none(s: &mut Settings) {
+    let map = kept(s);
+    s.chains.clear();
     settle(s, map);
 }
 
@@ -285,7 +294,7 @@ pub fn lay_factory(s: &mut Settings, testing: bool) {
     let fresh = s.testing || !s.chains.iter().any(|c| !c.nodes.is_empty() || !c.rest.is_empty());
     let map = kept(s);
     let rows = k7::factory_set(testing).iter().filter(|n| fresh || n.kind.trades());
-    let mut records: Vec<Chain> = rows.map(|n| Chain { rest: s.chain(n.chain_id).map(|c| c.rest.clone()).unwrap_or_default(), ..factory(n) }).collect();
+    let mut records: Vec<Chain> = rows.map(|n| kept_columns(s, factory(n))).collect();
     if !testing {
         let kept_wallets: Vec<Chain> = s.chains.iter().filter(|c| kind_of(s, c.chain_id) == Kind::Wallet && !records.iter().any(|r| r.chain_id == c.chain_id)).cloned().collect();
         records.extend(kept_wallets);
@@ -295,14 +304,48 @@ pub fn lay_factory(s: &mut Settings, testing: bool) {
     s.testing = testing;
 }
 
+pub fn fill_log_indexes(s: &mut Settings) -> bool {
+    let mut changed = false;
+    for c in s.chains.iter_mut() {
+        changed |= crate::own::seed_log_indexes(c);
+        let floor = k7::network_of(c.chain_id).filter(|_| eravon_chain::deploy::preset_registry(c.chain_id, &c.registry)).map_or(0, |n| n.lowest_block());
+        if c.from_block == 0 && floor > 0 {
+            c.from_block = floor;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn kept_columns(s: &Settings, fresh: Chain) -> Chain {
+    match s.chain(fresh.chain_id) {
+        Some(c) => Chain { rest: c.rest.clone(), log_indexes: c.log_indexes.clone(), log_indexes_seeded: c.log_indexes_seeded.clone(), ..fresh },
+        None => fresh,
+    }
+}
+
 pub fn lay(s: &mut Settings, ground: Ground, testing: bool) {
     let Ground::On(id) = ground else { return lay_factory(s, testing) };
+    if testing {
+        return lay_factory(s, true);
+    }
     if let Some(n) = k7::trade_network_of(id) {
         let rest = home_record(s).map(|c| c.rest.clone()).unwrap_or_default();
         let c = s.chain(id).cloned().unwrap_or(Chain { rest, ..factory(&n) });
         only(s, c);
     }
     s.testing = testing;
+}
+
+pub fn fill_test_set(s: &mut Settings) -> bool {
+    if !s.testing || s.chains.is_empty() || !s.chains.iter().all(|c| k7::factory_set(true).iter().any(|n| n.chain_id == c.chain_id)) {
+        return false;
+    }
+    let missing: Vec<Network> = k7::factory_set(true).iter().filter(|n| s.chain(n.chain_id).is_none()).copied().collect();
+    for n in &missing {
+        put(s, factory(n), Measured::default());
+    }
+    !missing.is_empty()
 }
 
 pub fn is_factory_set(s: &Settings, testing: bool) -> bool {
@@ -337,6 +380,7 @@ pub enum Refused {
     Rest(String),
     TestMode,
     Listed(u64),
+    Preset(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -435,6 +479,12 @@ fn wallet_asked(cells: &[String], chain_id: u64) -> Result<Asked, Refused> {
 }
 
 pub fn asked_of(cells: &[String]) -> Result<Asked, Refused> {
+    if let Some(n) = cell(cells, CELL_CHAIN).parse::<u64>().ok().and_then(k7::network_of) {
+        let form = if cells.len() == WALLET_CELLS { Kind::Wallet } else { Kind::Trade };
+        if Kind::of_preset(&n) != form {
+            return Err(Refused::Preset(n.chain_id));
+        }
+    }
     let missing = wanted(cells);
     if !missing.is_empty() {
         return Err(Refused::Missing(missing));
@@ -551,8 +601,9 @@ pub fn here_on(data: &str, me: &str, chain: u64) -> Here {
         match t {
             Ok(Some(t)) => {
                 let on: Vec<_> = t.live_flows().filter(|f| f.from == chain || f.to == chain).collect();
-                h.approved |= on.iter().any(|f| f.kind == eravon_literals::constants::FLOW_SWAP);
-                h.flowing |= on.iter().any(|f| f.kind != eravon_literals::constants::FLOW_SWAP);
+                let swap = |f: &&&eravon_store::settings::Flow| eravon_literals::constants::FlowKind::of(&f.kind) == Some(eravon_literals::constants::FlowKind::Swap);
+                h.approved |= on.iter().any(|f| swap(&f));
+                h.flowing |= on.iter().any(|f| !swap(&f));
             }
             Ok(None) => {}
             Err(()) => h.unread = true,
@@ -564,6 +615,7 @@ pub fn here_on(data: &str, me: &str, chain: u64) -> Here {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
     NotAdded,
+    TestMode,
     Only,
     Orders(usize),
     Selling(usize),
@@ -579,6 +631,7 @@ impl Kept {
     pub const fn word(self) -> &'static str {
         match self {
             Kept::NotAdded => "not-added",
+            Kept::TestMode => "test-mode",
             Kept::Only => "only-chain",
             Kept::Orders(_) => "orders",
             Kept::Selling(_) => "selling",
@@ -593,6 +646,9 @@ impl Kept {
 }
 
 pub fn removable(s: &Settings, chain: u64, here: Here, left: Option<Left>) -> Result<(), Kept> {
+    if s.test_mode() && k7::network_of(chain).is_some_and(|n| n.kind == k7::PresetKind::Test) {
+        return Err(Kept::TestMode);
+    }
     if s.chain(chain).is_none() {
         return Err(Kept::NotAdded);
     }
@@ -627,6 +683,33 @@ pub fn removable(s: &Settings, chain: u64, here: Here, left: Option<Left>) -> Re
         Some(true) => Err(Kept::Owed),
         Some(false) => Ok(()),
     }
+}
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unhomed {
+    TestMode,
+    NotAdded(u64),
+    Wallet(u64),
+}
+
+pub fn set_home(s: &mut Settings, chain: u64) -> Result<bool, Unhomed> {
+    if s.test_mode() {
+        return Err(Unhomed::TestMode);
+    }
+    let Some(from) = s.chains.iter().position(|c| c.chain_id == chain) else { return Err(Unhomed::NotAdded(chain)) };
+    if is_wallet(s, chain) {
+        return Err(Unhomed::Wallet(chain));
+    }
+    let at = s.chains.iter().position(|c| kind_of(s, c.chain_id) == Kind::Trade).unwrap_or(from);
+    if at == from {
+        return Ok(false);
+    }
+    let map = kept(s);
+    let c = s.chains.remove(from);
+    s.chains.insert(at, c);
+    settle(s, map);
+    Ok(true)
 }
 
 
@@ -757,12 +840,12 @@ mod tests {
     }
 
     #[test]
-    fn a_home_laid_out_by_the_factory_stands_on_mainnet_then_op_or_on_sepolia_alone_when_testing() {
+    fn a_home_laid_out_by_the_factory_stands_on_mainnet_then_op_or_on_the_two_test_chains_when_testing() {
         let mut s = Settings::default();
         only(&mut s, custom(4242));
         assert!(!is_factory_set(&s, false));
         lay_factory(&mut s, false);
-        assert_eq!(s.chains.iter().map(|c| (c.chain_id, c.nodes.len())).collect::<Vec<_>>(), vec![(1, 3), (10, 3)], "a home that already had its own chain is laid trade chains only: no wallet chain added on a second run");
+        assert_eq!(s.chains.iter().map(|c| (c.chain_id, c.nodes.len())).collect::<Vec<_>>(), vec![(1, 3), (10, 3), (8453, 3)], "a home that already had its own chain is laid trade chains only: no wallet chain added on a second run");
         let mut fresh = Settings::default();
         lay_factory(&mut fresh, false);
         assert_eq!(fresh.chains.iter().map(|c| (c.chain_id, c.nodes.len())).collect::<Vec<_>>(), vec![(1, 3), (10, 3), (8453, 3)], "victim: a new home whose routes land on different chains, or that lacks Base");
@@ -773,8 +856,13 @@ mod tests {
         put(&mut s, factory(&k7::NETWORK_MAINNET), Measured::default());
         assert!(is_factory_set(&s, false), "victim: one who removed the mainnet and added it back, whose home a second wizard run would turn round");
         lay_factory(&mut s, true);
-        assert_eq!(s.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), vec![11_155_111]);
+        assert_eq!(s.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420]);
         assert!(s.testing && is_factory_set(&s, true));
+        for asked in [11_155_111, 11_155_420] {
+            let mut t = Settings::default();
+            lay(&mut t, Ground::On(asked), true);
+            assert_eq!((all_chains(&t), t.testing), (vec![11_155_111, 11_155_420], true), "victim: one who named either test chain and got a test home on one of them");
+        }
         assert_eq!((Ground::of(None), Ground::of(Some(10))), (Ground::Factory, Ground::On(10)));
     }
 
@@ -782,16 +870,15 @@ mod tests {
     fn a_second_wizard_run_changes_the_trade_chains_only_and_keeps_the_wallet_chains_as_they_stand() {
         let mut s = Settings::default();
         lay_factory(&mut s, false);
-        remove(&mut s, 8453);
         put(&mut s, factory(&k7::NETWORK_ARBITRUM), Measured::default());
         put(&mut s, custom(59_144), Measured { wallet: true, ..Measured::default() });
-        assert!(is_factory_set(&s, false), "victim: one who removed Base and added Arbitrum, whose home a second run would turn round");
+        assert!(is_factory_set(&s, false), "victim: one who added Arbitrum, whose home a second run would turn round");
         lay_factory(&mut s, false);
-        assert_eq!(all_chains(&s), vec![1, 10, 42_161, 59_144], "victim: one whose removed Base comes back, or whose own wallet chain is thrown out, on a second run");
-        lay(&mut s, Ground::On(8453), false);
-        assert_eq!(all_chains(&s), vec![1, 10, 42_161, 59_144], "a wallet chain is never a home alone");
+        assert_eq!(all_chains(&s), vec![1, 10, 8453, 42_161, 59_144], "victim: one whose own wallet chains are thrown out on a second run");
+        lay(&mut s, Ground::On(42_161), false);
+        assert_eq!(all_chains(&s), vec![1, 10, 8453, 42_161, 59_144], "a wallet chain is never a home alone");
         lay_factory(&mut s, true);
-        assert_eq!(all_chains(&s), vec![11_155_111], "a test home stands on Sepolia alone");
+        assert_eq!(all_chains(&s), vec![11_155_111, 11_155_420], "a test home stands on Sepolia and OP Sepolia");
     }
 
     #[test]
@@ -800,33 +887,33 @@ mod tests {
         lay_factory(&mut s, false);
         put(&mut s, custom(59_144), Measured { wallet: true, block_ms: Some(2_000), guild_lane: None });
         put(&mut s, custom(4_242), Measured::default());
-        assert_eq!((kind_of(&s, 1), kind_of(&s, 10), kind_of(&s, 8453), kind_of(&s, 42_161)), (Kind::Trade, Kind::Trade, Kind::Wallet, Kind::Wallet), "the preset rows carry their kind");
+        assert_eq!((kind_of(&s, 1), kind_of(&s, 10), kind_of(&s, 8453), kind_of(&s, 42_161)), (Kind::Trade, Kind::Trade, Kind::Trade, Kind::Wallet), "the preset rows carry their kind");
         assert_eq!((kind_of(&s, 59_144), kind_of(&s, 4_242)), (Kind::Wallet, Kind::Trade), "a custom chain is a trade chain unless its own cell says wallet");
-        assert_eq!((trade_chains(&s), wallet_chains(&s)), (vec![1, 10, 4_242], vec![8453, 59_144]));
+        assert_eq!((trade_chains(&s), wallet_chains(&s)), (vec![1, 10, 8453, 4_242], vec![59_144]));
         assert_eq!(record(&s, 59_144).map(|r| (r.kind(), r.block_ms(), r.guild_lane())), Some((Kind::Wallet, Some(2_000), false)));
         let mut w = Settings::default();
         only(&mut w, custom(4_242));
-        put(&mut w, factory(&k7::NETWORK_BASE), Measured::default());
+        put(&mut w, factory(&k7::NETWORK_ARBITRUM), Measured::default());
         remove(&mut w, 4_242);
         put(&mut w, factory(&k7::NETWORK_OP), Measured::default());
-        assert_eq!((all_chains(&w), home_chain(&w)), (vec![8453, 10], 10), "victim: one whose first trade chain is gone and whose home chain would be Base");
-        assert_eq!(removable(&w, 10, Here::default(), Some(Left { owed: Some(false), ..Left::default() })), Err(Kept::Only), "victim: one left with Base alone, a home with no chain to sell or buy on");
-        assert_eq!(removable(&w, 8453, Here::default(), None), Ok(()), "a wallet chain is removed with nothing read of orders, sales or money owed");
-        assert_eq!(removable(&w, 8453, Here { flowing: true, ..Here::default() }, None), Err(Kept::Flowing));
-        assert_eq!(removable(&w, 8453, Here { approved: true, ..Here::default() }, None), Err(Kept::Approved));
-        assert_eq!(removable(&w, 8453, Here { unread: true, ..Here::default() }, None), Err(Kept::Records));
-        assert!(is_wallet(&w, 8453) && !is_wallet(&w, 10));
-        assert_eq!((wallet_presets_left(&w).iter().map(|n| n.chain_id).collect::<Vec<_>>(), presets_left(&w).iter().map(|n| n.chain_id).collect::<Vec<_>>()), (vec![42_161], vec![1]), "each sheet offers its own kind not yet added");
+        assert_eq!((all_chains(&w), home_chain(&w)), (vec![42_161, 10], 10), "victim: one whose first trade chain is gone and whose home chain would be Arbitrum");
+        assert_eq!(removable(&w, 10, Here::default(), Some(Left { owed: Some(false), ..Left::default() })), Err(Kept::Only), "victim: one left with Arbitrum alone, a home with no chain to sell or buy on");
+        assert_eq!(removable(&w, 42_161, Here::default(), None), Ok(()), "a wallet chain is removed with nothing read of orders, sales or money owed");
+        assert_eq!(removable(&w, 42_161, Here { flowing: true, ..Here::default() }, None), Err(Kept::Flowing));
+        assert_eq!(removable(&w, 42_161, Here { approved: true, ..Here::default() }, None), Err(Kept::Approved));
+        assert_eq!(removable(&w, 42_161, Here { unread: true, ..Here::default() }, None), Err(Kept::Records));
+        assert!(is_wallet(&w, 42_161) && !is_wallet(&w, 10) && !is_wallet(&w, 8453));
+        assert_eq!((wallet_presets_left(&w).iter().map(|n| n.chain_id).collect::<Vec<_>>(), presets_left(&w).iter().map(|n| n.chain_id).collect::<Vec<_>>()), (vec![], vec![1, 8453]), "each sheet offers its own kind not yet added");
         w.testing = true;
         assert!(wallet_presets_left(&w).is_empty(), "a test home adds no chain");
     }
 
     #[test]
     fn a_wallet_sheet_wants_no_contracts_and_no_start_block_and_reads_its_coins() {
-        let base = of_wallet_cells(&k7::NETWORK_BASE);
-        assert_eq!(sheet_kind(&base), Kind::Wallet);
-        let a = asked_of(&base).expect("the Base sheet");
-        assert_eq!((a.kind, a.chain.chain_id, a.chain.nodes.len(), a.coins.len()), (Kind::Wallet, 8453, 3, 5), "Base with its three nodes and five preset coins");
+        let arb = of_wallet_cells(&k7::NETWORK_ARBITRUM);
+        assert_eq!(sheet_kind(&arb), Kind::Wallet);
+        let a = asked_of(&arb).expect("the Arbitrum sheet");
+        assert_eq!((a.kind, a.chain.chain_id, a.chain.nodes.len()), (Kind::Wallet, 42_161, 3), "Arbitrum with its three nodes and its preset coins");
         let mut c = blank_wallet_cells();
         c[CELL_CHAIN] = "59144".into();
         c[CELL_NAME] = "Linea".into();
@@ -845,16 +932,16 @@ mod tests {
         let mut s = Settings::default();
         only(&mut s, factory(&k7::NETWORK_MAINNET));
         assert_eq!(publish_chain(&s), 1, "no OP in the home: publish on the home chain");
-        assert_eq!(presets_left(&s).iter().map(|n| n.chain_id).collect::<Vec<_>>(), vec![10], "victim: a home made before OP that cannot add it from a preset");
+        assert_eq!(presets_left(&s).iter().map(|n| n.chain_id).collect::<Vec<_>>(), vec![10, 8453], "victim: a home made before OP that cannot add it from a preset");
         put(&mut s, factory(&k7::NETWORK_OP), Measured::default());
         assert_eq!((home_chain(&s), publish_chain(&s)), (1, 10), "victim: a seller whose new goods land on the mainnet's gas when OP is there");
-        assert!(presets_left(&s).is_empty(), "both there: the sheet offers custom alone");
+        put(&mut s, factory(&k7::NETWORK_BASE), Measured::default());
+        assert!(presets_left(&s).is_empty(), "all three there: the sheet offers custom alone");
         remove(&mut s, 1);
         assert_eq!(presets_left(&s).iter().map(|n| n.chain_id).collect::<Vec<_>>(), vec![1], "victim: one who removed the mainnet and wants it back");
         let mut t = Settings::default();
-        only(&mut t, factory(&k7::NETWORK_SEPOLIA));
-        t.testing = true;
-        assert_eq!(publish_chain(&t), 11_155_111);
+        lay_factory(&mut t, true);
+        assert_eq!((home_chain(&t), publish_chain(&t)), (11_155_111, 11_155_420), "victim: a test seller whose goods go to Sepolia's gas, where a home publishes to the L2");
         assert!(presets_left(&t).is_empty(), "a test home is offered no factory chain");
     }
 
@@ -885,6 +972,57 @@ mod tests {
         only(&mut t, factory(&k7::NETWORK_SEPOLIA));
         t.testing = true;
         assert_eq!(open_on(&t, 11_155_111), Ok(()));
-        assert_eq!(open_on(&t, 1), Err(Closed::TestMode(1)), "a test home stays on its one chain");
+        assert_eq!(open_on(&t, 1), Err(Closed::TestMode(1)), "a test home stays on its test chains");
+    }
+
+    #[test]
+    fn a_test_home_neither_adds_nor_removes_nor_moves_its_home_and_names_test_mode_each_time() {
+        let mut t = Settings::default();
+        lay_factory(&mut t, true);
+        let free = Some(Left { orders: 0, selling: 0, owed: Some(false), rotating: false });
+        for c in [11_155_111, 11_155_420] {
+            assert_eq!(removable(&t, c, Here::default(), free), Err(Kept::TestMode), "victim: one whose test home would lose a chain it can never add back");
+            assert_eq!(set_home(&mut t.clone(), c), Err(Unhomed::TestMode));
+        }
+        assert_eq!(may_add(&t, 4242), Err(Refused::TestMode));
+        assert_eq!(Kept::TestMode.word(), "test-mode");
+    }
+
+    #[test]
+    fn the_home_chain_is_set_to_a_trade_chain_in_its_place_and_wallet_rows_stay_where_they_were() {
+        let mut s = Settings::default();
+        lay_factory(&mut s, false);
+        assert_eq!(set_home(&mut s, 1), Ok(false), "already the home chain: said done, nothing moves");
+        assert_eq!(set_home(&mut s, 10), Ok(true));
+        assert_eq!((all_chains(&s), home_chain(&s), publish_chain(&s)), (vec![10, 1, 8453], 10, 10), "victim: one who set OP as home and still had the command line write to the mainnet");
+        let mut w = Settings::default();
+        only(&mut w, factory(&k7::NETWORK_ARBITRUM));
+        put(&mut w, factory(&k7::NETWORK_MAINNET), Measured::default());
+        put(&mut w, custom(4242), Measured::default());
+        assert_eq!(set_home(&mut w, 4242), Ok(true));
+        assert_eq!((all_chains(&w), home_chain(&w)), (vec![42_161, 4242, 1], 4242), "the wallet row keeps its place; the trade chain takes the first trade place");
+        assert_eq!(record(&w, 4242).map(|r| r.chain.from_block), Some(40), "a custom chain keeps its cells when it moves");
+        assert_eq!(set_home(&mut w, 42_161), Err(Unhomed::Wallet(42_161)), "victim: one whose home chain would be a wallet chain he cannot order on");
+        assert_eq!(set_home(&mut w, 77), Err(Unhomed::NotAdded(77)));
+        assert_eq!(publish_chain(&w), 4242, "no OP in this home: publishing follows the home chain, as before");
+    }
+
+    #[test]
+    fn an_old_test_home_on_sepolia_alone_is_filled_with_op_sepolia_and_keeps_its_own_rows() {
+        let mut old = Settings::default();
+        only(&mut old, Chain { nodes: vec!["http://127.0.0.1:8545".into()], ..factory(&k7::NETWORK_SEPOLIA) });
+        old.testing = true;
+        assert!(fill_test_set(&mut old), "victim: an old test home that stays on one chain and can never add the second");
+        assert_eq!(all_chains(&old), vec![11_155_111, 11_155_420]);
+        assert_eq!(old.chain(11_155_111).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:8545".to_string()]), "victim: a driver whose Sepolia row points at its own node, flushed back to the factory");
+        assert_eq!(old.chain(11_155_420).map(|c| c.nodes.len()), Some(3), "the row filled is the factory's");
+        assert!(!fill_test_set(&mut old), "filled once");
+        let mut plain = Settings::default();
+        only(&mut plain, factory(&k7::NETWORK_SEPOLIA));
+        assert!(!fill_test_set(&mut plain) && all_chains(&plain) == vec![11_155_111], "a home on Sepolia not in test mode is not a test home");
+        let mut local = Settings::default();
+        only(&mut local, custom(31_337));
+        local.testing = true;
+        assert!(!fill_test_set(&mut local), "victim: a driver's test home on a local chain reading public OP Sepolia nodes");
     }
 }

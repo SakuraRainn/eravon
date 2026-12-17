@@ -14,6 +14,7 @@ pub const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon
 pub struct Heard {
     pub turned: Mutex<Vec<String>>,
     pub opened: Mutex<Vec<String>>,
+    pub installed: Mutex<Vec<String>>,
     pub woke: Mutex<usize>,
 }
 
@@ -29,6 +30,10 @@ impl Listener for Heard {
     }
     fn open_external(&self, url: String) -> Option<String> {
         self.opened.lock().unwrap().push(url);
+        None
+    }
+    fn install_package(&self, path: String) -> Option<String> {
+        self.installed.lock().unwrap().push(path);
         None
     }
 }

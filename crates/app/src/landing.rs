@@ -49,7 +49,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 129] = [
+pub const TABLE: [Landing; 132] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     row(Kind::Keystore, TOAST, SAID),
@@ -88,6 +88,8 @@ pub const TABLE: [Landing; 129] = [
     row(Kind::Flows, QUIET, SAID),
     row(Kind::UpdateCheck, QUIET, SAID),
     row(Kind::UpdateFetch, QUIET, SAID),
+    row(Kind::Post, QUIET, SAID),
+    row(Kind::Migrate, TOAST, SAID),
     row(Kind::GoodsSave, QUIET, SAID),
     row(Kind::GoodsPublish, QUIET, SAID),
     row(Kind::GoodsFees, QUIET, SAID),
@@ -161,6 +163,7 @@ pub const TABLE: [Landing; 129] = [
     row(Kind::WalletSwap, QUIET, SAID),
     row(Kind::WalletWrap, QUIET, SAID),
     row(Kind::WalletRevoke, QUIET, SAID),
+    row(Kind::WalletSwapCancel, QUIET, SAID),
     row(Kind::SettingsGas, QUIET, SAID),
     row(Kind::SettingsCompanyCheck, QUIET, SAID),
     row(Kind::SettingsCompany, QUIET, SAID),

@@ -12,7 +12,8 @@ fn a_rerun_asks_about_what_was_sent_before_signing_anything_new() {
     let n = node();
     n.set(Scene { refuse: true, ..Scene::default() });
     let r = h.send(&n);
-    assert_eq!((r.code, r.get("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.text);
+    assert_eq!((r.code, r.get("reason")), (1, "E_SEND_REFUSED".to_string()), "{}", r.text);
+    assert!(r.get("detail").contains("insufficient funds"), "each node's own words: {}", r.text);
     let first = n.hash(0);
     assert_eq!(r.get("tx"), first, "the broadcast's trouble carries the hash");
     let mut tx1 = [0u8; 32];
@@ -49,7 +50,7 @@ fn a_void_then_a_send_refused_again_answers_with_the_new_hash() {
     n.set(Scene { refuse: true, latest: 1, pending: Some(1), ..Scene::default() });
     let r = h.send(&n);
     let second = n.hash(1);
-    assert_eq!((r.code, r.get("reason"), r.get("tx")), (4, "E_UNREACHABLE".to_string(), second), "{}", r.text);
+    assert_eq!((r.code, r.get("reason"), r.get("tx")), (1, "E_SEND_REFUSED".to_string(), second), "{}", r.text);
     assert_eq!(recorded(&h.record()).len(), 1);
 }
 
@@ -247,7 +248,7 @@ fn a_data_folder_named_holds_what_is_sent_and_the_home_is_left_alone() {
     let r = h.send_where(&n, |c| {
         c.env(eravon_os::DATA_VAR, &d);
     });
-    assert_eq!((r.code, r.get("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.text);
+    assert_eq!((r.code, r.get("reason")), (1, "E_SEND_REFUSED".to_string()), "{}", r.text);
     assert_eq!(n.broadcasts(), 1, "sent");
     assert_eq!(recorded(&h.record_in(&eravon_os::machine_default(&d, true))).len(), 1, "landed in the named folder, made where it was not");
     assert_eq!(tree(&h.home), before, "the system's place for this home: not a byte");
@@ -322,7 +323,47 @@ fn no_home_with_a_data_folder_named_sends_and_keeps_its_record_there() {
     let r = h.send_where(&n, |c| {
         c.env_remove(eravon_os::HOME_VAR).env(eravon_os::DATA_VAR, &d);
     });
-    assert_eq!((r.code, r.get("reason")), (4, "E_UNREACHABLE".to_string()), "{} {}", r.text, r.err);
+    assert_eq!((r.code, r.get("reason")), (1, "E_SEND_REFUSED".to_string()), "{} {}", r.text, r.err);
     assert_eq!(n.broadcasts(), 1, "sent: the home is not asked");
     assert_eq!(recorded(&h.record_in(&eravon_os::machine_default(&d, true))).len(), 1, "kept in the named folder");
 }
+
+#[test]
+fn every_node_refusing_the_transaction_itself_is_a_named_refusal_and_one_that_takes_it_sends_it() {
+    let h = Home::new("two-refuse");
+    let (a, b) = (node(), node());
+    a.set(Scene { refuse: true, ..Scene::default() });
+    b.set(Scene { refuse: true, ..Scene::default() });
+    let both = |h: &Home| {
+        let mut args = h.send_args(&a);
+        let at = args.iter().position(|x| *x == a.url.as_str()).expect("the first node") + 1;
+        args.splice(at..at, ["--endpoint", b.url.as_str()]);
+        h.run(&args, |_| {})
+    };
+    let r = both(&h);
+    assert_eq!((r.code, r.get("reason")), (1, "E_SEND_REFUSED".to_string()), "victim: one whose every node refused the transaction itself, told it is unknown: {}", r.text);
+    assert_eq!(r.get("detail").matches("insufficient funds").count(), 2, "each node's own words: {}", r.text);
+    assert!(!r.get("tx").is_empty() && recorded(&h.record()).len() == 1, "the transaction named and its record kept: {}", r.text);
+    b.set(Scene::default());
+    let r = both(&h);
+    assert_ne!(r.get("reason"), "E_SEND_REFUSED", "one node took it: not a refusal: {}", r.text);
+}
+
+#[test]
+fn a_run_again_after_a_refusal_signs_with_the_gas_limit_given_now() {
+    let h = Home::new("refused-gas");
+    let n = node();
+    n.set(Scene { refuse: true, ..Scene::default() });
+    let r = h.send(&n);
+    assert_eq!(r.get("reason"), "E_SEND_REFUSED", "{}", r.text);
+    n.set(Scene { latest: 0, pending: Some(0), ..Scene::default() });
+    let mut args = h.send_args(&n);
+    args.extend(["--gas-limit", "90000"]);
+    let r = h.run(&args, |_| {});
+    let raw = n.raws.lock().unwrap_or_else(|e| e.into_inner()).last().cloned().expect("a second broadcast");
+    let Some(eravon_chain::rlp::Item::List(items)) = eravon_chain::rlp::decode_all(&raw[1..]) else { panic!("a typed transaction") };
+    let Some(eravon_chain::rlp::Item::Bytes(g)) = items.get(4) else { panic!("its gas limit") };
+    let gas = g.iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
+    assert_eq!(gas, 90_000, "victim: one refused for gas too low who raised it and was refused again for the same cause: {}", r.text);
+}
+

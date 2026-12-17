@@ -207,8 +207,6 @@ fn the_two_languages_carry_the_same_key_set() {
     app::lang::set(app::lang::Lang::Zh);
 }
 
-
-
 const CLICKABLE: [&str; 22] = [
     "key::key(",
     "key::Key::new(",
@@ -354,7 +352,7 @@ fn a_candidates_choosability_is_decided_in_one_place() {
     assert!(verify.contains("candidates: eravon_pay::check::candidates_on,"), "the window's reading is the shared one");
     let cands = body_of(&paypage, "pub fn candidates(").expect("paypage::candidates");
     assert!(cands.contains("quote_bytes_of(&held.0.chain(), &held.1, n)") && !cands.contains("judge::open") && !cands.contains("guild::open"), "the candidate reading is the act's seat, nothing compared a second time");
-    let spelled: Vec<String> = shipped().into_iter().filter(|(n, c)| n != "app/src/house/refusal.rs" && c.contains("\"E_ACT_JUDGE_AMANAH\"")).map(|(n, _)| n).collect();
+    let spelled: Vec<String> = shipped().into_iter().filter(|(n, c)| n != "app/src/house/refusal.rs" && n != "eravon-cli/src/codes_own.rs" && c.contains("\"E_ACT_JUDGE_AMANAH\"")).map(|(n, _)| n).collect();
     assert_eq!(spelled, vec!["eravon-cands/src/act.rs".to_string()], "the judge's law word is compared in the act alone");
     let act = code_only(&read_src_file("eravon-cands/src/act.rs").expect("读得出"));
     assert_eq!(callers(&act, "offered("), vec!["named".to_string()], "the seat's named judge asks it");
@@ -562,5 +560,32 @@ fn the_about_icon_is_the_master_made_smaller_byte_for_byte() {
     assert!(app::about::ICON == made.as_slice(), "assets/icon-256.rgba is the master made smaller (make it again: release icon)");
     for (x, y) in [(0, 0), (255, 0), (0, 255), (255, 255)] {
         assert_eq!(made[(y * 256 + x) * 4 + 3], 0, "the corner ({x}, {y}) is transparent");
+    }
+}
+
+#[test]
+fn each_readme_lists_the_newest_document_of_every_specification_the_base_lock_pins() {
+    let root = crates().join("..");
+    let lock = std::fs::read_to_string(root.join("BASE-LOCK.json")).expect("the base lock reads");
+    let mut newest: Vec<(String, u64)> = Vec::new();
+    for piece in lock.split("\"docs/").skip(1) {
+        let file: String = piece.chars().take_while(|c| *c != '"').collect();
+        let Some(stem) = file.strip_suffix(".md") else { continue };
+        let Some((name, n)) = stem.rsplit_once("-v") else { continue };
+        let Ok(n) = n.parse::<u64>() else { continue };
+        match newest.iter_mut().find(|(x, _)| x == name) {
+            Some((_, m)) => *m = (*m).max(n),
+            None => newest.push((name.to_string(), n)),
+        }
+    }
+    assert!(newest.iter().any(|(n, _)| n == "eravon-standard") && newest.len() >= 9, "the lock names the specifications: {newest:?}");
+    for readme in ["README.md", "README.en.md"] {
+        let text = std::fs::read_to_string(root.join(readme)).expect("a readme reads");
+        let table: Vec<&str> = text.split("\n## ").find(|s| s.starts_with("规范") || s.starts_with("Specifications")).expect("a readme has its specification table").lines().collect();
+        for (name, n) in &newest {
+            let literal = format!("`{}/{n}`", name.replace('-', "."));
+            let path = format!("`base/docs/{name}-v{n}.md`");
+            assert!(table.iter().any(|l| l.contains(&literal) && l.contains(&path)), "victim: a reader of {readme} who takes an older version for the one in force: {literal} with {path}");
+        }
     }
 }

@@ -193,7 +193,8 @@ impl Settings {
         self.chains.iter().flat_map(|c| c.rest.iter().map(move |b| (c.chain_id, b.clone()))).collect()
     }
 
-    pub fn put_chain(&mut self, c: eravon_seal::ground::Chain) {
+    pub fn put_chain(&mut self, mut c: eravon_seal::ground::Chain) {
+        crate::own::seed_log_indexes(&mut c);
         eravon_seal::ground::put(&mut self.chains, c);
     }
 

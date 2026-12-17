@@ -235,7 +235,7 @@ impl Win {
         let labels: Vec<String> = tabs.iter().map(|x| crate::house::i18n::get_named(lang, x.key()).0).collect();
         let refs: Vec<&str> = labels.iter().map(|x| x.as_str()).collect();
         let at = tabs.iter().position(|x| *x == os.open.tab).unwrap_or(0);
-        if let Some(i) = eravon_ui::seg::tabs(ui, &&refs.join("\u{1f}"), &refs, at) {
+        if let Some(i) = super::chatcard::tabs_with_unread(ui, &refs.join("\u{1f}"), &refs, at, crate::house::post::page::unread_here(&self.shell.desk.post, &r.instance), crate::house::post::page::muted_here(&self.shell.desk.post, &r.instance)) {
             let tab = tabs[i];
             self.step(Step::OrderTab, &[("v", tab.word())]);
         }
@@ -247,6 +247,10 @@ impl Win {
             crate::house::orders::Tab::Dispute => self.dispute_tab(ui, os),
             crate::house::orders::Tab::Record => self.record_tab(ui, os),
             crate::house::orders::Tab::Fee => self.fee_tab(ui, os, &r),
+            crate::house::orders::Tab::Messages => {
+                let i = r.instance.clone();
+                self.chat_tab(ui, &i);
+            }
         }
     }
 
@@ -342,14 +346,22 @@ impl Win {
         #[derive(Clone, Copy, PartialEq)]
         enum Main {
             Deliver,
+            Refund,
+            Advance,
             Evidence,
             Export,
             Open,
             Nothing,
         }
         let ready = os.open.co.is_none() && order.as_ref().is_some_and(|o| o.state == eravon_watch::order::State::Ready) && r.chain.is_none();
+        let lead = r.status.as_ref().ok().and_then(eravon_orders::status::Status::lead).filter(|a| has(*a));
+        let head_advance = r.status.as_ref().ok().and_then(eravon_orders::status::Status::second).is_some_and(|a| a == eravon_orders::status::Act::Advance && has(a));
         let main = if has(eravon_orders::status::Act::Deliver) {
             Main::Deliver
+        } else if lead == Some(eravon_orders::status::Act::Refund) {
+            Main::Refund
+        } else if lead == Some(eravon_orders::status::Act::Advance) {
+            Main::Advance
         } else if disputed {
             Main::Evidence
         } else if done {
@@ -359,21 +371,24 @@ impl Win {
         } else {
             Main::Nothing
         };
-        let (glyph, tint) = match (done, disputed) {
+        let late = r.status.as_ref().is_ok_and(|s| crate::house::shown::order::overdue(s.word));
+        let (glyph, tint) = match (done, disputed || late) {
             (true, _) => (Glyph::Ok, card::Tint::Ok),
             (_, true) => (Glyph::Warn, card::Tint::Warn),
             _ => (Glyph::Receipt, card::Tint::Blue),
         };
         let deadline = if r.deadline == 0 { String::new() } else { format!("{} {}", t(crate::house::i18n::Key::OrdersColDeadline), day_or(r.deadline)) };
-        let mut main_hit = false;
+        let (mut main_hit, mut second_hit) = (false, false);
         let watch = order.as_ref().map(|o| crate::house::orders::line(r.chain_id, o));
         card::form(ui, |ui, f| {
             let opening = r.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::Opening);
             let sent = order.as_ref().and_then(|o| o.pending()).filter(|_| opening).map(|(_, tx)| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersSentWaiting, &[&eravon_orders::table::short(&tx)]));
-            let head_sub = sent.or_else(|| (!opened(r)).then(|| state_why(r, lang)).flatten()).unwrap_or_else(|| deadline.clone());
+            let head_sub = sent.or_else(|| (!opened(r)).then(|| state_why(r, lang)).flatten()).or_else(|| crate::house::shown::order::overdue_line(r, true, lang)).unwrap_or_else(|| deadline.clone());
             f.summary(ui, glyph, tint, &crate::house::shown::order::state_head(r, lang), past_pill(r, lang).as_deref().map(|p| (Mark::Todo, p)), &head_sub, |ui| {
                 let (label, role, on) = match main {
                     Main::Deliver => (t(crate::house::i18n::Key::OrdersDeliverKey), Role::Guide, can),
+                    Main::Refund => (t(crate::house::i18n::Key::OrdersRefundKey), Role::Guide, can),
+                    Main::Advance => (t(crate::house::i18n::Key::BoActAdvance), Role::Guide, can),
                     Main::Evidence => (t(crate::house::i18n::Key::OrdersEvidenceKey), Role::Guide, can && os.order.is_some()),
                     Main::Export => (t(crate::house::i18n::Key::IdExportGroup), Role::Secondary, true),
                     Main::Open => (t(crate::house::i18n::Key::OrdersOpenKey), Role::Guide, can),
@@ -381,12 +396,18 @@ impl Win {
                 };
                 let step = match main {
                     Main::Deliver => Step::DeliverOpen,
+                    Main::Refund => Step::RefundOpen,
+                    Main::Advance => Step::OrderAdvance,
                     Main::Evidence => Step::EvidenceOpen,
                     Main::Export => Step::OrderExport,
                     _ => Step::OrderDeploy,
                 };
                 let busy = self.shell.key_busy(crate::task::Kind::Orders, step);
                 main_hit = key::show(ui, key::Key::new(&label, role).enabled(on && !busy).phase(self.shell.key_phase(crate::task::Kind::Orders, step)).why(&why)).clicked();
+                if head_advance && main != Main::Advance {
+                    let busy = self.shell.key_busy(crate::task::Kind::Orders, Step::OrderAdvance);
+                    second_hit = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::BoActAdvance), Role::Secondary).enabled(can && !busy).phase(self.shell.key_phase(crate::task::Kind::Orders, Step::OrderAdvance)).why(&why)).clicked();
+                }
             });
             f.facts(ui, &[
                 (&t(crate::house::i18n::Key::OrdersAmount), card::Fact::Amount(&crate::house::coin::amount_tip(r.chain_id, lang, &r.amount, r.decimals, &r.token))),
@@ -397,9 +418,14 @@ impl Win {
                 f.info(ui, &t(crate::house::i18n::Key::OrdersResult), card::Show::Text(&x));
             }
         });
+        if second_hit {
+            self.step(Step::OrderAdvance, &[]);
+        }
         if main_hit {
             match main {
                 Main::Deliver => self.step(Step::DeliverOpen, &[]),
+                Main::Refund => self.step(Step::RefundOpen, &[]),
+                Main::Advance => self.step(Step::OrderAdvance, &[]),
                 Main::Evidence => self.step(Step::EvidenceOpen, &[]),
                 Main::Export => self.step(Step::OrderExport, &[]),
                 Main::Open => self.step(Step::OrderDeploy, &[]),
@@ -567,7 +593,7 @@ impl Win {
                 if ready && main != Main::Open && f.go(ui, &t(crate::house::i18n::Key::OrdersOpenKey), "", free(Step::OrderDeploy), &why).clicked() {
                     go = Some(Step::OrderDeploy);
                 }
-                if d.advance.as_ref().is_some_and(|a| a.as_ref().is_ok_and(|x| x.ran_out())) && f.go(ui, &t(crate::house::i18n::Key::BoActAdvance), "", free(Step::OrderAdvance), &why).clicked() {
+                if main != Main::Advance && !head_advance && (has(eravon_orders::status::Act::Advance) || d.advance.as_ref().is_some_and(|a| a.as_ref().is_ok_and(|x| x.ran_out()))) && f.go(ui, &t(crate::house::i18n::Key::BoActAdvance), "", free(Step::OrderAdvance), &why).clicked() {
                     go = Some(Step::OrderAdvance);
                 }
                 if done && main != Main::Export && f.go(ui, &t(crate::house::i18n::Key::IdExportGroup), "", true, "").clicked() {
@@ -580,6 +606,9 @@ impl Win {
                 if crate::house::complaint::seller_may(r, signed).is_ok() && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
                     go = Some(Step::ComplaintOpen);
                 }
+                if crate::house::shown::order::terms_exportable(r) && f.go(ui, &t(crate::house::i18n::Key::TermsExport), "", true, "").clicked() {
+                    go = Some(Step::TermsExport);
+                }
                 if explorer.is_some() {
                     browse = explorer_last(ui, f);
                 }
@@ -590,9 +619,11 @@ impl Win {
         }
         match go {
             Some(Step::ComplaintOpen) => self.complaint_start(),
+            Some(Step::TermsExport) => {}
             Some(s) => self.step(s, &[]),
             None => {}
         }
+        self.terms_export_sheet(ui.ctx(), go == Some(Step::TermsExport));
         if let (Some(Ok(p)), false) = (&os.open.exported, os.open.originals.is_empty()) {
             details_card(ui, "order-proposal", &[(&t(crate::house::i18n::Key::GoodsProposalAt), kv::Val::Mono(p.clone())), (&t(crate::house::i18n::Key::OrdersOriginals), kv::Val::Mono(os.open.originals.join("\n")))]);
         }
@@ -647,7 +678,8 @@ impl Win {
         if let Some(x) = state_raw(r) {
             rows.push((keys[7].as_str(), kv::Val::Figure(x)));
         }
-        let refund = matches!(&os.open.face, Some(Ok(f)) if f.refundable);
+        let led = crate::house::orders::shown_acts(r).contains(&eravon_orders::status::Act::Refund) && r.status.as_ref().ok().and_then(eravon_orders::status::Status::lead) == Some(eravon_orders::status::Act::Refund);
+        let refund = matches!(&os.open.face, Some(Ok(f)) if f.refundable) && !led;
         let mut hit = false;
         let copied = card::form(ui, |ui, f| {
             let (detail, widest) = detail_rows_of(ui, &rows);
@@ -825,8 +857,14 @@ impl Win {
                 let mut copied = None;
                 let (ml, tl, fl) = (t(crate::house::i18n::Key::OrdersManifest), t(crate::house::i18n::Key::SendTx), t(crate::house::i18n::Key::WlFrom));
                 for (k, e) in x.evidence.iter().enumerate() {
-                    let who = if e.ours { t(crate::house::i18n::Key::OrdersBySelf) } else { t(crate::house::i18n::Key::OrdersByOther) };
-                    let title = format!("{who} · {}", eravon_orders::when::minute(e.at));
+                    let who = match e.who {
+                        "self" => t(crate::house::i18n::Key::OrdersBySelf),
+                        "buyer" => t(crate::house::i18n::Key::IdSeatGrantee),
+                        "judge" => t(crate::house::i18n::Key::PlCands),
+                        "seller" => t(crate::house::i18n::Key::IdSeatAuthor),
+                        _ => t(crate::house::i18n::Key::OrdersByOther),
+                    };
+                    let title = if e.kind == "delivery" { format!("{who} · {} · {}", t(crate::house::i18n::Key::MsgKindDelivery), eravon_orders::when::minute(e.at)) } else { format!("{who} · {}", eravon_orders::when::minute(e.at)) };
                     let sub = match &e.files {
                         Ok(f) => crate::house::i18n::filln(crate::house::i18n::Key::BoFilesN, &[&f.len().to_string()]),
                         Err((n, d)) => crate::house::refusal::line(lang, n, d),

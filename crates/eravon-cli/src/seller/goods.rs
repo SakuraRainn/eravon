@@ -72,6 +72,19 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
             Sending::Revoke => !r.draft && !r.revoked,
         }).cloned().collect(),
     };
+    if chosen.is_empty() && crate::send::asked(f) {
+        let named = match pieces.iter().find(|r| r.id == id) {
+            Some(r) if r.revoked => "已撤下",
+            Some(r) if r.draft => "是草稿",
+            _ => "不待上板",
+        };
+        let rest = if pieces.len() > 1 { ",同组其余各件也没有待办的" } else { "" };
+        let why = match how {
+            Sending::Post => format!("{id} {named}{rest},没有一件可上板;草稿照存"),
+            Sending::Revoke => format!("{id} {named}{rest},没有一件可撤下"),
+        };
+        return Err(goods_down(eravon_goods::goods::Fault::Nothing(why)));
+    }
     let signer = eravon_goods::sign::Signer::of(None, &who);
     let registries = f.many("--registry");
     let mut each: Vec<(eravon_goods::goods::Row, R<Vec<(&'static str, Out)>>)> = Vec::new();
@@ -263,7 +276,9 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
     });
     let (done, plan) = eravon_goods::goods::save_group(&make, id.as_deref(), &d, from, &chains, every, &set, own.as_deref().unwrap_or_default(), act).map_err(goods_down)?;
     let mut each: Vec<(u64, R<(eravon_goods::goods::Saved, Vec<(&'static str, Out)>)>)> = Vec::new();
+    let sending = publish && crate::send::asked(f);
     for x in done {
+        let mut proposed = false;
         let got = match x.got {
             Err(e) => Err(goods_down(e)),
             Ok(mut sv) => {
@@ -286,7 +301,7 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                                     post_rows.extend([("postedHash", Out::S(p.hash)), ("postedTx", Out::S(p.tx))]);
                                 }
                                 Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == NOT_SENT => post_rows.extend(held_rows(&s.held)),
-                                Err(eravon_goods::goods::Fault::Proposes(_)) => {}
+                                Err(eravon_goods::goods::Fault::Proposes(_)) => proposed = true,
                                 Err(e) => out = Err(goods_down(e)),
                             }
                             post_rows.push(("txs", Out::A(s.rows)));
@@ -295,7 +310,11 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                     } else {
                         Ok(())
                     };
-                    posted.map(|()| (sv, post_rows))
+                    let refused_company = sv.company_refused.as_ref().is_some_and(|(n, _)| !n.is_empty());
+                    posted.and_then(|()| match unsent(&sv, &post_rows, sending && (!proposed || refused_company)) {
+                        Some(e) => Err(e),
+                        None => Ok((sv, post_rows)),
+                    })
                 }
             }
         };
@@ -348,6 +367,24 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
     rows.push(("chains", Out::A(chains_out)));
     rows.extend(post_rows.iter().cloned());
     Ok(ok(rows))
+}
+
+fn unsent(sv: &eravon_goods::goods::Saved, post_rows: &[(&'static str, Out)], asked: bool) -> Option<Fault> {
+    if !asked || sv.link.is_some() || post_rows.iter().any(|(k, _)| *k == "postedTx") {
+        return None;
+    }
+    if let Some((n, d)) = sv.company_refused.as_ref().filter(|(n, _)| !n.is_empty()) {
+        return Some(Fault::Down { layer: "S1", token: n.clone(), why: format!("没有上板,草稿照存:{d}") });
+    }
+    if let Some(m) = sv.verdict.missing.first() {
+        let out: Vec<String> = sv.resolved.excluded.iter().map(|x| format!("{} {}", x.address, x.name)).collect();
+        let why = if out.is_empty() { String::new() } else { format!(";排除的候选:{}", out.join(",")) };
+        return Some(Fault::Down { layer: "S1", token: m.name.clone(), why: format!("没有上板,草稿照存:{}({}){why}", m.detail, m.cell) });
+    }
+    if let Some((n, d)) = &sv.link_state {
+        return Some(Fault::Down { layer: "S1", token: n.clone(), why: format!("没有上板,草稿照存:{d}") });
+    }
+    Some(Fault::Down { layer: "S1", token: eravon_goods::link::E_GOODS_LINK_UNPOSTED.to_string(), why: format!("{} 没有上板,草稿照存", sv.id) })
 }
 
 fn cover_rows(got: Option<eravon_goods::fund::Cover>) -> Vec<(&'static str, Out)> {

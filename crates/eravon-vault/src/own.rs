@@ -1,9 +1,10 @@
 use crate::deploy::Deployment;
 use crate::lang::Key;
 
-pub const DEPLOYMENTS: [Deployment; 4] = [
+pub const DEPLOYMENTS: [Deployment; 6] = [
     of_preset(PRESET_MAINNET, crate::deploy::Kind::Wizard, Key::DeployMainnet, STANDARD_REGISTRY, 26_087_229),
     of_preset(PRESET_SEPOLIA, crate::deploy::Kind::TestOnly, Key::SetChainSepolia, "0xC29410B882c4C3b77e33659d2f06ac563e7B08a3", 11_715_660),
+    of_preset(PRESET_OP_SEPOLIA, crate::deploy::Kind::TestOnly, Key::SetChainOpSepolia, STANDARD_REGISTRY, 52_436_763),
     Deployment {
         name: "arbitrum-one",
         label: Key::ChainArbitrumOne,
@@ -12,9 +13,11 @@ pub const DEPLOYMENTS: [Deployment; 4] = [
         registry: STANDARD_REGISTRY,
         from_block: 511_445_184,
         nodes: &["https://arb1.arbitrum.io/rpc", "https://arbitrum.gateway.tenderly.co"],
+        log_indexes: &[],
         own: (),
     },
     of_preset(PRESET_OP, crate::deploy::Kind::Preset, Key::ChainOpMainnet, STANDARD_REGISTRY, 157_735_914),
+    of_preset(PRESET_BASE, crate::deploy::Kind::Preset, Key::ChainBase, STANDARD_REGISTRY, 52_140_621),
 ];
 
 pub const STANDARD_REGISTRY: &str = "0x36Ea8A857a5FE813429d4D9947000C644A88809A";
@@ -23,10 +26,30 @@ pub type DeployOwn = ();
 
 const PRESET_MAINNET: eravon_literals::constants::Network = eravon_literals::constants::NETWORK_MAINNET;
 const PRESET_SEPOLIA: eravon_literals::constants::Network = eravon_literals::constants::NETWORK_SEPOLIA;
+const PRESET_OP_SEPOLIA: eravon_literals::constants::Network = eravon_literals::constants::NETWORK_OP_SEPOLIA;
 const PRESET_OP: eravon_literals::constants::Network = eravon_literals::constants::NETWORK_OP;
+const PRESET_BASE: eravon_literals::constants::Network = eravon_literals::constants::NETWORK_BASE;
 
 const fn of_preset(n: eravon_literals::constants::Network, kind: crate::deploy::Kind, label: Key, registry: &'static str, from_block: u64) -> Deployment {
-    Deployment { name: n.name, label, kind, chain_id: n.chain_id, registry, from_block, nodes: n.factory, own: () }
+    Deployment { name: n.name, label, kind, chain_id: n.chain_id, registry, from_block, nodes: n.factory, log_indexes: n.log_indexes, own: () }
+}
+
+pub fn seed_log_indexes(c: &mut eravon_seal::ground::Chain) -> bool {
+    if !eravon_chain::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes) {
+        return false;
+    }
+    let mut changed = false;
+    for u in eravon_chain::deploy::log_indexes_of(c.chain_id) {
+        if c.log_indexes_seeded.iter().any(|x| x == u) {
+            continue;
+        }
+        if !c.log_indexes.iter().any(|x| x == u) {
+            c.log_indexes.push(u.to_string());
+        }
+        c.log_indexes_seeded.push(u.to_string());
+        changed = true;
+    }
+    changed
 }
 
 pub const DEPLOY_DEFAULT: &str = "mainnet";
@@ -49,5 +72,13 @@ mod tests {
             assert_eq!(row.kind == crate::deploy::Kind::TestOnly, n.kind == eravon_literals::constants::PresetKind::Test, "{}", n.name);
         }
         assert!(eravon_literals::constants::PRESETS.iter().any(|n| n.name == super::DEPLOY_DEFAULT), "the default row is a network's");
+    }
+
+    #[test]
+    fn the_deployment_test_set_is_the_test_presets_in_their_order() {
+        let set: Vec<u64> = crate::deploy::test_set().map(|d| d.chain_id).collect();
+        let presets: Vec<u64> = eravon_literals::constants::presets_of(eravon_literals::constants::PresetKind::Test).map(|n| n.chain_id).collect();
+        assert_eq!(set, presets, "victim: one whose test home lays chains the deployment table does not hold, or in another order");
+        assert_eq!(set, eravon_literals::constants::factory_set(true).iter().map(|n| n.chain_id).collect::<Vec<_>>());
     }
 }

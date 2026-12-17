@@ -67,7 +67,7 @@ fn default_form(sh: &Shell) -> Option<BridgeForm> {
     for from in &home {
         for coin in k7::lane_coins(*from) {
             for to in &home {
-                if let Some(l) = k7::lane(Some(coin), *from, *to).filter(|l| l.way != k7::Way::Later) {
+                if let Some(l) = k7::lane(Some(coin), *from, *to).filter(|l| l.way != k7::Way::Withdraw) {
                     return Some(BridgeForm { from: *from, to: *to, amount: String::new(), fill: false, token: l.coin.map(str::to_ascii_lowercase), entry: Entry::Wallet });
                 }
             }
@@ -238,7 +238,7 @@ pub(crate) fn deposit(sh: &mut Shell, a: &Act) -> Said {
         (_, _, Some(_)) => return Err("E_ARG:给了 --token 即要 --from-chain 与 --to-chain".to_string()),
         (Some(f), None, None) => (f, crate::house::flows::eth_default(sh, &home, f).map(|b| b.to).ok_or_else(|| format!("{}:链 {f} 没有搬 ETH 的通道", eravon_wallet::cross::E_FLOW_NO_LANE))?),
         (None, t, None) => {
-            let from = k7::LANES.iter().filter(|l| l.coin.is_none() && l.way != k7::Way::Later && t.is_none_or(|t| l.to == t)).map(|l| l.from).find(|c| home.contains(c)).ok_or_else(|| format!("{}:家里没有能搬出的链", eravon_wallet::send::E_FLOW_NO_BRIDGE))?;
+            let from = k7::LANES.iter().filter(|l| l.coin.is_none() && l.way != k7::Way::Withdraw && t.is_none_or(|t| l.to == t)).map(|l| l.from).find(|c| home.contains(c)).ok_or_else(|| format!("{}:家里没有能搬出的链", eravon_wallet::send::E_FLOW_NO_BRIDGE))?;
             (from, t.or_else(|| crate::house::flows::eth_default(sh, &home, from).map(|b| b.to)).unwrap_or_default())
         }
     };
@@ -248,7 +248,6 @@ pub(crate) fn deposit(sh: &mut Shell, a: &Act) -> Said {
     let b = crate::house::flows::bridge_from(&home, sh.desk.sh.flows.as_ref(), token.as_deref(), from, to);
     if let Some(w) = &b.why {
         let detail = match w {
-            crate::house::flows::Why::Later => eravon_wallet::cross::LATER_SAY.to_string(),
             crate::house::flows::Why::NoLane => eravon_wallet::cross::NO_LANE_SAY.to_string(),
             _ => crate::house::flows::why_words_in(Lang::Zh, w, token.as_deref()),
         };
@@ -338,11 +337,14 @@ pub struct SheetView {
     pub strip: Option<String>,
     pub eth_in: Option<u64>,
     pub eth_line: bool,
+    pub route_note: Option<String>,
     pub main: Main,
     pub busy: bool,
     pub sending: bool,
     pub said: Option<(bool, String)>,
     pub foot: Option<(bool, String)>,
+    pub note: Option<String>,
+    pub eth_way: Option<crate::house::flows::EthWayView>,
 }
 
 fn coin_have(sh: &Shell, chain: u64, token: &str) -> Option<(String, Option<u64>)> {
@@ -387,12 +389,13 @@ pub fn sheet_view(sh: &Shell, lang: Lang) -> Option<SheetView> {
     let lane = k7::lane(f.token.as_deref(), f.from, f.to);
     let cctp = lane.is_some_and(|l| l.way == k7::Way::Cctp);
     let boxed = match &why {
-        Some(w @ (crate::house::flows::Why::Later | crate::house::flows::Why::NoLane)) => Some(crate::house::flows::why_words_in(lang, w, f.token.as_deref())),
+        Some(w @ crate::house::flows::Why::NoLane) => Some(crate::house::flows::why_words_in(lang, w, f.token.as_deref())),
         _ => None,
     };
     let mut rows: Vec<(String, String)> = Vec::new();
     let mut strip = None;
     let mut eth_in = None;
+    let withdraw = crate::house::flows::withdraw_sheet(lang, f.from, f.to, ok);
     if boxed.is_none() {
         let legs: Vec<String> = ok.map(|d| d.legs.clone()).unwrap_or_else(|| vec![if cctp { wf::STEP_BURN.into() } else { wf::STEP_DEPOSIT.into() }]);
         let names: Vec<String> = legs.iter().map(|n| leg_word(lang, n)).collect();
@@ -401,6 +404,8 @@ pub fn sheet_view(sh: &Shell, lang: Lang) -> Option<SheetView> {
             rows.push((t(Key::FlowArrive), t(Key::XArriveCctp)));
             rows.push((t(Key::FlowTxs), filln_in(lang, Key::XTxsCctp, &[&from_name, &legs.len().to_string(), &names.join(&crate::house::i18n::get(lang, Key::ListJoin).0), &to_name])));
             rows.push((t(Key::FlowClaim), filln_in(lang, Key::XClaimGas, &[&to_name])));
+        } else if let Some(wd) = &withdraw {
+            rows.extend(wd.rows.iter().cloned());
         } else {
             rows.push((t(Key::FlowRoute), t(Key::FlowRouteOp)));
             rows.push((t(Key::FlowArrive), filln_in(lang, Key::XArriveDep, &[&to_name, &coin.name])));
@@ -430,7 +435,7 @@ pub fn sheet_view(sh: &Shell, lang: Lang) -> Option<SheetView> {
                     _ => None,
                 };
                 if lack.is_some() {
-                    eth_in = k7::LANES.iter().find(|l| l.coin.is_none() && l.to == f.to && l.way != k7::Way::Later && home.contains(&l.from)).map(|l| l.from);
+                    eth_in = k7::LANES.iter().find(|l| l.coin.is_none() && l.to == f.to && l.way != k7::Way::Withdraw && home.contains(&l.from)).map(|l| l.from);
                 }
                 strip = lack;
             }
@@ -445,6 +450,7 @@ pub fn sheet_view(sh: &Shell, lang: Lang) -> Option<SheetView> {
     let approve = ok.is_some_and(|d| d.legs.iter().any(|n| n == wf::STEP_APPROVE));
     let word = match (cctp, approve) {
         _ if boxed.is_some() => t(Key::XCross),
+        _ if withdraw.is_some() => withdraw.as_ref().map(|wd| t(wd.key)).unwrap_or_default(),
         (true, true) => t(Key::XApproveCross),
         (true, false) => t(Key::XCross),
         (false, true) => t(Key::XApproveDeposit),
@@ -452,9 +458,11 @@ pub fn sheet_view(sh: &Shell, lang: Lang) -> Option<SheetView> {
     };
     let write = sh.send_why(f.from);
     let half = crate::house::flows::half_on(sh, lang, f.from, f.token.as_deref(), false);
+    let unasked = typed.is_empty() && !f.fill;
     let main_why = match (&why, dry) {
         _ if half.is_some() => half.clone(),
         (Some(w), _) => Some(crate::house::flows::why_words_in(lang, w, f.token.as_deref())),
+        (None, Some(Err(e))) if unasked && e.name == crate::cli_local::UNCARRIED => write.clone(),
         (None, Some(Err(e))) => Some(crate::house::refusal::line(lang, &e.name, &e.detail)),
         (None, Some(Ok(d))) if !d.covered && !d.fee.is_empty() => Some(crate::house::refusal::fee_gate(lang, k7::native_of(f.from).map(str::to_string))),
         _ if over => Some(crate::house::refusal::line(lang, "E_P7_OVER", "")),
@@ -462,12 +470,17 @@ pub fn sheet_view(sh: &Shell, lang: Lang) -> Option<SheetView> {
     };
     let lit = main_why.is_none() && ok.is_some() && wanted.is_some_and(|x| !x.is_zero()) && !busy && stored.is_some_and(|(_, a, _)| f.fill || a.trim() == typed);
     let said = w.and_then(|w| w.said.as_ref()).map(|s| (s.tone != crate::house::seller::Tone::Ok, crate::house::refusal::line(lang, &s.name, &s.detail)));
+    let refused = dry.and_then(|d| d.as_ref().err()).map(|e| e.name.as_str()).into_iter().chain(w.and_then(|w| w.said.as_ref()).map(|s| s.name.as_str()));
+    let eth_way = withdraw.as_ref().and_then(|_| crate::house::flows::l1_way(sh, lang, f.to, refused));
+    let note = withdraw.as_ref().map(|wd| t(wd.foot));
     let foot = match (&half, &said) {
         (Some(h), _) => Some((true, h.clone())),
         (None, Some(s)) => Some(s.clone()),
         (None, None) if boxed.is_none() => main_why.clone().filter(|w| !w.is_empty()).map(|w| (true, w)),
         _ => None,
     };
+    let eth_lane = k7::LANES.iter().any(|l| l.coin.is_none() && l.from == f.from) || !eravon_literals::ethbridge::withdraw_targets(f.from).is_empty();
+    let route_note = route_note(lang, f.from, &from_name, eth_lane);
     Some(SheetView {
         from: f.from,
         to: f.to,
@@ -484,13 +497,30 @@ pub fn sheet_view(sh: &Shell, lang: Lang) -> Option<SheetView> {
         boxed,
         strip,
         eth_in,
-        eth_line: true,
+        eth_line: eth_lane,
+        route_note,
         main: Main { word, lit, why: main_why },
         busy,
         sending: busy && sh.desk.bridge_sends,
         said,
         foot,
+        note,
+        eth_way,
     })
+}
+
+fn route_note(lang: Lang, from: u64, from_name: &str, eth_lane: bool) -> Option<String> {
+    let lanes = k7::lane_coins(from);
+    let others = k7::network_of(from).is_some_and(|n| n.tokens.iter().any(|t| !lanes.iter().any(|c| c.eq_ignore_ascii_case(t.address))));
+    let head = match (eth_lane, others) {
+        (true, false) => return None,
+        (true, true) => filln_in(lang, Key::XOthersNoLane, &[from_name]),
+        (false, false) => filln_in(lang, Key::XEthNoLane, &[from_name]),
+        (false, true) => filln_in(lang, Key::XEthOthersNoLane, &[from_name]),
+    };
+    let via = (k7::cctp_at(from).is_some() && k7::swap_at(from).is_some()).then(|| get(lang, Key::XViaSwapUsdc).0);
+    let gap = if lang == Lang::Zh { "" } else { " " };
+    Some(via.map_or(head.clone(), |v| format!("{head}{gap}{v}")))
 }
 
 pub fn sheet_out(v: &SheetView) -> Out {
@@ -506,11 +536,14 @@ pub fn sheet_out(v: &SheetView) -> Out {
         ("coins", Out::A(v.coins.iter().map(choice).collect())),
         ("ethIn", v.eth_in.map_or(Out::Null, Out::N)),
         ("ethLine", Out::B(v.eth_line)),
+        ("routeNote", v.route_note.clone().map_or(Out::Null, Out::S)),
+        ("ethWay", v.eth_way.as_ref().map_or(Out::Null, |w| crate::house::flows::eth_way_out(w.chain, w))),
         ("foot", v.foot.as_ref().map_or(Out::Null, |(bad, text)| Out::O(vec![("bad", Out::B(*bad)), ("text", s(text))]))),
         ("from", Out::N(v.from)),
         ("fromName", s(&v.from_name)),
         ("have", v.have_said.clone().map_or(Out::Null, Out::S)),
         ("main", Out::O(vec![("lit", Out::B(v.main.lit)), ("why", v.main.why.clone().map_or(Out::Null, Out::S)), ("word", s(&v.main.word))])),
+        ("note", v.note.clone().map_or(Out::Null, Out::S)),
         ("rows", Out::A(v.rows.iter().map(|(k, x)| Out::A(vec![s(k), s(x)])).collect())),
         ("said", v.said.as_ref().map_or(Out::Null, |(bad, head)| Out::O(vec![("bad", Out::B(*bad)), ("head", s(head))]))),
         ("strip", v.strip.clone().map_or(Out::Null, Out::S)),
@@ -617,8 +650,53 @@ mod tests {
     }
 
     #[test]
-    fn the_later_sentence_on_the_window_is_the_one_the_command_line_refuses_with() {
-        assert_eq!(get(Lang::Zh, Key::XLater).0, eravon_wallet::cross::LATER_SAY, "one sentence, two faces");
+    fn a_sheet_with_no_amount_yet_is_not_told_its_arguments_are_wrong() {
+        let me = "0x00000000000000000000000000000000000000a1";
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.addr = me.into();
+        let f = BridgeForm { from: 1, to: 10, token: Some(USDC_MAIN.into()), entry: Entry::Wallet, ..BridgeForm::default() };
+        let bad = crate::house::seller::Said::bad(crate::cli_local::UNCARRIED, "--amount (or --amount-text) is needed");
+        sh.desk.sh.wallet = Some(crate::house::wallet::Wallet { bridge: Some((f.key(), String::new(), Err(bad.clone()))), ..Default::default() });
+        sh.desk.open_cross(f.clone());
+        let v = sheet_view(&sh, Lang::Zh).expect("the cross sheet is open");
+        let line = crate::house::refusal::line(Lang::Zh, &bad.name, &bad.detail);
+        assert_ne!(v.main.why.as_deref(), Some(line.as_str()), "victim: one told the arguments are wrong before typing anything");
+        assert!(v.foot.as_ref().is_none_or(|(_, t)| *t != line), "no red foot saying the arguments are wrong on an untouched sheet: {:?}", v.foot);
+        assert!(!v.main.lit, "the key stays off until an amount is typed");
+        let typed = BridgeForm { amount: "x".into(), ..f.clone() };
+        sh.desk.sh.wallet = Some(crate::house::wallet::Wallet { bridge: Some((typed.key(), "x".into(), Err(bad.clone()))), ..Default::default() });
+        sh.desk.open_cross(typed);
+        let v = sheet_view(&sh, Lang::Zh).expect("the cross sheet is open");
+        assert!(v.main.why.is_some() && !v.main.lit, "a typed amount that does not read keeps the key off with a reason");
+    }
+
+    #[test]
+    fn the_wallet_sheet_says_a_withdrawal_as_a_withdrawal_and_leaves_the_deposit_and_cctp_sheets_alone() {
+        let me = "0x00000000000000000000000000000000000000a1";
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.addr = me.into();
+        sh.desk.sh.wallet = Some(crate::house::wallet::Wallet::default());
+        let row = |v: &SheetView, k: Key| v.rows.iter().find(|(x, _)| *x == get(Lang::Zh, k).0).map(|(_, y)| y.clone()).unwrap_or_default();
+        sh.desk.open_cross(BridgeForm { from: 10, to: 1, token: Some(USDT_OP.into()), entry: Entry::Wallet, ..BridgeForm::default() });
+        let wd = sheet_view(&sh, Lang::Zh).expect("the cross sheet is open");
+        assert_eq!(row(&wd, Key::FlowArrive), get(Lang::Zh, Key::WdProvenWhy).0, "victim: a person taking USDT back from OP who is told it arrives in minutes");
+        assert!(row(&wd, Key::FlowTxs).contains("证明、领取"), "two more on mainnet: {:?}", wd.rows);
+        assert_eq!(wd.main.word, get(Lang::Zh, Key::WdKey).0, "the main key withdraws");
+        assert_eq!(wd.note.as_deref(), Some(get(Lang::Zh, Key::WdFoot).0.as_str()), "the reminder line, as on the network page");
+        let net = crate::house::flows::withdraw_sheet(Lang::Zh, 10, 1, None).expect("the withdrawal lane");
+        assert!(net.rows.iter().all(|r| wd.rows.contains(r)), "one model on both pages: {:?} · {:?}", net.rows, wd.rows);
+        sh.desk.open_cross(BridgeForm { from: 1, to: 10, token: Some(USDT_MAIN.into()), entry: Entry::Wallet, ..BridgeForm::default() });
+        let dep = sheet_view(&sh, Lang::Zh).expect("the cross sheet is open");
+        assert!(row(&dep, Key::FlowArrive).starts_with("约数分钟"), "the deposit sheet is unchanged: {:?}", dep.rows);
+        assert!(dep.note.is_none() && dep.main.word.starts_with("存入"), "{:?}", dep.main.word);
+        sh.desk.open_cross(BridgeForm { from: 1, to: 10, token: Some(USDC_MAIN.into()), entry: Entry::Wallet, ..BridgeForm::default() });
+        let cctp = sheet_view(&sh, Lang::Zh).expect("the cross sheet is open");
+        assert_eq!(row(&cctp, Key::FlowArrive), get(Lang::Zh, Key::XArriveCctp).0, "the CCTP sheet is unchanged");
+        assert!(cctp.note.is_none(), "no withdrawal reminder on CCTP");
+    }
+
+    #[test]
+    fn the_no_lane_sentence_on_the_window_is_the_one_the_command_line_refuses_with() {
         assert_eq!(get(Lang::Zh, Key::XNoLane).0, eravon_wallet::cross::NO_LANE_SAY, "one sentence, two faces");
     }
 }

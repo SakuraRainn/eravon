@@ -94,6 +94,33 @@ pub fn born(s: &store::Store, data: &str, address: &str, ground: crate::chains::
 }
 
 
+pub fn born_unplaced(s: &store::Store, data: &str, address: &str, now: u64) -> R<()> {
+    crate::records::bind(data)?;
+    unplaced(s, data, address, now)?;
+    if let Ok((row, role)) = crate::records::seat_of(address) {
+        for other in row.seats().into_iter().filter(|r| *r != role).filter_map(|r| row.address(r)).map(|a| a.hex()) {
+            unplaced(s, data, &other, now)?;
+        }
+    }
+    crate::firstseat::mark(data, address)
+}
+
+fn unplaced(s: &store::Store, data: &str, address: &str, now: u64) -> R<()> {
+    match s.init_identity(address, now) {
+        Ok(()) | Err(eravon_store::fault::Fault::Exists(_)) => {}
+        Err(e) => return Err(Fault::from(e)),
+    }
+    let sealed_as_new = |d: &str, a: &str| match crate::store::read_identity(d, a) {
+        Err(eravon_store::fault::Fault::Sealed(_)) => Ok(settings::Identity::default()),
+        other => other,
+    };
+    crate::store::identity_turn(data, address, sealed_as_new, |_| (true, Ok(()))).map_err(Fault::from)?;
+    if let Ok((_, seat)) = crate::records::seat_of(address) {
+        crate::store::home_born_of(data, address, seat).map_err(Fault::from)?;
+    }
+    crate::store::change_home(data, address, crate::chains::none).map_err(Fault::from)
+}
+
 pub struct Births {
     pub own: R<Born>,
     pub others: Vec<R<(Seat, String, Born)>>,
@@ -156,6 +183,7 @@ pub fn found_row(data: &str, address: &str, ground: crate::chains::Ground, testi
 pub fn stands_on(h: &crate::settings::Settings, ground: crate::chains::Ground, testing: bool) -> bool {
     match ground {
         crate::chains::Ground::Factory => crate::chains::is_factory_set(h, testing),
+        crate::chains::Ground::On(_) if testing => crate::chains::is_factory_set(h, true),
         crate::chains::Ground::On(chain) => h.testing == testing && crate::chains::all_chains(h) == [chain],
     }
 }
@@ -171,6 +199,34 @@ pub fn testing_of(data: &str, address: &str) -> bool {
     crate::store::home_settings(data, address).ok().flatten().is_some_and(|h| h.test_mode())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlanded {
+    OutsideTestSet(u64),
+    Wallet(u64),
+    Unknown(u64),
+}
+
+pub fn landing_of(data: &str, was: Option<&str>, asked: Option<u64>, test: Option<bool>) -> Result<Landing, Unlanded> {
+    use crate::chains::{Ground, Kind};
+    use eravon_literals::constants as k7;
+    let held = was.and_then(|w| crate::store::home_settings(data, w).ok().flatten());
+    let testing = test.unwrap_or_else(|| held.as_ref().is_some_and(|h| h.test_mode()));
+    let laid = Landing { ground: Ground::Factory, testing, custom: None, defaults: true };
+    let Some(c) = asked else { return Ok(laid) };
+    if testing {
+        return if k7::factory_set(true).iter().any(|n| n.chain_id == c) { Ok(laid) } else { Err(Unlanded::OutsideTestSet(c)) };
+    }
+    if let Some(n) = k7::network_of(c) {
+        return if n.kind.trades() { Ok(Landing { ground: Ground::On(c), ..laid }) } else { Err(Unlanded::Wallet(c)) };
+    }
+    let Some(h) = held.as_ref() else { return Err(Unlanded::Unknown(c)) };
+    match crate::chains::record(h, c) {
+        Some(_) if crate::chains::kind_of(h, c) == Kind::Wallet => Err(Unlanded::Wallet(c)),
+        Some(r) => Ok(Landing { custom: Some((r.chain, r.measured)), ..laid }),
+        None => Err(Unlanded::Unknown(c)),
+    }
+}
+
 pub fn land_key(s: &store::Store, data: &str, me: &str, l: Landing, now: u64) -> (Births, R<()>) {
     let ground = if l.testing { crate::chains::Ground::On(eravon_literals::constants::NETWORK_SEPOLIA.chain_id) } else if l.custom.is_some() { crate::chains::Ground::On(eravon_literals::constants::default_network().chain_id) } else { l.ground };
     let b = born_added(s, data, me, ground, now);
@@ -179,7 +235,7 @@ pub fn land_key(s: &store::Store, data: &str, me: &str, l: Landing, now: u64) ->
         Err(_) => return (b, Ok(())),
     };
     let then = (|| {
-        if l.testing || l.custom.is_some() {
+        if fresh && (l.testing || l.custom.is_some()) {
             found_row(data, me, crate::chains::Ground::Factory, l.testing, l.custom)?;
         }
         if l.defaults && fresh {
@@ -492,6 +548,37 @@ mod tests {
     }
 
     #[test]
+    fn one_place_answers_where_a_new_key_lands_and_a_home_already_on_disk_is_not_laid_again() {
+        use crate::chains::{Ground, Measured};
+        let d = home("landing");
+        land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, None, 900).unwrap();
+        let mut open = Session::locked(&d);
+        open.unlock(PIN).unwrap();
+        let at = |was: Option<&str>, asked: Option<u64>, test: Option<bool>| landing_of(&d, was, asked, test).map(|l| (l.ground, l.testing, l.custom.map(|(c, _)| c.chain_id)));
+        assert_eq!(at(Some(SELLER), None, None), Ok((Ground::Factory, false, None)));
+        crate::store::change_home(&d, SELLER, |s| crate::chains::put(s, crate::chains::custom(4242, 40), Measured::default())).unwrap();
+        crate::store::change_home(&d, SELLER, |s| crate::chains::put(s, crate::chains::custom(59_144, 0), Measured { wallet: true, ..Measured::default() })).unwrap();
+        assert_eq!(at(Some(SELLER), Some(4242), None), Ok((Ground::Factory, false, Some(4242))), "victim: one on a private chain whose new key landed off it");
+        assert_eq!(at(Some(SELLER), Some(59_144), None), Err(Unlanded::Wallet(59_144)));
+        assert_eq!(at(Some(SELLER), Some(42_161), None), Err(Unlanded::Wallet(42_161)), "victim: a script handed a home it cannot order on");
+        assert_eq!(at(Some(SELLER), Some(8453), None), Ok((Ground::On(8453), false, None)), "Base is a trade chain");
+        assert_eq!(at(Some(SELLER), Some(77), None), Err(Unlanded::Unknown(77)));
+        assert_eq!(at(None, Some(4242), None), Err(Unlanded::Unknown(4242)), "no home to read: a chain no preset names is unknown");
+        assert_eq!(at(Some(SELLER), Some(4242), Some(true)), Err(Unlanded::OutsideTestSet(4242)), "victim: one who asked a chain in test mode and was laid elsewhere without a word");
+        crate::store::change_home(&d, SELLER, |s| crate::chains::lay_factory(s, true)).unwrap();
+        assert_eq!(at(Some(SELLER), None, None), Ok((Ground::Factory, true, None)), "no test bit given: the current home's");
+        assert_eq!(at(Some(SELLER), Some(1), Some(false)), Ok((Ground::On(1), false, None)));
+        let added = crate::add::made(&open, Seat::Buyer, "后加", false).unwrap();
+        let st = store::open_write(&d, WRITER, 900).unwrap();
+        born(&st, &d, &added, Ground::On(eravon_literals::constants::default_network().chain_id), 900).unwrap();
+        let before = crate::store::home_settings(&d, &added).unwrap().expect("the key's home");
+        let (b, then) = land_key(&st, &d, &added, Landing { ground: Ground::Factory, testing: true, custom: None, defaults: false }, 901);
+        assert!(b.own.is_ok() && then.is_ok());
+        let after = crate::store::home_settings(&d, &added).unwrap().expect("the key's home");
+        assert_eq!((after.chains, after.testing), (before.chains, before.testing), "victim: one who brings a key back into a test home and finds its own home laid over");
+    }
+
+    #[test]
     fn a_first_run_lands_every_piece_in_one_go() {
         let d = home("first");
         let got = land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, Some("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"), 900)
@@ -633,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_landed_without_a_chain_stands_on_the_factory_set_or_on_sepolia_in_test_mode_and_takes_the_defaults() {
+    fn a_key_landed_without_a_chain_stands_on_the_factory_set_or_on_the_test_set_in_test_mode_and_takes_the_defaults() {
         let d = home("land-key");
         land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, None, 900).unwrap();
         let mut open = Session::locked(&d);
@@ -650,11 +737,42 @@ mod tests {
         let (test, _) = crate::accounts::new_words(&open, Seat::Seller, "三号", 902).unwrap();
         land_key(&st, &d, &test, Landing { ground: crate::chains::Ground::Factory, testing: true, custom: None, defaults: false }, 902).1.unwrap();
         let h = crate::store::home_settings(&d, &test).unwrap().expect("a home");
-        assert_eq!((h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing), (vec![11_155_111], true));
+        assert_eq!((h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing), (vec![11_155_111, 11_155_420], true));
         assert!(!payout::own(&d, &test).unwrap(), "no defaults asked, none laid");
         let (on, _) = crate::accounts::new_words(&open, Seat::Seller, "四号", 903).unwrap();
         land_key(&st, &d, &on, Landing { ground: crate::chains::Ground::On(1), testing: false, custom: None, defaults: false }, 903).1.unwrap();
         let h = crate::store::home_settings(&d, &on).unwrap().expect("a home");
         assert_eq!(h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), vec![1], "a chain asked: that chain alone");
+    }
+
+    #[test]
+    fn a_key_born_before_the_network_is_chosen_holds_no_chain_until_the_choice_lays_that_one_alone() {
+        let d = home("unplaced");
+        land(&d, Mode::First, Seat::Seller, "主钥", false, Source::Words(PHRASE), PIN, None, None, 900).unwrap();
+        let mut open = Session::locked(&d);
+        open.unlock(PIN).unwrap();
+        let st = store::open_write(&d, WRITER, 901).unwrap();
+        let ids = |a: &str| crate::store::home_settings(&d, a).unwrap().expect("a home").chains.iter().map(|c| c.chain_id).collect::<Vec<_>>();
+        let (custom, _) = crate::accounts::new_words(&open, Seat::Seller, "自定义链", 901).unwrap();
+        born_unplaced(&st, &d, &custom, 901).unwrap();
+        assert!(ids(&custom).is_empty(), "victim: one who will choose his own chain, whose list already holds the factory chains and is read on them");
+        let (row, _) = crate::records::seat_of(&custom).unwrap();
+        assert!(crate::firstseat::of(&d, &row.id).unwrap().is_some(), "the first seat is kept for a key born unplaced");
+        for other in row.seats().into_iter().filter_map(|r| row.address(r)).map(|a| a.hex()) {
+            assert!(ids(&other).is_empty(), "victim: one who opens another seat of the key before choosing a network and finds a chain laid there");
+        }
+        let own = eravon_seal::ground::Chain { chain_id: 777_001, ..crate::chains::factory(&eravon_literals::constants::default_network()) };
+        crate::store::change_home(&d, &custom, |h| {
+            crate::chains::only(h, own.clone());
+            h.testing = false;
+        })
+        .unwrap();
+        assert_eq!(ids(&custom), vec![777_001], "the custom chain chosen in the wizard is the list, nothing laid before it");
+        let (picked, _) = crate::accounts::new_words(&open, Seat::Seller, "测试网", 902).unwrap();
+        born_unplaced(&st, &d, &picked, 902).unwrap();
+        assert!(ids(&picked).is_empty());
+        let sepolia = eravon_literals::constants::NETWORK_SEPOLIA.chain_id;
+        found_row(&d, &picked, crate::chains::Ground::On(sepolia), false, None).unwrap();
+        assert_eq!(ids(&picked), vec![sepolia], "the network step lays the chain it chose and no other");
     }
 }

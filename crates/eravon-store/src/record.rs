@@ -19,10 +19,12 @@ pub enum Kind {
     OrderLabel,
     TxReceipt,
     NotificationRead,
+    CasePost,
+    EvidenceOutbox,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Product,
         Kind::TermsDocument,
         Kind::OfferSignature,
@@ -35,6 +37,8 @@ impl Kind {
         Kind::OrderLabel,
         Kind::TxReceipt,
         Kind::NotificationRead,
+        Kind::CasePost,
+        Kind::EvidenceOutbox,
     ];
 
     pub const fn word(self) -> &'static str {
@@ -51,6 +55,8 @@ impl Kind {
             Kind::OrderLabel => "order-label",
             Kind::TxReceipt => "tx-receipt",
             Kind::NotificationRead => "notification-read",
+            Kind::CasePost => "case-post",
+            Kind::EvidenceOutbox => "evidence-outbox",
         }
     }
 
@@ -63,8 +69,9 @@ impl Kind {
             | Kind::DeliveryListing
             | Kind::OrderLabel
             | Kind::TxReceipt
-            | Kind::NotificationRead => Some(Box_::Orders),
-            Kind::Dossier => Some(Box_::Cases),
+            | Kind::NotificationRead
+            | Kind::EvidenceOutbox => Some(Box_::Orders),
+            Kind::Dossier | Kind::CasePost => Some(Box_::Cases),
             Kind::OrderFile => Some(Box_::Packs),
             Kind::Candidates => None,
         }
@@ -75,7 +82,7 @@ impl Kind {
     }
 
     pub fn need(s: &str) -> R<Kind> {
-        Kind::from_word(s).ok_or_else(|| Fault::Kind(format!("不在十二类闭集里:{s:?}")))
+        Kind::from_word(s).ok_or_else(|| Fault::Kind(format!("不在十四类闭集里:{s:?}")))
     }
 
     pub fn need_home(self) -> R<Box_> {

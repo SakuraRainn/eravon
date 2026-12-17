@@ -1,4 +1,4 @@
-use crate::lang::{fill1, Key};
+use crate::lang::Key;
 
 pub fn pct(bps: u64) -> String {
     let (i, f) = (bps / 100, bps % 100);
@@ -44,19 +44,28 @@ pub fn span_text(secs: u64) -> String {
     eravon_cands::quote::lasts(crate::lang::lang(), secs)
 }
 
+pub fn file_size_say(path: &str) -> String {
+    std::fs::metadata(path).map(|m| size_say(m.len())).unwrap_or_default()
+}
+
 pub fn size_say(n: u64) -> String {
+    size_said(crate::house::i18n::current(), n)
+}
+
+pub fn size_said(lang: crate::house::i18n::Lang, n: u64) -> String {
+    let f = |k: Key, x: &str| crate::house::i18n::filln_in(lang, k, &[x]);
     let one = |x: u64, unit: u64| {
         let tenths = (x * 10 + unit / 2) / unit;
         if tenths % 10 == 0 { (tenths / 10).to_string() } else { format!("{}.{}", tenths / 10, tenths % 10) }
     };
     if n < 1000 {
-        fill1(Key::SizeBytes, &n.to_string())
+        f(Key::SizeBytes, &n.to_string())
     } else if (n + 500) / 1000 < 1000 {
-        fill1(Key::SizeKb, &((n + 500) / 1000).to_string())
+        f(Key::SizeKb, &((n + 500) / 1000).to_string())
     } else if n < 999_950_000 {
-        fill1(Key::SizeMb, &one(n, 1_000_000))
+        f(Key::SizeMb, &one(n, 1_000_000))
     } else {
-        fill1(Key::SizeGb, &one(n, 1_000_000_000))
+        f(Key::SizeGb, &one(n, 1_000_000_000))
     }
 }
 

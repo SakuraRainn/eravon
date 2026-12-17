@@ -317,7 +317,7 @@ impl Orders {
                 }
             };
             let book = crate::house::book::load(data, addr, w.table.on).filter(|b| b.holds(addr, w.chain_id, &w.logic) && !keys.is_empty() && b.covers(&keys));
-            let from = book.as_ref().map_or(0, |b| crate::house::refresh::scan_from(b.cursor));
+            let from = book.as_ref().map_or(0, |b| crate::house::refresh::scan_from(w.chain_id, b.cursor));
             let kept: Vec<eravon_scan::scan::Case> = book
                 .map(|b| b.cases.into_iter().map(|c| eravon_scan::scan::Case { case_id: c.case_id, instance: c.instance, seller: c.seller, buyer: c.buyer, block: c.block, tx: c.tx }).collect())
                 .unwrap_or_default();
@@ -477,9 +477,10 @@ impl Orders {
         let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
         match eravon_watch::send::bump(data, seam::WRITER, now, addr, &sw(&w), &id, &mut p) {
             Ok(t) => {
-                self.said = Some(match &t.sent {
-                    Some((what, tx)) => Said::ok(format!("{} · {tx}", sent_say(what))),
-                    None => Said::ok(t.order.note.clone()),
+                self.said = Some(match (&t.sent, &t.refused) {
+                    (Some((what, tx)), _) => Said::ok(format!("{} · {tx}", sent_say(what))),
+                    (None, Some((name, detail))) => Said::bad(name, detail.clone()),
+                    (None, None) => Said::ok(t.order.note.clone()),
                 });
                 self.show(data, addr, t.order);
             }
@@ -760,14 +761,14 @@ mod deliver_plan_tests {
     }
 
     #[test]
-    fn pressing_submit_with_nothing_to_deliver_is_refused_on_the_spot() {
+    fn pressing_submit_with_nothing_to_deliver_starts_the_delivery() {
         let data = std::env::temp_dir().join(format!("eravon-deliver-plan-{}", std::process::id())).display().to_string();
         let me = "0x00000000000000000000000000000000000000a1";
         let with = |note: &str| Orders { me: me.into(), order: Some(order()), open: super::super::Open { deliver: Some(DeliverModal { key_on: true, note: note.into(), ..Default::default() }), ..Default::default() }, ..Default::default() };
-        let empty = with("").plan(&data, me, &Key::locked(), &Plan::Deliver);
-        assert_eq!(empty.map_err(|s| s.name), Err(eravon_deliver::deliver::E_DELIVER_EMPTY.to_string()), "victim: a seller pressing Submit with nothing in it and starting a task that can only fail");
-        let noted = with("一句").plan(&data, me, &Key::locked(), &Plan::Deliver);
-        assert!(!matches!(&noted, Err(s) if s.name == eravon_deliver::deliver::E_DELIVER_EMPTY), "a note alone is a delivery: {noted:?}");
+        for note in ["", "一句"] {
+            let r = with(note).plan(&data, me, &Key::locked(), &Plan::Deliver).map_err(|s| s.name);
+            assert!(!matches!(&r, Err(n) if n.starts_with("E_DELIVER")), "victim: a seller who delivered in person refused before the chain is asked: {note:?} {r:?}");
+        }
         let mut reading = with("");
         if let Some(m) = reading.open.deliver.as_mut() {
             m.reading = true;

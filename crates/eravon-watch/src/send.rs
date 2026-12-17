@@ -48,6 +48,11 @@ impl<'a> Landing<'a> {
     }
 
 
+    fn keep_unless_refused(&self, o: &mut Order, e: &Why) -> bool {
+        e.0 != SEND_REFUSED && self.keep(o)
+    }
+
+
     fn keep(&self, o: &mut Order) -> bool {
         match &self.landed {
             Some((tx, b)) => {
@@ -94,6 +99,12 @@ fn held(o: &mut Order, n: &str, what: &str, p: &dyn Post) {
             o.set_pending(what, &tx, &b);
         }
     }
+}
+
+pub const SEND_REFUSED: &str = "E_SEND_REFUSED";
+
+fn sent_anyway(n: &str) -> bool {
+    matches!(n, "E_V_UNCONFIRMED" | "E_LOCAL_AFTER_SEND")
 }
 
 fn missed(head: &str, n: &str, detail: &str, landed: bool) -> String {
@@ -209,6 +220,7 @@ pub struct Ticked {
     pub order: Order,
     pub sent: Option<(&'static str, String)>,
     pub refused: Option<(String, String)>,
+    pub tried: bool,
 }
 
 fn deploy_call(w: &Wire<'_>, d: &Deal) -> Result<a1::call::Call, Why> {
@@ -261,7 +273,7 @@ fn deploy(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, 
         let mut l = Landing::new(data, writer, now, me, &*o, PENDING_DEPLOY);
         let sent = p.post_landed(&deploy_call(w, d)?, &mut |tx, b| l.land(tx, b));
         if let Err(e) = sent {
-            l.keep(o);
+            l.keep_unless_refused(o, &e);
             return Err(e);
         }
         o.clear_pending();
@@ -269,8 +281,8 @@ fn deploy(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, 
     let call = init_call(w, d, &passed.quote, &o.instance, panel)?;
     let mut l = Landing::new(data, writer, now, me, &*o, PENDING_INIT);
     let sent = p.post_landed(&call, &mut |tx, b| l.land(tx, b));
-    if sent.is_err() {
-        l.keep(o);
+    if let Err(e) = &sent {
+        l.keep_unless_refused(o, e);
     }
     sent
 }
@@ -282,15 +294,15 @@ fn expire(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, d: &Deal, 
         let mut l = Landing::new(data, writer, now, me, &*o, PENDING_DEPLOY);
         let sent = p.post_landed(&deploy_call(w, d)?, &mut |tx, b| l.land(tx, b));
         if let Err(e) = sent {
-            l.keep(o);
+            l.keep_unless_refused(o, &e);
             return Err(e);
         }
         o.clear_pending();
     }
     let mut l = Landing::new(data, writer, now, me, &*o, PENDING_EXPIRE);
     let sent = p.post_landed(&expire_call(d, o)?, &mut |tx, b| l.land(tx, b));
-    if sent.is_err() {
-        l.keep(o);
+    if let Err(e) = &sent {
+        l.keep_unless_refused(o, e);
     }
     sent
 }
@@ -322,6 +334,7 @@ pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str
         _ => (deploy_call(w, &d)?, PENDING_DEPLOY),
     };
     let mut sent = None;
+    let mut refused = None;
     let mut l = Landing::new(data, writer, now, me, &o, what);
     match replace(p, &call, &at, &mut |tx, b| l.land(tx, b)) {
         Ok(tx) => {
@@ -342,11 +355,15 @@ pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str
             }
         }
         Err((n, detail)) => {
-            let landed = l.keep(&mut o);
+            let landed = l.keep_unless_refused(&mut o, &(n.clone(), detail.clone()));
             held(&mut o, &n, what, p);
             o.note = missed("加价重发未成", &n, &detail, landed);
+            if !sent_anyway(&n) {
+                refused = Some((n, detail));
+            }
         }
     }
+    let tried = refused.is_some();
     let saved = order::save(data, writer, now, me, &o, &[]);
     match &sent {
         Some((_, tx)) => {
@@ -354,7 +371,7 @@ pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str
         }
         None => saved?,
     }
-    Ok(Ticked { order: o, sent, refused: None })
+    Ok(Ticked { order: o, sent, refused, tried })
 }
 
 fn replace(p: &mut dyn Post, call: &a1::call::Call, at: &Broadcast, land: Land<'_>) -> Result<String, Why> {
@@ -507,11 +524,11 @@ pub fn tick(
     let Some(_turn) = Turn::take(data, me, id, now) else {
         let mut o = order::load(data, me, id)?;
         o.note = TURN_NOTE.to_string();
-        return Ok(Ticked { order: o, sent: None, refused: None });
+        return Ok(Ticked { order: o, sent: None, refused: None, tried: false });
     };
     let mut o = order::load(data, me, id)?;
     if poll::past_held(data, me, &o) {
-        return Ok(Ticked { order: o, sent: None, refused: None });
+        return Ok(Ticked { order: o, sent: None, refused: None, tried: false });
     }
     if crate::units::of(&o).is_none() {
         let th = order::part(data, me, &o.id, &order::part_receipt())
@@ -525,13 +542,13 @@ pub fn tick(
     }
     if o.state == State::Deployed {
         if opens == Opens::Read {
-            return Ok(Ticked { order: o, sent: None, refused: None });
+            return Ok(Ticked { order: o, sent: None, refused: None, tried: false });
         }
         let sent = draw(data, writer, now, me, w, &mut o, post)?;
-        return Ok(Ticked { order: o, sent, refused: None });
+        return Ok(Ticked { order: o, sent, refused: None, tried: false });
     }
     if matches!(o.state, State::Cancelled) || (matches!(o.state, State::Expired | State::Revoked) && !o.expire_tx.is_empty()) {
-        return Ok(Ticked { order: o, sent: None, refused: None });
+        return Ok(Ticked { order: o, sent: None, refused: None, tried: false });
     }
     if let Some((what, tx)) = o.pending() {
         match seen(w, &tx)? {
@@ -547,7 +564,7 @@ pub fn tick(
             Seen::Waiting => {
                 o.note = format!("已发出 {tx},等待上链;不重发");
                 order::save(data, writer, now, me, &o, &[])?;
-                return Ok(Ticked { order: o, sent: None, refused: None });
+                return Ok(Ticked { order: o, sent: None, refused: None, tried: false });
             }
         }
     }
@@ -569,6 +586,7 @@ pub fn tick(
     o.note = note;
     let mut sent = None;
     let mut refused: Option<(String, String)> = None;
+    let mut tried = false;
     let full = state == State::Ready && !d.past && opens != Opens::Read && crate::limit::full(data, me, &a1::order::hex_of(&d.o.offer.terms_hash));
     match state {
         State::Ready if d.past => {
@@ -605,7 +623,8 @@ pub fn tick(
                             held(&mut o, &n, PENDING_INIT, p);
                         }
                         o.note = missed("未发送", &n, &detail, landed);
-                        refused = missed_parts(&o.note).map(|(n, d)| (n.to_string(), d.to_string()));
+                        refused = (!sent_anyway(&n)).then(|| (n.clone(), detail.clone()));
+                        tried = refused.is_some();
                     }
                 }
             }
@@ -625,7 +644,8 @@ pub fn tick(
                         held(&mut o, &n, PENDING_EXPIRE, p);
                     }
                     o.note = missed("退回买家未发送", &n, &detail, landed);
-                    refused = missed_parts(&o.note).map(|(n, d)| (n.to_string(), d.to_string()));
+                    refused = (!sent_anyway(&n)).then(|| (n.clone(), detail.clone()));
+                    tried = refused.is_some();
                 }
             },
         },
@@ -644,7 +664,7 @@ pub fn tick(
         }
         None => saved?,
     }
-    Ok(Ticked { order: o, sent, refused })
+    Ok(Ticked { order: o, sent, refused, tried })
 }
 
 fn not_past(data: &str, me: &str, o: &Order) -> Result<(), Why> {

@@ -30,6 +30,18 @@ pub fn proxy(choice: &str) -> Result<String, No> {
     Ok(eravon_vault::machine::proxy::shown(&m.proxy.unwrap_or_default()))
 }
 
+pub fn cli_word(s: &eravon_os::cli_path::State) -> (&'static str, String) {
+    use eravon_os::cli_path::{State, WITHOUT_PATH};
+    match s {
+        State::On => ("on", String::new()),
+        State::Off => ("off", String::new()),
+        State::Taken(what) => ("taken", what.clone()),
+        State::Provided => ("provided", String::new()),
+        State::InstalledWithoutPath => ("unsupported", WITHOUT_PATH.to_string()),
+        State::Unsupported(why) => ("unsupported", why.clone()),
+    }
+}
+
 pub fn cli_path(on: bool) -> Result<eravon_os::cli_path::State, No> {
     let cli = eravon_os::cli_path::beside_this_program().ok_or_else(|| vault(eravon_vault::fault::Fault::known(eravon_vault::fault::Known::CliPathUnsupported, String::new())))?;
     eravon_vault::machine::cli_path(&cli, on).map_err(vault)

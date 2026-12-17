@@ -298,6 +298,9 @@ impl Win {
     }
 
     pub(super) fn alerts_page(&mut self, ui: &mut egui::Ui) {
+        if self.messages_card(ui) {
+            return;
+        }
         let syncing = self.shell.house_in_flight(crate::task::Kind::Sync);
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;

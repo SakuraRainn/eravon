@@ -12,6 +12,7 @@ pub enum Notifier {
     Program(String),
     Host,
     File(PathBuf),
+    Quiet,
 }
 
 type HostSay = std::sync::Arc<dyn Fn(&str, &str, &str) -> Result<(), String> + Send + Sync>;
@@ -52,8 +53,24 @@ fn chosen(data: &Path, named: Option<std::ffi::OsString>, stand_in: bool, hosted
         #[cfg(feature = "real-notify")]
         None => Notifier::Program(program::NAME.to_string()),
         #[cfg(not(feature = "real-notify"))]
-        None => Notifier::File(data.join(NOTIFY_FILE)),
+        None => {
+            let _ = data;
+            Notifier::Quiet
+        }
     }
+}
+
+pub fn clear_stale(data: &Path) {
+    let named = std::env::var_os(NOTIFY_FILE_ENV).filter(|p| !p.is_empty()).map(PathBuf::from);
+    stale_cleared(data, named.as_deref(), STAND_IN.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+fn stale_cleared(data: &Path, named: Option<&Path>, stand_in: bool) -> bool {
+    let old = data.join(NOTIFY_FILE);
+    if stand_in || named.is_some_and(|n| n == old) || !old.is_file() {
+        return false;
+    }
+    std::fs::remove_file(&old).is_ok()
 }
 
 pub fn notify(to: &Notifier, id: &str, title: &str, body: &str) -> Result<(), String> {
@@ -61,10 +78,11 @@ pub fn notify(to: &Notifier, id: &str, title: &str, body: &str) -> Result<(), St
         #[cfg(feature = "real-notify")]
         Notifier::Program(name) => program::say(name, title, body),
         Notifier::Host => host_say(&HOST, id, title, body),
+        Notifier::Quiet => Ok(()),
         Notifier::File(path) => {
             use std::io::{Seek, Write};
             let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let line = format!("{at}\t{}\t{}\n", one_line(title), one_line(body));
+            let line = format!("{at}\t{}\t{}\t{}\n", one_line(id), one_line(title), one_line(body));
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
@@ -157,22 +175,42 @@ mod tests {
             Notifier::File(path) => path,
             #[cfg(feature = "real-notify")]
             Notifier::Program(_) => unreachable!(),
-            Notifier::Host => unreachable!(),
+            Notifier::Host | Notifier::Quiet => unreachable!(),
         };
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].ends_with("\t题 目\t一句 话"), "{}", lines[0]);
+        assert!(lines[0].ends_with("\ta\t题 目\t一句 话"), "each line carries the notice's id, so a reader knows it without its words: {}", lines[0]);
+        assert_eq!(lines[1].split('\t').nth(1), Some("b"));
         assert!(eravon_os::is_owner_only(&path).unwrap(), "替身档只本人可读");
         let _ = std::fs::remove_dir_all(&data);
     }
 
     #[cfg(not(feature = "real-notify"))]
     #[test]
-    fn without_the_feature_the_default_is_the_file() {
-        let data = std::path::Path::new("/d");
-        assert_eq!(chosen(data, None, false, false), Notifier::File(data.join(NOTIFY_FILE)));
-        assert_eq!(chosen(data, Some("".into()), false, false), Notifier::File(data.join(NOTIFY_FILE)), "空值不算指了档");
+    fn without_the_feature_and_with_no_file_named_no_notice_is_written_in_plain_text() {
+        let data = std::env::temp_dir().join(format!("eravon-app-notifier-quiet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let to = chosen(&data, None, false, false);
+        assert_eq!(to, Notifier::Quiet, "victim: one on a server reading messages from the command line, whose message text lands in plain text on disk");
+        assert_eq!(chosen(&data, Some("".into()), false, false), Notifier::Quiet, "空值不算指了档");
+        notify(&to, "a", "Message", "the words of a message").unwrap();
+        assert!(!data.join(NOTIFY_FILE).exists(), "nothing written");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_plain_notice_file_left_by_an_older_build_is_cleared_unless_it_is_the_one_named() {
+        let data = std::env::temp_dir().join(format!("eravon-app-notifier-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let old = data.join(NOTIFY_FILE);
+        std::fs::write(&old, "1\tmsg\tMessage\tthe words\n").unwrap();
+        assert!(!stale_cleared(&data, Some(&old), false) && old.exists(), "the file named is kept");
+        assert!(!stale_cleared(&data, None, true) && old.exists(), "the stand-in's file is kept");
+        assert!(stale_cleared(&data, None, false) && !old.exists(), "victim: one who upgraded with message text still lying in plain text in the data folder");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[cfg(feature = "real-notify")]

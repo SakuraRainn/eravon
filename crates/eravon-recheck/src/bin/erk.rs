@@ -159,7 +159,7 @@ fn check_cmd(f: &Flags) -> Result<Out, Misuse> {
     endpoints_given(f)?;
     eravon_scan::bare::keep_reads_in(eravon_scan::bare::machine_if_there());
     eravon_scan::evidence::keep_blocks_on_machine();
-    let opts = Opts { registries: f.many("--registry").iter().map(|x| x.to_ascii_lowercase()).collect(), events_from: 0 };
+    let opts = Opts { registries: f.many("--registry").iter().map(|x| x.to_ascii_lowercase()).collect(), events_from: None };
     let case = match dossier::open(Path::new(dir)) {
         Ok(Opened::Refused(k4)) => {
             let said = String::from_utf8_lossy(&k4).into_owned();

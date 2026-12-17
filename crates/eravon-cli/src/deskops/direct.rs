@@ -255,6 +255,7 @@ pub fn give_up(data: &str, me: &str, w: &Wire, d: &Direct, secret: &[u8; 32], so
     follow(data, me, d, None)
 }
 
+
 #[cfg(test)]
 mod tests {
     use eravon_literals::ethbridge as eb;

@@ -41,12 +41,41 @@ pub fn no_of(r: &Refused) -> No {
         Refused::Rest(b) => No::new(E_CHAIN_CELL, vec![format!("rest {b}")]),
         Refused::TestMode => No::new(E_TEST_MODE_FIXED, Vec::new()),
         Refused::Listed(c) => No::new(E_NETWORK_LISTED, vec![c.to_string()]),
+        Refused::Preset(c) => No::new(E_CHAIN_PRESET, vec![preset_said(*c)]),
+    }
+}
+
+pub fn preset_said(chain: u64) -> String {
+    let Some(n) = eravon_literals::constants::network_of(chain) else { return chain.to_string() };
+    let by_preset = n.kind != eravon_literals::constants::PresetKind::Test;
+    let zh = crate::out::lang() == crate::out::Lang::Zh;
+    let (what, way) = match (zh, n.kind.trades(), by_preset) {
+        (true, true, _) => ("预置交易链", "不带 --chain-kind 添加"),
+        (true, false, _) => ("预置钱包链", "不带 --chain-kind 添加"),
+        (false, true, _) => ("a preset trade chain", "add it without --chain-kind"),
+        (false, false, _) => ("a preset wallet chain", "add it without --chain-kind"),
+    };
+    match (zh, by_preset) {
+        (true, true) => format!("{} 是{what}:请用 --preset {} 添加,或{way}", n.name, n.name),
+        (true, false) => format!("{} 是{what}:请{way}", n.name),
+        (false, true) => format!("{} is {what}: add it with --preset {}, or {way}", n.name, n.name),
+        (false, false) => format!("{} is {what}: {way}", n.name),
+    }
+}
+
+pub fn unhomed_no(u: eravon_vault::chains::Unhomed) -> No {
+    use eravon_vault::chains::Unhomed;
+    match u {
+        Unhomed::TestMode => No::new(E_TEST_MODE_FIXED, Vec::new()),
+        Unhomed::NotAdded(c) => No::new(E_CHAIN_NOT_ADDED, vec![c.to_string()]),
+        Unhomed::Wallet(c) => No::new(E_WALLET_CHAIN, vec![c.to_string()]),
     }
 }
 
 pub fn kept_no(chain: u64, k: Kept) -> No {
     match k {
         Kept::NotAdded => No::new(E_CHAIN_NOT_ADDED, vec![chain.to_string()]),
+        Kept::TestMode => No::new(E_TEST_MODE_FIXED, vec![chain.to_string()]),
         Kept::Orders(n) | Kept::Selling(n) => No::new(E_CHAIN_KEPT, vec![k.word().to_string(), n.to_string()]),
         k => No::new(E_CHAIN_KEPT, vec![k.word().to_string()]),
     }
@@ -323,9 +352,10 @@ pub fn cells_of(preset: Option<&str>, kind: Option<&str>, chain: Option<u64>, la
         Some(name) => Some(eravon_literals::constants::preset_named(name.trim()).filter(|n| n.kind != PresetKind::Test).ok_or_else(|| No::new(E_CHAIN_PRESET, vec![name.to_string()]))?),
         None => None,
     };
+    let named = chain.and_then(eravon_literals::constants::network_of).or(named);
     let wallet = match (kind.map(str::trim), named) {
-        (Some(KIND_WALLET), Some(n)) if n.kind.trades() => return Err(No::new(E_CHAIN_PRESET, vec![format!("{} is a trade chain", n.name)])),
-        (Some(KIND_TRADE), Some(n)) if !n.kind.trades() => return Err(No::new(E_CHAIN_PRESET, vec![format!("{} is a wallet chain", n.name)])),
+        (Some(KIND_WALLET), Some(n)) if n.kind.trades() => return Err(No::new(E_CHAIN_PRESET, vec![preset_said(n.chain_id)])),
+        (Some(KIND_TRADE), Some(n)) if !n.kind.trades() => return Err(No::new(E_CHAIN_PRESET, vec![preset_said(n.chain_id)])),
         (Some(KIND_WALLET), _) => true,
         (Some(KIND_TRADE) | None, Some(n)) => !n.kind.trades(),
         (Some(KIND_TRADE) | None, None) => false,
@@ -440,7 +470,7 @@ pub fn left_live(data: &str, me: &str, side: Side, chain: u64) -> Left {
     let logic = eravon_literals::constants::STANDARD_TABLE.logic;
     let w = eravon_watch::Wire { t: &t, table: &table, chain_id: chain, logic, registries: &[] };
     let Ok(now) = eravon_home::chain_now(&w) else { return unread };
-    let rows = eravon_orders::table::table(data, me, side, &w);
+    let rows = eravon_orders::table::table_at(data, me, side, &w, now.0);
     left(&t, &table, data, me, side, rows, now.0)
 }
 
@@ -453,7 +483,10 @@ pub fn list_out(home: &Settings, here_of: impl Fn(u64) -> cs::Here, left_of: imp
             let mut m = vec![
                 ("chainId", Out::N(c.chain_id)),
                 ("fromBlock", Out::N(c.from_block)),
+                ("home", Out::B(cs::home_record(home).is_some_and(|h| h.chain_id == c.chain_id))),
                 ("nodes", Out::A(c.nodes.iter().map(|x| Out::S(x.clone())).collect())),
+                ("logIndexes", Out::A(c.log_indexes.iter().map(|x| Out::S(x.clone())).collect())),
+                ("logIndexesIdle", Out::A(c.log_indexes.iter().filter(|u| !eravon_send::node::log_index_in_use(c, u)).map(|x| Out::S(x.clone())).collect())),
                 ("rest", Out::A(c.rest.iter().map(|x| Out::S(x.clone())).collect())),
                 ("name", Out::S(c.name.clone().or_else(|| eravon_literals::constants::network_of(c.chain_id).map(|n| n.name.to_string())).unwrap_or_default())),
                 ("guildLane", Out::B(r.as_ref().is_some_and(|r| r.guild_lane()))),
@@ -483,7 +516,7 @@ mod tests {
     #[test]
     fn an_order_holds_its_chain_until_it_ended_or_was_revoked_before_it_stood() {
         let open: Vec<Word> = Word::ALL.into_iter().filter(|w| open_word(*w)).collect();
-        assert_eq!(open, vec![Word::Reading, Word::AwaitPay, Word::Opening, Word::PaidAwaitOpen, Word::AwaitDeploy, Word::AwaitAccept, Word::AwaitDelivery, Word::AwaitConfirm, Word::ConfirmHanded, Word::Disputed, Word::AwaitRedraw], "victim: a buyer whose order still waits on a chain that would be removed");
+        assert_eq!(open, vec![Word::Reading, Word::AwaitPay, Word::Opening, Word::PaidAwaitOpen, Word::AwaitDeploy, Word::AwaitAccept, Word::AwaitDelivery, Word::AwaitConfirm, Word::ConfirmHanded, Word::Disputed, Word::AwaitRedraw, Word::DeliveryOverdue, Word::AcceptOverdue, Word::ConfirmPassed, Word::JudgeOverdue], "victim: a buyer whose order still waits on a chain that would be removed");
         assert!(!open_word(Word::Revoked), "a listing revoked before it stood leaves nothing on the chain");
     }
 
@@ -496,11 +529,11 @@ mod tests {
         let main = cs::asked_of(&cells_of(Some("mainnet"), None, None, None, None, &[], None, &[]).expect("the mainnet sheet")).expect("a whole sheet");
         assert_eq!(main.chain.chain_id, 1, "victim: one who removed the mainnet and adds it back by name");
         assert_eq!(cells_of(Some("sepolia"), None, None, None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_PRESET.to_string()), "only the factory chains are offered");
-        let base = cs::asked_of(&cells_of(Some("base"), None, None, None, None, &[], None, &[]).expect("the Base sheet")).expect("a whole wallet sheet");
-        assert_eq!((base.kind, base.chain.chain_id, base.coins.len()), (cs::Kind::Wallet, 8453, 5), "victim: one who adds Base by name from the command line");
+        let base = cs::asked_of(&cells_of(Some("base"), None, None, None, None, &[], None, &[]).expect("the Base sheet")).expect("a whole trade sheet");
+        assert_eq!((base.kind, base.chain.chain_id, base.chain.from_block), (cs::Kind::Trade, 8453, eravon_literals::constants::BASE_RECORDS_FIRST_BLOCK), "victim: one who adds Base by name from the command line");
         let arb = cs::asked_of(&cells_of(Some("arbitrum"), Some(KIND_WALLET), None, None, None, &[], None, &[]).expect("the Arbitrum sheet")).expect("a whole wallet sheet");
         assert_eq!((arb.kind, arb.chain.chain_id), (cs::Kind::Wallet, 42_161));
-        assert_eq!(cells_of(Some("base"), Some(KIND_TRADE), None, None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_PRESET.to_string()), "Base is no trade chain");
+        assert_eq!(cells_of(Some("arbitrum"), Some(KIND_TRADE), None, None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_PRESET.to_string()), "Arbitrum is no trade chain");
         let coins = vec!["0x00000000000000000000000000000000000000aa".to_string()];
         let own = cs::asked_of(&cells_of(None, Some(KIND_WALLET), Some(59_144), Some("Linea"), None, &["http://127.0.0.1:5".to_string(), "http://127.0.0.2:5".to_string()], None, &coins).expect("cells")).expect("a whole wallet sheet");
         assert_eq!((own.kind, own.chain.chain_id, own.coins.clone()), (cs::Kind::Wallet, 59_144, coins.clone()));
@@ -508,6 +541,16 @@ mod tests {
         assert_eq!(cells_of(None, None, Some(4242), None, None, &[], None, &coins).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_CELL.to_string()), "coins belong to a wallet chain");
         assert_eq!(cells_of(None, Some("both"), Some(4242), None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_CELL.to_string()));
         assert_eq!(cells_of(Some("base"), None, None, None, None, &[], None, &coins).map(|_| ()).map_err(|n| n.name), Err(E_CHAIN_CELL.to_string()), "victim: a person who gives coins with a preset and sees them dropped without a word");
+        let named = |kind: Option<&str>, chain: u64, from: Option<u64>, token: Option<&str>| cells_of(None, kind, Some(chain), None, from, &[], token, &[]).map(|_| ()).map_err(|n| n.name);
+        assert_eq!(named(Some(KIND_WALLET), 11_155_420, None, None), Err(E_CHAIN_PRESET.to_string()), "victim: one adding OP Sepolia as a wallet chain, handed a list of trade-chain fields he never had to give");
+        assert_eq!(named(Some(KIND_WALLET), 10, None, None), Err(E_CHAIN_PRESET.to_string()));
+        assert_eq!(named(Some(KIND_TRADE), 42_161, Some(5), Some("0x00000000000000000000000000000000000000aa")), Err(E_CHAIN_PRESET.to_string()), "victim: one adding Arbitrum as a trade chain whose start block and token are dropped without a word");
+        assert_eq!(named(None, 42_161, Some(5), None), Err(E_CHAIN_CELL.to_string()), "no kind given: the preset's kind stands and a trade cell is refused by name");
+        let way = |chain: u64| cells_of(None, Some(KIND_WALLET), Some(chain), None, None, &[], None, &[]).map(|_| ()).map_err(|n| n.detail());
+        assert!(way(10).is_err_and(|d| d.contains("--preset op-mainnet") && d.contains("--chain-kind")), "victim: one told OP is a trade chain and left to guess how to add it: {:?}", way(10));
+        assert!(way(11_155_420).is_err_and(|d| d.contains("--chain-kind") && !d.contains("--preset")), "a test-set chain takes no --preset: {:?}", way(11_155_420));
+        let wallet_form = cs::of_wallet_cells(&eravon_literals::constants::network_of(11_155_420).expect("OP Sepolia is a preset"));
+        assert_eq!(cs::asked_of(&wallet_form).map(|_| ()), Err(cs::Refused::Preset(11_155_420)), "a wallet form of a preset trade chain is refused by name, not by missing cells");
         let nodes = vec!["http://127.0.0.1:5".to_string()];
         let mine = cells_of(None, None, Some(4242), Some("私链"), Some(9), &nodes, Some("0x00000000000000000000000000000000000000aa"), &[]).expect("cells");
         let a = cs::asked_of(&mine).expect("a whole custom sheet");

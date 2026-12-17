@@ -163,7 +163,7 @@ pub mod seat_col {
         I_GALEED_VENUE_T_SEAT_COL_AMOUNT as AMOUNT, I_GALEED_VENUE_T_SEAT_COL_JUDGE as JUDGE,
         I_GALEED_VENUE_T_SEAT_COL_PARTIES as PARTIES, I_GALEED_VENUE_T_SEAT_COL_QUOTE_HASH as QUOTE_HASH,
         I_GALEED_VENUE_T_SEAT_COL_STATE as STATE, I_GALEED_VENUE_T_SEAT_COL_TERMS_HASH as TERMS_HASH,
-        I_GALEED_VENUE_T_SEAT_COL_TOKEN as TOKEN,
+        I_GALEED_VENUE_T_SEAT_COL_TOKEN as TOKEN, I_GALEED_VENUE_T_SEAT_COL_WINDOW_END as WINDOW_END,
     };
 }
 
@@ -493,6 +493,16 @@ pub fn book_latest<T: Transport>(t: &T, table: &Table, book: &str, root: &str, k
     Ok(Some(Read { value, agreement: r.agreement, endpoints: r.endpoints }))
 }
 
+pub fn party_roles<T: Transport>(t: &T, table: &Table, instance: &str) -> R<Read<String>> {
+    let (out, r) = call_at(t, table, instance, &call::view(sol::PARTY_ROLES)?)?;
+    let v = abi::decode(&[abi::Ty::Str], &out)?;
+    let roles = match v.first() {
+        Some(abi::Val::Str(s)) => s.clone(),
+        _ => return Err(Fault::Abi("partyRoles 没有答一串".into())),
+    };
+    Ok(wrap(roles, &r))
+}
+
 pub fn current<T: Transport>(t: &T, table: &Table, a: &str) -> R<Read<String>> {
     succession_read(t, table, &call::succession_current(&order::addr_of("钥", a)?)?, sol::src_abi::I_GALEED_SUCCESSION_BOOK_CURRENT_RETURNS)
 }
@@ -592,7 +602,7 @@ pub fn stage<T: Transport>(t: &T, table: &Table, instance: &str) -> R<Read<Stage
 fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable) -> R<Read<Stage>> {
     let opened = sol::OPENED;
     let topic = order::hex_of(&opened.topic0());
-    let (logs, r) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, row.first_block, a2::seam::Upto::Latest) })?;
+    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, row.first_block, a2::seam::Upto::Latest) })?;
     let not = |why: &str| Fault::Precheck { gate: crate::precheck::GATE_STAGE, why: format!("{instance}(往代实例){why}") };
     let first = logs.first().ok_or_else(|| not("没有 Opened"))?;
     let topics: Vec<String> = first
@@ -604,9 +614,10 @@ fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::Stan
         return Err(not("的 Opened 不足四个 topic"));
     }
     let word = |i: usize| -> R<[u8; 32]> { order::bytes_of("topic", &topics[i])?.try_into().map_err(|_| Fault::Abi("topic 不是三十二字节".into())) };
-    let phase = status(t, table, instance)?.value.get(status_col::PHASE).ok_or_else(|| Fault::Abi("status 缺 phase".into()))?.small()?;
-    Ok(wrap(
-        Stage {
+    let st = status(t, table, instance)?;
+    let phase = st.value.get(status_col::PHASE).ok_or_else(|| Fault::Abi("status 缺 phase".into()))?.small()?;
+    Ok(Read {
+        value: Stage {
             seller_key: order::hex_of(&word(2)?[12..]),
             buyer_key: order::hex_of(&word(3)?[12..]),
             ended: phase >= crate::precheck::PHASE_FIRST_TERMINAL,
@@ -616,8 +627,9 @@ fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::Stan
             past: true,
             logic: row.logic.to_string(),
         },
-        &r,
-    ))
+        agreement: st.agreement,
+        endpoints: st.endpoints,
+    })
 }
 
 pub fn past_panel<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable, index: u64, panel_hash: &[u8; 32]) -> R<(Vec<String>, Vec<[u8; 32]>)> {
@@ -753,6 +765,9 @@ pub fn erc20_balance<T: Transport>(
 ) -> R<Read<[u8; 32]>> {
     let data = call::erc20_balance_of(&order::addr_of("谁", who)?)?;
     let (out, r) = call_at(t, table, token, &data)?;
+    if out.is_empty() {
+        return Err(Fault::Abi(format!("{token} 上没有合约。请核对该代币的地址")));
+    }
     let v = abi::decode(&abi::tuple_types(sol::src_abi::IERC20_BALANCE_OF_RETURNS)?, &out)?;
     Ok(wrap(v[0].word()?, &r))
 }

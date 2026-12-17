@@ -362,6 +362,7 @@ pub fn deposit_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire
     let id = crate::flows::id_of(me, now, &amount);
     let book = crate::flows::Kept { data: k.data, me };
     let sender = Direct { key: &key, o: &e.o, w, me };
+    let _signing = crate::flows::signing_until_return(&id);
     let mut d = match eravon_ethbridge::deposit::send(&book, &sender, crate::flows::deposit(&id, w.chain_id, to, me, &amount, now), &component_call(&call), &amount) {
         Ok(d) => d,
         Err(eravon_ethbridge::deposit::Failed::Unsaved((n, d))) => return Err(p9(&n, d)),
@@ -388,15 +389,15 @@ pub(crate) fn call_of(c: eravon_ethbridge::abi::Call) -> a1::call::Call {
     a1::call::Call { to: c.to, data: c.data }
 }
 
-fn component_call(c: &a1::call::Call) -> eravon_ethbridge::abi::Call {
+pub(crate) fn component_call(c: &a1::call::Call) -> eravon_ethbridge::abi::Call {
     eravon_ethbridge::abi::Call { to: c.to.clone(), data: c.data.clone() }
 }
 
-struct Direct<'a> {
-    key: &'a dyn Fn() -> eravon_cli::fault::R<[u8; 32]>,
-    o: &'a eravon_cli::send::Opts,
-    w: &'a Wire,
-    me: &'a str,
+pub(crate) struct Direct<'a> {
+    pub(crate) key: &'a dyn Fn() -> eravon_cli::fault::R<[u8; 32]>,
+    pub(crate) o: &'a eravon_cli::send::Opts,
+    pub(crate) w: &'a Wire,
+    pub(crate) me: &'a str,
 }
 
 impl eravon_ethbridge::host::Sender for Direct<'_> {

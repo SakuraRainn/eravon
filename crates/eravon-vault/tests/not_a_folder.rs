@@ -23,7 +23,7 @@ fn a_file_where_a_folder_should_be_is_said_by_name_in_both_languages() {
     assert!(zh.contains("文件夹") && en.contains("folder"), "what is wrong, both languages: {zh} / {en}");
     let next = Known::NotAFolder.next().expect("a next step");
     let (zh, en) = eravon_vault::lang::both(next);
-    assert!(zh.contains("挪开") && en.contains("Move"), "what to do, both languages: {zh} / {en}");
+    assert!(zh.contains("移走") && en.contains("Move"), "what to do, both languages: {zh} / {en}");
     assert_eq!(classify(&missing, &d.join("gone").join("x").display().to_string()).which(), Some(Known::FileMissing), "only folders on the way: missing");
     assert_eq!(classify(&missing, "a relative subject").which(), Some(Known::FileMissing));
     let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);

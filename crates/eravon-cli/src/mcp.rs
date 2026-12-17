@@ -191,12 +191,32 @@ fn refusal(subject: Subject, said: Said) -> String {
 
 fn command(t: &Table, tool: &Tool, given: &[(String, Value)]) -> Result<Vec<String>, String> {
     let homed = tool.through && given.iter().any(|(k, _)| k == HOME);
-    argv_with(t, tool, given, homed && alone())
+    argv_with(t, tool, given, homed && alone(given))
 }
 
 pub fn argv_of(t: &Table, tool: &str, given: &[(String, Value)], alone: bool) -> Option<Result<Vec<String>, String>> {
     let tool = tools(t).into_iter().find(|x| x.name == tool)?;
     Some(argv_with(t, &tool, given, alone))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyRoad {
+    Signs,
+    ReadsAPlainFolder,
+}
+
+pub fn key_road(t: &Table, verb: &str) -> Option<KeyRoad> {
+    let takes = verbs::accepts(verb, false).unwrap_or_default();
+    if verbs::WRITE.iter().all(|w| takes.contains(w)) || verbs::KEYED_TOO.contains(&verb) {
+        return Some(KeyRoad::Signs);
+    }
+    let off_machine = |f: &&str| *f != crate::verbs_own::DATA && *f != HOME;
+    let reads = t.door_reads.contains(&verb) && takes.contains(&ALONE_LEDGER) && verbs::required(verb, false).iter().all(|n| n.flags().iter().any(off_machine));
+    reads.then_some(KeyRoad::ReadsAPlainFolder)
+}
+
+fn plain_folder(given: &[(String, Value)]) -> bool {
+    given.iter().find(|(k, _)| k == HOME).and_then(|(_, v)| v.as_str()).is_some_and(|h| !eravon_seal::envelope::label_path(std::path::Path::new(h)).is_file())
 }
 
 fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> Result<Vec<String>, String> {
@@ -206,8 +226,14 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
         }
     }
     let homed = tool.through && given.iter().any(|(k, _)| k == HOME);
-    let writes_entry = verbs::accepts(tool.name, false).is_some_and(|f| verbs::WRITE.iter().all(|w| f.contains(w))) || verbs::KEYED_TOO.contains(&tool.name);
-    let keyed = homed && writes_entry && KEYED.get().is_some();
+    let opens_vault = verbs::accepts(tool.name, false).unwrap_or_default().contains(&"passcode");
+    let keyed = homed
+        && KEYED.get().is_some()
+        && match key_road(t, tool.name) {
+            Some(KeyRoad::Signs) => true,
+            Some(KeyRoad::ReadsAPlainFolder) => plain_folder(given),
+            None => opens_vault,
+        };
     let alone = homed && alone && !keyed;
     if homed && !alone && !keyed {
         let through = verbs::accepts(tool.name, true).unwrap_or_default();
@@ -279,8 +305,12 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
     Ok(argv)
 }
 
-fn alone() -> bool {
-    eravon_os::machine::here().map(|(m, _)| crate::desk::writes_alone(&m)).unwrap_or(false)
+fn alone(given: &[(String, Value)]) -> bool {
+    given_home(given).map(|h| crate::desk::machine_of(std::path::Path::new(h))).is_some_and(|m| m.is_ok_and(|m| crate::desk::writes_alone(&m)))
+}
+
+fn given_home(given: &[(String, Value)]) -> Option<&str> {
+    given.iter().find(|(k, _)| k == HOME).and_then(|(_, v)| v.as_str())
 }
 
 struct Call {
@@ -343,7 +373,6 @@ pub fn serve(a: &Args, t: &'static Table) -> ! {
         }
         take(t, &line, &calls, &shared);
     }
-    shared.lock().unwrap_or_else(|e| e.into_inner()).waiting.clear();
     drop(calls);
     let _ = worker.join();
     out::finish()

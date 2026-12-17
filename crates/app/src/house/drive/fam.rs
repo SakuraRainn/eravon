@@ -34,14 +34,20 @@ fn on_off(v: &str) -> Result<bool, String> {
 }
 
 fn new_chain(sh: &mut Shell, st: &In) -> Result<(), String> {
-    sh.desk.new_test = opt(st, "test") == "on";
+    sh.desk.new_test = match opt(st, "test").as_str() {
+        "" => None,
+        v => Some(on_off(v)?),
+    };
     let c = opt(st, "chain");
-    if c.is_empty() {
-        return Ok(());
-    }
-    let n = c.trim().parse::<u64>().ok().filter(|n| sh.settings.chain(*n).is_some()).map_or_else(|| eravon_cli::deskops::network::known(&c).map(|n| n.chain_id).map_err(|n| format!("{} · {}", n.name, n.detail())), Ok)?;
-    sh.desk.new_chain = Some(n);
-    Ok(())
+    sh.desk.new_chain = match c.trim() {
+        "" => None,
+        t => Some(t.parse::<u64>().map_err(|_| format!("{} · {t}", eravon_cli::deskops::network::NETWORK_UNKNOWN))?),
+    };
+    sh.landing_now().map(|_| ()).map_err(|(name, why)| {
+        sh.desk.new_chain = None;
+        sh.desk.new_test = None;
+        format!("{name} · {why}")
+    })
 }
 
 pub(super) fn applied_step(sh: &mut Shell, act: Action, f: Fam) -> Result<String, String> {
@@ -120,6 +126,12 @@ pub(crate) fn fam_of(sh: &mut Shell, act: Action, st: &In) -> Option<Result<Opti
                 Fam::NewIdentity
             }
             Action::SetNewVerify => {
+                if st.get("label").is_some() {
+                    sh.new_label = Some(opt(st, "label"));
+                }
+                if st.get("test").is_some() || st.get("chain").is_some() {
+                    new_chain(sh, st)?;
+                }
                 let fresh = sh.new_words.as_ref().ok_or_else(|| "新钥的十二词没生成".to_string())?;
                 let picks = fresh.picks;
                 let words: Vec<Secret> = match st.get("w").and_then(|v| v.as_str()) {

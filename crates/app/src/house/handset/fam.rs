@@ -67,6 +67,17 @@ fn import_form(st: &In) -> Result<ImportForm, String> {
     }
 }
 
+fn phone_update(st: &In) -> Result<crate::update_phone::Do, String> {
+    use crate::update_phone::Do;
+    match text(st, "step")?.as_str() {
+        "fetch" => Ok(Do::Fetch),
+        "cancel" => Ok(Do::Cancel),
+        "install" => Ok(Do::Install { again: st.get("again").is_some_and(|x| matches!(x, In::Bool(true))) }),
+        "installed" => Ok(Do::Installed { status: whole(st, "status")?, message: text_or(st, "message") }),
+        other => Err(format!("step is fetch, cancel, install or installed, not {other}")),
+    }
+}
+
 pub fn of(st: &In) -> Result<Fam, String> {
     let name = text(st, NAME)?;
     Ok(match name.as_str() {
@@ -119,8 +130,11 @@ pub fn of(st: &In) -> Result<Fam, String> {
         "SetRestMode" => Fam::SetRestMode { on: flag(st, "on")? },
         "SetUpdateCheck" => Fam::SetUpdateCheck { on: flag(st, "on")? },
         "CheckPhoneUpdate" => Fam::CheckPhoneUpdate { code: whole(st, "code")?, auto: flag(st, "auto")? },
+        "PhoneUpdate" => Fam::PhoneUpdate { what: phone_update(st)? },
         "AddRest" => Fam::AddRest { chain: text(st, "chain")?, base: text(st, "base")?, key: secret(st, "key")? },
         "RemoveRest" => Fam::RemoveRest { chain: text(st, "chain")?, base: text(st, "base")? },
+        "AddLogIndex" => Fam::AddLogIndex { chain: text(st, "chain")?, url: text(st, "url")? },
+        "RemoveLogIndex" => Fam::RemoveLogIndex { chain: text(st, "chain")?, url: text(st, "url")? },
         "SwitchRole" => Fam::SwitchRole { to: role(st)? },
         "House" => {
             let step = text(st, "step")?;

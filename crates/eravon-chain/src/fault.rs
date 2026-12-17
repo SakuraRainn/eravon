@@ -104,6 +104,14 @@ pub fn node_refusal(err: &str) -> Fault {
         if let Some(said) = said::reverted(err) {
             text.push_str(&format!(" · {}", said.evidence()));
         }
+        match revert_bytes(err) {
+            Some(b) => {
+                if let Some(name) = contract_error_in(&b) {
+                    text.push_str(&format!(" · {SAID_CONTRACT}{name}"));
+                }
+            }
+            None => text.push_str(&format!(" · {SAID_NO_DATA}")),
+        }
     }
     let chain_range = code.parse::<i64>().ok().is_some_and(|c| c == 3 || (-32099..=-32000).contains(&c));
     let execution = match &r {
@@ -111,6 +119,57 @@ pub fn node_refusal(err: &str) -> Fault {
         other => other.about_the_call(),
     };
     if execution { Fault::Execution(text) } else { Fault::Endpoint(text) }
+}
+
+pub const SAID_CONTRACT: &str = "contract error: ";
+pub const SAID_NO_DATA: &str = "the node gave no revert data";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contract {
+    Named(&'static str),
+    NoData,
+}
+
+fn revert_bytes(err: &str) -> Option<Vec<u8>> {
+    let w = crate::wire::parse(err.as_bytes())?;
+    let data = w.member("data")?;
+    let text = data.as_str().or_else(|| data.member("data").and_then(|d| d.as_str()))?;
+    eravon::hexfmt::decode(text.trim())
+}
+
+pub fn contract_error_in(b: &[u8]) -> Option<&'static str> {
+    let sel: [u8; 4] = b.get(..4)?.try_into().ok()?;
+    let name = eravon_literals::contract::name_of(&sel)?;
+    if name != eravon_literals::contract::CALL_FAILED {
+        return Some(name);
+    }
+    let body = &b[4..];
+    let word = |at: usize| -> Option<usize> {
+        let w = body.get(at..at.checked_add(32)?)?;
+        w[..24].iter().all(|x| *x == 0).then(|| u64::from_be_bytes(w[24..].try_into().unwrap_or([0; 8]))).and_then(|n| usize::try_from(n).ok())
+    };
+    let inner = (|| {
+        let off = word(32)?;
+        let len = word(off)?;
+        let start = off.checked_add(32)?;
+        body.get(start..start.checked_add(len)?)
+    })();
+    Some(inner.and_then(contract_error_in).unwrap_or(name))
+}
+
+pub fn contract_said(detail: &str) -> Option<Contract> {
+    if let Some((_, rest)) = detail.rsplit_once(SAID_CONTRACT) {
+        let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        return eravon_literals::contract::known(&name).map(Contract::Named);
+    }
+    detail.contains(SAID_NO_DATA).then_some(Contract::NoData)
+}
+
+pub fn contract_of(f: &Fault) -> Option<Contract> {
+    match f {
+        Fault::Execution(d) => contract_said(d),
+        _ => None,
+    }
 }
 
 pub fn refusal_here(err: &str, w: Option<&crate::wire::W>) -> Refusal {
@@ -271,5 +330,40 @@ mod tests {
         let f = node_refusal(&err);
         assert_eq!(f.name(), "E_CHAIN_EXECUTION");
         assert!(f.detail().starts_with("reverted 码 3:execution reverted · reason: Not seller"), "{}", f.detail());
+    }
+
+    #[test]
+    fn a_revert_the_contract_names_is_named_in_the_one_place_every_node_refusal_passes() {
+        let sel = |sig: &str| {
+            let h = eravon::cryptox::keccak256(sig.as_bytes());
+            [h[0], h[1], h[2], h[3]]
+        };
+        let with = |data: &[u8]| node_refusal(&format!("{{\"code\":3,\"message\":\"execution reverted\",\"data\":\"{}\"}}", eravon::hexfmt::encode(data)));
+        let window = with(&sel("WindowClosed()"));
+        assert_eq!(contract_of(&window), Some(Contract::Named("WindowClosed")), "victim: a seller who delivered past T1 and read only a selector: {}", window.detail());
+        let mut terms = sel("BadTerms(uint8)").to_vec();
+        terms.extend_from_slice(&[0u8; 32]);
+        assert_eq!(contract_of(&with(&terms)), Some(Contract::Named("BadTerms")));
+        assert_eq!(contract_of(&with(&sel("NoMember()"))), Some(Contract::Named("NoMember")), "the router's errors are in the table");
+        let mut wrapped = sel("CallFailed(uint256,bytes)").to_vec();
+        let inner = sel("WindowClosed()");
+        let mut w = |n: u64| {
+            let mut x = [0u8; 32];
+            x[24..].copy_from_slice(&n.to_be_bytes());
+            wrapped.extend_from_slice(&x);
+        };
+        w(0);
+        w(64);
+        w(inner.len() as u64);
+        wrapped.extend_from_slice(&inner);
+        wrapped.extend_from_slice(&[0u8; 28]);
+        assert_eq!(contract_of(&with(&wrapped)), Some(Contract::Named("WindowClosed")), "victim: a company seller told only CallFailed while the instance said why");
+        assert_eq!(contract_of(&with(&sel("CallFailed(uint256,bytes)"))), Some(Contract::Named("CallFailed")), "an unreadable inner leaves the outer name");
+        assert_eq!(contract_of(&with(&[0xde, 0xad, 0xbe, 0xef])), None, "a third party's selector names nothing");
+        assert_eq!(contract_of(&with(&[])), None, "a bare require gives no name");
+        let bare = node_refusal("{\"code\":3,\"message\":\"execution reverted\"}");
+        assert_eq!(contract_of(&bare), Some(Contract::NoData), "victim: a user told a reason the node never gave: {}", bare.detail());
+        assert_eq!(contract_of(&Fault::Endpoint(format!("x · {SAID_CONTRACT}WindowClosed"))), None, "only the call's own refusal carries a name");
+        assert_eq!(contract_said(&format!("x · {SAID_CONTRACT}NotAnError")), None, "a name off the table is no name");
     }
 }

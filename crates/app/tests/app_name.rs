@@ -74,7 +74,8 @@ fn the_sentences_that_name_the_app_say_its_name() {
         assert!(!spelled_as_before(zh) && !spelled_as_before(en), "{k:?}: {zh} / {en}");
     }
     for k in app::fault::Known::ALL {
-        assert!(!spelled_as_before(app::fault::translate(k)), "{k:?}: {}", app::fault::translate(k));
+        let (zh, en) = app::fault::translate(k);
+        assert!(!spelled_as_before(zh) && !spelled_as_before(en), "{k:?}: {zh} / {en}");
     }
     let vault_faults = root_file("crates/eravon-vault/src/vfault.rs");
     assert!(vault_faults.contains(&format!("这不是 {name} 的整机备份")) && !spelled_as_before(&vault_faults), "the vault's own sentences say the name");

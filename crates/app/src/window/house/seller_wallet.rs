@@ -17,7 +17,7 @@ impl Win {
         let mut flip: Option<bool> = None;
         let (mut own_in, mut own_out): (bool, Option<(u64, Option<String>)>) = (false, None);
         let open: Vec<u64> = self.shell.chains_open(&w.chains());
-        if self.shell.desk.sh.seller.pay.is_none() {
+        if self.shell.desk.sh.seller.pay.as_ref().is_none_or(|p| !p.held_for(&self.shell.desk.addr)) {
             self.shell.open_pay();
         }
         let (own_on, payout_on) = self.shell.desk.sh.seller.pay.as_ref().map_or((false, false), |p| (p.ways.as_ref().is_ok_and(|x| x.own), p.payout_own));
@@ -140,16 +140,7 @@ impl Win {
         let mut own_flip: Option<bool> = None;
         card::section(ui, &t(Key::WlDepositReceive), "", |ui| {
             let copied = card::form(ui, |ui, f| {
-                let word = if payout.is_empty() { Key::PaySetPayout } else { Key::ExChange };
                 let mut copied = None;
-                let _ = f.line(ui, None, &t(Key::SetPayout), "", false, false, c(C::Ink), |ui| {
-                    change = key::key(ui, &t(word), Role::Secondary, !payout_own).clicked();
-                    if payout.is_empty() {
-                        ui.label(egui::RichText::new(t(Key::SetNone)).font(Type::Note.font()).color(c(C::Ink3)));
-                    } else {
-                        copied = super::casepages::copy_mono(ui, &payout);
-                    }
-                });
                 if solo {
                     f.key("wl-own-switch");
                     if f.switch(ui, &t(Key::WlOwnSwitch), "", own_on, !vault_busy) {
@@ -161,6 +152,17 @@ impl Win {
                     if f.switch(ui, &t(Key::WlPayoutOwn), "", payout_own, true) {
                         own_flip = Some(!payout_own);
                     }
+                }
+                if crate::house::seller::payout_row_shown(own_shown, payout_own) {
+                    let word = if payout.is_empty() { Key::PaySetPayout } else { Key::ExChange };
+                    let _ = f.line(ui, None, &t(Key::SetPayout), "", false, false, c(C::Ink), |ui| {
+                        change = key::key(ui, &t(word), Role::Secondary, true).clicked();
+                        if payout.is_empty() {
+                            ui.label(egui::RichText::new(t(Key::SetNone)).font(Type::Note.font()).color(c(C::Ink3)));
+                        } else {
+                            copied = super::casepages::copy_mono(ui, &payout);
+                        }
+                    });
                 }
                 copied
             });

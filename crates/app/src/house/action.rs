@@ -178,6 +178,7 @@ pub enum Action {
     SetChainAdd,
     SetChainCheck,
     SetChainRemove,
+    SetChainHome,
     SetRestRemove,
     Input,
     Tick,
@@ -226,6 +227,26 @@ pub enum Action {
     BookRename,
     BookReaddress,
     BookRemove,
+    MsgLines,
+    MsgList,
+    MsgInbox,
+    MsgStatus,
+    MsgLine,
+    MsgPick,
+    HomeInbox,
+    MsgRead,
+    MsgSend,
+    MsgSendFile,
+    MsgResend,
+    MsgFetch,
+    MsgMute,
+    MsgReceiving,
+    MsgEvidence,
+    SetMessages,
+    SetInboxAdd,
+    SetInboxRemove,
+    SetFilesAdd,
+    SetFilesRemove,
     OrderTerms,
     OrderHistory,
     OrderPasteOpen,
@@ -299,6 +320,7 @@ pub enum Action {
     WlWrap,
     WlUnwrap,
     WlRevoke,
+    WlSwapCancel,
     ExTab,
     ExPicker,
     ExSearch,
@@ -308,6 +330,7 @@ pub enum Action {
     ExReload,
     OrderExport,
     BoExport,
+    TermsExport,
     PlTab,
     PlOpen,
     PlPick,
@@ -359,6 +382,7 @@ pub enum Cli {
     Buyer(&'static [&'static str]),
     View,
     Read(&'static [&'static str]),
+    Bare(&'static [&'static str]),
     Client,
     Window,
 }
@@ -547,6 +571,7 @@ impl Action {
         Action::SetChainAdd,
         Action::SetChainCheck,
         Action::SetChainRemove,
+        Action::SetChainHome,
         Action::SetRestRemove,
         Action::Input,
         Action::Tick,
@@ -595,6 +620,26 @@ impl Action {
         Action::BookRename,
         Action::BookReaddress,
         Action::BookRemove,
+        Action::MsgLines,
+        Action::MsgList,
+        Action::MsgInbox,
+        Action::MsgStatus,
+        Action::MsgLine,
+        Action::MsgPick,
+        Action::HomeInbox,
+        Action::MsgRead,
+        Action::MsgSend,
+        Action::MsgSendFile,
+        Action::MsgResend,
+        Action::MsgFetch,
+        Action::MsgMute,
+        Action::MsgReceiving,
+        Action::MsgEvidence,
+        Action::SetMessages,
+        Action::SetInboxAdd,
+        Action::SetInboxRemove,
+        Action::SetFilesAdd,
+        Action::SetFilesRemove,
         Action::OrderTerms,
         Action::OrderHistory,
         Action::OrderPasteOpen,
@@ -668,6 +713,7 @@ impl Action {
         Action::WlWrap,
         Action::WlUnwrap,
         Action::WlRevoke,
+        Action::WlSwapCancel,
         Action::ExTab,
         Action::ExPicker,
         Action::ExSearch,
@@ -677,6 +723,7 @@ impl Action {
         Action::ExReload,
         Action::OrderExport,
         Action::BoExport,
+        Action::TermsExport,
         Action::PlTab,
         Action::PlOpen,
         Action::PlPick,
@@ -895,6 +942,7 @@ impl Action {
             Action::SetChainAdd => crate::house::seam::STEP_SET_CHAIN_ADD,
             Action::SetChainCheck => crate::house::seam::STEP_SET_CHAIN_CHECK,
             Action::SetChainRemove => crate::house::seam::STEP_SET_CHAIN_REMOVE,
+            Action::SetChainHome => crate::house::seam::STEP_SET_CHAIN_HOME,
             Action::SetRestRemove => crate::house::seam::STEP_SET_REST_REMOVE,
             Action::Input => crate::house::seam::STEP_INPUT,
             Action::Tick => crate::house::seam::STEP_TICK,
@@ -943,6 +991,26 @@ impl Action {
             Action::BookRename => crate::house::seam::STEP_BOOK_RENAME,
             Action::BookReaddress => crate::house::seam::STEP_BOOK_READDRESS,
             Action::BookRemove => crate::house::seam::STEP_BOOK_REMOVE,
+            Action::MsgLines => crate::house::seam::STEP_MSG_LINES,
+            Action::MsgList => crate::house::seam::STEP_MSG_LIST,
+            Action::MsgInbox => crate::house::seam::STEP_MSG_INBOX,
+            Action::MsgStatus => crate::house::seam::STEP_MSG_STATUS,
+            Action::MsgLine => crate::house::seam::STEP_MSG_LINE,
+            Action::MsgPick => crate::house::seam::STEP_MSG_PICK,
+            Action::HomeInbox => crate::house::seam::STEP_HOME_INBOX,
+            Action::MsgRead => crate::house::seam::STEP_MSG_READ,
+            Action::MsgSend => crate::house::seam::STEP_MSG_SEND,
+            Action::MsgSendFile => crate::house::seam::STEP_MSG_SEND_FILE,
+            Action::MsgResend => crate::house::seam::STEP_MSG_RESEND,
+            Action::MsgFetch => crate::house::seam::STEP_MSG_FETCH,
+            Action::MsgMute => crate::house::seam::STEP_MSG_MUTE,
+            Action::MsgReceiving => crate::house::seam::STEP_MSG_RECEIVING,
+            Action::MsgEvidence => crate::house::seam::STEP_MSG_EVIDENCE,
+            Action::SetMessages => crate::house::seam::STEP_SET_MESSAGES,
+            Action::SetInboxAdd => crate::house::seam::STEP_SET_INBOX_ADD,
+            Action::SetInboxRemove => crate::house::seam::STEP_SET_INBOX_REMOVE,
+            Action::SetFilesAdd => crate::house::seam::STEP_SET_FILES_ADD,
+            Action::SetFilesRemove => crate::house::seam::STEP_SET_FILES_REMOVE,
             Action::OrderTerms => crate::house::seam::STEP_ORDER_TERMS,
             Action::OrderHistory => crate::house::seam::STEP_ORDER_HISTORY,
             Action::OrderPasteOpen => crate::house::seam::STEP_ORDER_PASTE_OPEN,
@@ -1016,6 +1084,7 @@ impl Action {
             Action::WlWrap => crate::house::seam::STEP_WL_WRAP,
             Action::WlUnwrap => crate::house::seam::STEP_WL_UNWRAP,
             Action::WlRevoke => crate::house::seam::STEP_WL_REVOKE,
+            Action::WlSwapCancel => crate::house::seam::STEP_WL_SWAP_CANCEL,
             Action::ExTab => crate::house::seam::STEP_EX_TAB,
             Action::ExPicker => crate::house::seam::STEP_EX_PICKER,
             Action::ExSearch => crate::house::seam::STEP_EX_SEARCH,
@@ -1025,6 +1094,7 @@ impl Action {
             Action::ExReload => crate::house::seam::STEP_EX_RELOAD,
             Action::OrderExport => crate::house::seam::STEP_ORDER_EXPORT,
             Action::BoExport => crate::house::seam::STEP_BO_EXPORT,
+            Action::TermsExport => crate::house::seam::STEP_TERMS_EXPORT,
             Action::PlTab => crate::house::seam::STEP_PL_TAB,
             Action::PlOpen => crate::house::seam::STEP_PL_OPEN,
             Action::PlPick => crate::house::seam::STEP_PL_PICK,
@@ -1088,7 +1158,7 @@ impl Action {
             Action::Identity => Cli::Window,
             Action::Passcode => Cli::Window,
             Action::Role => Cli::Both(&["seat-set"]),
-            Action::Network => Cli::Window,
+            Action::Network => Cli::Both(&["vault-init"]),
             Action::Payout => Cli::Both(&["payout-set"]),
             Action::Import => Cli::Window,
             Action::Done => Cli::Window,
@@ -1159,7 +1229,7 @@ impl Action {
             Action::EvidenceSeal => Cli::Seller(&["seal"]),
             Action::BoEvidenceJudge => Cli::Read(&[]),
             Action::BoEvidenceJudgeClose => Cli::View,
-            Action::BoHistory => Cli::Buyer(&["history"]),
+            Action::BoHistory => Cli::Read(&["history"]),
             Action::BoEvidenceSeal => Cli::Buyer(&["seal"]),
             Action::ComplaintOpen => Cli::Read(&["complaint-open"]),
             Action::ComplaintWrite => Cli::Both(&["complaint-write"]),
@@ -1246,8 +1316,9 @@ impl Action {
             Action::SetRestAdd => Cli::Both(&["settings-rest-add"]),
             Action::SetRestRemove => Cli::Both(&["settings-rest-remove"]),
             Action::SetChainAdd => Cli::Both(&["chain-add"]),
-            Action::SetChainCheck => Cli::Both(&["chain-check"]),
+            Action::SetChainCheck => Cli::Read(&["chain-check"]),
             Action::SetChainRemove => Cli::Both(&["chain-remove"]),
+            Action::SetChainHome => Cli::Both(&["chain-home"]),
             Action::Input => Cli::View,
             Action::Tick => Cli::View,
             Action::HomeOrder => Cli::View,
@@ -1295,8 +1366,28 @@ impl Action {
             Action::BookRename => Cli::Both(&["book-rename"]),
             Action::BookReaddress => Cli::Both(&["book-readdress"]),
             Action::BookRemove => Cli::Both(&["book-remove"]),
+            Action::MsgLines => Cli::Read(&["message-lines"]),
+            Action::MsgList => Cli::Read(&["message-list"]),
+            Action::MsgInbox => Cli::Read(&["message-inbox"]),
+            Action::MsgStatus => Cli::Read(&["message-status"]),
+            Action::MsgLine => Cli::Read(&["message-list"]),
+            Action::MsgPick => Cli::Read(&["message-list"]),
+            Action::HomeInbox => Cli::Read(&["message-inbox"]),
+            Action::MsgRead => Cli::Both(&["message-read"]),
+            Action::MsgSend => Cli::Both(&["message-send"]),
+            Action::MsgSendFile => Cli::Both(&["message-send-file"]),
+            Action::MsgResend => Cli::Both(&["message-resend"]),
+            Action::MsgFetch => Cli::Both(&["message-fetch"]),
+            Action::MsgMute => Cli::Both(&["message-mute"]),
+            Action::MsgReceiving => Cli::Both(&["message-receiving"]),
+            Action::MsgEvidence => Cli::Both(&["message-evidence"]),
+            Action::SetMessages => Cli::Both(&["settings-messages"]),
+            Action::SetInboxAdd => Cli::Both(&["settings-inbox-add"]),
+            Action::SetInboxRemove => Cli::Both(&["settings-inbox-remove"]),
+            Action::SetFilesAdd => Cli::Both(&["settings-files-add"]),
+            Action::SetFilesRemove => Cli::Both(&["settings-files-remove"]),
             Action::OrderTerms => Cli::View,
-            Action::OrderHistory => Cli::Seller(&["history"]),
+            Action::OrderHistory => Cli::Read(&["history"]),
             Action::OrderPasteOpen => Cli::View,
             Action::OrderPasteClose => Cli::View,
             Action::DeliverSave => Cli::Seller(&["deliver-save"]),
@@ -1368,6 +1459,7 @@ impl Action {
             Action::WlWrap => Cli::Both(&["wallet-wrap"]),
             Action::WlUnwrap => Cli::Both(&["wallet-unwrap"]),
             Action::WlRevoke => Cli::Both(&["wallet-allowance-revoke"]),
+            Action::WlSwapCancel => Cli::Both(&["wallet-swap-cancel"]),
             Action::ExTab => Cli::View,
             Action::ExPicker => Cli::View,
             Action::ExSearch => Cli::View,
@@ -1377,13 +1469,14 @@ impl Action {
             Action::ExReload => Cli::Read(&[]),
             Action::OrderExport => Cli::View,
             Action::BoExport => Cli::View,
+            Action::TermsExport => Cli::Bare(&["terms-export"]),
             Action::PlTab => Cli::View,
             Action::PlOpen => Cli::Buyer(&["open"]),
             Action::PlPick => Cli::View,
             Action::PlFile => Cli::View,
             Action::PlImport => Cli::Buyer(&["import"]),
             Action::PlBump => Cli::Buyer(&["order-sign"]),
-            Action::PlHistory => Cli::Buyer(&["history"]),
+            Action::PlHistory => Cli::Read(&["history"]),
             Action::PlPayout => Cli::View,
             Action::PlAttach => Cli::Buyer(&["attach"]),
             Action::PlPay => Cli::Buyer(&["pay"]),
@@ -1416,9 +1509,19 @@ impl Action {
         }
     }
 
+    pub const fn posts(self) -> bool {
+        matches!(
+            self,
+            Action::MsgLines | Action::MsgList | Action::MsgInbox | Action::MsgStatus | Action::MsgLine | Action::MsgPick | Action::HomeInbox | Action::MsgRead | Action::MsgSend | Action::MsgSendFile | Action::MsgResend | Action::MsgFetch | Action::MsgMute | Action::MsgReceiving | Action::MsgEvidence | Action::SetMessages | Action::SetInboxAdd | Action::SetInboxRemove | Action::SetFilesAdd | Action::SetFilesRemove
+        )
+    }
+
     pub fn waits(self) -> Option<crate::task::Kind> {
         if self == Action::FlowList {
             return Some(crate::task::Kind::Flows);
+        }
+        if self.posts() && !matches!(self, Action::MsgEvidence) {
+            return Some(crate::task::Kind::Post);
         }
         crate::task::Kind::ALL.iter().copied().find(|k| k.act_page().is_some_and(|page| crate::task::Kind::of_act(page, self) == *k)).map(crate::task::Kind::page_of)
     }
@@ -1607,6 +1710,7 @@ impl Action {
             Action::SetChainAdd => p(false, false),
             Action::SetChainCheck => p(false, false),
             Action::SetChainRemove => p(false, false),
+            Action::SetChainHome => p(false, false),
             Action::SetRestRemove => p(false, false),
             Action::Input => p(false, false),
             Action::Tick => p(false, false),
@@ -1655,6 +1759,26 @@ impl Action {
             Action::BookRename => p(false, true),
             Action::BookReaddress => p(false, true),
             Action::BookRemove => p(false, true),
+            Action::MsgLines => p(false, true),
+            Action::MsgList => p(false, true),
+            Action::MsgInbox => p(false, true),
+            Action::MsgStatus => p(false, true),
+            Action::MsgLine => p(false, true),
+            Action::MsgPick => p(false, true),
+            Action::HomeInbox => p(false, true),
+            Action::MsgRead => p(false, true),
+            Action::MsgSend => p(true, true),
+            Action::MsgSendFile => p(true, true),
+            Action::MsgResend => p(true, true),
+            Action::MsgFetch => p(true, true),
+            Action::MsgMute => p(false, true),
+            Action::MsgReceiving => p(true, true),
+            Action::MsgEvidence => p(true, true),
+            Action::SetMessages => p(true, true),
+            Action::SetInboxAdd => p(true, true),
+            Action::SetInboxRemove => p(true, true),
+            Action::SetFilesAdd => p(true, true),
+            Action::SetFilesRemove => p(true, true),
             Action::OrderTerms => p(false, false),
             Action::OrderHistory => p(false, false),
             Action::OrderPasteOpen => p(false, false),
@@ -1728,6 +1852,7 @@ impl Action {
             Action::WlWrap => p(true, false),
             Action::WlUnwrap => p(true, false),
             Action::WlRevoke => p(true, false),
+            Action::WlSwapCancel => p(true, false),
             Action::ExTab => p(false, false),
             Action::ExPicker => p(false, false),
             Action::ExSearch => p(false, false),
@@ -1737,6 +1862,7 @@ impl Action {
             Action::ExReload => p(false, false),
             Action::OrderExport => p(false, false),
             Action::BoExport => p(false, false),
+            Action::TermsExport => p(false, true),
             Action::PlTab => p(false, false),
             Action::PlOpen => p(false, false),
             Action::PlPick => p(false, false),
@@ -1846,7 +1972,7 @@ mod tests {
         assert_eq!(held_back(Action::SetBackupRestore, true), None, "restoring a backup works while locked");
         assert_eq!(held_back(Action::DeliverSend, false), None);
         let held: Vec<&str> = Action::ALL.iter().filter(|a| held_back(**a, true).is_some()).map(|a| a.name()).collect();
-        assert_eq!(held.len(), 78, "{held:?}");
+        assert_eq!(held.len(), 100, "{held:?}");
         assert_eq!((held_back(Action::PePublishGo, true), held_back(Action::PePublishSend, true)), (Some(Held::Locked), Some(Held::Locked)), "both publish sheets sign or send, held while locked as pe-publish is");
         assert_eq!(held_back(Action::DoorDecline, true), Some(Held::Locked), "the card's decline is held while locked, as its approve is");
         assert!(Action::ALL.iter().filter(|a| a.name().starts_with("win")).all(|a| held_back(*a, true).is_none()), "window steps go through the window's own gate");
@@ -1863,10 +1989,13 @@ mod tests {
         (Action::BoDispute, "buyer-dispute", "after_company::refund_fee(", include_str!("../../../eravon-after/src/act.rs"), include_str!("../../../eravon-cli/src/buyer/actions.rs")),
         (Action::WlFormerMove, "buyer-wallet-former-move", "former::run(", include_str!("../../../eravon-wallet/src/send.rs"), include_str!("../../../eravon-cli/src/buyer/actions.rs")),
         (Action::BoCommit, "buyer-commit", "evidence::items(", include_str!("buyer_orders/acts.rs"), include_str!("../../../eravon-cli/src/shared.rs")),
+        (Action::BoCommit, "buyer-commit", "outbox::submit(", include_str!("post/evidence.rs"), include_str!("../../../eravon-cli/src/shared.rs")),
+        (Action::EvidenceSend, "seller-commit", "outbox::submit(", include_str!("post/evidence.rs"), include_str!("../../../eravon-cli/src/shared.rs")),
         (Action::EvidenceSend, "seller-commit", "evidence::commit(", include_str!("orders/dispute.rs"), include_str!("../../../eravon-cli/src/seller/actions.rs")),
         (Action::BoEvidenceSeal, "buyer-seal", "deskops::seal::read(", include_str!("judge_card.rs"), include_str!("../../../eravon-cli/src/deskverbs.rs")),
         (Action::EvidenceSeal, "seller-seal", "deskops::seal::read(", include_str!("judge_card.rs"), include_str!("../../../eravon-cli/src/deskverbs.rs")),
         (Action::PdLeft, "seller-product-left", "limit::set_on_page(", include_str!("seller/goods.rs"), include_str!("../../../eravon-cli/src/seller/goods.rs")),
+        (Action::TermsExport, "terms-export", "deskops::terms::export(", include_str!("exec/terms.rs"), include_str!("../../../eravon-cli/src/deskops/terms.rs")),
     ];
 
     #[test]
@@ -1876,6 +2005,7 @@ mod tests {
                 Cli::Both(l) => l.iter().any(|v| [format!("seller-{v}"), format!("buyer-{v}")].contains(&flat.to_string())),
                 Cli::Seller(l) => l.iter().any(|v| format!("seller-{v}") == *flat),
                 Cli::Buyer(l) => l.iter().any(|v| format!("buyer-{v}") == *flat),
+                Cli::Bare(l) => l.contains(flat),
                 _ => false,
             };
             assert!(named, "{} 不指 {flat}", a.name());
@@ -1895,6 +2025,10 @@ mod tests {
                 Cli::Seller(l) => (&["seller"], l),
                 Cli::Buyer(l) => (&["buyer"], l),
                 Cli::Read(l) => (&["seller", "buyer"], l),
+                Cli::Bare(l) => {
+                    missing.extend(l.iter().filter(|v| !eravon_cli::verbs::VERBS.contains(v)).map(|v| format!("{} → {v}", a.name())));
+                    continue;
+                }
                 _ => continue,
             };
             assert!(!list.is_empty() || matches!(a.cli(), Cli::Read(_)), "{} names no verb", a.name());
@@ -1912,5 +2046,55 @@ mod tests {
         assert!(off.is_empty(), "新动词不进 HOME:{off:?}");
         let client: Vec<&str> = Action::ALL.iter().filter(|a| a.cli() == Cli::Client).map(|a| a.name()).collect();
         assert_eq!(client, ["set-lang", "set-every", "set-look", "set-notify-all", "set-notify-others", "set-autolock", "ex-dir"]);
+    }
+    const READ_BY_ONE_SEAT: [&str; 1] = ["buyer-offers"];
+
+    #[test]
+    fn a_step_that_writes_names_only_verbs_the_schema_counts_as_writing() {
+        let mut wrong = Vec::new();
+        for a in Action::ALL.iter().copied() {
+            let (seats, list): (&[&str], &[&str]) = match a.cli() {
+                Cli::Both(l) => (&["seller", "buyer"], l),
+                Cli::Seller(l) => (&["seller"], l),
+                Cli::Buyer(l) => (&["buyer"], l),
+                _ => continue,
+            };
+            for seat in seats {
+                for v in list {
+                    let flat = format!("{seat}-{v}");
+                    if !eravon_cli::schema::counts_write(seat, v) && !READ_BY_ONE_SEAT.contains(&flat.as_str()) {
+                        wrong.push(format!("{} → {flat}", a.name()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "victim: an agent whose client approves read-only tools on its own and so sends these unseen: {wrong:?}");
+        let only_read: Vec<String> = ["seller", "buyer"]
+            .iter()
+            .flat_map(|seat| {
+                Action::ALL.iter().filter_map(move |a| match a.cli() {
+                    Cli::Read(l) => Some(l.iter().map(move |v| (seat, *v)).collect::<Vec<_>>()),
+                    _ => None,
+                })
+            })
+            .flatten()
+            .filter(|(seat, v)| eravon_cli::schema::writes(seat, v))
+            .filter(|(seat, v)| !Action::ALL.iter().any(|a| match a.cli() {
+                Cli::Both(l) => l.contains(v),
+                Cli::Seller(l) => **seat == "seller" && l.contains(v),
+                Cli::Buyer(l) => **seat == "buyer" && l.contains(v),
+                _ => false,
+            }))
+            .map(|(seat, v)| format!("{seat}-{v}"))
+            .collect();
+        assert!(only_read.is_empty(), "a verb only read steps name is not a write: {only_read:?}");
+        assert!(READ_BY_ONE_SEAT.iter().all(|f| !eravon_cli::schema::writes("buyer", f.trim_start_matches("buyer-"))), "the one-seat read stays a read");
+    }
+
+    #[test]
+    fn the_steps_with_no_verb_of_their_own_are_a_closed_list() {
+        let named = |c: Cli| Action::ALL.iter().filter(|a| a.cli() == c).map(|a| a.name()).collect::<Vec<&str>>();
+        assert_eq!(named(Cli::Window), ["skin", "pin", "unlock", "lock", "take-over", "aside", "use-key", "stand", "identity", "passcode", "import", "done", "door-wait", "set-cli-desktop", "set-cli-alone", "set-cli-anchor", "set-cli-pass-add", "set-cli-pass-drop", "seat", "door-approve", "door-decline", "win", "win-page", "win-rail", "win-lock", "win-unlock", "win-key", "win-endpoints", "win-sync", "win-gas", "win-wallet-form", "win-wallet-send", "win-await", "win-release", "win-pick", "win-join", "win-frame", "win-settle", "win-vault", "i18n-miss", "start", "recover-cancel", "door-send"], "a new step is not let into the window-only list");
+        assert_eq!(named(Cli::View), ["forget", "words", "recover", "key-file", "route", "pick", "file-pass", "first", "way", "reveal", "skip", "land", "wizard-exit", "verify", "pick-file", "first-label", "fund", "open-window", "open-auto", "open-buyer", "cands-tab", "cand-open", "cand-tab", "cand-back", "cand-audit", "pe-new", "pe-open", "pe-set", "pe-chains", "pe-chain-token", "pe-every", "pe-series", "pe-tier-add", "pe-tier-del", "pe-tier-set", "pe-cand", "pe-cands", "pe-tab", "pe-publish-read", "pe-publish-cancel", "pe-import", "pe-leave", "pe-ask", "goods-search", "pd-open", "pd-back", "pd-copy", "pd-preview", "pd-qr", "pd-qr-copy", "pd-qr-close", "evidence-judge-close", "bo-evidence-judge-close", "pd-edit", "case-docs", "inner-back", "lapse-open", "pd-doc", "pd-image-check", "pe-image", "pe-image-del", "url-open", "set-new", "set-new-reveal", "set-new-ask", "set-new-close", "set-phrase-close", "queue-direct-open", "set-resetup", "set-section", "set-token", "set-token-close", "set-key", "set-switch-open", "set-key-close", "input", "tick", "home-order", "home-cand", "order-info", "page", "page-marked", "id-open", "id-close", "id-move", "id-hover", "id-enter", "id-item", "mode", "close", "url", "word", "order-open", "deliver-open", "deliver-pick", "deliver-note", "deliver-method", "deliver-close", "todo-copy", "order-back", "order-tab", "order-list-tab", "order-search", "order-search-off", "order-row", "order-terms", "order-paste-open", "order-paste-close", "evidence-own", "note-copy", "home-acts", "refund-open", "refund-close", "evidence-open", "evidence-kit", "evidence-pick", "evidence-note", "evidence-close", "settle-open", "settle-preview", "settle-close", "time-ask", "bo-list-tab", "bo-open", "bo-tab", "bo-confirm-open", "bo-refund-open", "bo-offer", "bo-owed", "bo-evidence-open", "bo-search", "bo-sheet", "bo-sheet-close", "wl-vault-close", "wl-sheet", "wl-tx", "wl-txs", "wl-copy", "wl-swap-form", "ex-tab", "ex-picker", "ex-search", "ex-pick", "order-export", "bo-export", "pl-tab", "pl-pick", "pl-file", "pl-payout", "pl-back", "pl-fresh", "pl-form"], "a new step is not let into the look-only list: what it opens is read by a verb");
     }
 }

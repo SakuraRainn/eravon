@@ -1,5 +1,9 @@
-#[cfg(all(unix, feature = "desktop"))]
+#[cfg(unix)]
 mod unix;
+#[cfg(all(unix, not(feature = "desktop")))]
+use unix as zone;
+#[cfg(feature = "desktop")]
+use imp as zone;
 
 #[cfg(feature = "desktop")]
 pub mod drops;
@@ -16,10 +20,12 @@ mod linux;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 use linux as imp;
 
-#[cfg(all(target_os = "windows", feature = "desktop"))]
+#[cfg(target_os = "windows")]
 mod windows;
 #[cfg(all(target_os = "windows", feature = "desktop"))]
 use windows as imp;
+#[cfg(all(target_os = "windows", not(feature = "desktop")))]
+use windows as zone;
 
 pub mod house;
 
@@ -93,9 +99,8 @@ pub fn data_named() -> Option<std::path::PathBuf> {
     eravon_os::data_named().ok().flatten()
 }
 
-#[cfg(feature = "desktop")]
 pub fn zone_rules() -> Option<Zone> {
-    imp::zone_rules()
+    zone::zone_rules()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

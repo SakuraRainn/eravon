@@ -18,6 +18,33 @@ pub struct Table {
     pub on: u64,
     pub facts: eravon_literals::constants::Facts,
     pub kin: Kin,
+    pub indexes: Indexes,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Indexes {
+    pub nodes: Vec<(u64, String)>,
+    pub seeded: Vec<(u64, String)>,
+}
+
+impl Indexes {
+    pub fn given(chain: u64, urls: &[String]) -> Indexes {
+        Indexes { nodes: urls.iter().map(|u| (chain, u.clone())).collect(), seeded: Vec::new() }
+    }
+
+    pub fn and(mut self, more: Indexes) -> Indexes {
+        for n in more.nodes {
+            if !self.nodes.contains(&n) {
+                self.nodes.push(n);
+            }
+        }
+        for n in more.seeded {
+            if !self.seeded.contains(&n) {
+                self.seeded.push(n);
+            }
+        }
+        self
+    }
 }
 
 type Find = dyn Fn(u64) -> Option<Table> + Send + Sync;
@@ -70,7 +97,7 @@ impl Table {
                 kept.push(e);
             }
         }
-        Ok(Table { list: kept, trace: Vec::new(), chain: std::sync::OnceLock::new(), on, facts: eravon_literals::constants::Facts::known(on), kin: Kin::default() })
+        Ok(Table { list: kept, trace: Vec::new(), chain: std::sync::OnceLock::new(), on, facts: eravon_literals::constants::Facts::known(on), kin: Kin::default(), indexes: Indexes::default() })
     }
 
     pub fn with_facts(self, facts: eravon_literals::constants::Facts) -> Table {
@@ -79,6 +106,10 @@ impl Table {
 
     pub fn with_kin(self, kin: Kin) -> Table {
         Table { kin, ..self }
+    }
+
+    pub fn with_indexes(self, indexes: Indexes) -> Table {
+        Table { indexes, ..self }
     }
 
     pub fn on_chain(&self, chain: u64) -> Option<Table> {

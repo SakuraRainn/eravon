@@ -242,7 +242,7 @@ private fun Frame.Import(host: Host) {
     Page(
         left = { Back(w("WizPrev"), !busy) { z.importing = false } },
         right = {
-            Next(w("IdDoImportGo"), "words" in ways && z.importWords.all { it.isNotBlank() } && !busy) {
+            Next(w("IdDoImportGo"), "words" in ways && wordsReady(z.importWords) && !busy) {
                 host.family(JSONObject().put("do", "ImportIdentity").put("label", z.label).put("words", z.importWords.joinToString(" ")), wizFace(ui, "key"))
             }
         },

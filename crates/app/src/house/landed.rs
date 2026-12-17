@@ -29,6 +29,7 @@ pub enum Landed {
     History(crate::house::history::Page, Option<String>, Result<(String, eravon_link::identity::Records), Said>),
     ChainChecked(Box<crate::action::chain::Checked>),
     SyncOn(u64, String, Option<Box<crate::house::sync::Tick>>, Option<eravon_chain::fault::Fault>, bool),
+    Post(Box<crate::house::post::page::Done>),
 }
 
 impl std::fmt::Debug for Landed {
@@ -40,6 +41,7 @@ impl std::fmt::Debug for Landed {
             Landed::Cands(_) => "cands",
             Landed::Home(_) => "home",
             Landed::Remind(_) => "remind",
+            Landed::Post(_) => "post",
             Landed::PayLink(_) => "paylink",
             Landed::Bo(_) => "bo",
             Landed::BHome(_) => "bhome",
@@ -74,8 +76,19 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
     if wrote && !stale {
         crate::house::remeasure(sh);
     }
+    let after_post = act && !stale && kind != Kind::Post;
     match got {
         Landed::ChainChecked(c) => crate::action::chain::checked(sh, *c),
+        Landed::Post(d) => {
+            let step = d.step;
+            let ok = d.answer.is_ok();
+            crate::house::post::page::land(sh, *d);
+            if ok && step == crate::house::action::Action::SetMessages {
+                sh.post_listen();
+            }
+            sh.site_done(site, ok);
+            crate::house::exec::post::next_queued(sh);
+        }
         Landed::SyncOn(..) if stale => {}
         Landed::SyncOn(chain, name, tick, fault, late) => land_sync_on(sh, chain, &name, tick, fault, late),
         Landed::FirstSeat(seat, got) => crate::house::exec::first::land_seat(sh, seat, got),
@@ -455,7 +468,9 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
             sh.desk.flush();
         }
     }
-    let _ = kind;
+    if after_post {
+        crate::house::post::page::after_write(sh);
+    }
 }
 
 fn land_sync(sh: &mut Shell, stale: bool, got: Option<Box<crate::house::sync::Tick>>, failed: Option<eravon_chain::fault::Fault>) {

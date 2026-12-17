@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Version 0.1.4
+Version 0.1.5
 
 Eravon lets a seller sell goods through payment links whose funds are held on chain until the order completes, with a
 judge or a guild of judges named in the terms to rule a dispute. The seller publishes products and follows orders in
@@ -20,23 +20,25 @@ recovery phrase is never a parameter, and a program running errands never holds 
 
 ## Download
 
-The 0.1.4 packages ([release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.4)):
+The 0.1.5 packages ([release page](https://github.com/kaptonia/eravon/releases/tag/v0.1.5)):
 
 | Platform | Download |
 |---|---|
-| macOS (Apple silicon, macOS 11 or later) | [`ERAVON-0.1.4-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-macos-arm64.pkg) |
-| Windows 10 / 11 (x86_64) | [`ERAVON-0.1.4-windows-x86_64.msi`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-windows-x86_64.msi) · [`.zip` package](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-windows-x86_64.zip) |
-| Linux (x86_64, glibc 2.31 or later) | [`eravon-app_0.1.4_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-app_0.1.4_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-x86_64.AppImage) |
-| Android 11 or later (arm64) | [`ERAVON-0.1.4-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/ERAVON-0.1.4-android-arm64.apk) |
-| Source | [`eravon-0.1.4-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-0.1.4-src.tar.gz) |
+| macOS (Apple silicon, macOS 11 or later) | [`ERAVON-0.1.5-macos-arm64.dmg`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/ERAVON-0.1.5-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/eravon/releases/download/v0.1.5/ERAVON-0.1.5-macos-arm64.pkg) |
+| Windows 10 / 11 (x86_64) | [`ERAVON-0.1.5-windows-x86_64.msi`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/ERAVON-0.1.5-windows-x86_64.msi) · [`.zip` package](https://github.com/kaptonia/eravon/releases/download/v0.1.5/ERAVON-0.1.5-windows-x86_64.zip) |
+| Linux (x86_64, glibc 2.31 or later) | [`eravon-app_0.1.5_amd64.deb`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-app_0.1.5_amd64.deb) · [`AppImage`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/ERAVON-0.1.5-x86_64.AppImage) |
+| Linux servers (command line only, x86_64 / aarch64) | [`eravon-0.1.5-linux-x86_64-musl.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-x86_64-musl.tar.gz) · [`eravon-0.1.5-linux-aarch64-musl.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-aarch64-musl.tar.gz) |
+| Android 11 or later (arm64) | [`ERAVON-0.1.5-android-arm64.apk`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/ERAVON-0.1.5-android-arm64.apk) |
+| Source | [`eravon-0.1.5-src.tar.gz`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-src.tar.gz) |
 
-Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.4/SHA256SUMS.txt) first, then install as described under "Install" below.
+Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/eravon/releases/download/v0.1.5/SHA256SUMS.txt) first, then install as described under "Install" below.
 
 ## Platforms
 
 - macOS on Apple silicon (`.dmg` and `.pkg` release packages)
 - Linux x86_64 (`.deb` and AppImage release packages)
-- Windows 10 and 11 on x86_64 (a zip package: unpack and run)
+- Linux servers on x86_64 and aarch64 (static command-line-only packages, without the window)
+- Windows 10 and 11 on x86_64 (an msi installer and a zip package)
 - Android 11 and later on arm64 (an APK, buyer side only; 32-bit ARM and x86_64 Android devices cannot install it)
 
 Every push to `main` and every pull request builds and runs `cargo test --workspace` on macOS, Linux and Windows
@@ -75,7 +77,7 @@ turn on Test mode when you make a home.
 
 ## Install
 
-The 0.1.4 release provides macOS and Linux packages, a Windows msi installer and zip, and an Android APK. The desktop packages carry the third-party licences
+The 0.1.5 release provides macOS and Linux packages, command-line packages for Linux servers, a Windows msi installer and zip, and an Android APK. The desktop packages carry the third-party licences
 (`THIRD-PARTY-LICENSES.txt`); the Android app carries them inside, under Settings › About › Third-party licences.
 
 **macOS.** Install `Eravon.app` from the `.dmg` (drag it into Applications) or with the `.pkg` installer. The app is
@@ -86,7 +88,7 @@ the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag i
 - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Eravon.app` to Applications:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.4-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.5-macos-arm64.dmg
   ```
 
   If you have already dragged the app in, run this instead:
@@ -98,7 +100,7 @@ the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag i
 - With the pkg: run the command below, then double-click the pkg to install:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.4-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/ERAVON-0.1.5-macos-arm64.pkg
   ```
 
 Change the paths to wherever you downloaded the files.
@@ -110,19 +112,26 @@ system may ask for an administrator) to type `eravon` in a terminal. `eravon://`
 and open it when clicked. Machine data lives in `~/Library/Application Support/ERAVON/`.
 
 **Linux.** On x86_64, use the `.deb` or the AppImage. Install the `.deb` with
-`sudo apt install ./eravon-app_0.1.4_amd64.deb`, which puts the window program `eravon-app` and the command line
+`sudo apt install ./eravon-app_0.1.5_amd64.deb`, which puts the window program `eravon-app` and the command line
 `eravon` in `/usr/bin` and Eravon in the applications menu. The AppImage installs nothing: make it executable with
-`chmod +x ERAVON-0.1.4-x86_64.AppImage` and open the window with `./ERAVON-0.1.4-x86_64.AppImage window`; the command
+`chmod +x ERAVON-0.1.5-x86_64.AppImage` and open the window with `./ERAVON-0.1.5-x86_64.AppImage window`; the command
 line is inside but not exposed, and neither "Enable the eravon command" nor "Connect an AI app" is available in it;
-without FUSE, run `./ERAVON-0.1.4-x86_64.AppImage --appimage-extract-and-run window`. Both need glibc 2.31 or later; the
+without FUSE, run `./ERAVON-0.1.5-x86_64.AppImage --appimage-extract-and-run window`. Both need glibc 2.31 or later; the
 packages are not signed, so check them with `sha256sum <file>` first. The system file dialog goes through the desktop
 portal, so `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk` should be installed (the `.deb`
 recommends both). `eravon://` links are registered for the current user each time the app starts. Machine data lives
 in `~/.local/share/ERAVON/`.
 
+**Linux servers.** On a machine without a desktop, x86_64 or aarch64, use `eravon-0.1.5-linux-<arch>-musl.tar.gz`:
+only the command line `eravon`, statically linked and needing no system libraries; check it with `sha256sum <file>`
+first. Unpack it with `tar xzf eravon-0.1.5-linux-x86_64-musl.tar.gz` and put `eravon-0.1.5-linux-x86_64-musl/eravon`
+on your `PATH` (for example `sudo install -m 755 eravon-0.1.5-linux-x86_64-musl/eravon /usr/local/bin/`). Its verbs are
+those of the `eravon` in the desktop packages, and `eravon mcp` connects an AI app; a server has no desktop app, so
+`--desktop` is refused as usual. Machine data lives in `~/.local/share/ERAVON/` here too.
+
 **Android.** Only an APK is published, outside any app store. Check its SHA-256 with `sha256sum <file>`, then check with the Android SDK's `apksigner verify --print-certs <file>` that the certificate's SHA-256 is the one the release page gives. Open the APK from the browser or a file manager to install it; the system asks you to allow installs from that source. Google has tightened installs of apps from developers who have not verified their identity: on a managed device the first install asks you to turn on developer mode, wait a day, and confirm with biometrics or the screen lock, once. A debug-signed package and a release-signed one cannot replace each other; uninstall before switching (uninstalling deletes the app's data, so export a whole-machine backup in "Settings > Local data" first). Data lives in the app's private storage and stays out of the system's cloud backup.
 
-**Windows.** On Windows 10 or 11 (x86_64) use `ERAVON-0.1.4-windows-x86_64.msi` or the zip; check the SHA-256 first in
+**Windows.** On Windows 10 or 11 (x86_64) use `ERAVON-0.1.5-windows-x86_64.msi` or the zip; check the SHA-256 first in
 PowerShell with `Get-FileHash <file> -Algorithm SHA256`. Double-click the msi to install (its pages are in Chinese): for
 the current user (into `%LOCALAPPDATA%\Apps\Eravon`, no administrator rights needed) or for all users (into
 `C:\Program Files\Eravon`), with options to add the command line to `PATH` and to create a desktop shortcut (both chosen
@@ -182,6 +191,20 @@ Running from source:
 - Command line: `target/release/eravon seller-<verb> ...` and `target/release/eravon buyer-<verb> ...`; every verb
   answers one canonical JSON on stdout. `eravon contract` prints the machine-readable verb book.
 
+### The headless command line (servers)
+
+The command line needs no window. Built alone it carries none of the window's libraries (eframe, winit, rfd and the
+rest), and none of the graphical build dependencies above is needed:
+
+```
+cargo build --release --locked -p app --no-default-features --bin eravon
+```
+
+Its verbs, JSON answers, exit codes and `--data`, `--now` and `--passcode-file` are those of the `eravon` in the
+desktop packages; `--desktop` still hands a verb to a desktop app running on the same machine, and is refused as usual
+where none runs. `packaging/linux/build-server.sh` builds it with zig and `cargo-zigbuild` as static (musl) programs
+for x86_64 and aarch64; see "Packaging".
+
 ### Android
 
 You need JDK 17, the Android SDK (platform 35, build-tools 35.0.1), NDK r27c and Rust's `aarch64-linux-android` target (`rustup target add aarch64-linux-android`). With `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` set:
@@ -206,6 +229,7 @@ cargo test --workspace
 | `packaging/macos/build.sh [--identity NAME]` | `Eravon.app` in a `.dmg` and a `.pkg` (macOS) |
 | `packaging/linux/build.sh` | Built natively on Linux: `.deb` and AppImage on x86_64; only the `.deb` on aarch64 (the AppImage step stops with an error) |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages from another host, with zig and `cargo-zigbuild` (glibc 2.31 or later) |
+| `packaging/linux/build-server.sh [x86_64\|aarch64]` | The headless command line `eravon`, static (musl) and loading no library: one `eravon-<version>-linux-<arch>-musl.tar.gz` for x86_64 and one for aarch64 (the program, the product's licence files and the third-party notices), with `SHA256SUMS-server-linux.txt`; the same commit gives the same bytes on any machine. Needs zig and `cargo-zigbuild`; runs on Linux or macOS |
 | `cargo run --release --locked -p eravon-pack -- windows --out dist` | The Windows x86_64 package folder: window binary, command line, licences (built on Windows with the MSVC toolchain; `.github/workflows/package-windows.yml` runs exactly this) |
 
 The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<os>-<arch>.txt`; the Windows command lays out
@@ -246,7 +270,7 @@ No crate depends on `base/` by path.
 | `eravon.terms/1` (terms documents, offers, orders, signatures, fees) | `base/docs/eravon-terms-v1.md` |
 | `eravon.link/1` (payloads, receipts, case packs, settlement offers) | `base/docs/eravon-link-v1.md` |
 | `eravon.dossier/1` (dossiers) | `base/docs/eravon-dossier-v1.md` |
-| Eravon standard (the on-chain contracts as a `galeed.venue/1` venue) | `base/docs/eravon-standard-v1.md` |
+| `eravon.standard/1` (the Eravon standard: the on-chain contracts as a `galeed.venue/1` venue) | `base/docs/eravon-standard-v1.md` |
 | `galeed/1`, `galeed.roster/1`, `galeed.venue/1`, `galeed.papers/1` | `base/docs/galeed-v1.md`, `base/docs/galeed-roster-v1.md`, `base/docs/galeed-venue-v1.md`, `base/docs/galeed-papers-v1.md` |
 | `courtevidence/2` (evidence manifests and judge recipient keys; manifests in either `spec` literal are read, `courtevidence/1` is written; evidence is encrypted only to a post-quantum hybrid recipient key) | `base/docs/courtevidence-v2.md`, `base/docs/courtevidence-v1.md` |
 | `eravon.complaint/1` (complaint files) | `docs/complaint.md` |

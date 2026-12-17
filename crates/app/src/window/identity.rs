@@ -354,8 +354,10 @@ impl Win {
                 if tab == ImportTab::Key && makes_primary && self.ux.id_dir.trim().is_empty() {
                     self.ux.id_dir = self.shell.documents.clone();
                 }
+                let filled = self.ux.id_words.iter().all(|w| !w.expose().trim().is_empty());
+                let strange: Vec<String> = crate::cryptx::strangers(&self.ux.id_words).iter().enumerate().filter(|(_, b)| **b).map(|(i, _)| (i + 1).to_string()).collect();
                 let ready = match tab {
-                    ImportTab::Words => self.ux.id_words.iter().all(|w| !w.expose().trim().is_empty()),
+                    ImportTab::Words => filled && strange.is_empty(),
                     ImportTab::Key => {
                         !self.ux.id_hex.expose().trim().is_empty()
                             && (!makes_primary || (!self.ux.id_pw.is_empty() && !self.ux.id_pw2.is_empty() && Self::landing_ok(&self.ux.id_dir)))
@@ -363,7 +365,8 @@ impl Win {
                     ImportTab::File => !self.ux.id_ks_path.trim().is_empty(),
                 };
                 let why = match tab {
-                    ImportTab::Words => still_needs(&[(!ready, Key::IdTabWords)]),
+                    ImportTab::Words if !filled => still_needs(&[(true, Key::IdTabWords)]),
+                    ImportTab::Words => strange_words(&strange),
                     ImportTab::Key => still_needs(&[
                         (self.ux.id_hex.expose().trim().is_empty(), Key::IdTabHex),
                         (makes_primary && !Self::landing_ok(&self.ux.id_dir), Key::IdStore),
@@ -373,16 +376,38 @@ impl Win {
                 };
                 let mut dropped: Option<drop::Drop> = None;
                 let mut picked = None;
-                let out = sheet::show(
+                let paged = self.ux.wizard.is_none();
+                if paged {
+                    let key = <Win as eravon_ui::nav::Pages>::frame(self).entry_key;
+                    let pass = ctx.cumulative_pass_nr();
+                    let at = egui::Id::new("eravon-id-import-entry");
+                    let opened = ctx.data(|d| d.get_temp::<(u64, u64)>(at)).filter(|(_, p)| p.saturating_add(1) >= pass).map_or(key, |(k, _)| k);
+                    ctx.data_mut(|d| d.insert_temp(at, (opened, pass)));
+                    if opened != key {
+                        self.ux.id_close();
+                        return;
+                    }
+                }
+                let strange_line = (tab == ImportTab::Words && filled && !strange.is_empty()).then(|| strange_words(&strange));
+                let main = paged.then(|| (if self.rail_shown() { tk::RAIL_W } else { 0.0 }, t(Key::IdImportTitle), t(Key::NavBack)));
+                let (esc_now, back) = import_page(
                     ctx,
-                    sheet::Spec::new("id-import", tk::SHEET_WIDE).step(tab_at as u64, sheet::Slide::None),
                     self,
+                    main,
                     |ui, me| {
                         let words: Vec<&str> = tabs.iter().map(|x| t(x.word())).collect();
-                        if let Some(i) = parts::title_seg(ui, t(Key::IdImportTitle), "id-import-tabs", &words, tab_at) {
+                        let hit = if paged {
+                            let cells: Vec<seg::Cell> = words.iter().map(|w| seg::Cell::from(*w)).collect();
+                            seg::seg(ui, "id-import-tabs", &cells, tab_at)
+                        } else {
+                            parts::title_seg(ui, t(Key::IdImportTitle), "id-import-tabs", &words, tab_at)
+                        };
+                        if let Some(i) = hit {
                             me.ux.id_tab = i;
                             me.ux.id_trouble = None;
                         }
+                    },
+                    |ui, me| {
                         let seat_row = |ui: &mut egui::Ui, me: &mut Win| {
                             if !own::IMPORT_SEAT_ROW {
                                 return;
@@ -446,10 +471,15 @@ impl Win {
                             picked = foot_pick(ui, "id-import-dir", crate::platform::Pick::Folder);
                         } else if tab == ImportTab::File {
                             picked = foot_pick(ui, "id-import-file", crate::platform::Pick::File);
+                        } else if let Some(s) = strange_line.as_deref() {
+                            let room = ui.available_width();
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(room, eravon_ui::tokens::KEY_H), egui::Sense::hover());
+                            paint::at(ui.painter(), ui, egui::pos2(r.right(), r.center().y), egui::Align2::RIGHT_CENTER, s, Type::Small, c(C::BadInk), room);
                         }
                     },
                 );
-                esc = out.esc;
+                esc = esc_now;
+                close |= back;
                 if let Some(p) = dropped.as_ref().and_then(|d| self.one_drop(d, now)) {
                     self.ux.id_ks_path = p;
                 }
@@ -920,4 +950,58 @@ impl ImportTab {
             ImportTab::File => Key::IdTabFile,
         }
     }
+}
+
+const IMPORT_PAGE_W: f32 = 520.0;
+
+fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &str)>, head: impl FnOnce(&mut egui::Ui, &mut T), body: impl FnOnce(&mut egui::Ui, &mut T), foot: impl FnOnce(&mut egui::Ui, &mut T)) -> (bool, bool) {
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut back = false;
+    let card_of = |ui: &mut egui::Ui, state: &mut T, head: Option<Box<dyn FnOnce(&mut egui::Ui, &mut T) + '_>>| {
+        card::card_pad(ui, egui::vec2(24.0, 24.0), |ui| {
+            if let Some(h) = head {
+                h(ui, state);
+            }
+            body(ui, state);
+            ui.add_space(tk::S3);
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), eravon_ui::tokens::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| foot(ui, state));
+        });
+    };
+    match main {
+        None => {
+            let _ = eravon_ui::covers::cover(ctx, "id-import", eravon_ui::covers::Ground::Lit, |ui| {
+                let rect = ui.max_rect().shrink(32.0);
+                full::centered(ui, "id-import", rect, IMPORT_PAGE_W, 0.0, |ui| card_of(ui, state, Some(Box::new(head))));
+            });
+        }
+        Some((left, title, back_tip)) => {
+            let screen = ctx.content_rect();
+            let page = egui::Rect::from_min_max(egui::pos2(screen.left() + left, screen.top()), screen.max);
+            let id = egui::Id::new("eravon-id-import-page");
+            let layer = egui::LayerId::new(egui::Order::Middle, id);
+            eravon_ui::layer::place(ctx, layer, None);
+            eravon_ui::layer::area(layer.id, layer.order).fixed_pos(page.min).constrain(false).show(ctx, |ui| {
+                ui.expand_to_include_rect(page);
+                ui.painter().rect_filled(page, 0.0, c(C::Ground));
+                let _ = ui.interact(page, id.with("ground"), egui::Sense::click());
+                let bar = egui::Rect::from_min_size(page.min, egui::vec2(page.width(), eravon_ui::tokens::TOOLBAR_H));
+                let mut top = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+                let (nav, ()) = eravon_ui::toolbar::toolbar(&mut top, bar, title, 1.0, (true, false), false, (back_tip, ""), |_| ());
+                back = nav.back;
+                let rest = egui::Rect::from_min_max(egui::pos2(page.left(), bar.bottom()), page.max).shrink2(egui::vec2(32.0, 16.0));
+                let mut col = ui.new_child(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::top_down(egui::Align::Min)));
+                full::centered(&mut col, "id-import-page", rest, IMPORT_PAGE_W, 0.0, |ui| {
+                    head(ui, state);
+                    ui.add_space(tk::S3);
+                    card_of(ui, state, None);
+                });
+            });
+        }
+    }
+    (esc, back)
+}
+
+fn strange_words(at: &[String]) -> String {
+    let sep = if crate::lang::lang() == crate::lang::Lang::Zh { "、" } else { ", " };
+    fill1(Key::WordsNotInList, &at.join(sep))
 }

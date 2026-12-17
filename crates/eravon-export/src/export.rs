@@ -93,5 +93,5 @@ fn selfcheck(dir: &Path) -> Result<Vec<u8>, Why> {
 }
 
 pub fn opts_for(registries: &[String]) -> Opts {
-    Opts { registries: eravon_cands::wire::registries(registries).unwrap_or_default(), events_from: 0 }
+    Opts { registries: eravon_cands::wire::registries(registries).unwrap_or_default(), events_from: None }
 }

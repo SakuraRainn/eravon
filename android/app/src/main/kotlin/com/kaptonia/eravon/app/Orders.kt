@@ -171,7 +171,7 @@ fun OrderPage(host: Host, act: MainActivity) {
                                 }
                                 else -> Overview(host, act, o)
                             }
-                            Gap(24)
+                            Gap(88)
                         }
                     }
                 }

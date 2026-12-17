@@ -22,6 +22,15 @@ pub(in crate::window) fn said_hint(ui: &mut egui::Ui, id: &str, lang: crate::lan
     said_more(ui, id, name, detail, &first);
 }
 
+pub(in crate::window) fn fee_way(ui: &mut egui::Ui, sh: &crate::shell::Shell, detail: &str) -> Option<crate::house::flows::KeyView> {
+    let chain = eravon_cli::send::fee_gap(detail).and_then(|g| g.chain)?;
+    let v = crate::house::flows::eth_way_view(sh, crate::lang::lang(), chain)?;
+    if let Some(say) = &v.say {
+        states::hint(ui, say);
+    }
+    card_keys(ui, |ui| key::key(ui, &v.key.word, Role::Secondary, true).clicked()).then_some(v.key)
+}
+
 pub(in crate::window) fn said_banner(ui: &mut egui::Ui, id: &str, lang: crate::lang::Lang, name: &str, detail: &str) {
     let first = said_first(lang, name, detail);
     states::banner(ui, states::Banner::Bad, &first, |_| ());
@@ -78,6 +87,15 @@ pub(in crate::window) fn chosen_row(ui: &mut egui::Ui, path: &str, lang: crate::
             Some(n) => f.info(ui, &label, eravon_ui::card::Show::Text(&n)),
             None => f.info(ui, &label, eravon_ui::card::Show::Empty(&none)),
         };
+    });
+}
+
+pub(in crate::window) fn chosen_row_optional(ui: &mut egui::Ui, path: &str, lang: crate::lang::Lang) {
+    let label = crate::house::i18n::get(lang, crate::house::i18n::Key::OrdersFileSheet).0;
+    let optional = crate::house::i18n::get(lang, crate::house::i18n::Key::DeliverOptional).0;
+    let shown = chosen_name(path).unwrap_or_else(|| crate::house::i18n::get(lang, crate::house::i18n::Key::PickNone).0);
+    eravon_ui::card::form(ui, |ui, f| {
+        f.field(ui, &label, Some(&optional), None, |ui, _| eravon_ui::states::hint(ui, &shown));
     });
 }
 

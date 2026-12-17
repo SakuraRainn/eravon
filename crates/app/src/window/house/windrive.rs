@@ -7,6 +7,7 @@ use crate::house::action::Action;
 use crate::shell::Shell;
 
 pub struct WinDrive {
+    pub(crate) size: egui::Vec2,
     ctx: egui::Context,
     w: Win,
     t: f64,
@@ -32,7 +33,7 @@ impl WinDrive {
         let _ = eravon_ui::skin::dress(&ctx);
         let mut w = fresh_win(shell, Typed::default(), Ux::default());
         w.faults_told = usize::MAX;
-        let mut d = WinDrive { ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0 };
+        let mut d = WinDrive { size: egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H), ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0 };
         d.frame();
         if let Some(p) = passcode.filter(|_| !d.w.shell.unlocked()) {
             let now = d.t;
@@ -46,6 +47,18 @@ impl WinDrive {
         &mut self.w.shell
     }
 
+    #[cfg(test)]
+    pub(crate) fn ctx(&self) -> &egui::Context {
+        &self.ctx
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame();
+        }
+    }
+
     fn frame(&mut self) {
         self.frame_typing("");
     }
@@ -54,7 +67,7 @@ impl WinDrive {
         self.t += STEP;
         let events = if keys.is_empty() { Vec::new() } else { vec![egui::Event::Text(keys.to_string())] };
         let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             time: Some(self.t),
             events,
             ..Default::default()

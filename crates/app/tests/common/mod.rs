@@ -48,11 +48,12 @@ pub struct Scene {
     pub natives: Vec<(String, String)>,
     pub chain: Option<u64>,
     pub call: Option<String>,
+    pub slow: Vec<(&'static str, std::time::Duration)>,
 }
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None }
+        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None, slow: Vec::new() }
     }
 }
 
@@ -184,6 +185,9 @@ pub fn node() -> Node {
                     let body = format!("{{\"error\":{{\"code\":-32603,\"message\":\"internal error\"}},\"id\":{id},\"jsonrpc\":\"2.0\"}}");
                     let _ = s.write_all(format!("HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
                     return;
+                }
+                if let Some((_, d)) = scene.slow.iter().find(|(m, _)| *m == method) {
+                    std::thread::sleep(*d);
                 }
                 if (scene.hang_receipt && method == "eth_getTransactionReceipt") || scene.hang.contains(&method.as_str()) {
                     let start = std::time::Instant::now();

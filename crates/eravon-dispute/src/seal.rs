@@ -344,6 +344,63 @@ mod tests {
     }
 
     #[test]
+    fn sealing_again_for_a_new_judge_keeps_the_manifest_digest_and_opens_only_with_the_new_key() {
+        let root = tmp("reseal");
+        let (o, manifest) = sheet(&root);
+        let before = k6::sheet::manifest(&manifest).expect("清单哈希");
+        let files = originals(&o, &manifest).expect("原件读回");
+        let (first, second) = (galeed::cryptox::AgeIdentity::generate(), galeed::cryptox::AgeIdentity::generate());
+        let a = seal_bytes(&manifest, &files, &[one(&first.recipient())]).expect("封给第一位");
+        let b = seal_bytes(&manifest, &files, &[one(&second.recipient())]).expect("封给第二位");
+        assert_eq!(k6::sheet::manifest(&manifest).expect("清单哈希"), before, "victim: a judge seated after a change who would see a digest the chain never committed");
+        let last = |v: &[(String, Vec<u8>)]| v.last().expect("清单那一份").1.clone();
+        assert_eq!(galeed_evidence::decrypt(&second, &last(&b)), Some(manifest.clone()));
+        assert!(galeed_evidence::decrypt(&second, &last(&a)).is_none(), "the first judge's copy does not open with the second key");
+        let digest = |pt: Vec<u8>| k6::sheet::manifest(&pt).expect("清单哈希");
+        assert_eq!(digest(galeed_evidence::decrypt(&second, &last(&b)).expect("解开")), before);
+    }
+
+    #[test]
+    fn the_outbox_seals_again_for_a_new_judge_and_asks_for_the_originals_when_they_are_gone() {
+        let root = tmp("outbox-reseal");
+        let (o, manifest) = sheet(&root);
+        let files = originals(&o, &manifest).expect("原件读回");
+        let (first, second) = (galeed::cryptox::AgeIdentity::generate(), galeed::cryptox::AgeIdentity::generate());
+        let mut s = crate::outbox::Staged {
+            id: "x".into(),
+            instance: "0xaa".into(),
+            chain: 1,
+            case_id: "0x1".into(),
+            manifest: String::new(),
+            manifest_bytes: manifest.clone(),
+            origins: crate::outbox::kept_origins(&o),
+            plain: Vec::new(),
+            sealed: seal_bytes(&manifest, &files, &[one(&first.recipient())]).expect("封给第一位"),
+            sealed_for: "0xj1".into(),
+            state: crate::outbox::RECEIVED.into(),
+            why: String::new(),
+            judge: "0xj1".into(),
+            letter: "ab".into(),
+            hold: false,
+            at: 0,
+            messages: 0,
+        };
+        let to_second = |_: &str| Ok(one(&second.recipient()));
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj2", &to_second), Ok(()));
+        let last = s.sealed.last().expect("清单那一份").1.clone();
+        assert_eq!(galeed_evidence::decrypt(&second, &last), Some(manifest.clone()), "victim: a judge seated after a change who gets a copy sealed to the one before and cannot open it");
+        assert!(galeed_evidence::decrypt(&first, &last).is_none());
+        let no_key = |_: &str| Err(("E_EVIDENCE_NO_RECIPIENT".to_string(), String::new()));
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &no_key), Err(crate::outbox::WHY_NO_RECEIVE_KEY));
+        assert!(s.sealed.is_empty() && !s.plain.is_empty(), "no key: the plain copy is kept, nothing sealed to the wrong judge is left to send");
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &to_second), Ok(()), "a later read of the key seals the kept copy");
+        s.plain.clear();
+        s.sealed.clear();
+        std::fs::remove_dir_all(root.join("drop")).expect("原件挪走");
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj4", &to_second), Err(crate::outbox::WHY_RESELECT), "originals gone: the outbox asks for them by name and sends no old copy");
+    }
+
+    #[test]
     fn no_single_recipient_or_a_changed_file_writes_nothing() {
         let root = tmp("refuse");
         let (o, manifest) = sheet(&root);
@@ -559,4 +616,32 @@ mod tests {
         let ct = std::fs::read(out.join(format!("{MANIFEST_NAME}{SEALED_SUFFIX}"))).expect("清单密文");
         assert_eq!(galeed_evidence::decrypt(&judge, &ct), Some(v2), "victim: a party holding a manifest another tool wrote in the courtevidence/2 literal");
     }
+}
+
+pub fn seal_bytes(manifest: &[u8], files: &[(String, String, Vec<u8>)], seats: &[Pick]) -> Result<Vec<(String, Vec<u8>)>, Why> {
+    let to = recipient(seats)?;
+    let mut out = Vec::new();
+    for (name, media, b) in files {
+        out.push((format!("{name}{SEALED_SUFFIX}"), seal_one(&to, name, media, b)?));
+    }
+    out.push((format!("{MANIFEST_NAME}{SEALED_SUFFIX}"), seal_one(&to, MANIFEST_NAME, MANIFEST_MEDIA, manifest)?));
+    Ok(out)
+}
+
+pub fn originals(o: &Origins, manifest: &[u8]) -> Result<Vec<(String, String, Vec<u8>)>, Why> {
+    let m = k6::sheet::check(manifest).map_err(|e| why("E_DISPUTE_LIST", format!("清单读不成:{e:?}")))?;
+    let under = |root: &Path, name: &str| eravon_literals::seam::named_under(root, name).map_err(|w| why(E_SEAL_CHANGED, w));
+    let kit = o.kit_root.as_deref().map(a4::pack::tree).transpose().map_err(|e| why(e.name(), e.detail()))?;
+    let o = &Origins { kit_root: kit.as_ref().map(|t| t.root().to_string_lossy().to_string()), drop: o.drop.clone() };
+    let mut out = Vec::new();
+    for f in &m.files {
+        let from = original(o, f.name(), &under)?;
+        let b = std::fs::read(&from).map_err(|e| why(E_SEAL_CHANGED, format!("读不到原件 {}:{e}", from.display())))?;
+        let (len, sha) = k6::sheet::file_view(&b);
+        if len != f.bytes() || !eravon_galeed::hash::hex_encode(&sha).eq_ignore_ascii_case(f.sha256()) {
+            return Err(why(E_SEAL_CHANGED, format!("{} 已不是清单所列的那一份(列的是 {} 字节)", f.name(), f.bytes())));
+        }
+        out.push((f.name().to_string(), f.media_type().to_string(), b));
+    }
+    Ok(out)
 }

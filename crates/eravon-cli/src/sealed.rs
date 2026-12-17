@@ -24,8 +24,8 @@ pub fn by_credential<T>(now: u64, open: impl FnOnce(u64, Option<&str>) -> Result
     got.unwrap_or_else(|| Err(Trouble::new(Code::CredentialPassMissing, String::new())))
 }
 
-pub(crate) fn unlocked(now: u64) -> Result<Unlocked, Trouble> {
-    let machine = eravon_os::machine::here().map(|(m, _)| m).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
+pub(crate) fn unlocked(now: u64, home: &std::path::Path) -> Result<Unlocked, Trouble> {
+    let machine = crate::desk::machine_of(home).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
     let account = eravon_seal::credential::find(&machine)?;
     let mk = by_credential(now, |now, pass| eravon_seal::credential::open(&machine, &account, now, pass))?;
     let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;

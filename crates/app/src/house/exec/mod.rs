@@ -15,6 +15,8 @@ mod paylink;
 mod payways;
 mod queue;
 pub(crate) mod settings;
+pub(crate) mod post;
+mod terms;
 pub(crate) mod wallet;
 
 pub(crate) use goods::follow;
@@ -28,7 +30,7 @@ pub fn run(sh: &mut Shell, a: &Act) -> Said {
 
 fn domains(sh: &mut Shell, a: &Act) -> Said {
     sh.desk.rows_gen += 1;
-    let domains: [fn(&mut Shell, &Act) -> Option<Said>; 15] = [core::run, complaint::run, first::run, settings::run, addrbook::run, orders::run, goods::run, inner::run, cands::run, payways::run, wallet::run, export::run, queue::run, bo::run, paylink::run];
+    let domains: [fn(&mut Shell, &Act) -> Option<Said>; 17] = [core::run, complaint::run, first::run, settings::run, addrbook::run, orders::run, goods::run, inner::run, cands::run, payways::run, wallet::run, export::run, queue::run, bo::run, paylink::run, terms::run, post::run];
     for d in domains {
         if let Some(said) = d(sh, a) {
             return said;

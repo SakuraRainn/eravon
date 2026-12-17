@@ -17,6 +17,7 @@ pub struct Flags {
     pub own_chain: bool,
     pub pick: crate::schema::Pick,
     pub all_kinds: bool,
+    pub lays_seat: bool,
 }
 
 impl Flags {
@@ -25,7 +26,7 @@ impl Flags {
     }
 
     pub fn read(args: &[String]) -> Result<Flags, Misuse> {
-        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false })
+        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false })
     }
 
     pub fn one(&self, k: &str) -> Option<&str> {
@@ -156,7 +157,7 @@ pub fn link_closed(chain: u64, closed: eravon_vault::chains::Closed) -> Fault {
     };
     match closed {
         eravon_vault::chains::Closed::NotAdded(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_CHAIN_NOT_ADDED.into(), why: format!("这条链接在{said},这个家没添过它:先用 chain-add 添这条链") },
-        eravon_vault::chains::Closed::TestMode(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_TEST_MODE_FIXED.into(), why: format!("这条链接在{said},测试模式的家只在它那一条链上,不添别的链") },
+        eravon_vault::chains::Closed::TestMode(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_TEST_MODE_FIXED.into(), why: format!("这条链接在{said},测试模式的家只在 Sepolia 与 OP Sepolia 上,不添别的链") },
     }
 }
 
@@ -230,7 +231,7 @@ pub fn picked(c: &mut Ctx, f: &Flags) -> R<Option<Vec<u64>>> {
 
 pub fn unadded(seat: Seat, f: &Flags, asked: Option<u64>, here: &[u64]) -> Option<Fault> {
     let asked = asked?;
-    if f.own_chain || here.is_empty() || here.contains(&asked) || asked == eravon_chain::seam::BENCH_CHAIN_ID || !f.many("--endpoint").is_empty() || f.one("--table").is_some() {
+    if f.own_chain || f.lays_seat || here.is_empty() || here.contains(&asked) || asked == eravon_chain::seam::BENCH_CHAIN_ID || !f.many("--endpoint").is_empty() || f.one("--table").is_some() {
         return None;
     }
     let seat = match seat {
@@ -415,6 +416,23 @@ pub fn wire_on(f: &Flags, ctx: &Ctx, who: Option<&str>, chain: u64) -> R<Wire> {
     wire_at(f, ctx, who, chain, chain)
 }
 
+pub fn log_indexes_given(f: &Flags, chain: u64) -> R<eravon_chain::table::Indexes> {
+    let mut nodes: Vec<(u64, String)> = Vec::new();
+    for given in f.many("--log-index") {
+        let (c, url) = match given.split_once('=') {
+            Some((c, u)) if c.trim().parse::<u64>().is_ok() => (c.trim().parse::<u64>().unwrap_or(chain), u.trim().to_string()),
+            _ => (chain, given.trim().to_string()),
+        };
+        if eravon_chain::seam::parse_url(&url).is_err() || eravon_chain::rest::of_lane(&url).is_some() {
+            return Err(Fault::Arg(format!("--log-index 要是一个节点地址(给了 {} 字节)", url.len())));
+        }
+        if !nodes.iter().any(|(x, u)| *x == c && *u == url) {
+            nodes.push((c, url));
+        }
+    }
+    Ok(eravon_chain::table::Indexes { nodes, seeded: Vec::new() })
+}
+
 pub fn nodes_given(f: &Flags) -> (Vec<String>, Option<&str>) {
     (f.many("--endpoint"), f.one("--table"))
 }
@@ -428,11 +446,18 @@ fn wire_at(f: &Flags, ctx: &Ctx, who: Option<&str>, nodes_on: u64, chain_id: u64
     let pinned = ctx.asked.filter(|c| *c == chain_id && eravon_literals::constants::network_of(*c).is_some());
     let (table, source) = home::table(nodes_on, pinned, &inline, file, nodes.as_deref())?;
     let table = match (source, who) {
-        (home::Source::Identity, Some(a)) => table.with_facts(crate::home::or_missing(eravon_vault::store::reach(&ctx.data, a, nodes_on).map(|x| x.1).map_err(Fault::from))?).with_kin(eravon_vault::store::kin(&ctx.data, a)),
-        (_, Some(a)) => table.with_kin(eravon_vault::store::kin(&ctx.data, a)),
+        (home::Source::Identity, Some(a)) => table.with_facts(crate::home::or_missing(eravon_vault::store::reach(&ctx.data, a, nodes_on).map(|x| x.1).map_err(Fault::from))?).with_kin(eravon_vault::store::kin(&ctx.data, a)).with_indexes(eravon_vault::store::indexes(&ctx.data, a)),
+        (_, Some(a)) => table.with_kin(eravon_vault::store::kin(&ctx.data, a)).with_indexes(eravon_vault::store::indexes(&ctx.data, a)),
         _ => table,
     };
-    home::keep_bare_reads();
+    let table = match log_indexes_given(f, chain_id)? {
+        given if given.nodes.is_empty() => table,
+        given => {
+            let kept = table.indexes.clone();
+            table.with_indexes(kept.and(given))
+        }
+    };
+    home::keep_bare_reads(&ctx.data);
     let t = home::transport(f.one("--roots"), f.one("--proxy"), source == home::Source::Identity)?;
     if source == home::Source::Identity && f.opt_int("--chain")?.is_some_and(|c| eravon_literals::constants::network_of(c).is_none()) {
         eravon_chain::read::chain_guard(&t, &table, chain_id)?;
@@ -454,6 +479,51 @@ pub fn evidence_built(c: &Ctx, f: &Flags, who: &str, party: &str, instance: &str
     let (items, source) = eravon_dispute::evidence::items(&home, machine.as_deref(), kit.as_deref(), drop.as_deref()).map_err(s6)?;
     let note = f.opt("--note").filter(|n| !n.trim().is_empty());
     eravon_dispute::evidence::sheet_for(items, source, &party.to_ascii_lowercase(), &instance.to_ascii_lowercase(), &case_id.to_ascii_lowercase(), w.chain_id, &w.logic, note).map(Some).map_err(s6)
+}
+
+pub fn evidence_origins(c: &Ctx, f: &Flags, who: &str) -> Option<eravon_dispute::seal::Origins> {
+    let (drop, kit) = (f.opt("--manifest-dir").map(|p| whole_place(&p)), f.opt("--kit"));
+    let (home, machine) = evidence_places(c, f, who, kit.is_some()).ok()?;
+    eravon_dispute::seal::origins(&home, machine.as_deref(), kit.as_deref(), drop.as_deref()).ok()
+}
+
+fn judge_pick_of(c: &Ctx, f: &Flags, who: &str, judge: &str) -> Result<eravon_dispute::seal::Pick, (String, String)> {
+    let w = wire(f, c, Some(who)).map_err(|e| (e.name().to_string(), e.detail()))?;
+    let cw = eravon_cands::wire::Wire::on(&route(f, c, Some(who)), &w.registries, c.now).map_err(|a| (a.name().to_string(), a.detail()))?;
+    let p = crate::deskops::seal::read(&cw, judge, "", true).map_err(|n| (n.name.to_string(), n.detail()))?.pick.unwrap_or(eravon_dispute::seal::Pick::Unread);
+    eravon_dispute::seal::recipient(std::slice::from_ref(&p))?;
+    Ok(p)
+}
+
+fn judge_pick_here(c: &Ctx, f: &Flags, who: &str, instance: &str, case_id: &str) -> Option<eravon_dispute::seal::Pick> {
+    let w = wire(f, c, Some(who)).ok()?;
+    let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    let view = eravon_dispute::view::case(&dw, instance, case_id, 0).ok()?;
+    judge_pick_of(c, f, who, &view.judge).ok()
+}
+
+fn deliver_now(c: &Ctx, f: &Flags, who: &str, staged: &mut eravon_dispute::outbox::Staged) -> Option<()> {
+    let set = eravon_vault::store::read_global(&c.data).ok()?.post.filter(|p| p.on)?;
+    let at = eravon_dispute::outbox::stations(set.inbox, set.files);
+    let session = c.session(None).ok()?;
+    let keys = eravon_dispute::outbox::keys_of(&session);
+    let w = wire(f, c, Some(who)).ok()?;
+    let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    let mine = eravon_vault::store::archive_of(&c.data, who).unwrap_or_else(|_| vec![who.to_string()]);
+    let pick = |j: &str| judge_pick_of(c, f, who, j);
+    eravon_dispute::outbox::tick_one(&c.data, &c.writer, c.now, who, &keys, &dw, &at, staged, &mine, &pick).ok()
+}
+
+pub fn evidence_staged(c: &Ctx, f: &Flags, who: &str, instance: &str, chain: u64, case_id: &str, ev: &eravon_dispute::evidence::Evidence) -> Option<(&'static str, Out)> {
+    let o = evidence_origins(c, f, who)?;
+    let pick = judge_pick_here(c, f, who, instance, case_id);
+    let mut s = eravon_dispute::outbox::submit(&c.data, &c.writer, c.now, who, instance, chain, case_id, ev, &o, pick.as_ref().map(std::slice::from_ref));
+    if f.opt_int("--wait").ok().flatten().is_some_and(|n| n > 0)
+        && let Ok(st) = s.as_mut()
+    {
+        let _ = deliver_now(c, f, who, st);
+    }
+    Some(("outbox", eravon_dispute::outbox::rows(&s)))
 }
 
 pub fn evidence_places(c: &Ctx, f: &Flags, who: &str, kit: bool) -> R<(String, Option<String>)> {

@@ -8,6 +8,7 @@ enum Press {
     ByTable,
     AddBack,
     Close,
+    EthWay,
 }
 
 impl Win {
@@ -229,16 +230,39 @@ impl Win {
                     }
                 }
             });
+            if let Some(g) = &v.gasless {
+                card::form(ui, |ui, f| {
+                    f.key("wl-gasless");
+                    f.row_with(ui, None, &tt(Key::GlSwitch), &tt(Key::GlSwitchSub), card::Value::None, |ui| {
+                        if eravon_ui::toggle::switch(ui, g.on, !v.busy).clicked() {
+                            press = Some(Press::Form(vec![("gasless", (!g.on).to_string())]));
+                        }
+                    });
+                });
+                if g.on {
+                    ui.label(egui::RichText::new(tt(Key::GlSay)).small());
+                    let refs: Vec<(&str, kv::Val)> = g.rows.iter().map(|r| (r.label.as_str(), kv::Val::Text(r.value.clone()))).collect();
+                    kv::kv(ui, &refs);
+                }
+            }
             if !v.rows.is_empty() {
                 let refs: Vec<(&str, kv::Val)> = v.rows.iter().map(|r| (r.label.as_str(), if r.warn { kv::Val::Mark(Mark::Warn, r.value.clone()) } else { kv::Val::Text(r.value.clone()) })).collect();
                 kv::kv(ui, &refs);
+            }
+            if let Some(e) = &v.eth_way {
+                if let Some(say) = &e.say {
+                    ui.label(egui::RichText::new(say).small());
+                }
+                if key::key(ui, &e.key.word, Role::Secondary, true).clicked() {
+                    press = Some(Press::EthWay);
+                }
             }
             if v.no_mev.is_some() {
                 Self::sheet_keys_sides(keys, "", &[(&tt(Key::WlByTable), Role::Commit, !v.busy), (&tt(Key::WlAddBack), Role::Secondary, true)], &[(&cancel, Role::Secondary, true)]);
             } else {
                 Self::sheet_keys(keys, &cancel, Some((&v.main.word, Role::Commit, v.main.lit)));
             }
-            keys.note = foot.clone();
+            keys.note = if v.gasless.as_ref().is_some_and(|g| g.on) && v.main.why.is_none() && v.said.is_none() { (tt(Key::GlFoot), false) } else { foot.clone() };
         });
         if edited && press.is_none() {
             press = Some(Press::Form(vec![("amount", amount.trim().to_string())]));
@@ -267,9 +291,19 @@ impl Win {
                 args.extend(v.legs.map(|l| ("legs", l.to_string())));
             }
             args.extend(via.map(|x| ("via", x.to_string())));
+            if v.gasless.as_ref().is_some_and(|g| g.on) {
+                args.retain(|(k, _)| !matches!(*k, "min" | "legs" | "deadline-mins"));
+                args.push(("gasless", "true".into()));
+            }
             (step, args)
         };
         match press {
+            Some(Press::EthWay) => {
+                if let Some(e) = &v.eth_way {
+                    let refs: Vec<(&str, &str)> = e.key.args.iter().map(|(n, x)| (*n, x.as_str())).collect();
+                    self.step(e.key.step, &refs);
+                }
+            }
             Some(Press::Form(args)) => {
                 let refs: Vec<(&str, &str)> = args.iter().map(|(k, x)| (*k, x.as_str())).collect();
                 self.step(Step::WlSwapForm, &refs);
@@ -317,7 +351,7 @@ mod fit_tests {
 
     fn drawn(q: sw::Quote, bad: bool) -> eravon_ui::probe::Sheet {
         let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
-        let f = crate::house::desk::SwapForm { chain: 1, pay: None, get: q.get.clone(), amount: "0.1".into(), slippage: eravon_literals::constants::SLIPPAGE_DEFAULT_BPS, minutes: eravon_literals::constants::DEADLINE_DEFAULT_MINS };
+        let f = crate::house::desk::SwapForm { chain: 1, pay: None, get: q.get.clone(), amount: "0.1".into(), slippage: eravon_literals::constants::SLIPPAGE_DEFAULT_BPS, minutes: eravon_literals::constants::DEADLINE_DEFAULT_MINS, gasless: None };
         let mut w = crate::house::wallet::Wallet::default();
         let key = crate::house::swap::key_of(&w, &f).expect("a quote key");
         w.quote = Some(crate::house::swap::QuoteRead { key, at: crate::house::desk::wall_now(), got: Ok(q) });

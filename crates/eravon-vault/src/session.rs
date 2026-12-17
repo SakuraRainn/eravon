@@ -107,6 +107,20 @@ impl Session {
         vault::open_key(&self.data, address)
     }
 
+    pub fn derive_for(&self, address: &str, info: &str) -> R<[u8; 32]> {
+        let mut k = self.key_for(address)?;
+        let made = derived(&k, info);
+        k.iter_mut().for_each(|b| *b = 0);
+        made.ok_or_else(|| crate::vfault::Fault::NoIdentity(format!("{address}: the key could not be expanded")))
+    }
+
+    pub fn sign_text_for(&self, address: &str, text: &str) -> R<[u8; 65]> {
+        let mut k = self.key_for(address)?;
+        let signed = text_signed(&k, text);
+        k.iter_mut().for_each(|b| *b = 0);
+        signed.ok_or_else(|| crate::vfault::Fault::NoIdentity(format!("{address}: the text could not be signed")))
+    }
+
     pub fn own_key(&self, me: &str, buyer: &str) -> R<[u8; 32]> {
         if !buyer.eq_ignore_ascii_case(me) {
             return Err(crate::vfault::Fault::NoIdentity(format!("订单的买家钥 {buyer} 不是本席的身份钥 {me}")));
@@ -144,6 +158,23 @@ pub fn need_open(s: &Session) -> R<()> {
 
 pub fn take_turn() {
     crate::glue::take_turn();
+}
+
+pub fn derived(k: &[u8; 32], info: &str) -> Option<[u8; 32]> {
+    let mut out = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(None, k).expand(info.as_bytes(), &mut out).ok()?;
+    Some(out)
+}
+
+pub fn text_signed(k: &[u8; 32], text: &str) -> Option<[u8; 65]> {
+    let mut b = format!("\x19Ethereum Signed Message:\n{}", text.len()).into_bytes();
+    b.extend_from_slice(text.as_bytes());
+    let (r, s, v) = eravon::cryptox::sign_digest(k, &eravon::cryptox::keccak256(&b))?;
+    let mut out = [0u8; 65];
+    out[..32].copy_from_slice(&r);
+    out[32..64].copy_from_slice(&s);
+    out[64] = v;
+    Some(out)
 }
 
 #[cfg(test)]

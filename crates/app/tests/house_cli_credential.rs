@@ -145,3 +145,35 @@ fn every_desktop_refusal_is_replied_as_its_name_exits_run_directly() {
         }
     }
 }
+
+#[test]
+fn receipt_paste_and_the_buyers_signing_verbs_open_the_vault_by_the_credential_or_say_why_not() {
+    let b = Bench::new("three");
+    b.first_run();
+    let data = b.data.display().to_string();
+    let pointer = eravon_os::machine::pointer_dir(&b.home);
+    std::fs::create_dir_all(&pointer).expect("pointer folder");
+    std::fs::write(pointer.join(eravon_os::machine::POINTER), format!("{data}\n")).expect("this data root is the machine folder");
+    let run = |verb: &str, pass: Option<&str>| -> String {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_eravon"));
+        c.args([verb, "--data", &data, "--now", NOW]).env("HOME", &b.home).env_remove("ERAVON_CLI_PASS");
+        if let Some(p) = pass {
+            c.env("ERAVON_CLI_PASS", p);
+        }
+        let o = c.output().expect("the binary runs");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let closed = run("seller-receipt-paste", None);
+    assert!(closed.contains("\"ok\":false") && !closed.contains("CREDENTIAL"), "no passcode and no credential: records only, refused for the missing receipt: {closed}");
+    let v = b.drive("alone", &format!(r#"{{"do":"set-cli-alone","secs":"never","pin":"{PIN}"}},{{"do":"set-cli-pass-add","note":"tool","pin":"{PIN}"}},{{"do":"set-cli-pass-read"}}"#), true);
+    let key = list(&v, &["cliPasses", "shown"]).first().and_then(|k| k.as_str().map(str::to_string)).expect("a key shown once");
+    let wrong = format!("{}{}", eravon_seal::credential::PASS_PREFIX, "0".repeat(64));
+    for verb in ["seller-receipt-paste", "buyer-confirm", "buyer-dispute"] {
+        let got = run(verb, Some(&wrong));
+        assert!(got.contains("E_CREDENTIAL_PASS_UNKNOWN"), "victim: a program whose key no longer opens the vault, told nothing and left with an order recorded but never opened: {verb}: {got}");
+    }
+    let missing = run("seller-receipt-paste", None);
+    assert!(missing.contains("E_CREDENTIAL_PASS_MISSING"), "with the credential on and no key brought, said so: {missing}");
+    let open = run("seller-receipt-paste", Some(&key));
+    assert!(!open.contains("CREDENTIAL"), "the credential opens the vault and the verb goes on to its own refusal: {open}");
+}

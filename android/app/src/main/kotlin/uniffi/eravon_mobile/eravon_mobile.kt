@@ -720,7 +720,10 @@ internal interface UniffiCallbackInterfaceListenerMethod2 : com.sun.jna.Callback
 internal interface UniffiCallbackInterfaceListenerMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`url`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "wake", "turned", "notify", "openExternal")
+internal interface UniffiCallbackInterfaceListenerMethod4 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`path`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "wake", "turned", "notify", "openExternal", "installPackage")
 internal open class UniffiVTableCallbackInterfaceListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -728,6 +731,7 @@ internal open class UniffiVTableCallbackInterfaceListener(
     @JvmField internal var `turned`: UniffiCallbackInterfaceListenerMethod1? = null,
     @JvmField internal var `notify`: UniffiCallbackInterfaceListenerMethod2? = null,
     @JvmField internal var `openExternal`: UniffiCallbackInterfaceListenerMethod3? = null,
+    @JvmField internal var `installPackage`: UniffiCallbackInterfaceListenerMethod4? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -736,7 +740,8 @@ internal open class UniffiVTableCallbackInterfaceListener(
         `turned`: UniffiCallbackInterfaceListenerMethod1? = null,
         `notify`: UniffiCallbackInterfaceListenerMethod2? = null,
         `openExternal`: UniffiCallbackInterfaceListenerMethod3? = null,
-    ): UniffiVTableCallbackInterfaceListener(`uniffiFree`,`uniffiClone`,`wake`,`turned`,`notify`,`openExternal`,), Structure.ByValue
+        `installPackage`: UniffiCallbackInterfaceListenerMethod4? = null,
+    ): UniffiVTableCallbackInterfaceListener(`uniffiFree`,`uniffiClone`,`wake`,`turned`,`notify`,`openExternal`,`installPackage`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceListener) {
         `uniffiFree` = other.`uniffiFree`
@@ -745,6 +750,7 @@ internal open class UniffiVTableCallbackInterfaceListener(
         `turned` = other.`turned`
         `notify` = other.`notify`
         `openExternal` = other.`openExternal`
+        `installPackage` = other.`installPackage`
     }
 
 }
@@ -793,11 +799,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_set_zone_years(
     ): Int
+    external fun uniffi_eravon_mobile_checksum_func_size_said(
+    ): Int
     external fun uniffi_eravon_mobile_checksum_func_strangers(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_third_party(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_version(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_watch_posted(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_watch_round(
     ): Int
@@ -864,6 +874,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_eravon_mobile_checksum_method_listener_notify(
     ): Int
     external fun uniffi_eravon_mobile_checksum_method_listener_open_external(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_method_listener_install_package(
     ): Int
     external fun uniffi_eravon_mobile_checksum_constructor_engine_start(
     ): Int
@@ -959,6 +971,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_method_listener_open_external(`ptr`: Long,`url`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_method_listener_install_package(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_chain_cells(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_day_range(`lang`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -979,12 +993,16 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_eravon_mobile_fn_func_set_zone_years(`years`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_eravon_mobile_fn_func_size_said(`lang`: RustBuffer.ByValue,`bytes`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_strangers(`cells`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_third_party(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_watch_posted(`path`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`ids`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_eravon_mobile_fn_func_watch_round(`path`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_word(`lang`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1142,6 +1160,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_eravon_mobile_checksum_func_set_zone_years() and 0xFFFF) != 14949) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_eravon_mobile_checksum_func_size_said() and 0xFFFF) != 15569) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_eravon_mobile_checksum_func_strangers() and 0xFFFF) != 51125) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1149,6 +1170,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_version() and 0xFFFF) != 19672) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_watch_posted() and 0xFFFF) != 40330) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_watch_round() and 0xFFFF) != 59750) {
@@ -1248,6 +1272,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_method_listener_open_external() and 0xFFFF) != 49756) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_method_listener_install_package() and 0xFFFF) != 34638) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_constructor_engine_start() and 0xFFFF) != 41190) {
@@ -2417,6 +2444,8 @@ public interface Listener {
     
     fun `openExternal`(`url`: kotlin.String): kotlin.String?
     
+    fun `installPackage`(`path`: kotlin.String): kotlin.String?
+    
     companion object
 }
 
@@ -2581,6 +2610,20 @@ open class ListenerImpl: Disposable, AutoCloseable, Listener
     }
     
 
+    override fun `installPackage`(`path`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_method_listener_install_package(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
     
 
     
@@ -2648,6 +2691,18 @@ internal object uniffiCallbackInterfaceListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `installPackage`: UniffiCallbackInterfaceListenerMethod4 {
+        override fun callback(`uniffiHandle`: Long,`path`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`installPackage`(
+                    FfiConverterString.lift(`path`),
+                )
+            }
+            val writeReturn = { value: kotlin.String? -> uniffiOutReturn.setValue(FfiConverterOptionalString.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -2668,6 +2723,7 @@ internal object uniffiCallbackInterfaceListener {
         `turned`,
         `notify`,
         `openExternal`,
+        `installPackage`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -3301,6 +3357,19 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
 }
     
     
+
+    @Throws(MobileException::class) fun `sizeSaid`(`lang`: kotlin.String, `bytes`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_size_said(
+    
+        
+        FfiConverterString.lower(`lang`),
+        FfiConverterULong.lower(`bytes`),_status)
+}
+    )
+    }
+    
  fun `strangers`(`cells`: List<kotlin.String>): List<kotlin.Boolean> {
             return FfiConverterSequenceBoolean.lift(
     uniffiRustCall() { _status ->
@@ -3331,6 +3400,19 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
 }
     )
     }
+    
+
+    @Throws(MobileException::class) fun `watchPosted`(`path`: kotlin.String, `key`: kotlin.ByteArray, `ids`: List<kotlin.String>)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_watch_posted(
+    
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterByteArray.lower(`key`),
+        FfiConverterSequenceString.lower(`ids`),_status)
+}
+    
     
 
     @Throws(MobileException::class) fun `watchRound`(`path`: kotlin.String, `key`: kotlin.ByteArray, `nowMs`: kotlin.ULong): WatchRound {

@@ -17,9 +17,9 @@ pub fn split(name: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-pub const SHARED: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
-pub const SENDING: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
-pub const LOCAL: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic"];
+pub const SHARED: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
+pub const SENDING: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
+pub const LOCAL: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic"];
 pub const HOME_NODES: &[&str] = &["data", "now", "writer", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
 
 pub fn run(a: &Args) -> Answer {
@@ -37,6 +37,7 @@ pub fn run(a: &Args) -> Answer {
     f.own_chain = crate::schema::chain_is_own(verb);
     f.pick = crate::schema::pick_of(seat, verb);
     f.all_kinds = crate::schema::all_kinds(verb);
+    f.lays_seat = crate::schema::lays_seat(verb);
     unsaid_secrets(&f);
     judge(seat, verb, &f).unwrap_or_else(|m| misused(m, &argv));
     crate::home::run_signs(crate::schema::signs(seat, verb, f.pairs()));

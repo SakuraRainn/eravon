@@ -222,7 +222,7 @@ impl Shell {
         });
     }
 
-    pub(crate) fn orders_open_row(&mut self, i: String) -> bool {
+    pub(crate) fn orders_open_row_at(&mut self, i: String, to_messages: bool) -> bool {
         let (data, addr, now) = (self.desk.data.clone(), self.desk.addr.clone(), self.desk.now());
         let shown = self.desk.shown();
         let go = self.spawn_orders(Site::Page, Ask::Asked, move |cur, _t| {
@@ -231,6 +231,9 @@ impl Shell {
                 crate::house::refresh::draw(&shown, || o.list_table(&data, &addr));
             }
             o.open_row(&data, &addr, now, &i);
+            if to_messages {
+                o.open.tab = crate::house::orders::Tab::Messages;
+            }
             o
         });
         go

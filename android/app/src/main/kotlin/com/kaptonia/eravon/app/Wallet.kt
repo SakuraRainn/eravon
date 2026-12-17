@@ -550,12 +550,16 @@ private fun CrossPage(host: Host, v: JSONObject) {
                     host.step("flow-deposit", "from-chain" to "${v.optLong("ethIn")}", "to-chain" to "${v.optLong("to")}", "send" to "false", "sheet" to "open")
                 }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(w("XBringEth")) }
             }
+            Box(Modifier.padding(horizontal = 16.dp)) { EthWayKey(host, v.obj("ethWay")) }
+            val routeNote = v.optString("routeNote").takeIf { v.has("routeNote") && !v.isNull("routeNote") && it.isNotEmpty() }
+            if (routeNote != null) Text(routeNote, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
             if (v.optBoolean("ethLine")) TextButton(onClick = { host.step("flow-deposit", "sheet" to "close", face = "wallet"); host.go("settings"); host.section("network") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(w("XEthLine"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Trouble(host.ui.troubleOn("wallet"))
             Gap(16)
         }
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
             v.obj("foot")?.let { x -> Banner("", if (x.optBoolean("bad")) Sym.error else Sym.check, if (x.optBoolean("bad")) "bad" else "note", head = x.optString("text"), modifier = Modifier.padding(bottom = 8.dp)) }
+            if (v.obj("foot") == null) v.text("note")?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp)) }
             BusyButton(busy, { host.step("flow-deposit", "from-chain" to "${v.optLong("from")}", "to-chain" to "${v.optLong("to")}", "token" to coin.optString("key"), "amount" to amount.trim(), "send" to "true", face = "wallet") }, enabled = main.optBoolean("lit"), modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(main.optString("word"), fontSize = 16.sp) }
         }
     }
@@ -721,6 +725,20 @@ private fun SwapPage(host: Host, v: JSONObject) {
                     }
                 }
             }
+            v.obj("gasless")?.let { g ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(g.optString("word"), fontSize = 16.sp)
+                        Text(g.optString("sub"), fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(checked = g.optBoolean("on"), onCheckedChange = { on -> form(arrayOf("gasless" to "$on")) }, enabled = !busy)
+                }
+                if (g.optBoolean("on")) {
+                    Text(g.optString("say"), fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+                    for (r in g.arr("rows").objects()) SheetKv(r.optString("label"), r.optString("value"))
+                    Text(g.optString("foot"), fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
             for (r in v.arr("rows").objects()) {
                 if (r.optBoolean("warn")) Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(r.optString("label"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -729,6 +747,7 @@ private fun SwapPage(host: Host, v: JSONObject) {
             }
             v.text("note")?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
             v.obj("main")?.text("why")?.let { Banner(it, Sym.error, "bad", modifier = Modifier.padding(top = 12.dp)) }
+            EthWayKey(host, v.obj("ethWay"), enabled = !busy)
             Trouble(ui.troubleOn("wallet"), inset = false)
             if (busy) Busy(true, if (wrap) "DoingWrap" else "DoingSwap")
             Gap(16)
@@ -742,6 +761,10 @@ private fun SwapPage(host: Host, v: JSONObject) {
                 if (v.has("legs") && !v.isNull("legs")) a += "legs" to "${v.optInt("legs")}"
             }
             via?.let { a += "via" to it }
+            if (v.obj("gasless")?.optBoolean("on") == true) {
+                a.removeAll { it.first == "min" || it.first == "legs" || it.first == "deadline-mins" }
+                a += "gasless" to "true"
+            }
             a.toTypedArray()
         }
         val step = if (!wrap) "wl-swap" else if (pay.optString("key") == "native") "wl-wrap" else "wl-unwrap"

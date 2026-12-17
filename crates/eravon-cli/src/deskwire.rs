@@ -145,6 +145,7 @@ pub fn run_for_desktop(req: &crate::door::Request, l: Lent) -> Option<String> {
     f.own_chain = crate::schema::chain_is_own(verb);
     f.pick = crate::schema::pick_of(seat, verb);
     f.all_kinds = crate::schema::all_kinds(verb);
+    f.lays_seat = crate::schema::lays_seat(verb);
     let ran = lend(l, || match seat {
         crate::seam::SEAT_BUYER => crate::buyer::run(verb, &f),
         _ => crate::seller::run(verb, &f),

@@ -16,6 +16,7 @@ pub struct Swept {
     pub ticked: Vec<(String, State)>,
     pub sent: Vec<(String, &'static str, String)>,
     pub failed: Vec<(String, Why)>,
+    pub unsent: Vec<(String, Why)>,
     pub foreign: u64,
 }
 
@@ -138,12 +139,10 @@ pub const BOARD_UNREAD: &str = "公告板这一回读不成,下一趟扫描再�
 
 fn posted_back(w: &Wire<'_>, terms_hash: &str, seller: &str) -> Result<Option<(k3::listing::Listing, Vec<u8>, Vec<u8>)>, Why> {
     let th = eravon_standard::order::b32_of("termsHash", terms_hash).map_err(|e| why(&e.name(), e.detail()))?;
-    let Some((post, listing)) = a3::board::listing_by_key(w.t, w.table, &th, seller, 0).map_err(a3w)? else { return Ok(None) };
-    let terms = listing.terms_text.clone().into_bytes();
-    if eravon_terms::doc::terms_hash(&terms) != th {
-        return Ok(None);
+    match a3::terms::document(w.t, w.table, &th, seller, a3::terms::floor(w.chain_id)).map_err(a3w)? {
+        a3::terms::Found::Document(d) => Ok(Some((d.listing, d.post.document, d.bytes))),
+        a3::terms::Found::Unposted | a3::terms::Found::Mismatch(_) => Ok(None),
     }
-    Ok(Some((listing, post.document, terms)))
 }
 
 fn panel_index(w: &Wire<'_>, instance: &str) -> Option<u64> {
@@ -208,6 +207,10 @@ fn catch_up(
                 continue;
             }
         };
+        if let (None, Some(e), true) = (&t.sent, &t.refused, t.tried) {
+            out.failed.push((o.id.clone(), e.clone()));
+            out.unsent.push((o.id.clone(), e.clone()));
+        }
         if let Some((what, tx)) = t.sent {
             out.sent.push((o.id.clone(), what, tx));
         }

@@ -158,7 +158,7 @@ fn a_second_re_check_on_this_machine_asks_less_and_answers_the_same() {
     note("erk_kept", format!("ASKED erk-check d002 on one machine: first logs={} blocks={} questions={} log starts {from1:?}; second logs={} blocks={} questions={} log starts {from2:?}", one.0, one.1, one.2, two.0, two.1, two.2));
     assert_eq!(first, second, "两趟的答逐字相同");
     let floor = HEAD - eravon_chain::settled::MARGIN;
-    assert!(!from1.is_empty() && from1.iter().all(|f| *f == 0), "头一趟的日志从头读:{from1:?}");
+    assert!(!from1.is_empty() && from1.iter().all(|f| *f == 1), "头一趟的日志从头读、从不问第 0 块(链头低于本产品的部署块,没有发布记录可证起点):{from1:?}");
     assert!(from2.len() == from1.len() && from2.iter().all(|f| *f > floor), "第二趟的日志只问落定之后:{from2:?}(落定到 {floor})");
     let rest = |a: &[(String, String)]| a.iter().filter(|(m, _)| m != "eth_getLogs").cloned().collect::<std::collections::BTreeSet<_>>();
     assert!(rest(&l2).is_subset(&rest(&l1)), "第二趟没有头一趟没问过的问:{:?}", rest(&l2).difference(&rest(&l1)).collect::<Vec<_>>());

@@ -442,7 +442,8 @@ impl BOrders {
         }
     }
 
-    pub fn commit(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, home: &str, drop: Option<&str>, kit: Option<&str>, note: &str, now: u64) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, home: &str, drop: Option<&str>, kit: Option<&str>, note: &str, now: u64, messages: u64) {
         let (linked, manual) = match zk_of(data, me) {
             Ok(x) => x,
             Err(e) => {
@@ -461,11 +462,17 @@ impl BOrders {
         match got {
             Some(Ok((tx, bytes, r))) => {
                 let sealable = sealable_of(home, &manual, kit, drop, &bytes);
+                let digest = eravon_casepost::file::sha256(&bytes);
+                let picks = self.open.as_ref().and_then(|o| o.judge.as_ref()).and_then(|j| j.as_ref().ok()).and_then(|c| c.pick()).map(|p| vec![p]);
+                let unstaged = crate::house::post::evidence::stage_after(data, me, now, &r.row.instance, r.row.chain_id, &r.row.case_id, &digest, &bytes, sealable.as_ref().map(|s| &s.origins), picks, messages);
                 let kept = keep_part(data, &r, &format!("evidence-{}.json", &tx.trim_start_matches("0x")[..8.min(tx.len().saturating_sub(2))]), bytes, now);
                 self.said = Some(match kept {
                     Ok(_) => Said::ok(crate::house::i18n::t(crate::house::i18n::Key::OrdersSentCommit)),
                     Err(e) => Said::bad(e.name(), crate::fill!(crate::house::i18n::Key::BoEvidenceNotKept; tx, e.detail())),
                 });
+                if let Some(bad) = unstaged {
+                    self.said = Some(bad);
+                }
                 self.sent_close();
                 self.reread_open(data, me);
                 if let Some(o) = self.open.as_mut() {

@@ -87,6 +87,7 @@ impl Win {
         if flip {
             self.step(crate::house::action::Action::SetNotifyOthers, &[("v", if others { "off" } else { "on" })]);
         }
+        self.house_post_settings(ui);
         if let Some(x) = save {
             if !matches!(self.act(Action::SetRefreshEvery { typed: x }, now), Applied::Trouble(_)) {
                 self.hx.every.land();
@@ -568,20 +569,22 @@ impl Win {
 
     pub(in crate::window) fn house_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<super::super::own::OwnChainPress> {
         let mut press = None;
-        if let Some(flows) = &self.shell.desk.sh.flows {
-            let lines: Vec<crate::ethbridge::Line> = flows
-                .on(&self.shell.desk.addr, chain)
-                .into_iter()
-                .map(|r| {
-                    let (head, sub) = crate::house::flows::row_words(r);
-                    let warn = matches!(r.state, eravon_wallet::flows::State::Late | eravon_wallet::flows::State::Failed | eravon_wallet::flows::State::Unfinished);
-                    let late = matches!(r.state, eravon_wallet::flows::State::Late | eravon_wallet::flows::State::Unfinished) && r.explorer.is_some();
-                    crate::ethbridge::Line { id: r.flow.id.clone(), head, sub, warn, late }
-                })
-                .collect();
-            if let Some(i) = super::super::ethbridge::flow_lines(ui, f, chain, &lines, &t(Key::OrdersExplorer)) {
-                press = Some(super::super::own::OwnChainPress::Explorer(chain, i));
-            }
+        let lines: Vec<crate::ethbridge::Line> = crate::house::flows::net_views(&self.shell, crate::lang::lang(), chain)
+            .into_iter()
+            .map(|r| crate::ethbridge::Line {
+                id: r.id,
+                head: r.head,
+                sub: r.sub,
+                mark: match r.mark {
+                    "ok" => crate::ethbridge::LineMark::Ok,
+                    "busy" => crate::ethbridge::LineMark::Busy,
+                    _ => crate::ethbridge::LineMark::Warn,
+                },
+                keys: r.keys.into_iter().map(|k| crate::ethbridge::LineKey { word: k.word, primary: k.primary, why: k.why }).collect(),
+            })
+            .collect();
+        if let Some((ri, ki)) = super::super::ethbridge::flow_lines(ui, f, chain, &lines) {
+            press = Some(super::super::own::OwnChainPress::NetKey(chain, ri, ki));
         }
         if let Err(k) = crate::action::chain::removable(&self.shell, chain) {
             if let Some(w) = (k != eravon_vault::chains::Kept::Only).then(|| crate::action::chain::kept_word(k)).flatten() {
@@ -616,7 +619,7 @@ impl Win {
         let shown = crate::house::cross::amount_shown(&form, all_text.as_deref());
         let mut amount = shown.clone();
         let coin = crate::house::coin::native_name(form.from, lang);
-        let have = dry.as_ref().and_then(|d| d.as_ref().ok()).map(|d| crate::house::coin::native_tip(form.from, lang, &d.balance));
+        let have = dry.as_ref().and_then(|d| d.as_ref().ok()).filter(|d| !d.balance.is_empty()).map(|d| crate::house::coin::native_tip(form.from, lang, &d.balance));
         let mut all = false;
         let all_word = tt(crate::house::i18n::Key::WlMax);
         let home = crate::house::flows::home_of(&self.shell);
@@ -627,6 +630,7 @@ impl Win {
         let to_name = targets.iter().find(|(c, _, _)| *c == form.to).map(|(_, n, _)| n.clone()).unwrap_or_default();
         let target_items: Vec<eravon_ui::menu::Item> = targets.iter().map(|(c, n, sub)| eravon_ui::menu::Item::Row(eravon_ui::menu::Row { label: n, sub, check: Some(*c == form.to), ..Default::default() })).collect();
         let mut pick_to: Option<u64> = None;
+        let mut l1_way: Option<crate::house::flows::KeyView> = None;
         let (_, send, close) = Self::sheet_with(ctx, "flow-bridge", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &tt(crate::house::flows::sheet_title(&home, form.from)), "");
             eravon_ui::fields::stack(ui, |ui, st| {
@@ -651,8 +655,9 @@ impl Win {
                     all |= hit;
                 });
             });
-            let mut rows: Vec<(String, kv::Val)> = crate::house::flows::sheet_rows(lang, form.from, form.to).into_iter().map(|(k, v)| (k, kv::Val::Text(v))).collect();
-            if let Some(Ok(d)) = &dry {
+            let ok_dry = dry.as_ref().and_then(|d| d.as_ref().ok());
+            let mut rows: Vec<(String, kv::Val)> = crate::house::flows::sheet_rows(lang, form.from, form.to, ok_dry.and_then(|d| d.wait)).into_iter().chain(crate::house::flows::l1_row(lang, form.to, ok_dry)).map(|(k, v)| (k, kv::Val::Text(v))).collect();
+            if let Some(Ok(d)) = dry.as_ref().filter(|d| d.as_ref().is_ok_and(|d| !d.fee.is_empty())) {
                 rows.push((tt(crate::house::i18n::Key::WlFee), kv::Val::Amount(crate::house::gasusd::fee(form.from, lang, &d.fee))));
             }
             let refs: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
@@ -661,10 +666,26 @@ impl Win {
                 said_hint(ui, "flow-bridge-dry", lang, &e.name, &e.detail, false);
             }
             Self::sheet_said(ui, "flow-bridge-said", w.said.as_ref());
+            let refused = dry.as_ref().and_then(|d| d.as_ref().err()).map(|e| e.name.as_str()).into_iter().chain(w.said.as_ref().map(|s| s.name.as_str()));
+            if let Some(v) = crate::house::flows::l1_way(&self.shell, lang, form.to, refused) {
+                if let Some(say) = &v.say {
+                    states::hint(ui, say);
+                }
+                if key::key(ui, &v.key.word, Role::Secondary, true).clicked() {
+                    l1_way = Some(v.key);
+                }
+            }
             let ready = !busy && matches!(dry, Some(Ok(_))) && !amount.trim().is_empty();
-            Self::sheet_keys(keys, &tt(crate::house::i18n::Key::CfBack), Some((&tt(crate::house::i18n::Key::FlowDepositKey), Role::Commit, ready)));
+            Self::sheet_keys(keys, &tt(crate::house::i18n::Key::CfBack), Some((&tt(crate::house::flows::sheet_key(&home, form.from)), Role::Commit, ready)));
+            if let Some(k) = crate::house::flows::sheet_foot(&home, form.from) {
+                keys.note = (tt(k), false);
+            }
         });
         let (from, to) = (form.from.to_string(), form.to.to_string());
+        if l1_way.is_some() {
+            self.way_step(l1_way);
+            return;
+        }
         if let Some(c) = pick_to {
             self.step(Step::FlowDeposit, &[("sheet", "edit"), ("to-chain", &c.to_string())]);
             return;
@@ -706,9 +727,10 @@ impl Win {
         let a = match p {
             super::super::own::OwnChainPress::PastCases(on) => Act::with(Step::SetPastCases, &[("v", if on { "on" } else { "off" })]),
             super::super::own::OwnChainPress::Bridge(from, to) => Act::with(Step::FlowDeposit, &[("from-chain", &from.to_string()), ("to-chain", &to.to_string()), ("send", "false"), ("sheet", "open")]),
-            super::super::own::OwnChainPress::Explorer(chain, i) => {
-                let Some(id) = self.shell.desk.sh.flows.as_ref().and_then(|f| f.on(&self.shell.desk.addr, chain).get(i).map(|r| r.flow.id.clone())) else { return };
-                Act::with(Step::UrlOpen, &[("k", crate::house::opens::FLOW_EXPLORER), ("a", &id)])
+            super::super::own::OwnChainPress::NetKey(chain, ri, ki) => {
+                let Some(k) = crate::house::flows::net_views(&self.shell, crate::lang::lang(), chain).get(ri).and_then(|r| r.keys.get(ki).cloned()) else { return };
+                let refs: Vec<(&str, &str)> = k.args.iter().map(|(n, v)| (*n, v.as_str())).collect();
+                Act::with(k.step, &refs)
             }
         };
         self.run(a);
@@ -769,3 +791,87 @@ mod rotate_row_tests {
         }
     }
 }
+
+impl Win {
+    fn house_post_settings(&mut self, ui: &mut egui::Ui) {
+        use crate::house::action::Action as Step;
+        use crate::house::post::rows::{flag, list, text};
+        let pass = ui.ctx().cumulative_pass_nr();
+        let pass_id = egui::Id::new("post-settings-pass");
+        let last: u64 = ui.ctx().data(|d| d.get_temp(pass_id)).unwrap_or(0);
+        ui.ctx().data_mut(|d| d.insert_temp(pass_id, pass));
+        if (pass > last + 1 || self.shell.desk.post.status.is_none()) && self.shell.unlocked() {
+            self.step(Step::MsgStatus, &[("check", "true")]);
+        }
+        let Some(Ok(st)) = self.shell.desk.post.status.clone() else { return };
+        let on = flag(&st, "on") && flag(&st, "setUp");
+        let mut go: Option<(Step, String)> = None;
+        stagger(ui, 2, |ui| {
+            card::group_title(ui, &t(Key::MsgNet));
+            card::form(ui, |ui, f| {
+                f.key("post-master");
+                if f.switch(ui, &t(Key::MsgMaster), &t(Key::MsgMasterSub), on, true) {
+                    go = Some((Step::SetMessages, if on { "false" } else { "true" }.into()));
+                }
+            });
+        });
+        for (title, add, hint, rows, step_add, step_remove, salt) in [
+            (t(Key::MsgRelays).to_string(), t(Key::MsgAddRelay).to_string(), "wss://…", list(&st, "inbox").to_vec(), Step::SetInboxAdd, Step::SetInboxRemove, "post-relays"),
+            (t(Key::MsgFilesTitle).to_string(), t(Key::MsgAddFiles).to_string(), "https://…", list(&st, "files").to_vec(), Step::SetFilesAdd, Step::SetFilesRemove, "post-files"),
+        ] {
+            stagger(ui, 3, |ui| {
+                card::group_title(ui, &title);
+                card::form(ui, |ui, f| {
+                    f.key(salt);
+                    for r in &rows {
+                        let url = text(r, "url");
+                        let (mark, said) = match text(r, "state").as_str() {
+                            "unreachable" => (eravon_ui::mark::Mark::Bad, t(Key::NetSaidUnreachable).to_string()),
+                            "mediaOnly" => (eravon_ui::mark::Mark::Warn, t(Key::MsgStationMedia).to_string()),
+                            "refused" => (eravon_ui::mark::Mark::Bad, t(Key::MsgDFilesRefused).to_string()),
+                            "ok" => (eravon_ui::mark::Mark::Ok, String::new()),
+                            _ => (eravon_ui::mark::Mark::Todo, t(Key::MsgUnchecked).to_string()),
+                        };
+                        let at = crate::house::post::rows::num(r, "checkedAt");
+                        let when = (at > 0).then(|| crate::fill!(Key::MsgCheckedAt; eravon_orders::when::clock_or_day(at, crate::house::desk::wall_now())));
+                        let note = match (said.is_empty(), when) {
+                            (true, Some(w)) => w,
+                            (false, Some(w)) => format!("{said} · {w}"),
+                            (_, None) => said,
+                        };
+                        f.row_with(ui, Some(mark), &url, &note, card::Value::None, |ui| {
+                            if eravon_ui::button::icon_key(ui, eravon_ui::icons::Glyph::No, 14.0, true, &t(Key::KitRemove)).clicked() {
+                                go = Some((step_remove, url.clone()));
+                            }
+                        });
+                    }
+                    let id = egui::Id::new(("post-add", salt));
+                    let mut typed: String = ui.ctx().data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
+                    let ready = !typed.trim().is_empty();
+                    let mut added = false;
+                    f.panel(ui, |ui| {
+                        eravon_ui::fields::stack(ui, |ui, st| {
+                            st.field(ui, &add, None, None, |ui, w| {
+                                let (resp, hit) = eravon_ui::fields::joined(ui, &mut typed, hint, w, eravon_ui::fields::Look { mono: true, ..Default::default() }, Some(|ui: &mut egui::Ui| eravon_ui::fields::inner_key(ui, &t(Key::ReadNetAdd), None).clicked() && ready));
+                                added = hit.unwrap_or(false) || (ready && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                            });
+                        });
+                    });
+                    if added {
+                        go = Some((step_add, typed.trim().to_string()));
+                        typed.clear();
+                    }
+                    ui.ctx().data_mut(|d| d.insert_temp(id, typed));
+                });
+            });
+        }
+        if let Some((step, v)) = go {
+            if step == Step::SetMessages {
+                self.step(step, &[("on", &v)]);
+            } else {
+                self.step(step, &[("url", &v)]);
+            }
+        }
+    }
+}
+

@@ -470,6 +470,7 @@ private fun PayResult(host: Host, act: MainActivity, o: JSONObject) {
             }
             p.obj("box")?.let { Box2(it) }
             p.obj("said")?.let { s -> Banner("", Sym.error, "bad", head = s.optString("head")) }
+            EthWayKey(host, p.obj("ethWay"))
             if (signed && p.optString("instance").isNotEmpty()) {
                 Gap(16)
                 Kv(w("PlSource"), o.optString("sourceShort"), mono = true)

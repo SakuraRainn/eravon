@@ -72,18 +72,21 @@ pub struct Acts {
     pub lead: Option<&'static str>,
 }
 
-pub fn overview_acts(r: &BRow, now: u64, advance: Option<&Result<eravon_after::act::AdvanceCard, Said>>, sweepable: Option<&Result<Vec<crate::house::buyer_orders::Owing>, Said>>) -> Acts {
-    let past_t2 = r.row.chain.as_ref().is_some_and(|v| v.window_end != 0 && v.window_end <= now);
+pub fn overview_acts(r: &BRow, advance: Option<&Result<eravon_after::act::AdvanceCard, Said>>, sweepable: Option<&Result<Vec<crate::house::buyer_orders::Owing>, Said>>) -> Acts {
     let redraw = r.row.status.as_ref().is_ok_and(|s| s.word == eravon_orders::status::Word::AwaitRedraw);
+    let ran_out = r.row.status.as_ref().is_ok_and(|s| s.ran_out.is_some());
     let due_now = advance.is_some_and(|c| c.as_ref().is_ok_and(|c| c.due.ran_out()));
-    let stamp = redraw || advance.is_some_and(|c| c.as_ref().map_or(true, |c| c.due.moves()));
+    let ruled = r.row.status.as_ref().ok().and_then(|s| s.buyer_lead(r.access == eravon_after::act::Access::Company));
+    let stamp = redraw || ran_out || advance.is_some_and(|c| c.as_ref().map_or(true, |c| c.due.moves()));
     let nothing = sweepable.is_some_and(|s| s.as_ref().is_ok_and(Vec::is_empty));
-    let acts: Vec<&'static str> = crate::house::buyer_orders::shown_acts(r).iter().copied().filter(|a| !(past_t2 && *a == "dispute") && (*a != "advance" || stamp) && !(nothing && *a == "sweep")).collect();
+    let acts: Vec<&'static str> = crate::house::buyer_orders::shown_acts(r).iter().copied().filter(|a| (*a != "advance" || stamp) && !(nothing && *a == "sweep")).collect();
     let has = |a: &str| acts.contains(&a);
     let main: Vec<&'static str> = if r.budget.is_some() {
         Vec::new()
     } else if eravon_orders::table::done(&r.row) {
         vec!["export"]
+    } else if let Some(a) = ruled.filter(|a| has(a)) {
+        vec![a]
     } else if due_now && has("advance") {
         vec!["advance"]
     } else if has("commit") {
@@ -104,6 +107,9 @@ pub fn act_label(lang: Lang, a: &str) -> String {
 }
 
 pub fn deadline_line(r: &BRow, lang: Lang) -> String {
+    if let Some(x) = super::order::overdue_line(&r.row, false, lang) {
+        return x;
+    }
     if r.row.deadline == 0 { String::new() } else { format!("{} {}", w(lang, Key::OrdersColDeadline), super::figure::day_or(r.row.deadline)) }
 }
 
@@ -506,7 +512,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
             Some(c) => super::said::write_why(lang, c),
             None => super::order::past_why(locked, lang),
         };
-        let Acts { all: acts, main, lead } = overview_acts(r, sh.desk.now(), o.advance.as_ref(), o.sweepable.as_ref());
+        let Acts { all: acts, main, lead } = overview_acts(r, o.advance.as_ref(), o.sweepable.as_ref());
         let jsay = judge_say(r, &d, &named, lang);
         m.push(("budget", budget_out(r, lang, can, &why)));
         if r.budget.is_none() {
@@ -711,7 +717,7 @@ pub(crate) mod tests {
                 product: String::new(),
                 amount: "1".into(),
                 token: String::new(),
-                status: Ok(Status { word, reason: String::new() }),
+                status: Ok(Status::of(word)),
                 deadline: 0,
                 placed: 1,
                 block: None,
@@ -763,11 +769,19 @@ pub(crate) mod tests {
 
     #[test]
     fn confirm_leads_the_main_keys_when_it_stands_with_refund() {
-        let a = super::overview_acts(&row(Word::AwaitConfirm, 1), 0, None, None);
+        let a = super::overview_acts(&row(Word::AwaitConfirm, 1), None, None);
         assert!(a.main.contains(&"confirm") && a.main.contains(&"dispute"), "{:?}", a.main);
         assert_eq!(a.lead, Some("confirm"), "victim: a buyer told to confirm the delivery sees refund pushed first");
-        let one = super::overview_acts(&row(Word::Completed, 1), 0, None, None);
+        let one = super::overview_acts(&row(Word::Completed, 1), None, None);
         assert_eq!(one.lead, one.main.first().copied(), "one main key leads itself");
+        let mut late = row(Word::ConfirmPassed, 1);
+        late.row.status = Ok(eravon_orders::status::Status { word: Word::ConfirmPassed, reason: String::new(), ran_out: Some(eravon_standard::precheck::Clock::Confirm) });
+        let a = super::overview_acts(&late, None, None);
+        assert_eq!(a.main, vec!["confirm"], "victim: a buyer past the confirm window steered to settle at deadline before confirming receipt");
+        assert!(a.all.contains(&"advance") && !a.all.contains(&"dispute"), "settle at deadline stays under the actions, a refund is gone: {:?}", a.all);
+        let mut gone = row(Word::DeliveryOverdue, 1);
+        gone.row.status = Ok(eravon_orders::status::Status { word: Word::DeliveryOverdue, reason: String::new(), ran_out: Some(eravon_standard::precheck::Clock::Delivery) });
+        assert_eq!(super::overview_acts(&gone, None, None).main, vec!["advance"]);
     }
 
     #[test]
@@ -776,15 +790,15 @@ pub(crate) mod tests {
         let owed = |a: &str| eravon_after::act::Owed { token: "0x00000000000000000000000000000000000000a1".into(), payout: "0x00000000000000000000000000000000000000b2".into(), amount: a.into(), balance: a.into() };
         let ok = |a: &str| crate::house::buyer_orders::Owing { token: "0x00000000000000000000000000000000000000a1".into(), name: "USDC".into(), got: Ok(owed(a)) };
         let bad = |name: &str| crate::house::buyer_orders::Owing { token: "0x00000000000000000000000000000000000000c3".into(), name: name.into(), got: Err(crate::house::seller::Said::bad("E_A1_ABI", "x")) };
-        let empty = super::overview_acts(&done, 0, None, Some(&Ok(Vec::new())));
+        let empty = super::overview_acts(&done, None, Some(&Ok(Vec::new())));
         assert!(!empty.all.contains(&"sweep"), "victim: a buyer who confirmed delivery shown Take back as if money were still owed: {:?}", empty.all);
-        let some = super::overview_acts(&done, 0, None, Some(&Ok(vec![ok("5")])));
+        let some = super::overview_acts(&done, None, Some(&Ok(vec![ok("5")])));
         assert!(some.all.contains(&"sweep"), "a coin left in the order: Take back is offered");
-        let one_unread = super::overview_acts(&done, 0, None, Some(&Ok(vec![bad("TKN")])));
+        let one_unread = super::overview_acts(&done, None, Some(&Ok(vec![bad("TKN")])));
         assert!(one_unread.all.contains(&"sweep"), "victim: a buyer whose one coin could not be read this time");
-        let unread = super::overview_acts(&done, 0, None, Some(&Err(crate::house::seller::Said::bad("E_X", "x"))));
+        let unread = super::overview_acts(&done, None, Some(&Err(crate::house::seller::Said::bad("E_X", "x"))));
         assert!(unread.all.contains(&"sweep"), "victim: a buyer with money truly left whose reading failed this time");
-        let unasked = super::overview_acts(&done, 0, None, None);
+        let unasked = super::overview_acts(&done, None, None);
         assert!(unasked.all.contains(&"sweep"), "no reading yet leaves the list as the state says");
     }
 
@@ -796,7 +810,7 @@ pub(crate) mod tests {
             crate::house::buyer_orders::Owing { token: "0x00000000000000000000000000000000000000c3".into(), name: "TKN".into(), got: Err(crate::house::seller::Said::bad("E_A1_ABI", "x")) },
             crate::house::buyer_orders::Owing { token: owed.token.clone(), name: "USDC".into(), got: Ok(owed) },
         ]);
-        assert!(super::overview_acts(&done, 0, None, Some(&mixed)).all.contains(&"sweep"), "the entry stays");
+        assert!(super::overview_acts(&done, None, Some(&mixed)).all.contains(&"sweep"), "the entry stays");
         for lang in [crate::house::i18n::Lang::Zh, crate::house::i18n::Lang::En] {
             let rows = super::sweep_rows(Some(&done), Some(&mixed), lang);
             assert_eq!(rows.len(), 1, "victim: a buyer with money left in one coin who could take none of it because another coin did not answer: {rows:?}");

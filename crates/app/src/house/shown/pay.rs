@@ -358,13 +358,16 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
                     m.push(("line", obj(vec![("text", s(l)), ("tone", s("bad"))])));
                     m.push(("goOrder", obj(vec![("instance", s(i)), ("label", s(w(lang, Key::HomeGoOrder)))])));
                 }
-                Paid::Said(x) => m.push(("said", said(lang, &x))),
+                Paid::Said(x) => {
+                    m.push(("ethWay", crate::house::flows::eth_way_for(sh, lang, &x.detail)));
+                    m.push(("said", said(lang, &x)));
+                }
                 Paid::Quiet => {}
             }
             m.push(("details", if p.stop == "opened" { pairs(&[(w(lang, Key::SetContractAddr), p.instance.clone()), (w(lang, Key::WlHash), p.open_tx.clone())]) } else { Out::A(Vec::new()) }));
             obj(m)
         }
-        Some(Err(e)) => obj(vec![("box", err_box_said(lang, Key::PlPayFailed, e)), ("gen", Out::N(pl.paid_gen)), ("stop", s("failed"))]),
+        Some(Err(e)) => obj(vec![("box", err_box_said(lang, Key::PlPayFailed, e)), ("ethWay", crate::house::flows::eth_way_for(sh, lang, &e.detail)), ("gen", Out::N(pl.paid_gen)), ("stop", s("failed"))]),
         None => Out::Null,
     };
     let failed = pl.back_sent.as_ref().is_some_and(|b| b.went == crate::house::paylink::Went::Failed);

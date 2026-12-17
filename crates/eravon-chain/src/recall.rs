@@ -327,11 +327,11 @@ pub enum Age {
     Again,
 }
 
-pub fn age(key: &str, k: &Kept, head: u64) -> Age {
+pub fn age(chain: u64, key: &str, k: &Kept, head: u64) -> Age {
     let (m, p) = key.split_once(' ').unwrap_or((key, ""));
     let latest = p.contains(&format!("\"{}\"", seam::TAG_LATEST));
     let null = matches!(&k.value, Ok(v) if v == "null");
-    let deep = |block: Option<u64>| block.is_some_and(|b| b.saturating_add(eravon_literals::constants::SCAN_BACKOFF_BLOCKS) <= head);
+    let deep = |block: Option<u64>| block.is_some_and(|b| b.saturating_add(eravon_literals::constants::scan_backoff(chain)) <= head);
     let block_in = |field: &str| -> Option<u64> {
         let v = eravon_literals::json::read(k.value.as_ref().ok()?.as_bytes()).ok()?;
         seam::read_quantity(v.get(field)?.as_str()?).ok()
@@ -511,13 +511,13 @@ impl Store {
     }
 
     pub fn batched(&self) -> Vec<(String, Batched)> {
-        self.answers.iter().filter(|(k, v)| age(k, v, self.head) == Age::Batch).filter_map(|(k, _)| batched_of(k).map(|b| (k.clone(), b))).collect()
+        self.answers.iter().filter(|(k, v)| age(self.chain, k, v, self.head) == Age::Batch).filter_map(|(k, _)| batched_of(k).map(|b| (k.clone(), b))).collect()
     }
 
     pub fn probes(&self) -> Vec<(String, String)> {
         self.answers
             .iter()
-            .filter(|(k, v)| age(k, v, self.head) == Age::Probe)
+            .filter(|(k, v)| age(self.chain, k, v, self.head) == Age::Probe)
             .filter_map(|(k, _)| {
                 let p = k.split_once(' ')?.1;
                 let Ok(In::Arr(ps)) = eravon_literals::json::read(p.as_bytes()) else { return None };
@@ -530,7 +530,7 @@ impl Store {
         let answers = self
             .answers
             .iter()
-            .filter(|(k, v)| age(k, v, self.head) == Age::Again)
+            .filter(|(k, v)| age(self.chain, k, v, self.head) == Age::Again)
             .filter_map(|(k, _)| k.split_once(' ').map(|(m, p)| Want::Read(m.to_string(), p.to_string())));
         let traces = self.traces.iter().filter(|(k, v)| matches!(v, Traced::Found { endpoints: 0, .. } | Traced::NotFound { endpoints: 0, .. }) || self.retrace.contains(*k)).filter_map(|(k, _)| {
             let mut p = k.split(' ');
@@ -561,7 +561,7 @@ impl Store {
     }
 
     pub fn prune(&mut self, used: &BTreeSet<String>) {
-        self.answers.retain(|k, v| age(k, v, self.head) == Age::Head || k.starts_with(seam::M_CHAIN_ID) || used.contains(&format!("a:{k}")));
+        self.answers.retain(|k, v| age(self.chain, k, v, self.head) == Age::Head || k.starts_with(seam::M_CHAIN_ID) || used.contains(&format!("a:{k}")));
         self.tracks.retain(|t| used.contains(&format!("l:{}", t.rest)));
         self.traces.retain(|k, _| used.contains(&format!("t:{k}")));
     }
@@ -847,7 +847,7 @@ mod tests {
         s.head = 1000;
         let k = key(seam::M_GET_RECEIPT, "[\"0x1\"]");
         let split = Kept { value: Err(Refused::Split("一家有、一家没有".into())), agreement: Agreement::Single, endpoints: 2 };
-        assert_eq!(age(&k, &split, 1000), Age::Again, "说法不一每趟重问");
+        assert_eq!(age(1, &k, &split, 1000), Age::Again, "说法不一每趟重问");
         s.put(k, split);
         let text = eravon_literals::json::write(&s.to_out());
         let back = Store::of_in(&eravon_literals::json::read(&text).unwrap()).unwrap();
@@ -890,13 +890,13 @@ mod tests {
     fn each_answer_ages_as_its_kind() {
         let k = |v: &str| Kept { value: Ok(v.into()), agreement: Agreement::Single, endpoints: 1 };
         let h = 1000;
-        assert_eq!(age(&key(seam::M_CALL, "[{\"data\":\"0x\",\"to\":\"0xa\"},\"latest\"]"), &k("\"0x\""), h), Age::Batch);
-        assert_eq!(age(&key(seam::M_GET_CODE, "[\"0xa\",\"latest\"]"), &k("\"0x\""), h), Age::Probe);
-        assert_eq!(age(&key(seam::M_GET_CODE, "[\"0xa\",\"latest\"]"), &k("\"0x60\""), h), Age::Kept);
-        assert_eq!(age(&key(seam::M_GET_BLOCK, "[\"0x10\",false]"), &k("{}"), h), Age::Kept);
-        assert_eq!(age(&key(seam::M_GET_RECEIPT, "[\"0x1\"]"), &k("null"), h), Age::Again);
-        assert_eq!(age(&key(seam::M_GET_RECEIPT, "[\"0x1\"]"), &k("{\"blockNumber\":\"0x10\"}"), h), Age::Kept);
-        assert_eq!(age(&key(seam::M_GET_RECEIPT, "[\"0x1\"]"), &k("{\"blockNumber\":\"0x3e0\"}"), h), Age::Again);
+        assert_eq!(age(1, &key(seam::M_CALL, "[{\"data\":\"0x\",\"to\":\"0xa\"},\"latest\"]"), &k("\"0x\""), h), Age::Batch);
+        assert_eq!(age(1, &key(seam::M_GET_CODE, "[\"0xa\",\"latest\"]"), &k("\"0x\""), h), Age::Probe);
+        assert_eq!(age(1, &key(seam::M_GET_CODE, "[\"0xa\",\"latest\"]"), &k("\"0x60\""), h), Age::Kept);
+        assert_eq!(age(1, &key(seam::M_GET_BLOCK, "[\"0x10\",false]"), &k("{}"), h), Age::Kept);
+        assert_eq!(age(1, &key(seam::M_GET_RECEIPT, "[\"0x1\"]"), &k("null"), h), Age::Again);
+        assert_eq!(age(1, &key(seam::M_GET_RECEIPT, "[\"0x1\"]"), &k("{\"blockNumber\":\"0x10\"}"), h), Age::Kept);
+        assert_eq!(age(1, &key(seam::M_GET_RECEIPT, "[\"0x1\"]"), &k("{\"blockNumber\":\"0x3e0\"}"), h), Age::Again);
     }
 
     #[test]
@@ -904,7 +904,7 @@ mod tests {
         let k = Kept { value: Ok("\"0x\"".into()), agreement: Agreement::Single, endpoints: 1 };
         let from = key(seam::M_CALL, "[{\"data\":\"0x\",\"from\":\"0xb\",\"to\":\"0xa\"},\"latest\"]");
         let bare = key(seam::M_CALL, "[{\"data\":\"0x\",\"to\":\"0xa\"},\"latest\"]");
-        assert_eq!(age(&from, &k, 1000), Age::Again);
+        assert_eq!(age(1, &from, &k, 1000), Age::Again);
         assert_eq!(batched_of(&from), None);
         assert_eq!(batched_of(&bare), Some(Batched::Call("0xa".into(), "0x".into())));
         let mut s = Store::fresh(1);
@@ -971,7 +971,7 @@ mod tests {
         s.traces.insert("0x2 0xa 0x12345678".into(), Traced::Untraced);
         assert!(s.again().is_empty());
         s.void();
-        assert_eq!(age(&rk, &s.answers[&rk], 1000), Age::Again);
+        assert_eq!(age(1, &rk, &s.answers[&rk], 1000), Age::Again);
         assert_eq!(s.tracks[0].next_from(|hi| hi), 10, "扫链记录整条重读");
         assert_eq!(s.tracks[0].provenance(10, 900).1, 0);
         assert_eq!(
@@ -1019,7 +1019,7 @@ mod tests {
         s.fetch(&One, &table, &Want::Read(seam::M_GET_TX.into(), params.clone())).expect("fetched");
         let kept = s.answers[&k].clone();
         assert!(kept.value.as_ref().is_ok_and(|t| t.contains("\"r\":") && t.contains("\"hash\":")), "kept whole: {kept:?}");
-        assert_eq!(age(&k, &kept, 1000), Age::Kept, "a whole mined transaction stays kept");
+        assert_eq!(age(1, &k, &kept, 1000), Age::Kept, "a whole mined transaction stays kept");
         let r = Recall::over(Arc::new(s));
         within(&r, || {
             let v = crate::read::proven_transaction(&One, &table, 1, &hash).expect("proves itself inside the book");
@@ -1027,7 +1027,7 @@ mod tests {
         });
         let mut c = Store::fresh(1);
         c.put(k.clone(), Kept { value: Ok(CUT.into()), agreement: Agreement::Agreed, endpoints: 1 });
-        assert_eq!(age(&k, &c.answers[&k], 1000), Age::Again, "a cut transaction is asked again");
+        assert_eq!(age(1, &k, &c.answers[&k], 1000), Age::Again, "a cut transaction is asked again");
         let r = Recall::over(Arc::new(c));
         within(&r, || assert!(crate::read::proven_transaction(&One, &table, 1, &hash).is_none(), "a cut transaction proves nothing"));
     }

@@ -60,6 +60,13 @@ pub const PARTIAL: &[&str] = &[
 ];
 
 pub const UNANSWERED: &[&str] = &[
+    "E_GL_DOWN",
+    "E_FLOW_PROOF_UNREAD",
+    "E_MSG_UNSENT",
+    "E_MSG_FILE_GONE",
+    "E_MSG_CHAIN_UNREAD",
+    "E_MSG_RELAY_DOWN",
+    "E_MSG_FILES_DOWN",
     "E_CHAIN_TRANSPORT",
     "E_CHAIN_ENDPOINT",
     "E_CHAIN_DISAGREE",

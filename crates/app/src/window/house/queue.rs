@@ -128,6 +128,8 @@ impl Win {
             Some(s) if s.tone == crate::house::seller::Tone::Bad => {
                 let lang = crate::lang::lang();
                 states::err_box(ui, "queue-direct-said", &crate::house::refusal::line(lang, &s.name, &s.detail), "", &t(crate::house::i18n::Key::U3RawError), &format!("{} · {}", s.name, s.detail));
+                let way = fee_way(ui, &self.shell, &s.detail);
+                self.way_step(way);
             }
             Some(s) => states::okline(ui, if s.tone == crate::house::seller::Tone::Note { Mark::Busy } else { Mark::Ok }, &s.detail),
             None => {}

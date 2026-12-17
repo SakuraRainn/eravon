@@ -49,11 +49,12 @@ impl Orders {
         };
         let mut m = DeliverModal::default();
         let company = matches!(order_company(data, addr, &o), Ok(Some(_)));
-        match self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| deliver::phase(&sw(&w), &o.instance)).and_then(deliver::gate) {
+        match self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| deliver::stand(&sw(&w), &o.instance, &o.case_id)).and_then(|st| deliver::gate(&st)) {
             Ok(()) if key_for(company) => m.key_on = true,
             Ok(()) => {
-                m.key_note = "E_DELIVER_COMPANY:公司那一单".to_string();
-                m.key_off = Some(Said::bad("E_DELIVER_COMPANY", "公司那一单".to_string()));
+                let said = crate::house::i18n::t(crate::house::i18n::Key::DeliverCompanyOrder);
+                m.key_note = format!("E_DELIVER_COMPANY:{said}");
+                m.key_off = Some(Said::bad("E_DELIVER_COMPANY", said));
             }
             Err((n, d)) => {
                 m.key_note = format!("{n}:{d}");
@@ -142,7 +143,11 @@ impl Orders {
         let Some(o) = self.order.clone() else { return };
         let Some(m) = self.open.deliver.clone() else { return };
         if !m.key_on {
-            self.said = Some(m.refusal());
+            let said = m.refusal();
+            if said.name == deliver::E_DELIVER_LATE {
+                self.open.deliver = None;
+            }
+            self.said = Some(said);
             return;
         }
         let co = match order_company(data, addr, &o) {
@@ -162,7 +167,8 @@ impl Orders {
                 eravon_deliver::company::deliver(&sw(&w), &o, &s)
             });
             self.open.seal_next = claimed.map(|manifest| crate::house::judge_card::Sealable { origins: eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) }, manifest });
-            if self.company_export(data, addr, now, &o.id, plan, crate::house::ask::Post::None) {
+            let late = plan.as_ref().is_err_and(|e| e.0 == deliver::E_DELIVER_LATE);
+            if self.company_export(data, addr, now, &o.id, plan, crate::house::ask::Post::None) || late {
                 self.open.deliver = None;
             }
             return;
@@ -185,12 +191,22 @@ impl Orders {
         });
         self.said = Some(match r {
             Ok((tx, manifest)) => {
-                self.open.sealable = Some(crate::house::judge_card::Sealable { origins: eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) }, manifest });
+                let origins = eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) };
+                let held = eravon_dispute::outbox::hold_delivery(data, seam::WRITER, now, addr, &o.instance, w.chain_id, &o.case_id, &manifest, &origins);
+                self.open.sealable = Some(crate::house::judge_card::Sealable { origins, manifest });
                 self.open.sealed = None;
                 self.open.deliver = None;
-                Said::ok(format!("{} · {tx}", sent_say("claimDelivery")))
+                match held {
+                    Ok(_) => Said::ok(format!("{} · {tx}", sent_say("claimDelivery"))),
+                    Err((n, _)) => Said::bad(&n, crate::house::i18n::t(crate::house::i18n::Key::MsgOutboxFailed)),
+                }
             }
-            Err(e) => said(e),
+            Err(e) => {
+                if e.0 == deliver::E_DELIVER_LATE {
+                    self.open.deliver = None;
+                }
+                said(e)
+            }
         });
         self.read_detail(data, addr);
     }

@@ -30,7 +30,6 @@ impl Win {
             (Route::Root(Place::View(View::Orders, _)) | Route::House(crate::nav::Detail::Order(_)), Seat::Seller) => self.orders_page(ui),
             (Route::Root(Place::View(View::Goods, _)) | Route::House(crate::nav::Detail::Goods(_)), Seat::Seller) => self.goods_page(ui),
             (Route::Root(Place::View(View::Cands, _)) | Route::House(crate::nav::Detail::Cand(_)), Seat::Seller) => self.cands_page(ui),
-            (Route::Root(Place::View(View::Payways, _)), Seat::Seller) => self.payways_page(ui),
             (Route::Root(Place::Home) | Route::Root(Place::Page(_)), Seat::Buyer) => self.buyer_home_page(ui),
             (Route::Root(Place::View(View::Alerts, _)), Seat::Buyer) => self.buyer_alerts_page(ui),
             (Route::Root(Place::View(View::Wallet, _)), Seat::Buyer) => self.wallet_page(ui),
@@ -46,6 +45,9 @@ impl Win {
     }
 
     pub(in crate::window) fn house_title(&self, route: &Route) -> String {
+        if matches!(route, Route::Root(crate::nav::Place::View(View::Alerts, 1))) {
+            return t(Key::BoTabMessages).to_string();
+        }
         crate::house::shown::order::title(&self.shell.desk.sh, route, crate::lang::lang())
     }
 

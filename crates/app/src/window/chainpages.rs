@@ -29,10 +29,7 @@ pub(super) fn with_unit(amount: &str, unit: Option<&str>) -> String {
 impl Win {
     pub(super) fn chain_page(&mut self, ui: &mut egui::Ui, now: f64) {
         let fixed = self.own_chain_fixed();
-        let mut shown = cp::order(self.own_chain_ids(), |c| c.2);
-        if fixed {
-            shown.truncate(1);
-        }
+        let shown = cp::order(self.own_chain_ids(), |c| c.2);
         let chains: Vec<u64> = shown.iter().map(|c| c.0).collect();
         let online = cp::Online::of(&chains, |c| self.own_chain_online(c).map(|o| o.2));
         let (title, tint) = match (online.chains, online.read, online.all()) {
@@ -86,7 +83,7 @@ impl Win {
         let held = |w: u128| (if w > 0 { Mark::Ok } else { Mark::Warn }, held_amount(w, |x| self.gas_words(Some(chain), x)));
         match self.shell.chain_gas.of(chain, payer) {
             Some(crate::chainpages::Gas::Held(w)) => held(*w),
-            Some(crate::chainpages::Gas::Failed(why)) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, why))),
+            Some(crate::chainpages::Gas::Failed(why)) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, why.spoken()))),
             None => (Mark::Todo, no_amount(t(Key::SetNotRead))),
         }
     }
@@ -100,18 +97,41 @@ impl Win {
         if let Some((w, tone, _)) = &online {
             pills.push((w.as_str(), *tone));
         }
-        let mut remove = false;
+        let (mut remove, mut homed) = (false, false);
         let gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
+        let menu_id = egui::Id::new(("eravon-chain-menu", chain));
+        let mut anchor = None;
         card::chain_head(ui, name, sub, &pills, |ui| {
             if !fixed {
-                let why = removable.clone().err().unwrap_or_default();
-                remove = key::show(ui, key::Key::new(t(Key::KitRemove), Role::Plain).enabled(removable.is_ok()).why(&why)).clicked();
+                let r = eravon_ui::button::icon_key(ui, Glyph::More, 26.0, true, "");
+                if r.clicked() {
+                    eravon_ui::menu::toggle(ui.ctx(), menu_id);
+                }
+                anchor = Some(r.rect);
             }
         });
+        if let Some(a) = anchor {
+            let homeable = self.own_chain_homeable(chain);
+            let why = removable.clone().err().unwrap_or_default();
+            let mut items = Vec::new();
+            if homeable {
+                items.push(eravon_ui::menu::row(t(Key::ChainMakeHome)));
+            }
+            items.push(eravon_ui::menu::Item::Row(eravon_ui::menu::Row { label: t(Key::KitRemove), sub: &why, disabled: removable.is_err(), ..Default::default() }));
+            let wide = width::width_in(ui, &why, Type::Small.font()) + 25.0;
+            match eravon_ui::menu::show(ui.ctx(), menu_id, a, false, wide.max(160.0), &items) {
+                Some(0) if homeable => homed = true,
+                Some(_) => remove = removable.is_ok(),
+                None => {}
+            }
+        }
         let nodes = self.own_chain_nodes(chain);
         let rest = self.own_chain_rest(chain);
         let registry = self.own_chain_registry(chain);
+        let indexes = self.own_chain_log_indexes(chain);
+        let index_err = self.ux.index_err.get(&chain).cloned();
+        let (mut index_gone, mut index_add) = (None, false);
         let node_err = self.ux.node_err.get(&chain).cloned();
         let rest_err = self.ux.rest_err.get(&chain).cloned();
         let (mut node_gone, mut node_add, mut rest_gone, mut rest_add) = (None, false, None, false);
@@ -131,13 +151,36 @@ impl Win {
             f.panel(ui, |ui| {
                 fields::stack(ui, |ui, st| {
                     let look = fields::Look { mono: true, bad: node_err.is_some(), ..Default::default() };
-                    let line = node_err.as_deref().map(|e| (e, true));
+                    let line = node_err.as_ref().map(|e| (e.spoken(), true));
                     let typed = self.typed.node_new.entry(chain).or_default();
                     let (resp, hit) = st.field(ui, t(Key::NetRpcAdd), None, line, |ui, w| fields::joined(ui, typed, "https://\u{2026}", w, look, Some(|ui: &mut egui::Ui| fields::inner_key(ui, t(Key::ReadNetAdd), None).clicked())));
                     if resp.changed() {
                         self.ux.node_err.remove(&chain);
                     }
                     node_add = hit.unwrap_or(false) || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                });
+            });
+            for (url, in_use) in &indexes {
+                f.key(("chain-index", chain, url));
+                f.tag_next(t(Key::NetLogIndexTitle));
+                let sub = if *in_use { "" } else { t(Key::NetLogIndexIdle) };
+                let (row, gone) = f.line(ui, None, url, sub, false, false, c(C::Ink), |ui| eravon_ui::button::icon_key(ui, Glyph::No, 26.0, true, t(Key::KitRemove)).clicked());
+                let _ = eravon_ui::layer::tip(row, url);
+                if gone {
+                    index_gone = Some(url.clone());
+                }
+            }
+            f.key(("chain-index-add", chain));
+            f.panel(ui, |ui| {
+                fields::stack(ui, |ui, st| {
+                    let look = fields::Look { mono: true, bad: index_err.is_some(), ..Default::default() };
+                    let line = Some(index_err.as_ref().map_or((t(Key::NetLogIndexNote), false), |e| (e.spoken(), true)));
+                    let typed = self.typed.index_new.entry(chain).or_default();
+                    let (resp, hit) = st.field(ui, t(Key::NetLogIndexAdd), None, line, |ui, w| fields::joined(ui, typed, "https://\u{2026}", w, look, Some(|ui: &mut egui::Ui| fields::inner_key(ui, t(Key::ReadNetAdd), None).clicked())));
+                    if resp.changed() {
+                        self.ux.index_err.remove(&chain);
+                    }
+                    index_add = hit.unwrap_or(false) || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 });
             });
             for (label, at) in &registry {
@@ -177,7 +220,7 @@ impl Win {
                     f.panel(ui, |ui| {
                         fields::stack(ui, |ui, st| {
                             let mono = fields::Look { mono: true, ..Default::default() };
-                            let at = |key: bool| rest_err.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| (e.as_str(), true));
+                            let at = |key: bool| rest_err.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| (e.spoken(), true));
                             let (b, k) = self.typed.rest_new.entry(chain).or_default();
                             let base = st.field(ui, t(Key::NetRestBase), None, at(false), |ui, w| fields::line(ui, b, REST_HINT, w, mono));
                             let key = st.field(ui, t(Key::NetRestKey), None, at(true), |ui, w| input::secret_line_w_marked(ui, k, "", w, false));
@@ -193,6 +236,11 @@ impl Win {
         }
         ui.add_space(gap);
         tell_copied(ui.ctx(), copied);
+        if homed {
+            let a = self.own_chain_home(chain);
+            self.act(a, now);
+            return;
+        }
         if remove {
             self.sheets_clear();
             self.ux.chain_rm = Some(chain);
@@ -210,23 +258,17 @@ impl Win {
             return;
         }
         if node_add {
-            let typed = self.typed.node_new.get(&chain).cloned().unwrap_or_default();
-            match self.own_chain_node_refused(chain, &typed, &nodes) {
-                Some(e) => {
-                    self.ux.node_err.insert(chain, e);
-                }
-                None => {
-                    let mut all = nodes.clone();
-                    let url = typed.trim();
-                    all.push(url.strip_prefix(&format!("{chain}=")).unwrap_or(url).to_string());
-                    let a = self.own_chain_nodes_set(chain, &all);
-                    let r = self.act(a, now);
-                    if self.own_chain_saved(&r) {
-                        self.typed.node_new.remove(&chain);
-                        self.ux.node_err.remove(&chain);
-                    }
-                }
-            }
+            self.chain_node_add(chain, &nodes, now);
+            return;
+        }
+        if let Some(url) = index_gone {
+            self.ux.index_err.remove(&chain);
+            let a = self.own_chain_log_index_remove(chain, &url);
+            self.act(a, now);
+            return;
+        }
+        if index_add {
+            self.chain_index_add(chain, now);
             return;
         }
         if let Some(base) = rest_gone {
@@ -236,17 +278,61 @@ impl Win {
             return;
         }
         if rest_add {
-            let (base, key) = self.typed.rest_new.get(&chain).cloned().unwrap_or_default();
-            if let Some(e) = self.own_chain_rest_refused(chain, base.trim(), &key) {
-                self.ux.rest_err.insert(chain, e);
-                return;
+            self.chain_rest_add(chain, now);
+        }
+    }
+
+    pub(super) fn chain_node_add(&mut self, chain: u64, nodes: &[String], now: f64) {
+        let typed = self.typed.node_new.get(&chain).cloned().unwrap_or_default();
+        match self.own_chain_node_refused(chain, &typed, nodes) {
+            Some(_) => {
+                let said = crate::lang::both_of(|| self.own_chain_node_refused(chain, &typed, nodes).unwrap_or_default());
+                self.ux.node_err.insert(chain, said);
             }
-            let a = self.own_chain_rest_add(chain, base.trim(), key);
-            let r = self.act(a, now);
-            if self.own_chain_saved(&r) {
-                self.typed.rest_new.remove(&chain);
-                self.ux.rest_err.remove(&chain);
+            None => {
+                let mut all = nodes.to_vec();
+                let url = typed.trim();
+                all.push(url.strip_prefix(&format!("{chain}=")).unwrap_or(url).to_string());
+                let a = self.own_chain_nodes_set(chain, &all);
+                let r = self.act(a, now);
+                if self.own_chain_saved(&r) {
+                    self.typed.node_new.remove(&chain);
+                    self.ux.node_err.remove(&chain);
+                }
             }
+        }
+    }
+
+    pub(super) fn chain_index_add(&mut self, chain: u64, now: f64) {
+        let typed = self.typed.index_new.get(&chain).cloned().unwrap_or_default();
+        if typed.trim().is_empty() {
+            return;
+        }
+        if crate::action::log_index_refused(chain, &typed).is_some() {
+            let said = crate::lang::both_of(|| crate::action::log_index_refused(chain, &typed).map(|f| if f.tail().is_empty() { f.human().to_string() } else { f.tail().to_string() }).unwrap_or_default());
+            self.ux.index_err.insert(chain, said);
+            return;
+        }
+        let a = self.own_chain_log_index_add(chain, typed.trim());
+        let r = self.act(a, now);
+        if self.own_chain_saved(&r) {
+            self.typed.index_new.remove(&chain);
+            self.ux.index_err.remove(&chain);
+        }
+    }
+
+    pub(super) fn chain_rest_add(&mut self, chain: u64, now: f64) {
+        let (base, key) = self.typed.rest_new.get(&chain).cloned().unwrap_or_default();
+        if let Some((keyed, _)) = self.own_chain_rest_refused(chain, base.trim(), &key) {
+            let said = crate::lang::both_of(|| self.own_chain_rest_refused(chain, base.trim(), &key).map(|(_, e)| e).unwrap_or_default());
+            self.ux.rest_err.insert(chain, (keyed, said));
+            return;
+        }
+        let a = self.own_chain_rest_add(chain, base.trim(), key);
+        let r = self.act(a, now);
+        if self.own_chain_saved(&r) {
+            self.typed.rest_new.remove(&chain);
+            self.ux.rest_err.remove(&chain);
         }
     }
 

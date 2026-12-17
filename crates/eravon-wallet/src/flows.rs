@@ -37,6 +37,7 @@ pub const E_FLOW_ATTEST_DOWN: &str = "E_FLOW_ATTEST_DOWN";
 pub const E_FLOW_FIND_OTHER: &str = "E_FLOW_FIND_OTHER";
 pub const E_FLOW_FIND_KIND: &str = "E_FLOW_FIND_KIND";
 pub const E_FLOW_FIND_PENDING: &str = "E_FLOW_FIND_PENDING";
+pub const E_FLOW_UNKNOWN: &str = "E_FLOW_UNKNOWN";
 
 pub type Wires<'a> = &'a dyn Fn(u64) -> Result<Wire, String>;
 pub type Proofs<'a> = &'a dyn Fn(u64, u32, &str) -> eravon_chain::attest::Attested;
@@ -49,22 +50,28 @@ pub fn ask_circle(chain: u64, domain: u32, tx: &str) -> eravon_chain::attest::At
 }
 
 pub fn on_network_page(kind: &str) -> bool {
-    kind == k7::FLOW_ETH_DEPOSIT
+    match k7::FlowKind::of(kind) {
+        Some(k7::FlowKind::EthDeposit | k7::FlowKind::EthWithdraw) => true,
+        Some(k7::FlowKind::TokenDeposit | k7::FlowKind::Cctp | k7::FlowKind::Swap | k7::FlowKind::Gasless | k7::FlowKind::TokenWithdraw) | None => false,
+    }
 }
 
 pub fn last_leg(kind: &str) -> &'static str {
-    match kind {
-        k7::FLOW_SWAP => STEP_SWAP,
-        k7::FLOW_CCTP => STEP_BURN,
-        _ => STEP_DEPOSIT,
+    match k7::FlowKind::of(kind) {
+        Some(k7::FlowKind::Swap) => STEP_SWAP,
+        Some(k7::FlowKind::Cctp) => STEP_BURN,
+        Some(k7::FlowKind::EthDeposit | k7::FlowKind::TokenDeposit) => STEP_DEPOSIT,
+        Some(k7::FlowKind::Gasless) => crate::gasless::STEP_ORDER,
+        Some(k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw) => eravon_literals::ethbridge::STEP_INITIATE,
+        None => "",
     }
 }
 
 pub fn half_key(kind: &str) -> eravon_vault::lang::Key {
-    match kind {
-        k7::FLOW_SWAP => eravon_vault::lang::Key::FlowHalfSwap,
-        k7::FLOW_CCTP => eravon_vault::lang::Key::FlowHalfBurn,
-        _ => eravon_vault::lang::Key::FlowHalfDeposit,
+    match k7::FlowKind::of(kind) {
+        Some(k7::FlowKind::Swap | k7::FlowKind::Gasless) => eravon_vault::lang::Key::FlowHalfSwap,
+        Some(k7::FlowKind::Cctp) => eravon_vault::lang::Key::FlowHalfBurn,
+        Some(k7::FlowKind::EthDeposit | k7::FlowKind::TokenDeposit | k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw) | None => eravon_vault::lang::Key::FlowHalfDeposit,
     }
 }
 
@@ -72,6 +79,26 @@ pub fn half_of(data: &str, me: &str, wires: Wires<'_>, proofs: Proofs<'_>, now: 
     match judge_id(data, me, wires, proofs, now, id) {
         Ok(Some(r)) if r.state == State::Approved => eravon_cli::fault::Fault::Waits { stop: Box::new(eravon_cli::fault::Fault::Told { stop: Box::new(e), why: eravon_vault::lang::t(half_key(&r.flow.kind)).to_string() }), flow: r.flow.id.clone(), state: r.state.word().to_string(), at: r.flow.next_at },
         _ => e,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ring {
+    pub step: &'static str,
+    pub at: u64,
+    pub firm: bool,
+    pub say: eravon_vault::lang::Key,
+    pub soon: eravon_vault::lang::Key,
+}
+
+pub fn rings(f: &Flow) -> Vec<Ring> {
+    use eravon_vault::lang::Key;
+    match k7::FlowKind::of(&f.kind) {
+        Some(k7::FlowKind::Cctp) if !f.claim_unsent() => Vec::new(),
+        Some(k7::FlowKind::Cctp) if f.proof_kept() => vec![Ring { step: STEP_CLAIM, at: 0, firm: true, say: Key::NoteClaim, soon: Key::NoteClaimSoon }],
+        Some(k7::FlowKind::Cctp) => f.next_at.map(|at| Ring { step: STEP_CLAIM, at, firm: false, say: Key::NoteClaim, soon: Key::NoteClaimSoon }).into_iter().collect(),
+        Some(k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw) => crate::withdraw::rings(f),
+        Some(k7::FlowKind::Swap | k7::FlowKind::Gasless | k7::FlowKind::EthDeposit | k7::FlowKind::TokenDeposit) | None => Vec::new(),
     }
 }
 
@@ -138,22 +165,96 @@ pub fn swap_again(f: &mut Flow, amount: &str, steps: &[&str]) {
     }
 }
 
+static SIGNED_HERE: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn signing(id: &str, on: bool) {
+    let mut s = SIGNED_HERE.lock().unwrap_or_else(|e| e.into_inner());
+    if on {
+        s.insert(id.to_string());
+    } else {
+        s.remove(id);
+    }
+}
+
+pub struct Signing(String);
+
+impl Drop for Signing {
+    fn drop(&mut self) {
+        signing(&self.0, false);
+    }
+}
+
+pub fn signing_until_return(id: &str) -> Signing {
+    Signing(id.to_string())
+}
+
+pub fn signing_here(id: &str) -> bool {
+    SIGNED_HERE.lock().unwrap_or_else(|e| e.into_inner()).contains(id)
+}
+
 pub fn begin(data: &str, me: &str, f: Flow) -> Result<(), (String, String)> {
-    eravon_vault::store::change_identity(data, me, |t| t.flows.push(f)).map_err(|e| (E_FLOW_UNSAVED.to_string(), format!("搬钱的记录没有落成,一笔也没发:{}:{}", e.name(), e.detail())))
+    let id = f.id.clone();
+    signing(&id, true);
+    eravon_vault::store::change_identity(data, me, |t| t.flows.push(f)).map_err(|e| {
+        signing(&id, false);
+        (E_FLOW_UNSAVED.to_string(), format!("搬钱的记录没有落成,一笔也没发:{}:{}", e.name(), e.detail()))
+    })
 }
 
 
 pub fn change(data: &str, me: &str, id: &str, f: impl FnOnce(&mut Flow)) -> Result<(), String> {
+    let mut held = false;
+    let mut numbered = false;
     eravon_vault::store::change_identity(data, me, |t| {
         if let Some(x) = t.flows.iter_mut().find(|x| x.id == id) {
             f(x);
+            held = true;
+            numbered = !eravon_ethbridge::steps::unsent(x);
         }
     })
-    .map_err(|e| format!("{}:{}", e.name(), e.detail()))
+    .map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
+    if numbered {
+        signing(id, false);
+    }
+    if held { Ok(()) } else { Err(format!("{E_FLOW_UNSAVED}:the record {id} is no longer kept")) }
 }
 
 pub fn done(data: &str, me: &str, id: &str) -> Result<(), String> {
+    signing(id, false);
     eravon_vault::store::change_identity(data, me, |t| t.flows.retain(|x| x.id != id)).map_err(|e| format!("{}:{}", e.name(), e.detail()))
+}
+
+fn done_unsent(data: &str, me: &str, id: &str) -> bool {
+    if signing_here(id) {
+        return false;
+    }
+    let mut gone = false;
+    let _ = eravon_vault::store::change_identity(data, me, |t| {
+        let before = t.flows.len();
+        t.flows.retain(|x| x.id != id || !eravon_ethbridge::steps::unsent(x));
+        gone = t.flows.len() < before;
+    });
+    gone
+}
+
+struct Here<'a>(Wires<'a>);
+
+impl eravon_ethbridge::steps::Unsigned for Here<'_> {
+    fn signing_here(&self, id: &str) -> bool {
+        signing_here(id)
+    }
+
+    fn pending(&self, chain: u64, from: &str) -> bool {
+        let Ok(w) = (self.0)(chain) else { return true };
+        let pending = eravon_chain::sending::pending_nonce(&w.t, &w.table, from).map(|(n, _)| n);
+        let latest = eravon_chain::sending::settled_nonce(&w.t, &w.table, from, "latest").map(|(n, _)| n);
+        !matches!((pending, latest), (Ok(p), Ok(l)) if p <= l)
+    }
+}
+
+fn head_of(wires: Wires<'_>, chain: u64) -> Option<u64> {
+    let w = wires(chain).ok()?;
+    eravon_chain::read::height(&w.t, &w.table).ok().map(|(h, _)| h)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +273,18 @@ pub enum State {
     ClaimFailed,
     Unfinished,
     Lost,
+    Unknown,
+    Unsubmitted,
+    Open,
+    Unconfirmed,
+    Filled,
+    Expired,
+    CancelAsked,
+    AwaitGame,
+    Provable,
+    Proven,
+    Reprove,
+    Finalizable,
 }
 
 impl State {
@@ -191,6 +304,18 @@ impl State {
             State::ClaimFailed => "claim-failed",
             State::Unfinished => "unfinished",
             State::Lost => "lost",
+            State::Unknown => "unknown",
+            State::Unsubmitted => "unsubmitted",
+            State::Open => "open",
+            State::Unconfirmed => "unconfirmed",
+            State::Filled => "filled",
+            State::Expired => "expired",
+            State::CancelAsked => "cancel-asked",
+            State::AwaitGame => "await-game",
+            State::Provable => "provable",
+            State::Proven => "proven",
+            State::Reprove => "reprove",
+            State::Finalizable => "finalizable",
         }
     }
 }
@@ -229,9 +354,29 @@ impl Row {
             ("tx", Out::S(tx(STEP_DEPOSIT))),
             ("unread", self.unread.as_ref().map_or(Out::Null, |(n, d)| Out::O(vec![("detail", Out::S(d.clone())), ("name", Out::S(n.clone()))]))),
         ];
-        if f.kind != k7::FLOW_ETH_DEPOSIT {
-            m.push(("get", Out::S(f.kept(KEEP_GET).unwrap_or_default().to_string())));
-            m.push(("spender", Out::S(f.kept(KEEP_SPENDER).unwrap_or_default().to_string())));
+        let kept = |k: &str| Out::S(f.kept(k).unwrap_or_default().to_string());
+        match k7::FlowKind::of(&f.kind) {
+            Some(k7::FlowKind::TokenDeposit | k7::FlowKind::Cctp | k7::FlowKind::Swap) => {
+                m.push(("get", kept(KEEP_GET)));
+                m.push(("spender", kept(KEEP_SPENDER)));
+            }
+            Some(k7::FlowKind::Gasless) => {
+                m.push(("get", kept(KEEP_GET)));
+                m.push(("uid", kept(crate::gasless::KEEP_UID)));
+                m.push(("validTo", kept(crate::gasless::KEEP_VALID_TO)));
+                m.push(("least", kept(crate::gasless::KEEP_LEAST)));
+                m.push(("bought", kept(crate::gasless::KEEP_BOUGHT)));
+                m.push(("serviceFee", kept(crate::gasless::KEEP_SERVICE_FEE)));
+                m.push(("via", Out::S(crate::gasless::VIA.to_string())));
+            }
+            Some(k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw) => {
+                use eravon_literals::ethbridge as eb;
+                m.push(("withdrawalHash", kept(eb::KEEP_HASH)));
+                m.push(("game", kept(eb::KEEP_GAME)));
+                m.push(("provenAt", kept(eb::KEEP_PROVEN_AT)));
+                m.push(("claimAt", f.next_at.map_or(Out::Null, Out::N)));
+            }
+            Some(k7::FlowKind::EthDeposit) | None => {}
         }
         m.push(("steps", Out::A(f.steps.iter().map(|s| Out::O(vec![("chain", Out::N(s.chain)), ("state", Out::S(s.state.clone())), ("step", Out::S(s.step.clone())), ("tx", Out::S(s.tx.clone()))])).collect())));
         m.push(("nextAt", f.next_at.map_or(Out::Null, Out::N)));
@@ -311,7 +456,7 @@ fn started(f: &Flow) -> bool {
     f.steps.iter().any(|s| !s.tx.is_empty() || s.state == LANDED)
 }
 
-fn read_sent(data: &str, me: &str, wires: Wires<'_>, f: &mut Flow, mut landed: impl FnMut(&mut Flow, &str, &Got)) -> Option<(String, String)> {
+pub(crate) fn read_sent(data: &str, me: &str, wires: Wires<'_>, f: &mut Flow, mut landed: impl FnMut(&mut Flow, &str, &Got)) -> Option<(String, String)> {
     let pending: Vec<(String, String, u64)> = f.steps.iter().filter(|s| s.state == SENT && !s.tx.is_empty()).map(|s| (s.step.clone(), s.tx.clone(), if s.chain == 0 { f.from } else { s.chain })).collect();
     let mut unread = None;
     for (name, tx, chain) in pending {
@@ -351,6 +496,11 @@ pub enum Left {
     Other,
 }
 
+pub fn approve_amount(amount: &eravon_terms::u256::U256) -> eravon_terms::u256::U256 {
+    *amount
+}
+
+
 pub fn left_of(allowance: &eravon_terms::u256::U256, amount: &str) -> Left {
     if allowance.is_zero() {
         Left::Zero
@@ -383,6 +533,11 @@ fn approved(data: &str, me: &str, wires: Wires<'_>, f: Flow, unread: Option<(Str
     }
 }
 
+fn swap_approved(data: &str, me: &str, wires: Wires<'_>, f: Flow, unread: Option<(String, String)>) -> Option<Row> {
+    approved(data, me, wires, f, unread)
+}
+
+
 fn judge_swap(data: &str, me: &str, wires: Wires<'_>, mut f: Flow) -> Option<Row> {
     let unread = read_sent(data, me, wires, &mut f, |_, _, _| {});
     let state_of = |f: &Flow, n: &str| step(f, n).map(|s| s.state.clone()).unwrap_or_default();
@@ -396,24 +551,62 @@ fn judge_swap(data: &str, me: &str, wires: Wires<'_>, mut f: Flow) -> Option<Row
     }
     let last_open = step(&f, STEP_SWAP).is_none_or(|s| s.tx.is_empty() || s.state == FAILED);
     if started(&f) && last_open && f.steps.iter().any(|s| s.step != STEP_SWAP && s.state == LANDED) {
-        return approved(data, me, wires, f, unread);
+        return swap_approved(data, me, wires, f, unread);
     }
     let state = if state_of(&f, STEP_SWAP) == FAILED || f.steps.iter().any(|s| s.state == FAILED) { State::Failed } else { State::Signing };
     let explorer = explorer_of(&f);
     Some(Row { flow: f, state, explorer, unread, ..Row::default() })
 }
 
+fn unknown(f: Flow, why: String) -> Option<Row> {
+    let explorer = explorer_of(&f);
+    Some(Row { flow: f, state: State::Unknown, explorer, unread: Some((E_FLOW_UNKNOWN.to_string(), why)), resume: false })
+}
+
 fn judge_one(data: &str, me: &str, wires: Wires<'_>, proofs: Proofs<'_>, now: u64, f: Flow) -> Option<Row> {
-    let mut r = match f.kind.as_str() {
-        k7::FLOW_SWAP => judge_swap(data, me, wires, f),
-        k7::FLOW_CCTP => judge_cctp(data, me, wires, proofs, now, f),
-        _ => judge_move(data, me, wires, now, f),
+    let Some(kind) = k7::FlowKind::of(&f.kind) else {
+        let why = format!("kind {:?} was written by a newer version of this program; update it to go on with this transfer", f.kind);
+        return unknown(f, why);
+    };
+    let mut f = f;
+    if kind != k7::FlowKind::Gasless && eravon_ethbridge::steps::unsent(&f) {
+        let (now_kept, known): (Vec<Flow>, Vec<Flow>) = read(data, me).unwrap_or_default().into_iter().partition(|x| x.id == f.id);
+        let Some(fresh) = now_kept.into_iter().next() else { return None };
+        f = fresh;
+        if eravon_ethbridge::steps::unsent(&f) {
+            let from = f.steps.first().map_or(f.from, |s| if s.chain == 0 { f.from } else { s.chain });
+            match eravon_ethbridge::steps::settle(&Wired(wires), &Dec, &Here(wires), &f, &known, head_of(wires, from), now) {
+                eravon_ethbridge::steps::Settled::Wait => {}
+                eravon_ethbridge::steps::Settled::Drop => {
+                    if done_unsent(data, me, &f.id) {
+                        return None;
+                    }
+                }
+                eravon_ethbridge::steps::Settled::Fill(x) => {
+                    let numbered = x.clone();
+                    let _ = change(data, me, &f.id, |y| {
+                        if eravon_ethbridge::steps::unsent(y) {
+                            *y = numbered;
+                        }
+                    });
+                    f = x;
+                }
+            }
+        }
+    }
+    let mut r = match kind {
+        k7::FlowKind::Swap => judge_swap(data, me, wires, f),
+        k7::FlowKind::Cctp => judge_cctp(data, me, wires, proofs, now, f),
+        k7::FlowKind::EthDeposit | k7::FlowKind::TokenDeposit => judge_move(data, me, wires, now, f),
+        k7::FlowKind::Gasless => crate::gasless::judge(data, me, wires, now, f),
+        k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw => crate::withdraw::judge(data, me, wires, now, f),
     }?;
     if matches!(r.state, State::Sent | State::ClaimSent | State::Late) && lost_step(wires, &r.flow).is_some() {
         r.state = State::Lost;
     }
     Some(r)
 }
+
 
 pub fn lost_step(wires: Wires<'_>, f: &Flow) -> Option<String> {
     f.steps.iter().filter(|s| s.state == SENT && !s.tx.is_empty()).find(|s| wires(if s.chain == 0 { f.from } else { s.chain }).is_ok_and(|w| eravon_cli::deskops::direct::lost(&w, &s.tx) == Ok(true))).map(|s| s.tx.clone())
@@ -594,13 +787,17 @@ fn judge_move(data: &str, me: &str, wires: Wires<'_>, now: u64, mut f: Flow) -> 
     let (chains, book) = (Wired(wires), Kept { data, me });
     if f.kind == k7::FLOW_ETH_DEPOSIT {
         return match eravon_ethbridge::judge::judge(&chains, &book, now, &mut f) {
-            Judged::NoLane => Some(Row { state: State::Sent, flow: f, ..Row::default() }),
+            Judged::NoLane => {
+                let why = format!("the lane {} → {} of this deposit is not in this version's lane table; update the program to go on with it", f.from, f.to);
+                unknown(f, why)
+            }
             Judged::Gone => None,
             Judged::At(s, u) => row(f, state_of(s), u),
         };
     }
-    let Some(way) = bridge_lane(&f).filter(|_| f.kind == k7::FLOW_TOKEN_DEPOSIT) else {
-        return Some(Row { state: State::Sent, flow: f, ..Row::default() });
+    let Some(way) = bridge_lane(&f) else {
+        let why = format!("the lane {} → {} of this deposit is not in this version's lane table; update the program to go on with it", f.from, f.to);
+        return unknown(f, why);
     };
     let late = now.saturating_sub(f.began) > expect_secs(&f);
     let unread = read_sent(data, me, wires, &mut f, |_, _, _| {});
@@ -785,7 +982,7 @@ pub fn scan(data: &str, me: &str, wires: Wires<'_>, now: u64) -> Result<Vec<Scan
                 (k7::Way::Bridge(_), None) => k7::FLOW_ETH_DEPOSIT,
                 (k7::Way::Bridge(_), Some(_)) => k7::FLOW_TOKEN_DEPOSIT,
                 (k7::Way::Cctp, _) => k7::FLOW_CCTP,
-                (k7::Way::Later, _) => continue,
+                (k7::Way::Withdraw, _) => continue,
             };
             let w = wires(*from).map_err(|why| (E_FLOW_UNREAD.to_string(), why))?;
             let digits = |c: &str| eravon_cli::shared::decimals_for(data, *from, Some(&w), c);
@@ -878,6 +1075,13 @@ pub fn find_tx(data: &str, me: &str, wires: Wires<'_>, chain: u64, tx: &str, now
     if let Some(f) = known.iter().find(|f| f.steps.iter().any(|s| s.tx.eq_ignore_ascii_case(&tx))) {
         return Ok(f.id.clone());
     }
+    for to in eb_targets(chain) {
+        if let Some(f) = crate::withdraw::found(me, chain, to, &tx, &got, now) {
+            let id = f.id.clone();
+            add_found(data, me, eravon_literals::ethbridge::STEP_INITIATE, &tx, f)?;
+            return Ok(id);
+        }
+    }
     let on = On(std::borrow::Cow::Borrowed(&w));
     let digits = |c: &str| eravon_cli::shared::decimals_for(data, chain, Some(&w), c);
     let logs: Vec<Logged<'_>> = got.logs.iter().map(|l| Logged { address: &l.address, topics: &l.topics, data: &l.data }).collect();
@@ -914,6 +1118,10 @@ pub fn find_tx(data: &str, me: &str, wires: Wires<'_>, chain: u64, tx: &str, now
     Err(kind_no())
 }
 
+fn eb_targets(from: u64) -> Vec<u64> {
+    eravon_literals::ethbridge::withdraw_targets(from)
+}
+
 pub struct Logged<'a> {
     pub address: &'a str,
     pub topics: &'a [[u8; 32]],
@@ -937,7 +1145,7 @@ pub fn lanes_from(data: &str, me: &str, from: u64) -> Vec<k7::Lane> {
     let mut out = Vec::new();
     for to in &home {
         for coin in std::iter::once(None).chain(k7::lane_coins(from).into_iter().map(Some)) {
-            if let Some(l) = k7::lane(coin, from, *to).filter(|l| l.way != k7::Way::Later) {
+            if let Some(l) = k7::lane(coin, from, *to).filter(|l| l.way != k7::Way::Withdraw) {
                 out.push(l);
             }
         }
@@ -966,4 +1174,64 @@ fn still_in_flight(w: &Wire, wires: Wires<'_>, f: &Flow) -> Result<Option<String
 
 fn k7eth(l: &k7::Lane, b: k7::Bridge) -> eravon_literals::ethbridge::EthLane {
     eravon_literals::ethbridge::EthLane { from: l.from, to: l.to, bridge: b, expect_secs: l.expect_secs }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: &str = "0x1111111111111111111111111111111111111111";
+
+    fn no_wire(_: u64) -> Result<Wire, String> {
+        Err("no node in this test".into())
+    }
+
+    fn no_proof(_: u64, _: u32, _: &str) -> eravon_chain::attest::Attested {
+        eravon_chain::attest::Attested::Down("no service in this test".into())
+    }
+
+    fn flow(kind: &str, from: u64, to: u64) -> Flow {
+        Flow { id: format!("t-{kind}"), kind: kind.into(), from, to, key: ME.into(), amount: "1".into(), ..Flow::default() }
+    }
+
+    #[test]
+    fn a_kind_this_version_does_not_know_is_named_and_stays_in_flight() {
+        let dir = std::env::temp_dir().join(format!("flows-unknown-{}", std::process::id()));
+        let r = judge_one(&dir.to_string_lossy(), ME, &no_wire, &no_proof, 0, flow("bridge-later", 1, 10)).expect("an unknown record still has a row");
+        assert_eq!(r.state, State::Unknown, "victim: one whose newer record would be read as arrived and dropped");
+        assert_eq!(r.unread.as_ref().map(|u| u.0.as_str()), Some(E_FLOW_UNKNOWN));
+    }
+
+    #[test]
+    fn every_kind_has_its_own_judge() {
+        let dir = std::env::temp_dir().join(format!("flows-kinds-{}", std::process::id()));
+        for k in k7::FlowKind::ALL {
+            let (from, to) = if k.withdraws() { (10, 1) } else if matches!(k, k7::FlowKind::Swap | k7::FlowKind::Gasless) { (1, 1) } else { (1, 10) };
+            let r = judge_one(&dir.to_string_lossy(), ME, &no_wire, &no_proof, 0, flow(k.word(), from, to));
+            assert!(r.as_ref().is_none_or(|r| r.unread.as_ref().map(|u| u.0.as_str()) != Some(E_FLOW_UNKNOWN)), "{}: a kind in the list falls to the unknown row", k.word());
+        }
+    }
+
+    #[test]
+    fn a_record_being_signed_here_is_left_alone_until_the_send_returns_and_no_node_means_wait() {
+        signing("sg-1", true);
+        {
+            let _signing = signing_until_return("sg-1");
+            assert!(signing_here("sg-1"), "victim: one whose deposit is ended by a second look while this process still signs it");
+        }
+        assert!(!signing_here("sg-1"), "victim: one whose swap stays signing for good after a send that stopped early");
+        use eravon_ethbridge::steps::Unsigned;
+        assert!(Here(&no_wire).pending(1, ME), "no node to ask whether a send is pending: the record waits, it is not dropped");
+    }
+
+    #[test]
+    fn a_transaction_is_noted_only_on_a_record_still_kept() {
+        let dir = std::env::temp_dir().join(format!("flows-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let data = dir.to_string_lossy().to_string();
+        let got = change(&data, ME, "gone", |x| step_sent(x, STEP_DEPOSIT, "0xab"));
+        assert!(got.is_err(), "victim: one whose send goes out after its record was ended, with nothing left to follow it: {got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

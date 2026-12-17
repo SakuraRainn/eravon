@@ -111,7 +111,7 @@ pub const BACKUP_SUFFIX: &str = ".eravon";
 
 pub const BACKUP_MAGIC: &str = "eravon-backup/1\n";
 
-pub const LOCAL_DATA_KINDS: [&str; 15] = [
+pub const LOCAL_DATA_KINDS: [&str; 17] = [
     "eravon/local/global-settings",
     "eravon/local/product",
     "eravon/local/draft",
@@ -127,6 +127,8 @@ pub const LOCAL_DATA_KINDS: [&str; 15] = [
     "eravon/local/identity-settings",
     "eravon/local/reading",
     "eravon/local/send-queue",
+    "eravon/local/case-post",
+    "eravon/local/evidence-outbox",
 ];
 
 pub const VAULT_FORMAT: &str = "eravon.store.vault/3";

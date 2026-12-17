@@ -76,7 +76,8 @@ pub fn wire_parts(
     let table = eravon_chain::endpoints::Table::new(chain, nodes)
         .map_err(|e| why(e.name(), e.detail()))?
         .with_facts(facts)
-        .with_kin(eravon_vault::store::kin(data, me));
+        .with_kin(eravon_vault::store::kin(data, me))
+        .with_indexes(eravon_vault::store::indexes(data, me));
     let t = eravon_chain::transport::Auto::web_roots().map_err(|e| why(e.name(), e.detail()))?;
     Ok((t, table))
 }

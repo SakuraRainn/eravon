@@ -87,8 +87,8 @@ impl BHome {
         }
         let at = crate::house::desk::wall_now();
         let mine = eravon_wallet::flows::read(data, &self.me).unwrap_or_default();
-        let claims = notes::claims(&mine, |f| crate::house::flows::head_for(lang, f));
-        let mut watch: Vec<crate::house::lookout::FlowWatch> = mine.iter().filter_map(|f| crate::house::flows::watch_of(lang, f, None)).collect();
+        let claims = crate::house::flows::claims_of(lang, &mine, at);
+        let mut watch: Vec<crate::house::lookout::FlowWatch> = mine.iter().flat_map(|f| crate::house::flows::watch_of(lang, f, None)).collect();
         let others = if eravon_vault::store::others_on(data) { crate::house::flows::others_due(s, data, &self.me, eravon_store::vault::Seat::Buyer, at, lang) } else { Vec::new() };
         let mut v = match self.notes.take() {
             Some(Ok(v)) => v,
@@ -246,7 +246,9 @@ impl BHome {
             let live: Vec<&BRow> = v.iter().filter(|r| !table::done_in(&all, &r.row)).collect();
             h.watched = v.iter().map(|r| watched_of(r, offered.iter().find(|(i, _)| i.eq_ignore_ascii_case(&r.row.instance)).and_then(|(_, o)| o.as_ref().ok()), live.iter().any(|l| l.row.instance == r.row.instance))).map(|x| match &others.me_name { Some(n) => named_watch(x, n), None => x }).chain(others.watched).collect();
             let (nodes, facts) = eravon_vault::store::reach(data, me, chain).unwrap_or_else(|_| (Vec::new(), eravon_literals::constants::Facts::known(chain)));
-            h.reach = vec![crate::house::lookout::Reach { chain, nodes, floor: facts.floor, pace_ms: facts.pace_ms, logic: wire.logic.clone() }];
+            let indexes = eravon_vault::store::indexes(data, me);
+            let on = |l: &[(u64, String)]| l.iter().filter(|(c, _)| *c == chain).map(|(_, u)| u.clone()).collect::<Vec<String>>();
+            h.reach = vec![crate::house::lookout::Reach { chain, nodes, floor: facts.floor, pace_ms: facts.pace_ms, logic: wire.logic.clone(), log_indexes: on(&indexes.nodes), seeded: on(&indexes.seeded) }];
             let txs: Vec<eravon_wallet::tx::Tx> = bo.owners.iter().filter_map(|o| eravon_wallet::tx::list_on(data, o, chain).ok()).flatten().collect();
             h.sent = sent_of(&txs, v);
         }
@@ -500,6 +502,23 @@ pub(crate) fn other_note(id: &str, name: &str, n: u64) -> Note {
     Note { key: format!("{OTHER_KEY}{id}"), ..notes::note(Kind::Identity, name, "", crate::fill!(crate::house::i18n::Key::BhNoteOtherIdentity; name.to_string(), n.to_string()), 0) }
 }
 
+fn lapsed(w: Word) -> bool {
+    matches!(w, Word::DeliveryOverdue | Word::AcceptOverdue | Word::ConfirmPassed | Word::JudgeOverdue)
+}
+
+fn overdue_note(w: Word, name: &str, r: &BRow) -> Note {
+    use crate::house::i18n::Key as K;
+    let guild = r.row.chain.as_ref().is_some_and(eravon_orders::status::guild);
+    let key = match w {
+        Word::DeliveryOverdue => K::BhNoteDeliveryOverdue,
+        Word::AcceptOverdue if guild => K::BhNoteAcceptOverdueGuild,
+        Word::AcceptOverdue => K::BhNoteAcceptOverdue,
+        Word::ConfirmPassed => K::BhNoteConfirmPassed,
+        _ => K::NoteJudgeOverdue,
+    };
+    Note { ring_at: None, ..notes::note_on(r.row.chain_id, Kind::Overdue, name, &r.row.instance, crate::fill!(key; name.to_string()), r.row.deadline) }
+}
+
 fn gather(w: &eravon_cli::shared::Wire, rows: &[BRow], now: u64, offered: &[(String, Result<Vec<(String, u64)>, Said>)]) -> Result<Vec<Note>, Said> {
     let mut out = Vec::new();
     let a1s = |e: eravon_standard::fault::Fault| Said::bad(&e.name(), e.detail());
@@ -513,6 +532,7 @@ fn gather(w: &eravon_cli::shared::Wire, rows: &[BRow], now: u64, offered: &[(Str
                 out.extend(row_notes(&name, &r.row.instance, offer_until(offered, r, now).map(|o| o.map(|o| notes::note(Kind::Offer, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteOffer; name, day(o).to_string()), o)).into_iter().collect())));
             }
             Some(Word::AwaitRedraw) => out.push(notes::note(Kind::Redraw, &name, &r.row.instance, crate::fill!(crate::house::i18n::Key::BhNoteRedraw; name, day(r.row.deadline).to_string()), r.row.deadline).waiting()),
+            Some(w) if lapsed(w) => out.push(overdue_note(w, &name, r)),
             Some(Word::AwaitDeploy | Word::AwaitPay) => out.extend(row_notes(&name, &r.row.instance, (|| {
                 let mut v = Vec::new();
                 let at = eravon_standard::chain::erc20_balance(&w.t, &w.table, &r.row.token, &r.row.instance).map_err(a1s)?;
@@ -585,6 +605,29 @@ mod tests {
     }
 
     #[test]
+    fn each_overdue_word_is_its_own_note_and_never_the_confirm_note() {
+        crate::house::i18n::set(crate::house::i18n::Lang::Zh);
+        let words = [Word::DeliveryOverdue, Word::AcceptOverdue, Word::ConfirmPassed, Word::JudgeOverdue];
+        let said: Vec<String> = words
+            .iter()
+            .map(|w| {
+                assert!(lapsed(*w), "{w:?} is routed to its overdue note, not the confirm note");
+                let n = overdue_note(*w, "钢笔", &crate::house::shown::bo::tests::row(*w, 1));
+                assert!(n.kind == Kind::Overdue && n.ring_at.is_none(), "victim: a buyer rung for a deadline already past");
+                n.say
+            })
+            .collect();
+        let mut distinct = said.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 4, "victim: a buyer told the same thing for four different deadlines: {said:?}");
+        let mut out = Vec::new();
+        confirm(&mut out, "钢笔", &crate::house::shown::bo::tests::row(Word::AwaitConfirm, 1));
+        assert!(out.iter().all(|c| !said.contains(&c.say)), "the confirm note is not one of them");
+        assert!(!lapsed(Word::AwaitConfirm) && !lapsed(Word::AwaitDelivery));
+    }
+
+    #[test]
     fn an_offer_on_the_board_still_open_is_a_note_and_a_lapsed_one_is_not() {
         assert_eq!(open_offer([5, 30, 20].into_iter(), 10), Some(30), "victim: a buyer in a dispute who never saw the seller's offer and lets it lapse");
         assert_eq!(open_offer([5, 10].into_iter(), 10), None, "an offer past its expiry asks nothing");
@@ -636,7 +679,7 @@ mod own_tx_tests {
         use crate::house::lookout::{advance, Entry, Now, Seen};
         let mut ended = crate::house::shown::bo::tests::row(eravon_orders::status::Word::Settled, 1);
         ended.row.instance = "0x00000000000000000000000000000000000000a7".into();
-        let tx = |order: &str, hash: &str| eravon_wallet::tx::Tx { id: hash.into(), hash: hash.into(), from: String::new(), to: String::new(), kind: "settle".into(), order: order.into(), token: String::new(), amount: String::new(), block: "12".into(), status: "1".into(), gas_used: String::new(), gas_price: String::new(), fee: String::new(), at: 0, chain: 1, tx_index: None };
+        let tx = |order: &str, hash: &str| eravon_wallet::tx::Tx { id: hash.into(), hash: hash.into(), from: String::new(), to: String::new(), kind: "settle".into(), order: order.into(), token: String::new(), amount: String::new(), block: "12".into(), status: "1".into(), gas_used: String::new(), gas_price: String::new(), fee: String::new(), at: 0, chain: 1, tx_index: None, l1_fee: String::new(), fee_whole: None, service_fee: String::new(), bought: String::new() };
         let sent = super::sent_of(&[tx(&ended.row.instance, "0xmine"), tx("0x00000000000000000000000000000000000000ff", "0xelse")], std::slice::from_ref(&ended));
         assert_eq!(sent, [(ended.row.instance.clone(), "0xmine".to_string())], "an order that ended still gives its transactions");
         let hashes: Vec<String> = sent.into_iter().map(|(_, h)| h).collect();

@@ -83,3 +83,18 @@ impl Win {
         }
     }
 }
+
+impl Win {
+    pub(super) fn terms_export_sheet(&mut self, ctx: &egui::Context, open: bool) {
+        const ID: &str = "terms-export";
+        if open {
+            self.hx.place_open = Some(ID);
+        }
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::t(k);
+        let home = self.shell.desk.sh.seller.field.home.clone();
+        let data = self.shell.desk.data.clone();
+        if let Placed::Go(dir) = self.place_sheet(ctx, ID, &t(crate::house::i18n::Key::TermsExport), &[], &t(crate::house::i18n::Key::IdExportGroup), || crate::house::seam::downloads(&home, &data).unwrap_or_default()) {
+            self.step(Step::TermsExport, &[("dir", &dir)]);
+        }
+    }
+}

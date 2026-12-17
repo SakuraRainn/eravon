@@ -16,7 +16,15 @@ pub struct Global {
     pub first_seats: Vec<(String, String)>,
     pub notify_all: bool,
     pub others_off: bool,
+    pub post: Option<PostSet>,
     pub extra: Vec<(String, In)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostSet {
+    pub on: bool,
+    pub inbox: Vec<String>,
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,12 +76,13 @@ impl Default for Global {
             first_seats: Vec::new(),
             notify_all: false,
             others_off: false,
+            post: None,
             extra: Vec::new(),
         }
     }
 }
 
-const GLOBAL_MEMBERS: [&str; 11] = ["buyerReady", "exportDir", "firstSeats", "lastWriter", "notifyAll", "notifyOthers", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
+const GLOBAL_MEMBERS: [&str; 12] = ["buyerReady", "casePost", "exportDir", "firstSeats", "lastWriter", "notifyAll", "notifyOthers", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
 
 const IDENTITY_MEMBERS: [&str; 14] = ["company", "companyMode", "companyPast", "flows", "former", "formerOn", "handOn", "payout", "rotation", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
 
@@ -122,6 +131,10 @@ impl Global {
         if self.others_off {
             m.push(("notifyOthers", Out::B(false)));
         }
+        if let Some(p) = &self.post {
+            let list = |v: &[String]| Out::A(v.iter().map(|u| Out::S(u.clone())).collect());
+            m.push(("casePost", Out::O(vec![("files", list(&p.files)), ("inbox", list(&p.inbox)), ("on", Out::B(p.on))])));
+        }
         if !self.first_seats.is_empty() {
             m.push(("firstSeats", Out::A(self.first_seats.iter().map(|(id, seat)| Out::O(vec![("id", Out::S(id.clone())), ("seat", Out::S(seat.clone()))])).collect())));
         }
@@ -164,6 +177,13 @@ impl Global {
             others_off: match v.get("notifyOthers") {
                 None => false,
                 Some(_) => !need_bool(v, "notifyOthers")?,
+            },
+            post: match v.get("casePost") {
+                None => None,
+                Some(p) => {
+                    let list = |k: &str| -> R<Vec<String>> { doc::need_arr(p, k)?.iter().map(|u| u.as_str().map(str::to_string).ok_or_else(|| crate::fault::Fault::Form(format!("casePost.{k} 里要是文本")))).collect() };
+                    Some(PostSet { on: need_bool(p, "on")?, inbox: list("inbox")?, files: list("files")? })
+                }
             },
             extra: unknown_members(v, &GLOBAL_MEMBERS),
         })
@@ -312,7 +332,6 @@ pub trait FlowClaim {
     fn proof_kept(&self) -> bool;
     fn claim_unsent(&self) -> bool;
     fn claim_due(&self) -> bool;
-    fn ring_at(&self) -> Option<u64>;
 }
 
 impl FlowClaim for Flow {
@@ -330,16 +349,6 @@ impl FlowClaim for Flow {
         self.proof_kept() && self.claim_unsent()
     }
 
-    fn ring_at(&self) -> Option<u64> {
-        use eravon_literals::constants as k7;
-        if self.kind != k7::FLOW_CCTP || !self.claim_unsent() {
-            return None;
-        }
-        if self.proof_kept() {
-            return Some(0);
-        }
-        self.next_at
-    }
 }
 
 struct FlowDoc;

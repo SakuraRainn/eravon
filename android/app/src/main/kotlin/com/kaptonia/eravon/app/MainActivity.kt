@@ -45,7 +45,9 @@ class MainActivity : ComponentActivity() {
     private val openDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val done = host.picking
         host.picking = null
-        done?.invoke(uri?.let { copyIn(it) })
+        val got = uri?.let { copyIn(it) }
+        if (uri != null && got == null) host.ui.say(w("MsgPickFailed"), bad = true)
+        done?.invoke(got)
     }
 
     private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         host.start()
-        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) take(intent)
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 && !Install.landed(this, host, intent)) take(intent)
         host.activity = this
         setContent { EravonTheme(host.ui.vault?.optString("look") ?: "") { Root(host, this) } }
     }
@@ -99,12 +101,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        take(intent)
+        if (!Install.landed(this, host, intent)) take(intent)
     }
 
     override fun onStart() {
         super.onStart()
         host.foreground()
+        Install.back(this, host)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -118,6 +121,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun take(i: Intent) {
+        i.getStringExtra(Watch.REMIND)?.split(":")?.takeIf { it.size >= 3 && it[0] == "msg" }?.let { k ->
+            host.ui.chatFrom = "inbox"
+            host.step("home-order", "i" to k[1], "tab" to "messages", "line" to k[2], face = "chat")
+        }
         val url = i.dataString
         if (i.action == Intent.ACTION_VIEW && url != null) host.pushUrl(url)
         setIntent(Intent(this, MainActivity::class.java))
@@ -143,6 +150,16 @@ class MainActivity : ComponentActivity() {
     fun storeTyped(files: List<Pair<File, String>>, done: (Boolean?) -> Unit) {
         folderDone = { uri -> done(if (uri == null) null else runCatching { files.all { (f, mime) -> writeInto(uri, f, mime) } }.getOrDefault(false)) }
         openTree.launch(null)
+    }
+
+    fun view(file: File) {
+        val dir = host.dirs.fresh(File(cacheDir, "share"))
+        val to = File(dir, file.name)
+        runCatching { file.copyTo(to, overwrite = true) }.onFailure { host.ui.say(w("MsgOpenFailed"), bad = true); return }
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", to)
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+        val open = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { startActivity(Intent.createChooser(open, null)) }.onFailure { host.ui.say(w("MsgOpenFailed"), bad = true) }
     }
 
     fun share(files: List<File>) = shareTyped(files.map { it to OCTETS })

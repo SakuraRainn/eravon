@@ -28,6 +28,8 @@ object Watch {
     private const val JOB = 7301
     private const val TRANSFORM = "AES/GCM/NoPadding"
     const val CHANNEL = "reminders"
+    const val CHANNEL_HIGH = "reminders-now"
+    const val REMIND = "remind"
 
     private fun dir(ctx: Context) = File(ctx.noBackupFilesDir, "watch").apply { mkdirs() }
     fun list(ctx: Context) = File(dir(ctx), "watch.json")
@@ -112,11 +114,12 @@ object Watch {
 
     fun post(ctx: Context, id: String, title: String, body: String): String? {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Eravon", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_HIGH, "Eravon", NotificationManager.IMPORTANCE_HIGH))
         val asked = android.os.Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         if (asked || !nm.areNotificationsEnabled()) return "E_APP_NOTIFY · notifications are not allowed"
-        val n = android.app.Notification.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle(title).setContentText(body).setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
+        val open = Intent(ctx, MainActivity::class.java).putExtra(REMIND, id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val n = android.app.Notification.Builder(ctx, CHANNEL_HIGH).setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle(title).setContentText(body).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
         nm.notify(id.hashCode(), n)
         return null
     }
@@ -147,7 +150,8 @@ class WatchJob : JobService() {
             runCatching {
                 Watch.proxy(ctx)
                 val got = uniffi.eravon_mobile.watchRound(Watch.list(ctx).path, key, System.currentTimeMillis().toULong())
-                for (n in got.notes) Watch.post(ctx, n.id, n.title, n.body)
+                val shown = got.notes.filter { n -> Watch.post(ctx, n.id, n.title, n.body) == null }.map { it.id }
+                if (shown.isNotEmpty()) uniffi.eravon_mobile.watchPosted(Watch.list(ctx).path, key, shown)
             }
             jobFinished(params, false)
         }.start()

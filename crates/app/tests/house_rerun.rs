@@ -11,7 +11,7 @@ fn one_signed_again_and_included_leaves_nothing_at_its_nonce_to_ask_after() {
     let h = Home::new("rerun-again-included");
     let n = node();
     n.set(Scene { refuse: true, ..Scene::default() });
-    assert_eq!(h.send(&n).code, 4, "refused broadcast: unanswered with its hash");
+    assert_eq!(h.send(&n).code, 1, "every node refused the transaction itself: a named refusal with its hash");
     n.set(Scene { receipt: included(1), only: Some(1), ..Scene::default() });
     let mut args = h.send_args(&n);
     let at = args.iter().position(|a| *a == "--wait").expect("the send waits") + 1;

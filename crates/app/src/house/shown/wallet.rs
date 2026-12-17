@@ -41,6 +41,30 @@ pub fn tx_amount(wl: &Wallet, x: &Tx, lang: Lang) -> String {
     }
 }
 
+pub fn gasless(x: &Tx) -> bool {
+    x.kind == eravon_wallet::tx::Kind::Gasless.word()
+}
+
+pub fn service_fee(wl: &Wallet, x: &Tx, lang: Lang) -> String {
+    if x.service_fee.is_empty() || x.token.is_empty() {
+        "—".to_string()
+    } else {
+        crate::house::coin::amount(x.chain, lang, &x.service_fee, wl.decimals_of(x.chain, &x.token), &x.token, Form::Full)
+    }
+}
+
+pub fn tx_pairs(wl: &Wallet, x: &Tx, lang: Lang) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let amount = (w(lang, Key::OrdersAmount), tx_amount(wl, x, lang));
+    let state = (w(lang, Key::SetZkState), status_word(lang, &x.status));
+    let hash = (w(lang, Key::WlHash), x.hash.clone());
+    if gasless(x) {
+        let got = (w(lang, Key::WlGet), if x.bought.is_empty() { "—".to_string() } else { crate::house::coin::native_shown(x.chain, lang, &x.bought) });
+        (vec![amount, got, (w(lang, Key::GlServiceFee), service_fee(wl, x, lang)), state, (w(lang, Key::FlowRoute), w(lang, Key::GlVia))], vec![hash])
+    } else {
+        (vec![amount, (w(lang, Key::WlFee), tx_fee(x, lang)), state], vec![hash, (w(lang, Key::WlFrom), x.from.clone())])
+    }
+}
+
 pub fn tx_amount_cell(wl: &Wallet, x: &Tx, lang: Lang) -> eravon_ui::layer::Amount {
     if x.amount.is_empty() {
         eravon_ui::layer::Amount::new("—", "—")
@@ -54,7 +78,13 @@ pub fn tx_amount_cell(wl: &Wallet, x: &Tx, lang: Lang) -> eravon_ui::layer::Amou
 pub fn tx_fee(x: &Tx, lang: Lang) -> String {
     if x.lost() {
         "—".to_string()
-    } else if x.fee.is_empty() { w(lang, Key::OrdersWordAwaitConfirm) } else { crate::house::gasusd::fee(x.chain, lang, &x.fee).shown }
+    } else if x.fee.is_empty() {
+        w(lang, Key::OrdersWordAwaitConfirm)
+    } else if crate::house::wallet::fee_partial(x) {
+        crate::fill!(Key::WlFeePartial; crate::house::gasusd::fee(x.chain, lang, &x.fee).shown)
+    } else {
+        crate::house::gasusd::fee(x.chain, lang, &x.fee).shown
+    }
 }
 
 fn tx_row(sh: &crate::shell::Shell, wl: &Wallet, x: &Tx, lang: Lang) -> Out {
@@ -231,9 +261,9 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                 ("at", s(eravon_orders::when::minute(x.at))),
                 ("chain", s(chain_said(sh, x.chain))),
                 ("hash", s(x.hash.clone())),
-                ("mono", pairs(&[(w(lang, Key::WlHash), x.hash.clone()), (w(lang, Key::WlFrom), x.from.clone())])),
-                ("rows", pairs(&[(w(lang, Key::OrdersAmount), tx_amount(wl, x, lang)), (w(lang, Key::WlFee), tx_fee(x, lang)), (w(lang, Key::SetZkState), status_word(lang, &x.status))])),
-                ("detail", pairs(&crate::house::gasusd::raw_when_folded(x.chain, lang, &x.fee).map(|raw| (w(lang, Key::WlFee), raw)).into_iter().collect::<Vec<_>>())),
+                ("mono", pairs(&tx_pairs(wl, x, lang).1)),
+                ("rows", pairs(&tx_pairs(wl, x, lang).0)),
+                ("detail", pairs(&crate::house::gasusd::raw_when_folded(x.chain, lang, &x.fee).filter(|_| !gasless(x)).map(|raw| (w(lang, Key::WlFee), raw)).into_iter().collect::<Vec<_>>())),
                 ("shade", s(status_shade(&x.status).word())),
                 ("title", s(tx_title(x, lang))),
             ]),

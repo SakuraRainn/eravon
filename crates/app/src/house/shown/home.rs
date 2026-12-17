@@ -161,7 +161,7 @@ fn note_row(lang: Lang, n: &eravon_home::notes::Note) -> Out {
         ("flow", s(n.flow.clone())),
         ("keeps", Out::B(n.kind.keeps())),
         ("key", s(n.key.clone())),
-        ("kind", s(format!("{:?}", n.kind).to_ascii_lowercase())),
+        ("kind", s(n.kind.word())),
         ("line", s(note_line(lang, n))),
         ("sub", s(note_sub(n))),
     ])

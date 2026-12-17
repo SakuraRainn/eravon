@@ -11,13 +11,4 @@ pub fn cli_read() -> State {
     }
 }
 
-pub fn cli_word(s: &State) -> (&'static str, String) {
-    match s {
-        State::On => ("on", String::new()),
-        State::Off => ("off", String::new()),
-        State::Taken(what) => ("taken", what.clone()),
-        State::Provided => ("provided", String::new()),
-        State::InstalledWithoutPath => ("unsupported", cli_path::WITHOUT_PATH.to_string()),
-        State::Unsupported(why) => ("unsupported", why.clone()),
-    }
-}
+pub use eravon_cli::deskops::home::cli_word;

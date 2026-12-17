@@ -44,10 +44,14 @@ impl Transport for Busy {
             }
             return Ok(Answer { status: 200, location: None, body: answer(&v).into_bytes() });
         };
-        *self.batches.lock().unwrap() += 1;
+        let nth = {
+            let mut b = self.batches.lock().unwrap();
+            *b += 1;
+            *b
+        };
         let others = self.in_flight.fetch_add(1, SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(30));
-        let once = self.limit_once.load(SeqCst) > 0 && self.limit_once.fetch_sub(1, SeqCst) > 0;
+        let once = nth <= self.limit_once.load(SeqCst);
         self.in_flight.fetch_sub(1, SeqCst);
         if others > 0 || once {
             return Ok(Answer { status: 429, location: None, body: b"Too Many Requests".to_vec() });

@@ -109,8 +109,7 @@ pub fn by_keys<T: Transport>(
     }
     let keys = asked(&all);
     let topics = keys.iter().map(|k| log::address_topic(k)).collect::<R<Vec<String>>>()?;
-    let (rows, reading) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, keys_topics(side, &topics), key_at(side), from, to))?;
-    let single = reading.agreement == a2::read::Agreement::Single;
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(None, keys_topics(side, &topics), key_at(side), from, to))?;
     let mut cases = Vec::new();
     let mut foreign = 0u64;
     let mut checked = Checked::default();
@@ -155,18 +154,19 @@ pub fn by_keys<T: Transport>(
     checked.finish()?;
     if let (Some(c), false) = (chain, passed.is_empty()) {
         if let Ok((head, _)) = a2::read::height(t, table) {
-            let settled: Vec<String> = passed.iter().filter(|(_, b)| b.saturating_add(a2::settled::MARGIN) <= head).map(|(a, _)| a.clone()).collect();
+            let settled: Vec<String> = passed.iter().filter(|(_, b)| b.saturating_add(a2::settled::margin_of(c)) <= head).map(|(a, _)| a.clone()).collect();
             crate::codes::keep(c, &settled);
         }
     }
     cases.sort_by_key(|c| (c.block, c.case_id.clone()));
-    Ok(Sweep { cases, foreign, agreement: if single { "single" } else { "agreed" } })
+    Ok(Sweep { cases, foreign, agreement: if checked.single { "single" } else { "agreed" } })
 }
 
 #[derive(Default)]
 struct Checked {
     seen: std::collections::BTreeMap<String, bool>,
     unread: Option<Fault>,
+    single: bool,
 }
 
 impl Checked {
@@ -175,7 +175,8 @@ impl Checked {
         if let Some(v) = self.seen.get(&k) {
             return Ok(*v);
         }
-        let v = emitter_ok(t, table, addr, logic)?;
+        let (v, single) = emitter_ok(t, table, addr, logic)?;
+        self.single |= single;
         self.seen.insert(k, v);
         Ok(v)
     }
@@ -191,8 +192,8 @@ impl Checked {
         }
     }
 
-    fn finish(self) -> R<()> {
-        self.unread.map_or(Ok(()), Err)
+    fn finish(&mut self) -> R<()> {
+        self.unread.take().map_or(Ok(()), Err)
     }
 }
 
@@ -200,10 +201,10 @@ fn is_unread(e: &Fault) -> bool {
     e.name() == a2::fault::Fault::Unread(String::new()).name()
 }
 
-fn emitter_ok<T: Transport>(t: &T, table: &Table, addr: &str, logic: &str) -> R<bool> {
+fn emitter_ok<T: Transport>(t: &T, table: &Table, addr: &str, logic: &str) -> R<(bool, bool)> {
     match a1::chain::code_generation(t, table, addr, logic) {
-        Ok(_) => Ok(true),
-        Err(a1::fault::Fault::CodeHash { .. }) => Ok(false),
+        Ok(r) => Ok((true, r.agreement == "single")),
+        Err(a1::fault::Fault::CodeHash { .. }) => Ok((false, false)),
         Err(e) => Err(e.into()),
     }
 }
@@ -558,7 +559,7 @@ pub fn block_stamp_at<T: Transport>(t: &T, table: &Table, block: u64, hash: Opti
         .ok_or_else(|| Fault::Form("块上没有 timestamp".into()))?;
     let at = a2::seam::read_quantity(s)?;
     if let Some(c) = table.chain.get()
-        && block.saturating_add(a2::settled::MARGIN) <= n.block
+        && block.saturating_add(a2::settled::margin_of(*c)) <= n.block
         && let Some(h) = a2::read::held_alike(table, a2::seam::M_GET_BLOCK, &params, "hash")
         && hash.is_none_or(|x| x.eq_ignore_ascii_case(&h))
     {

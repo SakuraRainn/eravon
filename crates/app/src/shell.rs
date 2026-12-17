@@ -89,7 +89,7 @@ pub struct Hydrated {
 
 impl Hydrated {
     pub fn read(home: &crate::home::Home) -> Result<Hydrated, Fault> {
-        let settings = Settings::read(home)?;
+        let settings = eravon_vault::store::filled(Settings::read(home)?);
         Ok(Hydrated { settings, troubles: Vec::new() })
     }
 }
@@ -151,6 +151,8 @@ pub struct Shell {
     pub primary: Option<(String, crate::keybox::PrimaryKind)>,
     pub documents: String,
     pub rekeying: bool,
+    pub swapping: bool,
+    pub home_fresh: bool,
     pub seat_wish: Option<crate::roles::Role>,
     pub identity_wish: Option<String>,
     pub lock_pending: bool,
@@ -242,6 +244,8 @@ impl Shell {
             failed: std::collections::BTreeMap::new(),
             primary: primary_reading(),
             rekeying: false,
+            swapping: false,
+            home_fresh: false,
             seat_wish: None,
             identity_wish: None,
             lock_pending: false,
@@ -356,6 +360,7 @@ impl Shell {
         self.close_home();
         self.seat_identities(None);
         self.settings = Settings { role: self.settings.role, ..Settings::default() };
+        self.tasks.read_logs_at(crate::chainx::IndexTable::default());
         self.new_label = None;
     }
 
@@ -468,6 +473,7 @@ impl Shell {
         if nodes_moved {
             crate::chainx::forget_serving();
         }
+        self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
         Ok(())
     }
 
@@ -539,6 +545,7 @@ impl Shell {
     pub fn install(&mut self, h: Hydrated) {
         let Hydrated { settings, troubles } = h;
         self.settings = settings;
+        self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
         self.faults.extend(troubles);
     }
 
@@ -566,6 +573,8 @@ impl Shell {
             vault_recoverable: _,
             primary: _,
             rekeying: _,
+            swapping: _,
+            home_fresh: _,
             seat_wish: _,
             identity_wish: _,
             lock_pending: _,
@@ -717,6 +726,9 @@ impl Shell {
                 self.house_landed(o.kind, (**l).clone(), o.stale, None);
                 continue;
             }
+            if o.kind == crate::task::Kind::Migrate {
+                self.swapping = false;
+            }
             if crate::house::is_house(o.kind) {
                 if let Err(f) = &o.result {
                     self.house_failed(o.kind, f);
@@ -746,12 +758,18 @@ impl Shell {
                 Ok(Done::Kept(all)) => self.kept(all),
                 Ok(Done::CliPath(s)) => self.cli_path = Some(s.clone()),
                 Ok(Done::PhoneUpdate(seen, at)) => crate::update_phone::landed(self, seen, *at),
+                Ok(Done::PhoneFetched(f)) => crate::update_phone::fetched(self, f),
                 Ok(Done::Updated(l)) => {
                     if let Some(r) = self.update.landed(l, self.machine.update_check && self.machine.update_fetch) {
                         let _ = crate::action::update_fetch_of(self, r);
                     }
                 }
                 Ok(Done::Seated(_)) => {}
+                Ok(Done::Copied { old, root }) => {
+                    if let Err(f) = crate::action::migrate_landed(self, old, root) {
+                        self.faults.push(f);
+                    }
+                }
                 Ok(Done::Check(r)) => self.last = Some(r.clone()),
                 Ok(Done::Archive { bytes, records, machine_items }) => {
                     self.archive = Some(ArchiveRead { bytes: *bytes, records: *records });

@@ -26,6 +26,31 @@ pub const UPDATE_PUBLISHER: &str = "0x3be672658efa08b9820bbebaf7c4f0e77433f878";
 
 pub const UPDATE_DEPLOY: &str = "mainnet";
 
+pub const UPDATE_REGISTRY: &str = registry_of(UPDATE_DEPLOY);
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn registry_of(name: &str) -> &'static str {
+    let mut i = 0;
+    while !same(crate::deploy::KNOWN[i].name, name) {
+        i += 1;
+    }
+    crate::deploy::KNOWN[i].registry
+}
+
 pub fn update_host_taken() {
     if let Some(base) = eravon_literals::constants::update_host() {
         crate::update::set_source(Some(crate::update::Source { base, ..crate::update::source() }));

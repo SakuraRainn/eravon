@@ -62,6 +62,9 @@ jobs:
           cargo build --release --locked -p eravon-pack
           CARGO_ENCODED_RUSTFLAGS="$(target/release/eravon-pack rustflags --target-dir "$PWD/target")" cargo build --release --locked -p app -p eravon-cli
           target/release/eravon-pack no-paths target/release/eravon-app target/release/eravon
+      - name: headless command line
+        if: matrix.name == 'linux'
+        run: cargo build --release --locked -p app --no-default-features --bin eravon
 
   one:
     if: github.event_name == 'workflow_dispatch'

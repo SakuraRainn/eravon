@@ -52,7 +52,7 @@ fn arg(v: &a1::abi::Val) -> String {
 }
 
 pub fn events(w: &Wire<'_>, instance: &str, opened: u64) -> Result<Vec<Ev>, Why> {
-    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::instance_from(opened), eravon_chain::seam::Upto::Latest))
+    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::instance_from(w.table, opened), eravon_chain::seam::Upto::Latest))
         .map_err(|e| why(e.name(), e.detail()))?;
     let mut out = Vec::new();
     for row in &rows {
@@ -108,16 +108,16 @@ pub fn events_of_many(w: &Wire<'_>, instances: &[(String, u64)]) -> Result<Vec<V
     order.sort_by(|a, b| instances[*a].1.cmp(&instances[*b].1).then_with(|| instances[*a].0.to_ascii_lowercase().cmp(&instances[*b].0.to_ascii_lowercase())));
     let reads: Vec<eravon_chain::read::LogAsk> = order
         .chunks(eravon_chain::seam::FILTER_FAN)
-        .map(|part| eravon_chain::read::LogAsk::instances(&part.iter().map(|i| instances[*i].0.to_ascii_lowercase()).collect::<Vec<_>>(), part.iter().map(|i| eravon_chain::read::instance_from(instances[*i].1)).min().unwrap_or(0), eravon_chain::seam::Upto::Latest))
+        .map(|part| eravon_chain::read::LogAsk::instances(&part.iter().map(|i| instances[*i].0.to_ascii_lowercase()).collect::<Vec<_>>(), part.iter().map(|i| eravon_chain::read::instance_from(w.table, instances[*i].1)).min().unwrap_or(0), eravon_chain::seam::Upto::Latest))
         .collect();
     eravon_chain::read::logs_asked_ahead(w.t, w.table, &reads, false);
     for part in order.chunks(eravon_chain::seam::FILTER_FAN) {
         let addrs: Vec<String> = part.iter().map(|i| instances[*i].0.to_ascii_lowercase()).collect();
-        let from = part.iter().map(|i| eravon_chain::read::instance_from(instances[*i].1)).min().unwrap_or(0);
+        let from = part.iter().map(|i| eravon_chain::read::instance_from(w.table, instances[*i].1)).min().unwrap_or(0);
         let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instances(&addrs, from, eravon_chain::seam::Upto::Latest)).map_err(|e| why(e.name(), e.detail()))?;
         for row in &rows {
             let l = eravon_scan::log::Log::read(row).map_err(|e| why(&e.name(), e.detail()))?;
-            let Some(i) = part.iter().copied().find(|i| instances[*i].0.eq_ignore_ascii_case(&l.address) && l.block >= eravon_chain::read::instance_from(instances[*i].1)) else {
+            let Some(i) = part.iter().copied().find(|i| instances[*i].0.eq_ignore_ascii_case(&l.address) && l.block >= eravon_chain::read::instance_from(w.table, instances[*i].1)) else {
                 continue;
             };
             let Ok(d) = a1::event::decode(&l.topics, &l.data) else {
@@ -214,4 +214,57 @@ fn read_with(w: &Wire<'_>, instance: &str, case_id: &str, opened: u64, with_even
         past: false,
         logic: w.logic.to_string(),
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostRead {
+    pub roles: String,
+    pub parties: Vec<String>,
+    pub seats: Vec<(String, u8)>,
+    pub current: Vec<(String, String)>,
+}
+
+pub const CHAIN_UNREAD_HEAD: &str = "E_CHAIN_UNREAD";
+
+pub fn post_read(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<Option<PostRead>, Why> {
+    crate::mark::mark(crate::mark::FEATURE);
+    let (code, _) = eravon_chain::read::code(w.t, w.table, instance, eravon_chain::seam::TAG_LATEST).map_err(|e| why(e.name(), e.detail()))?;
+    if code.is_empty() {
+        return Ok(None);
+    }
+    a1::chain::generation_of_code(w.table.on, &code, w.logic).map_err(a1w)?;
+    let st = a1::chain::status(w.t, w.table, instance).map_err(a1w)?.value;
+    let seats = small(&st, col::SEATS)?;
+    let roles = a1::chain::party_roles(w.t, w.table, instance).map_err(a1w)?.value;
+    let case = a1::order::b32_of("案号", case_id).map_err(a1w)?;
+    let mut parties: Vec<String> = Vec::new();
+    let mut seat_rows: Vec<(String, u8)> = Vec::new();
+    for i in 0..seats {
+        let seat = a1::chain::seat_of(w.t, w.table, instance, &case, i).map_err(a1w)?.value;
+        let judge = a1::order::hex_of(&seat.get(seat_col::JUDGE).ok_or_else(|| why("E_DISPUTE_READ", "seatOf 缺判官"))?.addr().map_err(a1w)?);
+        let state = u8::try_from(small(&seat, seat_col::STATE)?).map_err(|_| why("E_DISPUTE_READ", "seatOf 的席位状态越界"))?;
+        if parties.is_empty() {
+            let items = seat.get(seat_col::PARTIES).ok_or_else(|| why("E_DISPUTE_READ", "seatOf 没有答当事人表"))?.items().map_err(a1w)?;
+            parties = items.iter().map(|p| p.addr().map(|a| a1::order::hex_of(&a)).map_err(a1w)).collect::<Result<Vec<_>, Why>>()?;
+        }
+        seat_rows.push((judge, state));
+    }
+    if parties.is_empty() {
+        let (opened_case, seller, buyer, _) = crate::settle::opened(w, instance).map_err(|(_, d)| why(CHAIN_UNREAD_HEAD, d))?;
+        let norm = |x: &str| x.trim_start_matches("0x").trim_start_matches('0').to_ascii_lowercase();
+        if norm(&opened_case) != norm(case_id) {
+            return Err(why("E_DISPUTE_READ", "开案记录的案号与本机记录的不同"));
+        }
+        parties = vec![buyer, seller];
+    }
+    let mut ask: Vec<String> = parties.iter().take(eravon_casepost::member::role_count(&roles)).cloned().collect();
+    ask.extend(seat_rows.iter().map(|(j, _)| j.clone()).filter(|j| !j.is_empty()));
+    ask.sort();
+    ask.dedup();
+    let mut current = Vec::new();
+    for a in ask {
+        let now = a1::chain::current(w.t, w.table, &a).map_err(a1w)?.value;
+        current.push((a.to_ascii_lowercase(), now.to_ascii_lowercase()));
+    }
+    Ok(Some(PostRead { roles, parties: parties.iter().map(|p| p.to_ascii_lowercase()).collect(), seats: seat_rows.into_iter().map(|(j, s)| (j.to_ascii_lowercase(), s)).collect(), current }))
 }

@@ -198,7 +198,7 @@ impl Orders {
         );
     }
 
-    pub fn evidence_send(&mut self, data: &str, addr: &str, now: u64, key: &Key) {
+    pub fn evidence_send(&mut self, data: &str, addr: &str, now: u64, key: &Key, messages: u64) {
         if !self.planned(data, addr, key, Plan::Evidence) {
             return;
         }
@@ -243,6 +243,9 @@ impl Orders {
         self.said = Some(why_said(&r, "commit"));
         if r.is_ok() {
             self.open.sealable = self.evidence_sealable(&ev.bytes);
+            if let Some(bad) = crate::house::post::evidence::stage_after(data, addr, now, &o.instance, eravon_watch::poll::order_chain(data, addr, &o), &o.case_id, &ev.manifest, &ev.bytes, self.open.sealable.as_ref().map(|s| &s.origins), self.open.judge.as_ref().and_then(|j| j.as_ref().ok()).and_then(|c| c.pick()).map(|p| vec![p]), messages) {
+                self.said = Some(bad);
+            }
             self.open.sealed = None;
             self.open.evidence = None;
             self.open_one(data, addr, now, &o.id);

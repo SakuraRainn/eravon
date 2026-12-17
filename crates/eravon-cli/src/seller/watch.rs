@@ -194,6 +194,15 @@ fn taken_rows(taken: &[eravon_watch::limit::Taken]) -> Vec<(&'static str, Out)> 
     vec![("takenDown", Out::A(taken.iter().map(|t| Out::O(vec![("chainId", Out::N(t.chain)), ("id", Out::S(t.id.clone())), ("tx", Out::S(t.tx.clone()))])).collect()))]
 }
 
+pub(super) fn not_sent(mut rows: Vec<(&'static str, Out)>, (token, detail): &eravon_watch::Why) -> Out {
+    rows.retain(|(k, _)| !matches!(*k, "ok" | "token" | "detail"));
+    rows.push(("ok", Out::B(false)));
+    rows.push(("token", Out::S(token.clone())));
+    rows.push(("detail", Out::S(detail.clone())));
+    rows.sort_by(|a, b| a.0.cmp(b.0));
+    Out::O(rows)
+}
+
 pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
@@ -216,7 +225,10 @@ pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     rows.push(("sent", Out::S(t.sent.as_ref().map(|s| s.0.to_string()).unwrap_or_default())));
     rows.push(("txs", Out::A(txs)));
     rows.extend(w.rows());
-    Ok(ok(rows))
+    match (&t.sent, &t.refused) {
+        (None, Some(e)) if t.tried && crate::send::asked(f) => Ok(not_sent(rows, e)),
+        _ => Ok(ok(rows)),
+    }
 }
 
 pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
@@ -264,7 +276,10 @@ pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
     ];
     rows.extend(taken);
     rows.extend(w.rows());
-    Ok(ok(rows))
+    match s.unsent.first() {
+        Some((id, (n, d))) if crate::send::asked(f) => Ok(not_sent(rows, &(n.clone(), format!("{id}:{d}")))),
+        _ => Ok(ok(rows)),
+    }
 }
 
 pub(super) fn price_rows(c: &Ctx, f: &Flags, w: &shared::Wire) -> R<Vec<(&'static str, Out)>> {

@@ -14,7 +14,6 @@ pub fn place_of(p: Option<HPage>) -> Place {
         Some(HPage::Goods) => Place::View(View::Goods, 0),
         Some(HPage::Cands) => Place::View(View::Cands, 0),
         Some(HPage::Export) => Place::View(View::Export, 0),
-        Some(HPage::Payways) => Place::View(View::Payways, 0),
         Some(HPage::Alerts) => Place::View(View::Alerts, 0),
         Some(HPage::PayLink) => Place::View(View::PayLink, 0),
         Some(HPage::Wallet) => Place::View(View::Wallet, 0),
@@ -33,7 +32,6 @@ pub fn page_of(place: Place) -> Option<Option<HPage>> {
             View::Goods => HPage::Goods,
             View::Cands => HPage::Cands,
             View::Export => HPage::Export,
-            View::Payways => HPage::Payways,
             View::Alerts => HPage::Alerts,
             View::PayLink => HPage::PayLink,
             View::Wallet => HPage::Wallet,
@@ -197,7 +195,7 @@ mod follow_tests {
 
     #[test]
     fn a_place_and_its_page_go_both_ways() {
-        let pages = [None, Some(HPage::Settings), Some(HPage::Orders), Some(HPage::Queue), Some(HPage::Goods), Some(HPage::Cands), Some(HPage::Export), Some(HPage::Payways), Some(HPage::Alerts), Some(HPage::PayLink), Some(HPage::Wallet), Some(HPage::Addrbook)];
+        let pages = [None, Some(HPage::Settings), Some(HPage::Orders), Some(HPage::Queue), Some(HPage::Goods), Some(HPage::Cands), Some(HPage::Export), Some(HPage::Alerts), Some(HPage::PayLink), Some(HPage::Wallet), Some(HPage::Addrbook)];
         for p in pages {
             assert_eq!(page_of(place_of(p)), Some(p), "{p:?}");
         }

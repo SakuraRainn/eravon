@@ -123,8 +123,8 @@ pub fn endpoints_of(table: &Table) -> String {
     table.list.join("\n")
 }
 
-pub fn scan_from(cursor: Option<u64>) -> u64 {
-    cursor.map_or(0, |c| c.saturating_sub(k7::SCAN_BACKOFF_BLOCKS))
+pub fn scan_from(chain: u64, cursor: Option<u64>) -> u64 {
+    cursor.map_or(0, |c| c.saturating_sub(k7::scan_backoff(chain)))
 }
 
 
@@ -584,7 +584,7 @@ fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
     let read_wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let head = Head { chain_time: time, meta: meta(word), read_wall };
     let only = p.only.clone();
-    let from_of = |hi: u64| scan_from(Some(hi));
+    let from_of = |hi: u64| scan_from(chain_id, Some(hi));
     if !p.ticket.live() {
         return fail(out, void());
     }
@@ -901,9 +901,12 @@ mod tests {
 
     #[test]
     fn a_scan_starts_back_off_blocks_before_the_cursor_and_from_genesis_without_one() {
-        assert_eq!(scan_from(None), 0);
-        assert_eq!(scan_from(Some(10)), 0);
-        assert_eq!(scan_from(Some(1000)), 1000 - k7::SCAN_BACKOFF_BLOCKS);
+        assert_eq!(scan_from(31_337, None), 0);
+        assert_eq!(scan_from(31_337, Some(10)), 0);
+        assert_eq!(scan_from(31_337, Some(1000)), 1000 - 64);
+        assert_eq!(scan_from(1, Some(1000)), 1000 - 64);
+        assert_eq!(scan_from(10, Some(1000)), 1000 - 384, "victim: one on OP whose reorg past a fixed 64 blocks drops an order the scan already passed");
+        assert_eq!(scan_from(8453, Some(10_000)), 10_000 - 3840, "the same span of time on Base");
     }
 
     #[test]

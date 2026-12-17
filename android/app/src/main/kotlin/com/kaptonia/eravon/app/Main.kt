@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -59,6 +61,12 @@ fun goBack(host: Host) {
     val pay = payShown(ui)
     when {
         ui.security -> ui.security = false
+        ui.page == "messages" -> host.step("home-inbox", "open" to "false")
+        ui.page == "chat" && ui.chatFrom == "inbox" -> {
+            host.go("home")
+            host.step("home-inbox", "open" to "true", face = "messages")
+        }
+        ui.page == "chat" -> host.step("bo-tab", "v" to ui.chatFrom)
         ui.actsPage && ui.page == "home" -> {
             ui.actsPage = false
             host.step("home-acts", "open" to "false")
@@ -126,6 +134,7 @@ private fun titleOf(ui: Ui, page: String, shell: JSONObject): String {
         "orders" -> w("NavOrders")
         "alerts" -> w("NavAlerts")
         "acts" -> w("HomeActivity")
+        "messages" -> w("BoTabMessages")
         "home" -> w("NavHome")
         else -> shell.optString("title")
     }
@@ -164,11 +173,16 @@ fun MainScreen(host: Host, act: MainActivity) {
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         topBar = {
             Column {
-                TopAppBar(
+                if (chatPicking(ui)) ChatPickBar(host) else TopAppBar(
                     title = { Text(titleOf(ui, page, shell), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (back) IconButton(onClick = { goBack(host) }) { Icon(Sym.arrowBack, contentDescription = w("ModeBack")) } },
                     actions = {
+                        if (page == "chat") ChatBarActions(host)
                         if (page == "home") {
+                            val m = shell.optInt("messages")
+                            IconButton(onClick = { host.step("home-inbox", "open" to "true", face = "messages") }) {
+                                BadgedBox(badge = { if (m > 0) UnreadBadge(m, false) }) { Icon(Sym.chat, contentDescription = w("BoTabMessages")) }
+                            }
                             val n = ui.home?.obj("shown")?.optInt("badge") ?: 0
                             IconButton(onClick = { host.go("alerts") }) {
                                 BadgedBox(badge = { if (n > 0) Badge { Text("$n") } }) { Icon(Sym.notifications, contentDescription = w("NavAlerts")) }
@@ -215,11 +229,15 @@ fun MainScreen(host: Host, act: MainActivity) {
             if (page == "home" || page == "orders") {
                 ExtendedFloatingActionButton(onClick = { host.go("paylink") }, icon = { Icon(Sym.addLink, contentDescription = null) }, text = { Text(w("TaskPaylink")) })
             }
+            if (page == "order" && chatCase(ui)) {
+                val u = chatUnread(ui)
+                ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = 72.dp), onClick = { ui.chatFrom = ui.orders?.obj("shown")?.obj("open")?.optString("tab").orEmpty().ifEmpty { "overview" }; host.step("bo-tab", "v" to "messages", face = "chat") }, expanded = bar.state.overlappedFraction < 0.01f, icon = { BadgedBox(badge = { if (u > 0) UnreadBadge(u, chatMuted(ui)) }) { Icon(Sym.chat, contentDescription = null) } }, text = { Text(w("BoTabMessages")) })
+            }
         },
         snackbarHost = { SnackbarHost(snack) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Box(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
             when (page) {
                 "paylink" -> PayPage(host, act)
                 "orders" -> OrdersPage(host)
@@ -232,6 +250,8 @@ fun MainScreen(host: Host, act: MainActivity) {
                 "queue" -> QueuePage(host, act)
                 "export" -> ExportPage(host, act)
                 "addrbook" -> AddrbookPage(host, act)
+                "chat" -> ChatPage(host, act)
+                "messages" -> MessagesPage(host)
                 else -> HomePage(host)
             }
         }

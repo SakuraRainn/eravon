@@ -63,7 +63,13 @@ pub fn assemble<T: Transport>(t: &T, table: &Table, d: &Docs, ask: &Ask) -> Resu
     let offer = listing.candidate_offer(c);
 
     let posted = posted_of(t, table, &listing, &d.listing, d.posted.as_ref())?;
-    let evs = read::instance_events(t, table, &instance, eravon_chain::read::instance_from(ask.opened)).map_err(r1w)?;
+    let start = if ask.opened > 0 {
+        eravon_chain::read::instance_from(table, ask.opened)
+    } else {
+        let post = read::tx(t, table, &posted.0).map_err(r1w)?.map(|x| x.block);
+        eravon_recheck::check::instance_start(t, table, listing.chain_id, &instance, post)
+    };
+    let evs = read::instance_events(t, table, &instance, start).map_err(r1w)?;
 
     let mut seat_no = 0u64;
     let mut judge = if c < listing.judges.len() { listing.judges[c].judge.to_ascii_lowercase() } else { String::new() };
@@ -103,7 +109,7 @@ pub fn assemble<T: Transport>(t: &T, table: &Table, d: &Docs, ask: &Ask) -> Resu
         receipt: receipt.clone(),
         bound: bound.clone(),
     };
-    let rows = rows(t, table, &case, &evs, eravon_chain::read::instance_from(ask.opened))?;
+    let rows = rows(t, table, &case, &evs, start)?;
     let compliance = compliance_of(&listing.terms, &evs, &instance, ask.serial)?;
 
     let mut files: Vec<(String, Vec<u8>)> =
@@ -183,7 +189,7 @@ pub fn assemble<T: Transport>(t: &T, table: &Table, d: &Docs, ask: &Ask) -> Resu
 fn rebuilt<T: Transport>(t: &T, table: &Table, listing: &k3::listing::Listing, at: Option<&(String, String)>) -> Result<Vec<u8>, Why> {
     let not_whole = |why_: String| why(seam::R_NOT_WHOLE, why_);
     let Some((instance, case_id)) = at else { return Err(not_whole("本机没有回执,订单记录也没记实例与案号:从链上补不出".into())) };
-    let evs = read::instance_events(t, table, instance, 0).map_err(r1w)?;
+    let evs = read::instance_events(t, table, instance, eravon_recheck::check::instance_start(t, table, listing.chain_id, instance, None)).map_err(r1w)?;
     let Some(opened) = evs.iter().find(|e| e.ev.name == "Opened") else {
         return Err(not_whole(format!("本机没有回执,实例 {instance} 上也没有开案(Opened):回执只有买家手里有")));
     };
@@ -202,7 +208,11 @@ fn posted_of<T: Transport>(t: &T, table: &Table, listing: &k3::listing::Listing,
     let hash = k1::hash::sha256(bytes);
     let posts = match given {
         Some((tx, _)) => a3::board::by_tx(t, table, tx, &hash).map_err(|e| why(&e.name(), e.detail()))?,
-        None => a3::board::by_key(t, table, &key, 0, eravon_chain::seam::Upto::Latest).map_err(|e| why(&e.name(), e.detail()))?,
+        None => {
+            let (head, _) = eravon_chain::read::height(t, table).map_err(|e| why(&e.name(), e.detail()))?;
+            let floor = eravon_recheck::check::deploy_floor(listing.chain_id);
+            a3::board::by_key(t, table, &key, if floor <= head { floor } else { 1 }, eravon_chain::seam::Upto::Latest).map_err(|e| why(&e.name(), e.detail()))?
+        }
     };
     posts
         .into_iter()
@@ -223,8 +233,8 @@ fn rows<T: Transport>(t: &T, table: &Table, c: &eravon_recheck::dossier::Case, e
     let logic = c.logic.to_ascii_lowercase();
     let seller = c.listing.order.seller_key.to_ascii_lowercase();
     let opened = evs.iter().find(|e| e.ev.name == "Opened");
-    let from = opened.map_or(0, |e| e.log.block);
-    let hist = a3::scan::history(t, table, c.listing.chain_id, &logic, &c.instance, eravon_chain::read::instance_from(from), eravon_chain::seam::Upto::Latest).map_err(|e| why(&e.name(), e.detail()))?;
+    let from = opened.map_or(events_from, |e| eravon_chain::read::instance_from(table, e.log.block).max(1));
+    let hist = a3::scan::history(t, table, c.listing.chain_id, &logic, &c.instance, from, eravon_chain::seam::Upto::Latest).map_err(|e| why(&e.name(), e.detail()))?;
     more.extend(hist.iter().filter(|m| m.name == "Consented").map(|m| m.tx.clone()));
     let (rev, bound) = (hex(&a1::sol::REVOKED_EV.topic0()), hex(&a1::sol::FUND_BOUND_EV.topic0()));
     let (terms, fund) = (c.listing.terms_hash.to_ascii_lowercase(), topic(&c.listing.order.seller_fund)?);
@@ -244,7 +254,7 @@ fn rows<T: Transport>(t: &T, table: &Table, c: &eravon_recheck::dossier::Case, e
     if let Some((tx, _)) = deploy_of(t, table, c, opened.map(|e| e.log.block))? {
         more.push(tx);
     }
-    let rows = eravon_recheck::check::rows_of(t, table, c, &more, events_from).map_err(r1w)?;
+    let rows = eravon_recheck::check::rows_of(t, table, c, &more, Some(events_from)).map_err(r1w)?;
     Ok(written(rows.into_iter().map(|r| (r.kind, r.tx, r.block, r.timestamp)).collect()))
 }
 

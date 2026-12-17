@@ -1,0 +1,20 @@
+[package]
+name = "eravon-casepost"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Case post: the signed messages and files of one case between its parties and its judges, over relays and file servers"
+
+[dependencies]
+eravon = { path = "../eravon" }
+eravon-net = { path = "../eravon-net" }
+eravon-os = { path = "../eravon-os" }
+k256 = { version = "0.13", default-features = false, features = ["schnorr", "ecdh"] }
+sha2 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+chacha20 = "0.9"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+
+[features]

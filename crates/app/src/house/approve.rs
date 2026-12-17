@@ -52,7 +52,29 @@ fn queue(shell: &mut Shell, a: Asked) {
         shell.door_send(&a.answer, Reply::Queued { count });
     }
     let home = home_of(shell);
+    let ask = card_quote(&a.req);
     shell.desk.door_held.push_back(Held { asked: a, open_until, home, approved: false });
+    if let Some(ask) = ask {
+        let _ = crate::house::exec::run(shell, &ask);
+    }
+}
+
+fn card_quote(q: &Request) -> Option<crate::house::act::Act> {
+    let gasless = q.args.iter().any(|(k, v)| k == "gasless" && v == "true");
+    if !(q.verb.ends_with("-wallet-swap") && gasless) {
+        return None;
+    }
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for (k, v) in &q.args {
+        let name = match k.as_str() {
+            "amount" => "units",
+            "amount-text" => "amount",
+            x @ ("chain" | "from-token" | "to-token" | "slippage-bps" | "gasless") => x,
+            _ => continue,
+        };
+        pairs.push((name.to_string(), v.clone()));
+    }
+    Some(crate::house::act::Act { step: crate::house::action::Action::WlQuote, args: pairs })
 }
 
 pub fn card_held(shell: &Shell) -> bool {

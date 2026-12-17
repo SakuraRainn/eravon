@@ -307,17 +307,7 @@ impl Orders {
                 None => return Err(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersDeliverFirst))),
                 Some(m) if !m.key_on => return Err(m.refusal()),
                 Some(m) if m.reading => return Err(Said::bad("E_DELIVER_READING", crate::house::i18n::t(crate::house::i18n::Key::OrdersItemsReading))),
-                Some(m) => {
-                    let none = deliver::Items::new();
-                    let items = match &m.items {
-                        Some(Ok(i)) => Some(i),
-                        Some(Err(_)) => None,
-                        None => Some(&none),
-                    };
-                    if let Some(items) = items {
-                        deliver::told(items, Some(&m.note)).map_err(|(n, d)| Said::bad(&n, crate::house::refusal::said(crate::lang::lang(), &n, &d)))?;
-                    }
-                }
+                Some(_) => {}
             },
             Plan::Settle(bps, days) => {
                 bps.trim().parse::<u64>().map_err(|_| Said::bad("E_DISPUTE_BPS", crate::fill!(crate::house::i18n::Key::OrdersBpsBad; bps.to_string())))?;
@@ -573,10 +563,11 @@ pub enum Tab {
     Dispute,
     Record,
     Fee,
+    Messages,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Overview, Tab::Delivery, Tab::Dispute, Tab::Record, Tab::Fee];
+    pub const ALL: [Tab; 6] = [Tab::Overview, Tab::Delivery, Tab::Dispute, Tab::Record, Tab::Fee, Tab::Messages];
     pub fn word(self) -> &'static str {
         match self {
             Tab::Overview => "overview",
@@ -584,6 +575,7 @@ impl Tab {
             Tab::Dispute => "dispute",
             Tab::Record => "record",
             Tab::Fee => "fee",
+            Tab::Messages => "messages",
         }
     }
     pub fn key(self) -> &'static str {
@@ -593,6 +585,7 @@ impl Tab {
             Tab::Dispute => "orders.tabDispute",
             Tab::Record => "orders.tabRecord",
             Tab::Fee => "orders.tabFee",
+            Tab::Messages => "orders.tabMessages",
         }
     }
     pub fn of(w: &str) -> Option<Tab> {

@@ -220,6 +220,14 @@ pub fn open_with_credential(now: u64, pass: Option<&str>) -> Result<Opened, erav
     }
 }
 
+pub fn open_with_passcode(pin: &str) -> Result<Opened, eravon_seal::Trouble> {
+    use eravon_seal::{Code, Trouble};
+    let at = here().map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
+    mark();
+    vault::unlock(&at, pin)?;
+    Ok(Opened(()))
+}
+
 pub fn drop_credential() -> Result<bool, Fault> {
     Ok(eravon_seal::credential::remove(&crate::home::machine_dir()?, crate::places::key_account())?)
 }

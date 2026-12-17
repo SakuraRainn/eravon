@@ -500,13 +500,8 @@ pub fn shown_acts(r: &BRow, read_only: fn(&BRow) -> bool) -> &'static [&'static 
             Some(Ok(b)) if b.emptied.is_some() => &[],
             _ => &["expire"],
         },
-        Ok(Word::AwaitAccept) | Ok(Word::AwaitRedraw) | Ok(Word::AwaitDelivery) => &["advance"],
-        Ok(Word::AwaitConfirm) if r.access == Access::Company => &["confirm", "dispute", "advance"],
-        Ok(Word::AwaitConfirm) => &["confirm", "confirmHand", "dispute", "advance"],
-        Ok(Word::ConfirmHanded) => &["confirm", "advance"],
-        Ok(Word::Disputed) => &["commit", "settle", "advance"],
-        Ok(w) if w.done() => &["sweep"],
-        _ => &[],
+        Ok(_) => r.row.status.as_ref().map_or(&[], |s| s.buyer_acts(r.access == Access::Company)),
+        Err(_) => &[],
     }
 }
 
@@ -560,7 +555,7 @@ pub fn pre_state(r: &BRow) -> Option<Pre> {
 
 pub fn worded(r: &mut BRow) {
     if let Some(Pre::Ended(word)) = pre_state(r) {
-        r.row.status = Ok(eravon_orders::status::Status { word, reason: String::new() });
+        r.row.status = Ok(eravon_orders::status::Status::of(word));
     }
 }
 
@@ -589,6 +584,7 @@ pub fn row_out(r: &BRow, tokens: &[eravon_store::settings::TokenRow], read_only:
         ("chainId", Out::N(r.row.chain_id)),
         ("ended", crate::deskops::orderpage::ended_out(&r.row)),
         ("instance", Out::S(r.row.instance.clone())),
+        ("lead", r.row.status.as_ref().ok().filter(|_| !read_only(r)).and_then(|s| s.buyer_lead(r.access == Access::Company)).map_or(Out::Null, |a| Out::S(a.into()))),
         ("number", Out::S(r.row.number.clone())),
         ("past", Out::B(r.row.past)),
         ("placed", Out::N(r.row.placed)),
@@ -656,7 +652,7 @@ pub(crate) mod page_tests {
             product: String::new(),
             amount: "10".into(),
             token: String::new(),
-            status: Ok(Status { word, reason: String::new() }),
+            status: Ok(Status::of(word)),
             deadline: 0,
             placed: 0,
             block: None,
@@ -819,7 +815,7 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
         (
             "dispute",
             match dispute {
-                Some(d) => Out::O(vec![("deadline", Out::N(d.deadline)), ("evidence", Out::N(d.evidence.len() as u64)), ("lf", Out::S(d.lf))]),
+                Some(d) => Out::O(vec![("deadline", Out::N(d.deadline)), ("evidence", Out::N(d.evidence.iter().filter(|e| e.kind == "evidence").count() as u64)), ("lf", Out::S(d.lf))]),
                 None => Out::S(String::new()),
             },
         ),

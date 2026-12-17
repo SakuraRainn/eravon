@@ -9,7 +9,7 @@ pub(super) fn wire_on(data: &str, me: &str, chain: u64) -> Result<(Auto, Table),
     if nodes.is_empty() {
         return Err(bad("E_S9_NO_ENDPOINTS", crate::house::i18n::t(crate::house::i18n::Key::SetNoEndpoints)));
     }
-    let table = Table::new(chain, nodes).map_err(|e| bad(e.name(), e.detail()))?.with_facts(facts);
+    let table = Table::new(chain, nodes).map_err(|e| bad(e.name(), e.detail()))?.with_facts(facts).with_indexes(eravon_vault::store::indexes(data, me));
     let t = Auto::web_roots().map_err(|e| bad(e.name(), e.detail()))?;
     Ok((t, table))
 }

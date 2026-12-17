@@ -10,10 +10,27 @@ use eravon_literals::constants::UPDATE_HOST_VAR;
 use eravon_literals::json::In;
 
 const VERSION: u::Version = (9, 9, 9);
+
+static ONE_SOURCE: Mutex<()> = Mutex::new(());
+
+static TRUST: std::sync::Once = std::sync::Once::new();
+
+fn trust() {
+    TRUST.call_once(|| assert!(eravon_net::drive_trust_root(ROOT_CERT), "the test root is added before any handshake"));
+}
 const REPO: &str = "kaptonia/eravon";
 const ROOT_PEM: &str = "../eravon-chain/tests/fixtures/tls-root-cert.pem";
 const ROOT_CERT: &[u8] = include_bytes!("../../eravon-chain/tests/fixtures/tls-root-cert.der");
 const ROOT_KEY: &[u8] = include_bytes!("../../eravon-chain/tests/fixtures/tls-root-key.pk8.der");
+
+fn phone_root() -> PathBuf {
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| tmp("phone")).clone()
+}
+
+fn phone_home() -> PathBuf {
+    phone_root().join("home")
+}
 
 fn tmp(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("eravon-update-host-{tag}-{}", std::process::id()));
@@ -185,15 +202,18 @@ fn phone_update_as(h: &mut app::house::handset::Hand, code: u64, auto: bool) -> 
 
 #[test]
 fn the_phone_about_page_reads_the_page_the_variable_names_and_only_the_host_changes() {
+    let _one = ONE_SOURCE.lock().unwrap_or_else(|e| e.into_inner());
     let default = u::source();
     let p = page();
-    let root = tmp("phone");
-    std::fs::create_dir_all(root.join("home")).expect("home");
+    let root = phone_root();
+    std::fs::create_dir_all(phone_home()).expect("home");
     std::fs::create_dir_all(root.join("data")).expect("data");
-    assert!(eravon_net::drive_trust_root(ROOT_CERT), "the test root is added before any handshake");
+    trust();
+    let _ = std::fs::remove_file(app::update_phone::record_in(&root.join("data")));
+    let _ = std::fs::remove_dir_all(app::update_phone::packages_in(&root.join("data")));
     unsafe { std::env::set_var(UPDATE_HOST_VAR, format!("{}/", p.base)) };
     let start = app::house::handset::Start {
-        home: root.join("home").display().to_string(),
+        home: phone_home().display().to_string(),
         data: Some(root.join("data").display().to_string()),
         lang: None,
         url: None,
@@ -206,12 +226,16 @@ fn the_phone_about_page_reads_the_page_the_variable_names_and_only_the_host_chan
     assert_eq!((src.repo, src.root, src.chain, src.registry, src.nodes), (default.repo, default.root, default.chain, default.registry, default.nodes), "victim: a desktop user offered a package checked against a chain or publisher someone else chose");
 
     let code = app::update_phone::code_of(u::here(), 1).expect("this build has a version code");
-    let apk = format!("eravon-{}.apk", u::shown(VERSION));
+    let apk = app::update_phone::apk_name(VERSION);
     p.lay(&format!("v{}", u::shown(VERSION)), &[apk.clone()]);
     let cell = phone_update(&mut h, code);
-    assert_eq!(word(&cell, &["state"]), "newer", "victim: a phone user never shown the newer Android release: {cell:?}");
+    assert_eq!(word(&cell, &["state"]), "pageOnly", "victim: a phone user never shown the newer Android release, or offered an in-app install no record kit can check: {cell:?}");
     assert_eq!(word(&cell, &["url"]), format!("{}/releases/v{}", p.base, u::shown(VERSION)), "the button opens that release's page");
     assert!(!word(&cell, &["line"]).is_empty());
+    p.lay(&format!("v{}", u::shown(VERSION)), &[apk.clone(), u::SUMS.to_string(), format!("eravon-{}.zkit", u::shown(VERSION))]);
+    let cell = phone_update(&mut h, code);
+    assert_eq!(word(&cell, &["state"]), "newer", "a page with its sums and record kit is fetched in the app: {cell:?}");
+    assert_eq!(word(&cell, &["key", "step"]), "fetch");
 
     p.lay("v0.0.1", &[apk]);
     let cell = phone_update(&mut h, code);
@@ -231,6 +255,138 @@ fn the_phone_about_page_reads_the_page_the_variable_names_and_only_the_host_chan
     assert!(!matches!(member(&cell, &["url"]), Some(In::Str(_))), "no page to open: {cell:?}");
 
     unsafe { std::env::remove_var(UPDATE_HOST_VAR) };
+    u::set_source(None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn turn_until_fetched(h: &mut app::house::handset::Hand) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while h.shell.tasks.in_flight(app::task::Kind::UpdateFetch) && std::time::Instant::now() < until {
+        let _ = h.turn(0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let _ = h.turn(0);
+    assert!(!h.shell.tasks.in_flight(app::task::Kind::UpdateFetch), "the phone download never landed");
+}
+
+fn phone_step(h: &mut app::house::handset::Hand, step: &str) -> In {
+    let st = read(format!(r#"{{"do":"PhoneUpdate","step":"{step}"}}"#).as_bytes());
+    assert!(h.family_in(&st).is_ok(), "the phone update step {step} is taken");
+    turn_until_fetched(h);
+    let snap = read(&eravon_literals::json::write(&h.snapshot("settings").expect("the settings page")));
+    member(&snap, &["shown", "update"]).cloned().unwrap_or_else(|| panic!("no update cell: {snap:?}"))
+}
+
+#[test]
+fn the_phone_fetches_through_the_desktop_check_and_hands_only_checked_bytes_to_the_installer() {
+    let _one = ONE_SOURCE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = page();
+    let root = phone_root();
+    std::fs::create_dir_all(phone_home()).expect("home");
+    std::fs::create_dir_all(root.join("data")).expect("data");
+    trust();
+    let _ = std::fs::remove_file(app::update_phone::record_in(&root.join("data")));
+    let _ = std::fs::remove_dir_all(app::update_phone::packages_in(&root.join("data")));
+    let start = app::house::handset::Start { home: phone_home().display().to_string(), data: Some(root.join("data").display().to_string()), lang: None, url: None, now_ms: 0, open: Arc::new(|_: &str| Ok(())) };
+    let mut h = app::house::handset::boot(&start, Arc::new(|| {})).unwrap_or_else(|e| panic!("the phone engine boots: {e}"));
+    u::set_source(Some(u::Source { base: p.base.clone(), nodes: vec!["http://127.0.0.1:9".into()], ..u::source() }));
+    let handed: Arc<Mutex<Vec<String>>> = Arc::default();
+    let h2 = handed.clone();
+    app::update_phone::set_installer(move |path| {
+        h2.lock().unwrap_or_else(|e| e.into_inner()).push(path.to_string());
+        Ok(())
+    });
+    let v = u::shown(VERSION);
+    let (apk, kit) = (app::update_phone::apk_name(VERSION), format!("eravon-{v}.zkit"));
+    let bytes = b"the android package".to_vec();
+    let digest = {
+        let mut d = app::cryptx::Sha256Stream::new();
+        d.update(&bytes);
+        eravon::hexfmt::encode(&d.finish())
+    };
+    let serve = |sums: &str| {
+        p.lay(&format!("v{v}"), &[apk.clone(), u::SUMS.to_string(), kit.clone()]);
+        let mut f = p.files.lock().unwrap_or_else(|e| e.into_inner());
+        f.insert(format!("/dl/{apk}"), bytes.clone());
+        f.insert(format!("/dl/{}", u::SUMS), format!("{sums}  {apk}\n").into_bytes());
+        f.insert(format!("/dl/{kit}"), b"not a record kit".to_vec());
+    };
+    let code = app::update_phone::code_of(u::here(), 1).expect("this build has a version code");
+    serve(&"00".repeat(32));
+    assert_eq!(word(&phone_update(&mut h, code), &["state"]), "newer");
+    let cell = phone_step(&mut h, "fetch");
+    assert_eq!(word(&cell, &["state"]), "sumsFailed", "victim: a phone that keeps bytes the published sums do not name: {cell:?}");
+    let machine = app::home::machine_dir().expect("the machine folder");
+    assert!(!u::dir_in(&machine).join(&apk).exists(), "a package that fails its sum is deleted");
+    serve(&digest.trim_start_matches("0x").to_string());
+    let cell = phone_step(&mut h, "fetch");
+    assert_eq!(word(&cell, &["state"]), "chainFailed", "victim: a phone that installs a package no record on chain names: {cell:?}");
+    assert!(!u::dir_in(&machine).join(&apk).exists() && !app::update_phone::record_in(&machine).exists(), "a package the chain does not hold is deleted and not kept");
+    let _ = phone_step(&mut h, "install");
+    assert!(handed.lock().unwrap_or_else(|e| e.into_inner()).is_empty(), "nothing unchecked is handed to the system installer");
+
+    p.files.lock().unwrap_or_else(|e| e.into_inner()).remove(&format!("/dl/{kit}"));
+    let cell = phone_step(&mut h, "fetch");
+    assert_eq!(word(&cell, &["state"]), "unverified", "a download whose record kit cannot be read is kept, not installable: {cell:?}");
+    let kept = app::update_phone::packages_in(&machine).join(&apk);
+    let rec = app::update_phone::read_record(&app::update_phone::record_in(&machine)).expect("the phone keeps its record");
+    assert!(kept.exists() && !rec.verified && rec.package == apk && rec.digest == digest, "the package lives in the phone's own folder: {rec:?}");
+    assert!(!u::dir_in(&machine).join(&apk).exists(), "nothing of the phone's is left where the desktop update keeps its files");
+    drop(h);
+    let mut h = app::house::handset::boot(&start, Arc::new(|| {})).unwrap_or_else(|e| panic!("the phone engine boots again: {e}"));
+    let cell = phone_update(&mut h, code);
+    assert_eq!(word(&cell, &["state"]), "unverified", "victim: one who downloaded the update, left the app and finds the package gone: {cell:?}");
+    assert!(kept.exists(), "the package survives the restart");
+    app::update_phone::write_record(&app::update_phone::record_in(&machine), &app::update_phone::Record { verified: true, block: Some(9), ..rec.clone() }).expect("the check passed");
+    drop(h);
+    let mut h = app::house::handset::boot(&start, Arc::new(|| {})).unwrap_or_else(|e| panic!("the phone engine boots again: {e}"));
+    let cell = phone_update(&mut h, code);
+    assert_eq!((word(&cell, &["state"]), word(&cell, &["key", "step"])), ("ready".to_string(), "install".to_string()), "victim: one who verified a download and must fetch it again after the app was killed: {cell:?}");
+    let _ = phone_step(&mut h, "install");
+    assert_eq!(handed.lock().unwrap_or_else(|e| e.into_inner()).clone(), vec![kept.display().to_string()], "the checked package goes to the system installer");
+    std::fs::write(&kept, b"changed after the check").expect("changed");
+    let cell = phone_step(&mut h, "install");
+    assert_eq!(word(&cell, &["state"]), "sumsFailed", "victim: one handed bytes changed on disk after the check: {cell:?}");
+    assert_eq!(handed.lock().unwrap_or_else(|e| e.into_inner()).len(), 1, "changed bytes are not handed over");
+    assert!(!kept.exists() && !app::update_phone::record_in(&machine).exists(), "changed bytes are deleted with their record");
+
+    app::update_phone::set_installer(|_| Err(app::update_phone::NEED_ALLOW.to_string()));
+    std::fs::create_dir_all(app::update_phone::packages_in(&machine)).expect("the phone's folder");
+    std::fs::write(&kept, &bytes).expect("the kept package");
+    app::update_phone::write_record(&app::update_phone::record_in(&machine), &app::update_phone::Record { verified: true, block: Some(9), ..rec.clone() }).expect("the record");
+    drop(h);
+    let mut h = app::house::handset::boot(&start, Arc::new(|| {})).unwrap_or_else(|e| panic!("the phone engine boots again: {e}"));
+    let _ = phone_update(&mut h, code);
+    let cell = phone_step(&mut h, "install");
+    assert_eq!(member(&cell, &["said", "allow"]), Some(&In::Bool(true)), "victim: one who taps install and nothing happens because unknown apps are not allowed: {cell:?}");
+    let st = read(br#"{"do":"PhoneUpdate","step":"installed","status":5,"message":"x"}"#);
+    assert!(h.family_in(&st).is_ok());
+    let snap = read(&eravon_literals::json::write(&h.snapshot("settings").expect("the settings page")));
+    assert_eq!(word(member(&snap, &["shown", "update"]).expect("cell"), &["said", "text"]), app::house::i18n::get(app::lang::lang(), app::house::i18n::Key::PhoneInstallConflict).0, "victim: one whose install the system refused, told nothing");
+
+    drop(h);
+    let _ = std::fs::remove_file(app::update_phone::record_in(&machine));
+    let _ = std::fs::remove_dir_all(app::update_phone::packages_in(&machine));
+    let mut h = app::house::handset::boot(&start, Arc::new(|| {})).unwrap_or_else(|e| panic!("the phone engine boots again: {e}"));
+    let here = u::shown(u::here());
+    let same = app::update_phone::apk_name(u::here());
+    let tag = format!("v{here}-android.2");
+    p.lay(&tag, &[same.clone(), u::SUMS.to_string(), format!("eravon-{here}.zkit")]);
+    {
+        let mut f = p.files.lock().unwrap_or_else(|e| e.into_inner());
+        f.insert(format!("/dl/{same}"), bytes.clone());
+        f.insert(format!("/dl/{}", u::SUMS), format!("{}  {same}\n", digest.trim_start_matches("0x")).into_bytes());
+    }
+    let cell = phone_update(&mut h, code);
+    assert_eq!(word(&cell, &["state"]), "newer", "an Android-only page of this same version is newer by its build: {cell:?}");
+    let cell = phone_step(&mut h, "fetch");
+    assert_eq!(word(&cell, &["state"]), "unverified", "{cell:?}");
+    drop(h);
+    let mut h = app::house::handset::boot(&start, Arc::new(|| {})).unwrap_or_else(|e| panic!("the phone engine boots again: {e}"));
+    let cell = phone_update(&mut h, code);
+    assert_eq!(word(&cell, &["state"]), "unverified", "victim: one whose Android-only update of the same version is dropped on restart: {cell:?}");
+    assert!(app::update_phone::packages_in(&machine).join(&same).exists(), "the same-version package survives the restart");
+    drop(h);
     u::set_source(None);
     let _ = std::fs::remove_dir_all(&root);
 }

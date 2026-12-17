@@ -132,6 +132,9 @@ impl Win {
     }
 
     pub(super) fn buyer_alerts_page(&mut self, ui: &mut egui::Ui) {
+        if self.messages_card(ui) {
+            return;
+        }
         let syncing = self.shell.house_in_flight(crate::task::Kind::Sync);
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
@@ -367,14 +370,13 @@ impl Win {
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let Some(x) = w.open_tx.as_ref().and_then(|h| w.tx(h)).cloned() else { return };
         let out = eravon_ui::sheet::show(ctx, eravon_ui::sheet::Spec::new("wl-tx", eravon_ui::metrics::MODAL_W), &mut (), |ui, _| {
-            let kind = crate::house::wallet::kind_words(lang, &x.kind);
-            let order = if x.order.is_empty() { "—".to_string() } else { eravon_literals::constants::order_number(x.chain, &x.order) };
-            eravon_ui::sheet::title(ui, &format!("{kind} · {order}"), "");
+            eravon_ui::sheet::title(ui, &crate::house::shown::wallet::tx_title(&x, lang), "");
             paint::text(ui, &eravon_orders::when::minute(x.at), eravon_ui::tokens::Type::Mono, c(C::Ink2));
-            let st = crate::house::shown::wallet::status_word(lang, &x.status);
-            let amt = crate::house::shown::wallet::tx_amount(w, &x, lang);
+            let (rows, mono) = crate::house::shown::wallet::tx_pairs(w, &x, lang);
+            let fee_word = t(crate::house::i18n::Key::WlFee);
             let fee = if x.fee.is_empty() { eravon_ui::layer::Amount::new(crate::house::shown::wallet::tx_fee(&x, lang), String::new()) } else { crate::house::gasusd::fee(x.chain, lang, &x.fee) };
-            kv::kv(ui, &[(&t(crate::house::i18n::Key::OrdersAmount), kv::Val::Text(amt)), (&t(crate::house::i18n::Key::WlFee), kv::Val::Amount(fee)), (&t(crate::house::i18n::Key::SetZkState), kv::Val::Text(st)), (&t(crate::house::i18n::Key::WlHash), kv::Val::Mono(x.hash.clone())), (&t(crate::house::i18n::Key::WlFrom), kv::Val::Mono(x.from.clone()))]);
+            let vals: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), if *k == fee_word { kv::Val::Amount(fee.clone()) } else { kv::Val::Text(v.clone()) })).chain(mono.iter().map(|(k, v)| (k.as_str(), kv::Val::Mono(v.clone())))).collect();
+            kv::kv(ui, &vals);
         }, |ui, _| {
             let close = key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked();
             if key::key(ui, &t(crate::house::i18n::Key::WlCopyHash), Role::Secondary, true).clicked() {

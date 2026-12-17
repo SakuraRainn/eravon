@@ -75,5 +75,5 @@ fn each_program_brings_its_own_key_and_a_deleted_row_ends_that_key_alone() {
     assert_eq!(named(&r), (1, "E_CREDENTIAL_SHAPE".to_string()), "an earlier version's record: {}", r.text);
     assert!(!credential.exists(), "removed");
     let r = write(&h, Some(&b));
-    assert_eq!((named(&r), r.get("downToken")), ((1, "E_V_DOWN".to_string()), "E_VAULT_LOCKED".to_string()), "nothing left to open: {}", r.text);
+    assert_eq!(named(&r), (1, "E_CREDENTIAL_MISSING".to_string()), "nothing left to open, said by the credential's own name: {}", r.text);
 }

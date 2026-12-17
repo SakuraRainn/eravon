@@ -78,7 +78,7 @@ impl Section {
             Section::Appearance => Key::SetAppearance,
             Section::Keys => Key::SetKeys,
             Section::Network => Key::SetNetwork,
-            Section::Notify => Key::NavAlerts,
+            Section::Notify => Key::SetSecMessages,
             Section::Data => Key::SetSecData,
             Section::House(o) => o.key(),
             Section::Cli => Key::SetCliGroup,

@@ -98,7 +98,11 @@ pub fn reopen_here(shell: &mut Shell, root: &std::path::Path) -> Result<crate::l
 pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::Mode, crate::fault::Fault> {
     let at = crate::home::landing(root)?;
     crate::home::may_open_at(&at)?;
+    shell.home_fresh = std::fs::read_dir(&at).map(|mut d| d.next().is_none()).unwrap_or(true);
     let Some((id, seat, left)) = seat_home_left(&at)? else { return open_home(shell, root) };
+    if shell.home_fresh {
+        eravon_vault::store::home_born(&at, seat)?;
+    }
     let was = follow(&id, seat, &left, &at, &at.display().to_string())?;
     match open_home_at(shell, &at.display().to_string(), true) {
         Ok(mode) => Ok(mode),
@@ -215,6 +219,10 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
     if let Some(f) = shell.lock.as_ref().and_then(crate::lock::mark_trouble) {
         shell.trouble(f);
     }
+    if mode.writable() {
+        super::chain::fill_log_indexes(shell);
+    }
+    shell.home_landed();
     if let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) {
         shell.tasks.spawn(Kind::Archive, move || crate::house::measure(&root));
     }
@@ -236,3 +244,59 @@ pub(super) fn now_secs() -> u64 {
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
+
+pub(super) fn migrate_start(shell: &Shell, to: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), crate::fault::Fault> {
+    match shell.lock.as_ref() {
+        None => {
+            return Err(crate::fault::Fault::known(
+                crate::fault::Known::NoHome,
+                crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail005).to_string()),
+            ))
+        }
+        Some(l) if !l.mode().writable() => {
+            return Err(crate::fault::Fault::known(
+                crate::fault::Known::ReadOnly,
+                crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&(l.holder()).to_string()])),
+            ))
+        }
+        Some(_) => {}
+    }
+    let target = crate::home::landing(to)?;
+    let Some(home) = shell.home.as_ref() else {
+        return Err(crate::fault::Fault::known(
+            crate::fault::Known::FileMissing,
+            crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail017).to_string()),
+        ));
+    };
+    crate::settings::outside_home(home.root(), &target)?;
+    Ok((home.root().to_path_buf(), target))
+}
+
+pub(super) fn migrate_begin(shell: &mut Shell, to: &str) -> Applied {
+    match migrate_start(shell, to) {
+        Ok((old, target)) => match shell.tasks.spawn(Kind::Migrate, move || copy_home(&old, &target)) {
+            Spawned::Started => {
+                shell.swapping = true;
+                Applied::Started(Kind::Migrate)
+            }
+            Spawned::InFlight => Applied::Refused(Kind::Migrate),
+        },
+        Err(f) => shell.trouble(f),
+    }
+}
+
+pub(super) fn copy_home(old: &std::path::Path, target: &std::path::Path) -> Result<crate::task::Done, crate::fault::Fault> {
+    let from = crate::home::Home::open(old)?;
+    let moved = crate::settings::migrate(&from, target)?;
+    Ok(crate::task::Done::Copied { old: old.to_path_buf(), root: moved.root().to_path_buf() })
+}
+
+pub fn migrate_landed(shell: &mut Shell, old: &std::path::Path, root: &std::path::Path) -> Result<String, crate::fault::Fault> {
+    let old = old.to_path_buf();
+    let moved = crate::home::Home::open(root)?;
+    crate::register::change_listed(|reg| Ok(crate::identity::rehome(reg, &old, moved.root())))?;
+    let at = moved.root().display().to_string();
+    open_home_at(shell, &at, true)?;
+    Ok(at)
+}
+

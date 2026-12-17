@@ -16,6 +16,7 @@ pub enum Fault {
     Arg(String),
     SentVoid { tx_hash: String, nonce: u64 },
     Unheard { tx_hash: String, why: String },
+    Refused { tx_hash: String, why: String },
     TxNotYet { tx_hash: String, waited: u64 },
     Named { name: &'static str, why: String },
     Group { stop: Box<Fault>, chains: Rows },
@@ -39,6 +40,7 @@ impl Fault {
             Fault::Arg(_) => "E_V_ARG",
             Fault::SentVoid { .. } => "E_V_SENT_VOID",
             Fault::Unheard { .. } => "E_UNREACHABLE",
+            Fault::Refused { .. } => SEND_REFUSED,
             Fault::TxNotYet { .. } => "E_TX_NOT_YET",
             Fault::Named { name, .. } => name,
         }
@@ -63,6 +65,7 @@ impl Fault {
             }
             Fault::SentVoid { tx_hash, nonce } => format!("本机先前直发的这一笔 {tx_hash}(nonce {nonce})没有节点持有、那一个 nonce 已被用掉,再也上不了链;这一次什么也没发,已记为作废,再跑同一条命令即重新发出"),
             Fault::Unheard { why, .. } | Fault::Named { why, .. } | Fault::Told { why, .. } => why.clone(),
+            Fault::Refused { tx_hash, why, .. } => format!("{tx_hash} 交给的每一家节点都拒了,没有一家收下:{why};改正之后(例如调高 --max-fee)再发"),
             Fault::TxNotYet { tx_hash, waited } => format!("{tx_hash} 发出去了,等了 {waited} 秒还没上块;别再发这一笔,再跑同一条命令即先按哈希问它"),
             Fault::Group { stop, .. } | Fault::Waits { stop, .. } => stop.detail(),
         }
@@ -72,8 +75,12 @@ impl Fault {
         use eravon_literals::json::Out;
         match self {
             Fault::Precheck { gate, .. } => vec![("gate", Out::S(gate.clone()))],
-            Fault::Down { layer, token, .. } => {
-                vec![("downToken", Out::S(token.clone())), ("layer", Out::S(layer.to_string()))]
+            Fault::Down { layer, token, why } => {
+                let mut v = vec![("downToken", Out::S(token.clone())), ("layer", Out::S(layer.to_string()))];
+                if let Some(eravon_chain::fault::Contract::Named(n)) = eravon_chain::fault::contract_said(why) {
+                    v.push(("contractError", Out::S(n.to_string())));
+                }
+                v
             }
             Fault::Rule { rule, .. } => vec![
                 ("downToken", Out::S(RULE_TOKEN.to_string())),
@@ -85,7 +92,7 @@ impl Fault {
             }
             Fault::Reverted { tx_hash } | Fault::Unconfirmed { tx_hash, .. } => vec![("txHash", Out::S(tx_hash.clone()))],
             Fault::SentVoid { tx_hash, nonce } => vec![("nonce", Out::N(*nonce)), ("txHash", Out::S(tx_hash.clone()))],
-            Fault::Unheard { tx_hash, .. } => vec![("tx", Out::S(tx_hash.clone()))],
+            Fault::Unheard { tx_hash, .. } | Fault::Refused { tx_hash, .. } => vec![("tx", Out::S(tx_hash.clone()))],
             Fault::TxNotYet { tx_hash, waited } => vec![("count", Out::N(*waited)), ("tx", Out::S(tx_hash.clone()))],
             Fault::Group { stop, chains } => {
                 let mut m: Vec<(&'static str, Out)> = stop.extra().into_iter().filter(|(k, _)| *k != "chains").collect();
@@ -111,6 +118,8 @@ impl Fault {
 }
 
 pub type R<T> = Result<T, Fault>;
+
+pub const SEND_REFUSED: &str = eravon_watch::send::SEND_REFUSED;
 
 #[derive(Clone, Debug)]
 pub struct Rows(pub Vec<eravon_literals::json::Out>);

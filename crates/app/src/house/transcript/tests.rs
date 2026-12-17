@@ -239,3 +239,17 @@ fn a_figure_is_never_broken_between_its_digits_and_a_sha256_prints_bare_on_one_l
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_transcript_is_written_from_the_faces_the_program_carries_with_no_font_installed() {
+    for f in super::pdf::Face::ALL {
+        assert!(eravon_ui::fonts::embedded(f.file()).is_some(), "victim: one running the headless command line on a server with no font installed, whose PDF verb would fail: {}", f.file());
+    }
+    let root = scratch("no-fonts");
+    let dir = root.join("dossier-494dac978063fdd6-1790000000");
+    copy_dir(&corpus("d001_ok_ruled"), &dir);
+    let made = super::dossier(dir.to_str().expect("utf8"), &facts(Lang::Zh, None));
+    let pdf = made.pdf.expect("pdf tried").expect("pdf written from the carried faces alone");
+    assert!(std::fs::read(&pdf).expect("pdf").starts_with(b"%PDF-"));
+    let _ = std::fs::remove_dir_all(&root);
+}

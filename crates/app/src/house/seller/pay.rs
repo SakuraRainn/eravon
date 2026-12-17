@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug)]
 pub struct Pay {
+    pub key: String,
     pub ways: Result<Ways, Said>,
     pub fund: String,
     pub open_window: String,
@@ -21,9 +22,13 @@ impl Pay {
             Ok(w) => (w.kept.clone(), w.open_window.to_string(), w.auto_open.to_string(), w.buyer_may_open.to_string()),
             Err(_) => Default::default(),
         };
-        let mut p = Pay { ways, fund, open_window, auto_open, buyer_may_open, said: None, payout: String::new(), payout_own: false, own_shown: false, fresh: true };
+        let mut p = Pay { key: addr.to_ascii_lowercase(), ways, fund, open_window, auto_open, buyer_may_open, said: None, payout: String::new(), payout_own: false, own_shown: false, fresh: true };
         p.reread_payout(data, addr);
         p
+    }
+
+    pub fn held_for(&self, addr: &str) -> bool {
+        self.key.eq_ignore_ascii_case(addr)
     }
 
     pub fn reread_payout(&mut self, data: &str, addr: &str) {
@@ -39,13 +44,13 @@ impl Pay {
                 "" => Ok(None),
                 "true" => Ok(Some(true)),
                 "false" => Ok(Some(false)),
-                other => Err(Said::bad("E_APP_SWITCH", format!("{k} 只收 true 或 false,给的是 {other:?}"))),
+                other => Err(Said::bad("E_APP_SWITCH", crate::fill!(crate::house::i18n::Key::AppSwitchBad; k.to_string(), other.to_string()))),
             }
         };
         let edit = (|| -> Result<eravon_payways::ways::Edit, Said> {
             let open_window = match self.open_window.trim() {
                 "" => None,
-                n => Some(n.parse::<u64>().map_err(|_| Said::bad("E_PAYWAYS_OPEN_WINDOW", format!("开案期限要是秒数,给的是 {n:?}")))?),
+                n => Some(n.parse::<u64>().map_err(|_| Said::bad("E_PAYWAYS_OPEN_WINDOW", crate::fill!(crate::house::i18n::Key::OpenWindowBad; n.to_string())))?),
             };
             Ok(eravon_payways::ways::Edit {
                 auto_open: switch(&self.auto_open, "open-auto")?,

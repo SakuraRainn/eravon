@@ -34,11 +34,11 @@ fn skip(sh: &mut Shell, a: &Act) -> Said {
 fn network(sh: &mut Shell, a: &Act) -> Said {
     use eravon_vault::chains::Ground;
     let test = a.opt("test").is_some_and(|v| v == "on");
-    let asked = match a.opt("chain").filter(|_| !test) {
+    let asked = match a.opt("chain") {
         Some(c) => Some(c.trim().parse::<u64>().map_err(|_| format!("链号不是整数:{c}"))?),
         None => None,
     };
-    let born = eravon_cli::home::birth_ground(asked);
+    let born = eravon_cli::home::landing_of(&sh.desk.data, None, asked, Some(test)).map(|l| l.ground);
     let ground = born.clone().unwrap_or(Ground::Factory);
     let made = match born {
         Err((name, why)) => Err(crate::house::seller::Said::bad(name, why)),
@@ -70,14 +70,14 @@ fn network(sh: &mut Shell, a: &Act) -> Said {
     if let Some(f) = sh.desk.first.as_mut() {
         f.said = None;
     }
-    sh.endpoints_landed();
-    sh.chains_moved();
     let on = match ground {
         Ground::Factory => eravon_vault::chains::factory_ids(test).iter().map(u64::to_string).collect::<Vec<_>>().join(","),
         Ground::On(chain) => chain.to_string(),
     };
     let say = format!("网络 · {on}{}", if test { " · test" } else { "" });
     sh.desk.tr.push(a.step, crate::house::mark::FEATURE, say.clone());
+    sh.endpoints_landed();
+    sh.chains_moved();
     sh.desk.flush();
     Ok(say)
 }

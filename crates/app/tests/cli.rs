@@ -318,7 +318,7 @@ fn every_flag_a_verb_asks_for_lives_in_the_flag_table() {
 #[test]
 fn the_verbs_are_counted_and_each_one_answers() {
     let names = eravon_cli::verbs::VERBS;
-    assert_eq!(names.len(), 244);
+    assert_eq!(names.len(), 290);
     let text = src("verbs_own.rs");
     for v in names {
         assert!(text.contains(&format!("\"{v}\" =>")), "{v} 没有分发的落点");

@@ -1,4 +1,3 @@
-use eravon_store::settings::FlowClaim;
 use crate::house::action::Action as Step;
 use crate::house::i18n::{filln_in, get, Key, Lang};
 use crate::house::seller::Said;
@@ -22,7 +21,7 @@ pub enum Why {
     NoBridge(u64),
     InFlight,
     NoLane,
-    Later,
+    Usdt0,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,9 +90,12 @@ pub fn spender_of(coin: Option<&str>, from: u64, to: u64) -> Option<&'static str
 }
 
 pub fn lane_why(home: &[u64], flows: Option<&Flows>, coin: Option<&str>, from: u64, to: u64) -> Option<Why> {
+    if eravon_wallet::withdraw::goes_back(coin, from, to) {
+        return withdraw_why(home, coin, to);
+    }
     let Some(l) = k7::lane(coin, from, to) else { return Some(Why::NoLane) };
-    if l.way == k7::Way::Later {
-        return Some(Why::Later);
+    if l.way == k7::Way::Withdraw {
+        return withdraw_why(home, coin, to);
     }
     if !home.contains(&to) {
         return Some(Why::AddTo(to));
@@ -111,20 +113,49 @@ pub fn lane_why(home: &[u64], flows: Option<&Flows>, coin: Option<&str>, from: u
 }
 
 
+fn withdraw_why(home: &[u64], coin: Option<&str>, to: u64) -> Option<Why> {
+    match coin {
+        Some(c) if c.eq_ignore_ascii_case(k7::OP_USDT0) => return Some(Why::Usdt0),
+        Some(c) if !c.eq_ignore_ascii_case(k7::OP_OLD_USDT) => return Some(Why::NoLane),
+        _ => {}
+    }
+    (!home.contains(&to)).then_some(Why::AddTo(to))
+}
+
 pub fn bridge_from(home: &[u64], flows: Option<&Flows>, coin: Option<&str>, from: u64, to: u64) -> Bridge {
     Bridge { from, to, coin: coin.map(str::to_ascii_lowercase), why: lane_why(home, flows, coin, from, to) }
 }
 
 pub fn eth_targets(home: &[u64], from: u64) -> Vec<u64> {
-    crate::ethbridge::targets(home, from)
+    let mut v = crate::ethbridge::targets(home, from);
+    v.extend(eravon_literals::ethbridge::withdraw_targets(from).into_iter().filter(|t| home.contains(t)));
+    v
 }
 
 pub fn to_word(home: &[u64], from: u64) -> Key {
-    if crate::ethbridge::to_op_only(home, from) { Key::FlowToOp } else { Key::FlowToL2 }
+    if !eravon_literals::ethbridge::withdraw_targets(from).is_empty() {
+        Key::WdToMain
+    } else if crate::ethbridge::to_op_only(home, from) {
+        Key::FlowToOp
+    } else {
+        Key::FlowToL2
+    }
+}
+
+pub fn sheet_key(home: &[u64], from: u64) -> Key {
+    if to_word(home, from) == Key::WdToMain { Key::WdKey } else { Key::FlowDepositKey }
+}
+
+pub fn sheet_foot(home: &[u64], from: u64) -> Option<Key> {
+    (to_word(home, from) == Key::WdToMain).then_some(Key::WdFoot)
 }
 
 pub fn sheet_title(home: &[u64], from: u64) -> Key {
-    if to_word(home, from) == Key::FlowToOp { Key::FlowSheetTitle } else { Key::FlowSheetTitleL2 }
+    match to_word(home, from) {
+        Key::WdToMain => Key::WdSheetTitle,
+        Key::FlowToOp => Key::FlowSheetTitle,
+        _ => Key::FlowSheetTitleL2,
+    }
 }
 
 pub fn eth_to(home: &[u64], from: u64) -> Option<u64> {
@@ -165,7 +196,7 @@ pub fn why_words_in(lang: Lang, w: &Why, coin: Option<&str>) -> String {
         Why::InFlight if coin.is_some() => get(lang, Key::XInFlight).0,
         Why::InFlight => get(lang, Key::FlowInFlight).0,
         Why::NoLane => get(lang, Key::XNoLane).0,
-        Why::Later => get(lang, Key::XLater).0,
+        Why::Usdt0 => get(lang, Key::ErrEFLOWUSDT0).0,
     }
 }
 
@@ -179,7 +210,7 @@ pub fn why_word(w: &Why) -> &'static str {
         Why::NoBridge(_) => "no-bridge",
         Why::InFlight => "in-flight",
         Why::NoLane => "no-lane",
-        Why::Later => "later",
+        Why::Usdt0 => "usdt0",
     }
 }
 
@@ -187,7 +218,8 @@ pub fn refusal_of(w: &Why) -> &'static str {
     match w {
         Why::AddTo(_) | Why::NoBridge(_) => eravon_wallet::send::E_FLOW_NO_BRIDGE,
         Why::InFlight => eravon_wallet::send::E_FLOW_IN_FLIGHT,
-        Why::NoLane | Why::Later => eravon_wallet::cross::E_FLOW_NO_LANE,
+        Why::NoLane => eravon_wallet::cross::E_FLOW_NO_LANE,
+        Why::Usdt0 => eravon_wallet::withdraw::E_FLOW_USDT0,
     }
 }
 
@@ -210,20 +242,37 @@ pub fn cross_key_why(sh: &crate::shell::Shell, lang: Lang) -> Option<String> {
     Some(get(lang, if sh.settings.test_mode() { Key::XTestMode } else { Key::XOneChain }).0)
 }
 
-pub fn sheet_rows(lang: Lang, from: u64, to: u64) -> Vec<(String, String)> {
+pub fn sheet_rows(lang: Lang, from: u64, to: u64, wait: Option<u64>) -> Vec<(String, String)> {
+    crate::ethbridge::sheet(from, to).into_iter().map(|r| sheet_row(lang, r, wait)).collect()
+}
+
+pub struct WithdrawSheet {
+    pub rows: Vec<(String, String)>,
+    pub key: Key,
+    pub foot: Key,
+}
+
+pub fn withdraw_sheet(lang: Lang, from: u64, to: u64, dry: Option<&crate::house::wallet::BridgeDry>) -> Option<WithdrawSheet> {
+    use crate::ethbridge::SheetRow;
+    eravon_literals::ethbridge::withdraw_lane(from, to)?;
+    let wait = dry.and_then(|d| d.wait);
+    let rows = crate::ethbridge::sheet(from, to).into_iter().filter(|r| !matches!(r, SheetRow::From(_) | SheetRow::To(_))).map(|r| sheet_row(lang, r, wait)).chain(l1_row(lang, to, dry)).collect();
+    Some(WithdrawSheet { rows, key: Key::WdKey, foot: Key::WdFoot })
+}
+
+fn sheet_row(lang: Lang, r: crate::ethbridge::SheetRow, wait: Option<u64>) -> (String, String) {
     use crate::ethbridge::SheetRow;
     let t = |k: Key| get(lang, k).0;
     let name = |c: u64| crate::house::coin::chain_name_in(lang, c, None);
-    crate::ethbridge::sheet(from, to)
-        .into_iter()
-        .map(|r| match r {
-            SheetRow::From(c) => (t(Key::FlowFrom), name(c)),
-            SheetRow::To(c) => (t(Key::FlowTo), name(c)),
-            SheetRow::Route(c) => (t(Key::FlowRoute), filln_in(lang, Key::FlowRouteOf, &[&eravon_literals::constants::order_prefix(c)])),
-            SheetRow::Arrive { arb } => (t(Key::FlowArrive), t(if arb { Key::FlowArriveArb } else { Key::FlowArriveOp })),
-            SheetRow::Txs(c) => (t(Key::FlowTxs), filln_in(lang, Key::FlowTxsOne, &[&name(c)])),
-        })
-        .collect()
+    match r {
+        SheetRow::From(c) => (t(Key::FlowFrom), name(c)),
+        SheetRow::To(c) => (t(Key::FlowTo), name(c)),
+        SheetRow::Route(c) => (t(Key::FlowRoute), filln_in(lang, Key::FlowRouteOf, &[&eravon_literals::constants::order_prefix(c)])),
+        SheetRow::Arrive { arb } => (t(Key::FlowArrive), t(if arb { Key::FlowArriveArb } else { Key::FlowArriveOp })),
+        SheetRow::Txs(c) => (t(Key::FlowTxs), filln_in(lang, Key::FlowTxsOne, &[&name(c)])),
+        SheetRow::Wait => (t(Key::FlowArrive), wait.map_or_else(|| t(Key::WdProvenWhy), |s| filln_in(lang, Key::WdArriveDays, &[&s.div_ceil(86_400).to_string()]))),
+        SheetRow::TwoMore(c) => (t(Key::FlowTxs), filln_in(lang, Key::WdTxs, &[&name(c)])),
+    }
 }
 
 pub fn sheet_out(sh: &crate::shell::Shell, lang: Lang, from: u64) -> Out {
@@ -240,13 +289,19 @@ pub fn sheet_out(sh: &crate::shell::Shell, lang: Lang, from: u64) -> Out {
     let busy = sh.key_busy(crate::task::Kind::Wallet, Step::FlowDeposit);
     let w = sh.desk.sh.wallet.as_ref();
     let dry = w.and_then(|w| w.bridge.as_ref()).filter(|(k, _, _)| *k == form.key()).map(|(_, _, d)| d);
-    let mut rows: Vec<Out> = sheet_rows(lang, b.from, b.to).into_iter().map(|(k, v)| Out::A(vec![Out::S(k), Out::S(v)])).collect();
-    let mut m = vec![("amount", Out::S(form.amount.clone())), ("busy", Out::B(busy)), ("from", Out::N(b.from)), ("targets", Out::A(targets)), ("title", Out::S(get(lang, sheet_title(&home, from)).0)), ("to", Out::N(b.to))];
+    let mut rows: Vec<Out> = sheet_rows(lang, b.from, b.to, dry.and_then(|d| d.as_ref().ok()).and_then(|d| d.wait)).into_iter().chain(l1_row(lang, b.to, dry.and_then(|d| d.as_ref().ok()))).map(|(k, v)| Out::A(vec![Out::S(k), Out::S(v)])).collect();
+    let mut m = vec![("amount", Out::S(form.amount.clone())), ("busy", Out::B(busy)), ("foot", sheet_foot(&home, from).map_or(Out::Null, |k| Out::S(get(lang, k).0))), ("from", Out::N(b.from)), ("key", Out::S(get(lang, sheet_key(&home, from)).0)), ("targets", Out::A(targets)), ("title", Out::S(get(lang, sheet_title(&home, from)).0)), ("to", Out::N(b.to))];
     match dry {
         Some(Ok(d)) => {
-            rows.push(Out::A(vec![Out::S(get(lang, Key::WlFee).0), Out::S(crate::house::coin::native_shown(from, lang, &d.fee))]));
-            m.push(("all", Out::S(eravon_literals::units::units_text(&d.available, k7::NATIVE_DECIMALS, false))));
-            m.push(("have", Out::S(format!("{} {}", get(lang, Key::WlHave).0, crate::house::coin::native_shown(from, lang, &d.balance)))));
+            if !d.fee.is_empty() {
+                rows.push(Out::A(vec![Out::S(get(lang, Key::WlFee).0), Out::S(crate::house::coin::native_shown(from, lang, &d.fee))]));
+            }
+            if !d.available.is_empty() {
+                m.push(("all", Out::S(eravon_literals::units::units_text(&d.available, k7::NATIVE_DECIMALS, false))));
+            }
+            if !d.balance.is_empty() {
+                m.push(("have", Out::S(format!("{} {}", get(lang, Key::WlHave).0, crate::house::coin::native_shown(from, lang, &d.balance)))));
+            }
         }
         Some(Err(e)) => m.push(("dryBad", Out::S(crate::house::refusal::line(lang, &e.name, &e.detail)))),
         None => {}
@@ -254,9 +309,22 @@ pub fn sheet_out(sh: &crate::shell::Shell, lang: Lang, from: u64) -> Out {
     if let Some(s) = w.and_then(|w| w.said.as_ref()) {
         m.push(("said", Out::O(vec![("bad", Out::B(s.tone != crate::house::seller::Tone::Ok)), ("head", Out::S(crate::house::refusal::line(lang, &s.name, &s.detail)))])));
     }
+    let refused = dry.and_then(|d| d.as_ref().err()).map(|e| e.name.as_str()).into_iter().chain(w.and_then(|w| w.said.as_ref()).map(|s| s.name.as_str()));
+    m.push(("ethWay", l1_way(sh, lang, b.to, refused).map_or(Out::Null, |v| eth_way_out(v.chain, &v))));
     m.push(("rows", Out::A(rows)));
     m.sort_by(|a, b| a.0.cmp(b.0));
     Out::O(m)
+}
+
+pub fn l1_way<'a>(sh: &crate::shell::Shell, lang: Lang, to: u64, mut refused: impl Iterator<Item = &'a str>) -> Option<EthWayView> {
+    refused.any(|n| n == eravon_wallet::withdraw::E_FLOW_L1_SHORT).then(|| eth_way_view(sh, lang, to)).flatten()
+}
+
+pub fn l1_row(lang: Lang, to: u64, dry: Option<&crate::house::wallet::BridgeDry>) -> Option<(String, String)> {
+    let d = dry?;
+    let (have, need) = (d.l1_have.as_ref()?, d.l1_need.as_ref()?);
+    let coin = |v: &str| crate::house::coin::native_shown(to, lang, v);
+    Some((filln_in(lang, Key::WdL1, &[&crate::house::coin::chain_name_in(lang, to, None)]), filln_in(lang, Key::WdL1Value, &[&coin(have), &coin(need)])))
 }
 
 pub fn target_sub(sh: &crate::shell::Shell, lang: Lang, chain: u64) -> String {
@@ -316,14 +384,24 @@ fn head_of(lang: Lang, r: &wf::Row) -> String {
     head_for(lang, &r.flow)
 }
 
-pub fn watch_of(lang: Lang, f: &eravon_store::settings::Flow, who: Option<&str>) -> Option<crate::house::lookout::FlowWatch> {
-    let at = f.ring_at()?;
+pub fn watch_of(lang: Lang, f: &eravon_store::settings::Flow, who: Option<&str>) -> Vec<crate::house::lookout::FlowWatch> {
     let head = head_for(lang, f);
     let title = match who {
         Some(w) => format!("{w} \u{b7} {head}"),
         None => head,
     };
-    Some(crate::house::lookout::FlowWatch { id: eravon_home::notes::claim_key(&f.id), at, title, rung: false })
+    wf::rings(f)
+        .into_iter()
+        .map(|r| crate::house::lookout::FlowWatch { id: eravon_home::notes::claim_key(&f.id, r.step), at: r.at, title: title.clone(), rung: false, say: (r.soon != Key::NoteClaimSoon).then(|| get(lang, r.soon).0) })
+        .collect()
+}
+
+pub fn claims_of(lang: Lang, flows: &[eravon_store::settings::Flow], now: u64) -> Vec<eravon_home::notes::Note> {
+    let due = flows
+        .iter()
+        .flat_map(|f| wf::rings(f).into_iter().filter(move |r| r.firm && r.at <= now).map(move |r| eravon_home::notes::Due { flow: f.id.clone(), step: r.step.to_string(), say: filln_in(lang, r.say, &[&head_for(lang, f)]) }))
+        .collect();
+    eravon_home::notes::claims(due)
 }
 
 pub struct OtherDue {
@@ -334,7 +412,7 @@ pub struct OtherDue {
 }
 
 pub fn others_due_of(theirs: &[eravon_store::settings::Flow], at: u64) -> u64 {
-    theirs.iter().filter(|f| f.ring_at().is_some_and(|t| t <= at)).count() as u64
+    theirs.iter().flat_map(wf::rings).filter(|r| r.at <= at).count() as u64
 }
 
 pub fn others_due(s: &eravon_vault::session::Session, data: &str, me: &str, seat: eravon_store::vault::Seat, at: u64, lang: Lang) -> Vec<OtherDue> {
@@ -346,7 +424,7 @@ pub fn others_due(s: &eravon_vault::session::Session, data: &str, me: &str, seat
             let name = if i.label.is_empty() { eravon_orders::table::short(&i.address) } else { i.label.clone() };
             let theirs = eravon_wallet::flows::read(data, &i.address).unwrap_or_default();
             let due = others_due_of(&theirs, at);
-            let watch = theirs.iter().filter_map(|f| watch_of(lang, f, Some(&name))).collect();
+            let watch = theirs.iter().flat_map(|f| watch_of(lang, f, Some(&name))).collect();
             OtherDue { id: i.id.clone(), name, due, watch }
         })
         .collect()
@@ -356,19 +434,20 @@ pub fn half_on(sh: &crate::shell::Shell, lang: Lang, chain: u64, coin: Option<&s
     let me = sh.desk.addr.clone();
     let flows = sh.desk.sh.flows.as_ref()?;
     let paid = coin.unwrap_or(k7::FLOW_COIN_NATIVE);
-    flows.wallet(&me).into_iter().find(|r| r.state == wf::State::Approved && r.flow.from == chain && (r.flow.kind == k7::FLOW_SWAP) == swap && r.flow.coin.eq_ignore_ascii_case(paid)).map(|r| get(lang, wf::half_key(&r.flow.kind)).0)
+    flows.wallet(&me).into_iter().find(|r| r.state == wf::State::Approved && r.flow.from == chain && (k7::FlowKind::of(&r.flow.kind) == Some(k7::FlowKind::Swap)) == swap && r.flow.coin.eq_ignore_ascii_case(paid)).map(|r| get(lang, wf::half_key(&r.flow.kind)).0)
 }
 
 pub fn head_for(lang: Lang, f: &eravon_store::settings::Flow) -> String {
     let to = crate::house::coin::chain_name_in(lang, f.to, None);
     let amount = amount_of(lang, f);
-    if f.kind == k7::FLOW_CCTP {
-        return filln_in(lang, Key::FlowCrossHead, &[&coin_name(lang, f), &to, &amount]);
+    match k7::FlowKind::of(&f.kind) {
+        Some(k7::FlowKind::Cctp) => filln_in(lang, Key::FlowCrossHead, &[&coin_name(lang, f), &to, &amount]),
+        Some(k7::FlowKind::TokenDeposit) => filln_in(lang, Key::FlowTokenHead, &[&coin_name(lang, f), &to, &amount]),
+        Some(k7::FlowKind::EthDeposit | k7::FlowKind::Swap) => filln_in(lang, Key::FlowDepositHead, &[&amount, &to]),
+        Some(k7::FlowKind::Gasless) => filln_in(lang, Key::GlHead, &[&amount]),
+        Some(k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw) => filln_in(lang, Key::FlowCrossHead, &[&coin_name(lang, f), &to, &amount]),
+        None => filln_in(lang, Key::FlowUnknownHead, &[&amount]),
     }
-    if f.kind == k7::FLOW_TOKEN_DEPOSIT {
-        return filln_in(lang, Key::FlowTokenHead, &[&coin_name(lang, f), &to, &amount]);
-    }
-    filln_in(lang, Key::FlowDepositHead, &[&amount, &to])
 }
 
 fn claim_gas(sh: &crate::shell::Shell, chain: u64) -> Option<bool> {
@@ -380,8 +459,11 @@ fn claim_gas(sh: &crate::shell::Shell, chain: u64) -> Option<bool> {
 pub fn row_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
     use wf::State as S;
     let f = &r.flow;
-    if f.kind == k7::FLOW_SWAP {
-        return swap_view(sh, lang, r);
+    match k7::FlowKind::of(&f.kind) {
+        Some(k7::FlowKind::Swap) => return swap_view(sh, lang, r),
+        Some(k7::FlowKind::Gasless) => return gasless_view(sh, lang, r),
+        Some(k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw) => return withdraw_view(sh, lang, r),
+        Some(k7::FlowKind::EthDeposit | k7::FlowKind::TokenDeposit | k7::FlowKind::Cctp) | None => {}
     }
     let t = |k: Key| get(lang, k).0;
     let to = crate::house::coin::chain_name_in(lang, f.to, None);
@@ -458,6 +540,7 @@ pub fn row_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
             claim_key(Some((eravon_wallet::cross::E_FLOW_NOT_YET, t(Key::FlowClaimingWhy))), &mut keys, true, &mut told);
             (t(Key::FlowClaiming), "busy")
         }
+        (S::Unknown | S::Unsubmitted | S::Open | S::Unconfirmed | S::Filled | S::Expired | S::CancelAsked | S::AwaitGame | S::Provable | S::Proven | S::Reprove | S::Finalizable, _) => (t(Key::OrdersSentAny), "busy"),
         (S::Claimable | S::ClaimFailed, _) => {
             if claim_gas(sh, f.to) == Some(false) {
                 keys.push(KeyView { act: "to-net", word: t(Key::FlowToNet), step: Step::Page, args: vec![("to", crate::house::seam::PAGE_SETTINGS.into())], primary: false, why: None });
@@ -475,6 +558,91 @@ pub fn row_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
     }
     let why_line = why_line(&keys, &told);
     RowView { id: f.id.clone(), chain: f.from, token: wf::coin_of(f).unwrap_or_default().to_string(), head: head_of(lang, r), sub, mark, keys, claim, why_line }
+}
+
+fn gasless_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
+    use wf::State as S;
+    let f = &r.flow;
+    let t = |k: Key| get(lang, k).0;
+    let busy = sh.act_in_flight(crate::task::Kind::Wallet, Step::FlowNext) || sh.act_in_flight(crate::task::Kind::Wallet, Step::WlSwapCancel);
+    let gate = sh.write_why(crate::house::shell::Write::Chain(f.from)).or_else(|| busy.then(String::new));
+    let cancel = || KeyView { act: "cancel", word: t(Key::BoActCancel), step: Step::WlSwapCancel, args: vec![("flow", f.id.clone()), ("send", "true".into())], primary: false, why: gate.clone() };
+    let resubmit = || KeyView { act: "next", word: t(Key::GlResubmit), step: Step::FlowNext, args: vec![("flow", f.id.clone()), ("send", "true".into())], primary: true, why: gate.clone() };
+    let until = f.kept(eravon_wallet::gasless::KEEP_VALID_TO).and_then(|x| x.parse::<u64>().ok()).map(eravon_orders::when::short).unwrap_or_default();
+    let bought = f.kept(eravon_wallet::gasless::KEEP_BOUGHT).map(|b| eravon_literals::units::pair(b, Some(k7::NATIVE_DECIMALS), Some("ETH"), crate::house::coin::words(lang)).0).unwrap_or_default();
+    let mut keys = Vec::new();
+    let (sub, mark) = match (&r.state, &r.unread) {
+        (S::Unsubmitted, _) => {
+            keys.push(cancel());
+            keys.push(resubmit());
+            (t(Key::GlUnsubmitted), "warn")
+        }
+        (_, Some((n, d))) => (crate::house::refusal::line(lang, n, d), "warn"),
+        (S::Open, _) => {
+            keys.push(cancel());
+            (filln_in(lang, Key::GlOpen, &[&until]), "busy")
+        }
+        (S::Unconfirmed, _) => (t(Key::GlUnconfirmed), "busy"),
+        (S::Filled, _) => (filln_in(lang, Key::GlFilled, &[&bought]), "ok"),
+        (S::Expired, _) => (t(Key::GlExpired), "warn"),
+        (S::CancelAsked, _) => (filln_in(lang, Key::GlCancelled, &[&until]), "busy"),
+        _ => (t(Key::OrdersSentAny), "busy"),
+    };
+    let why_line = why_line(&keys, &[]);
+    RowView { id: f.id.clone(), chain: f.from, token: wf::coin_of(f).unwrap_or_default().to_string(), head: head_of(lang, r), sub, mark, keys, claim: None, why_line }
+}
+
+fn withdraw_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
+    use wf::State as S;
+    let f = &r.flow;
+    let t = |k: Key| get(lang, k).0;
+    let busy = sh.act_in_flight(crate::task::Kind::Wallet, Step::FlowNext);
+    let unheld = sh.desk.sh.flows.as_ref().is_some_and(|x| x.unheld.iter().any(|k| k.eq_ignore_ascii_case(&f.key)));
+    let gate = if unheld { Some(filln_in(lang, Key::FlowNotHeld, &[&crate::house::shown::figure::short(&f.key)])) } else { sh.send_why(f.to).or_else(|| busy.then(String::new)) };
+    let key = |word: Key, primary: bool, why: Option<String>| KeyView { act: "next", word: t(word), step: Step::FlowNext, args: vec![("flow", f.id.clone()), ("send", "true".into())], primary, why };
+    let explorer = KeyView { act: "explorer", word: t(Key::OrdersExplorer), step: Step::UrlOpen, args: vec![("k", crate::house::opens::FLOW_EXPLORER.into()), ("a", f.id.clone())], primary: false, why: None };
+    let when = f.next_at.map(eravon_orders::when::short).unwrap_or_default();
+    let mut keys = Vec::new();
+    let no_gas = claim_gas(sh, f.to) == Some(false);
+    let (sub, mark) = match (&r.state, &r.unread) {
+        (_, Some((n, d))) => (crate::house::refusal::line(lang, n, d), "warn"),
+        (S::Signing, _) => (t(Key::FlowSigning), "busy"),
+        (S::Sent, _) | (S::ClaimSent, _) => (t(Key::OrdersSentAny), "busy"),
+        (S::Failed, _) => (filln_in(lang, Key::FlowFailed, &[&crate::house::coin::chain_name_in(lang, f.from, None)]), "warn"),
+        (S::AwaitGame, _) => {
+            keys.push(key(Key::WdProveKey, false, Some(t(Key::WdAwaitWhy))));
+            (t(Key::WdAwait), "busy")
+        }
+        (S::Provable | S::Reprove, _) if no_gas => {
+            keys.push(KeyView { act: "to-net", word: t(Key::FlowToNet), step: Step::Page, args: vec![("to", crate::house::seam::PAGE_SETTINGS.into())], primary: false, why: None });
+            keys.push(key(if r.state == S::Reprove { Key::WdReproveKey } else { Key::WdProveKey }, true, Some(filln_in(lang, Key::FlowNoGasWhy, &[&crate::house::coin::chain_name_in(lang, f.to, None)]))));
+            (filln_in(lang, Key::FlowNoGas, &[&crate::house::coin::chain_name_in(lang, f.to, None)]), "warn")
+        }
+        (S::Provable, _) => {
+            keys.push(key(Key::WdProveKey, true, gate.clone()));
+            (t(Key::WdProvable), "ok")
+        }
+        (S::Reprove, _) => {
+            keys.push(key(Key::WdReproveKey, true, gate.clone()));
+            (t(Key::WdReprove), "warn")
+        }
+        (S::Proven, _) => {
+            keys.push(key(Key::FlowClaim, false, Some(t(Key::WdProvenWhy))));
+            (filln_in(lang, Key::WdProven, &[&when]), "busy")
+        }
+        (S::Finalizable, _) => {
+            keys.push(key(Key::FlowClaim, true, gate.clone()));
+            (t(Key::WdReady), "ok")
+        }
+        _ => {
+            if r.explorer.is_some() {
+                keys.push(explorer);
+            }
+            (t(Key::OrdersSentAny), "busy")
+        }
+    };
+    let why_line = why_line(&keys, &[]);
+    RowView { id: f.id.clone(), chain: f.from, token: wf::coin_of(f).unwrap_or_default().to_string(), head: head_of(lang, r), sub, mark, keys, claim: None, why_line }
 }
 
 fn swap_view(sh: &crate::shell::Shell, lang: Lang, r: &wf::Row) -> RowView {
@@ -562,23 +730,6 @@ pub fn view_out(v: &RowView) -> Out {
     ])
 }
 
-pub fn row_words(r: &wf::Row) -> (String, String) {
-    let lang = crate::lang::lang();
-    let f = &r.flow;
-    let to = crate::house::coin::chain_name_in(lang, f.to, None);
-    let sub = match (&r.state, &r.unread) {
-        (_, Some((n, d))) => format!("{n} · {d}"),
-        (wf::State::Signing, _) => get(lang, Key::FlowSigning).0,
-        (wf::State::Sent, _) => get(lang, Key::OrdersSentAny).0,
-        (wf::State::Arriving, _) if f.kind == k7::FLOW_ETH_DEPOSIT => get(lang, if crate::ethbridge::arb(f.from, f.to) { Key::FlowSentArb } else { Key::FlowSentOp }).0,
-        (wf::State::Arriving, _) => filln_in(lang, Key::FlowArriving, &[&to]),
-        (wf::State::Late, _) => get(lang, Key::FlowLate).0,
-        (wf::State::Lost, _) => get(lang, Key::LostHead).0,
-        (wf::State::Unfinished, _) => filln_in(lang, Key::FlowUnfinished, &[&to]),
-        _ => filln_in(lang, Key::FlowFailed, &[&to]),
-    };
-    (head_of(lang, r), sub)
-}
 
 pub fn wires(data: String, me: String) -> impl Fn(u64) -> Result<eravon_cli::shared::Wire, String> {
     move |chain| crate::house::orders::wire_on(&data, &me, chain).map_err(|e| format!("{}:{}", e.name, e.detail))
@@ -605,8 +756,7 @@ pub fn codes(data: &str, me: &str, home: &[u64]) -> Vec<(u64, String, bool)> {
 }
 
 pub fn find_from(sh: &crate::shell::Shell) -> Option<u64> {
-    let wallet = eravon_vault::chains::wallet_chains(&sh.settings);
-    wallet.first().copied()
+    sh.settings.chains.iter().map(|c| c.chain_id).find(|c| eravon_literals::ethbridge::LANES.iter().any(|l| l.to == *c))
 }
 
 pub fn load(data: &str, me: &str, scan: bool, read_codes: bool, now: u64, from: Option<Flows>) -> Flows {
@@ -643,6 +793,7 @@ pub fn load_finding(data: &str, me: &str, scan: bool, read_codes: bool, now: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eravon_store::settings::FlowClaim;
 
     const USDT_MAIN: &str = "0xdac17f958d2ee523a2206206994597c13d831ec7";
     const USDT_OP: &str = "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58";
@@ -659,7 +810,9 @@ mod tests {
         let row = wf::Row { flow: wf::deposit("f-1", 1, 10, "0xa", "1", 0), state: wf::State::Sent, ..wf::Row::default() };
         let moving = Flows { codes: vec![(1, bridge, true)], rows: Some(Ok(vec![row])), ..Flows::default() };
         assert_eq!(why(&[1, 10], Some(&moving), None, 1, 10), Some(Why::InFlight), "victim: one whose second deposit mixes with the first in one row");
-        assert_eq!(why(&[1, 10], None, Some(USDT_OP), 10, 1), Some(Why::Later), "victim: one who would send USDT back to mainnet this round and wait for nothing");
+        assert_eq!(why(&[1, 10], None, Some(USDT_OP), 10, 1), None, "the old USDT on OP goes back to mainnet over the official bridge");
+        assert_eq!(why(&[1, 10], None, Some(k7::OP_USDT0), 10, 1), Some(Why::Usdt0), "victim: one who sends USD₮0 down a bridge that does not carry it");
+        assert_eq!(why(&[10], None, None, 10, 1), Some(Why::AddTo(1)), "a home without mainnet is told to add it");
         assert_eq!(why(&[1, 10], None, Some("0x1111111111111111111111111111111111111111"), 1, 10), Some(Why::NoLane), "a coin with no lane is named, not sent");
         assert_eq!(why(&[1, 10], None, Some(USDT_MAIN), 1, 10), None, "USDT mainnet to OP has a lane");
         assert_eq!(why(&[1, 10], None, Some(USDC_MAIN), 1, 10), None, "USDC goes by CCTP");
@@ -671,19 +824,19 @@ mod tests {
     fn a_crossing_rings_when_its_proof_is_in_hand_or_its_time_is_known_and_never_before() {
         let mut f = wf::deposit("c-1", 1, 10, "0xa", "1", 0);
         f.kind = k7::FLOW_CCTP.into();
-        assert!(watch_of(Lang::Zh, &f, None).is_none(), "victim: one told the coins are ready to claim while the burn has not landed");
+        assert!(watch_of(Lang::Zh, &f, None).is_empty(), "victim: one told the coins are ready to claim while the burn has not landed");
         let s = eravon_store::settings::Flow { next_at: None, ..f.clone() };
         let a = |at: u64| others_due_of(&[s.clone()], at);
         assert_eq!(a(u64::MAX), 0, "another identity with no known time is not counted");
         f.next_at = Some(1_000);
-        assert_eq!(watch_of(Lang::Zh, &f, None).map(|w| w.at), Some(1_000), "a known time rings at that time");
+        assert_eq!(watch_of(Lang::Zh, &f, None).first().map(|w| w.at), Some(1_000), "a known time rings at that time");
         assert_eq!(others_due_of(&[f.clone()], 999), 0);
         assert_eq!(others_due_of(&[f.clone()], 1_000), 1);
         f.keep = vec![(k7::FLOW_KEEP_MESSAGE.into(), "0x01".into()), (k7::FLOW_KEEP_ATTESTATION.into(), "0x02".into())];
-        assert_eq!(watch_of(Lang::Zh, &f, None).map(|w| w.at), Some(0), "a proof in hand rings now");
+        assert_eq!(watch_of(Lang::Zh, &f, None).first().map(|w| w.at), Some(0), "a proof in hand rings now");
         assert!(f.claim_due(), "the front page shows it");
         f.steps.push(eravon_literals::ethbridge::FlowStep { step: k7::FLOW_STEP_CLAIM.into(), chain: 10, state: wf::SENT.into(), tx: "0xc".into() });
-        assert!(watch_of(Lang::Zh, &f, None).is_none(), "a claim sent rings no more");
+        assert!(watch_of(Lang::Zh, &f, None).is_empty(), "a claim sent rings no more");
         assert_eq!(others_due_of(&[f], 0), 0);
     }
 
@@ -705,7 +858,7 @@ mod tests {
 
     #[test]
     fn a_record_shows_on_exactly_one_page_by_its_kind() {
-        for kind in [k7::FLOW_ETH_DEPOSIT, k7::FLOW_TOKEN_DEPOSIT, k7::FLOW_CCTP, k7::FLOW_SWAP] {
+        for kind in k7::FlowKind::ALL.iter().map(|k| k.word()).chain(["a-kind-from-a-newer-version"]) {
             let mut f = wf::deposit("f", 1, 10, "0xa", "1", 0);
             f.kind = kind.into();
             let flows = Flows { me: "0xa".into(), rows: Some(Ok(vec![wf::Row { flow: f, ..wf::Row::default() }])), ..Flows::default() };
@@ -713,5 +866,61 @@ mod tests {
             assert_eq!(shown, 1, "victim: a person who sees one move twice, or not at all: {kind}");
             assert_eq!(flows.on("0xb", 1).len() + flows.wallet("0xb").len(), 0, "another identity's rows are not shown: {kind}");
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EthWay {
+    Swap(u64),
+    Route { swap_on: u64, to: u64 },
+}
+
+pub fn eth_way(home: &[u64], chain: u64) -> Option<EthWay> {
+    let gasless_on = |c: u64| home.contains(&c) && eravon_wallet::gasless::usdc_on(c).is_some();
+    if gasless_on(chain) {
+        return Some(EthWay::Swap(chain));
+    }
+    k7::LANES.iter().filter(|l| l.coin.is_none() && l.to == chain && l.way != k7::Way::Withdraw).map(|l| l.from).find(|f| gasless_on(*f)).map(|f| EthWay::Route { swap_on: f, to: chain })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EthWayView {
+    pub chain: u64,
+    pub say: Option<String>,
+    pub key: KeyView,
+}
+
+pub fn eth_way_view(sh: &crate::shell::Shell, lang: Lang, chain: u64) -> Option<EthWayView> {
+    let way = eth_way(&home_of(sh), chain)?;
+    let on = match way {
+        EthWay::Swap(c) | EthWay::Route { swap_on: c, .. } => c,
+    };
+    let usdc = eravon_wallet::gasless::usdc_on(on)?;
+    let key = KeyView { act: "gasless-eth", word: get(lang, Key::GlGetEth).0, step: Step::WlSwapForm, args: vec![("open", "true".into()), ("chain", on.to_string()), ("from-token", usdc.to_string()), ("to-token", k7::FLOW_COIN_NATIVE.into()), ("gasless", "true".into())], primary: false, why: None };
+    let say = match way {
+        EthWay::Swap(_) => None,
+        EthWay::Route { swap_on, to } => Some(filln_in(lang, Key::GlEthRoute, &[&crate::house::coin::chain_name_in(lang, swap_on, None), &crate::house::coin::chain_name_in(lang, to, None)])),
+    };
+    Some(EthWayView { chain: on, say, key })
+}
+
+pub fn eth_way_for(sh: &crate::shell::Shell, lang: Lang, detail: &str) -> Out {
+    eravon_cli::send::fee_gap(detail).and_then(|g| g.chain).and_then(|c| eth_way_view(sh, lang, c)).map_or(Out::Null, |v| eth_way_out(v.chain, &v))
+}
+
+pub fn eth_way_out(chain: u64, v: &EthWayView) -> Out {
+    Out::O(vec![("chain", Out::N(chain)), ("key", key_out(&v.key)), ("say", v.say.clone().map_or(Out::Null, Out::S))])
+}
+
+#[cfg(test)]
+mod eth_way_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_fee_gets_a_gas_free_swap_or_the_way_round_by_mainnet() {
+        assert_eq!(eth_way(&[1, 10], 1), Some(EthWay::Swap(1)), "mainnet sells USDC for ETH gas-free in place");
+        assert_eq!(eth_way(&[1, 10], 10), Some(EthWay::Route { swap_on: 1, to: 10 }), "victim: one short of ETH on OP, told only that it is short");
+        assert_eq!(eth_way(&[10], 10), None, "no mainnet in the home: no way to offer");
+        assert_eq!(eth_way(&[8453], 8453), Some(EthWay::Swap(8453)));
     }
 }

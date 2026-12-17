@@ -69,8 +69,11 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "offer-sign" => Ok(one(f, offer_sign)?),
         "link-encode" => Ok(one(f, link_encode)?),
         "link-decode" => Ok(one(f, link_decode)?),
-        "receipt-paste" if f.one("--passcode").is_some() => Ok(one(f, |c, f| crate::deskport::run(verb, c, f))?),
-        "receipt-paste" => Ok(one(f, receipt_paste)?),
+        "receipt-paste" => Ok(one(f, |c, f| match c.opened() {
+            crate::home::Opened::Open => crate::deskport::run(verb, c, f),
+            crate::home::Opened::Failed(e) => Err(e),
+            crate::home::Opened::Closed => receipt_paste(c, f),
+        })?),
         "watch" => Ok(one(f, watch)?),
         "deploy" => Ok(one(f, deploy)?),
         "expire" => Ok(one(f, expire)?),

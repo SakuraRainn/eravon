@@ -65,6 +65,14 @@ pub struct View {
     pub half: Option<String>,
     pub min: Option<String>,
     pub legs: Option<usize>,
+    pub eth_way: Option<crate::house::flows::EthWayView>,
+    pub gasless: Option<Gl>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gl {
+    pub on: bool,
+    pub rows: Vec<Row>,
 }
 
 fn decimals_or(w: &Wallet, chain: u64, coin: Option<&str>) -> Option<u8> {
@@ -241,7 +249,33 @@ pub fn view(sh: &crate::shell::Shell, lang: Lang) -> Option<View> {
         _ if over => Some(crate::house::refusal::line(lang, sw::E_SWAP_OVER, "")),
         _ => None,
     };
-    let lit = lacked.is_none() && !pool_gone && !over && got.is_some() && !busy && !quoting && (no_mev.is_none());
+    let fee_chain = lacked.as_ref().map(|l| l.why.clone()).into_iter().chain(wl.said.as_ref().map(|x| x.detail.clone())).find_map(|d| eravon_cli::send::fee_gap(&d).and_then(|g| g.chain));
+    let eth_way = fee_chain.and_then(|c| crate::house::flows::eth_way_view(sh, lang, c)).filter(|e| e.say.is_some() || e.chain != chain);
+    let gl_shown = eravon_wallet::gasless::offered(chain, f.pay.as_deref(), f.get.as_deref());
+    let gl_on = gl_shown && crate::house::swap::gasless_on(wl, f);
+    let gl_got = wl.gl_quote.as_ref().filter(|(k, _)| key.as_ref().is_some_and(|x| x.chain == k.chain && x.amount == k.amount && x.pay == k.pay)).map(|(_, g)| g);
+    let mut gl_rows: Vec<Row> = Vec::new();
+    if let (true, Some(Ok(o)), Some(dp)) = (gl_on, gl_got, dp) {
+        let eth = |v: &U256| format!("{} {get_name}", brief(lang, &v.to_dec(), Some(k7::NATIVE_DECIMALS)));
+        gl_rows.push(row(Key::CandsTabQuotes, eth(&o.buy)));
+        gl_rows.push(row(Key::WlMinGet, eth(&o.least)));
+        gl_rows.push(row(Key::GlServiceFee, filln_in(lang, Key::GlServiceFeeValue, &[&shown(lang, &o.fee.to_dec(), Some(dp))])));
+        gl_rows.push(row(Key::BoExpiry, eravon_orders::when::short(o.valid_to)));
+        gl_rows.push(row(Key::FlowRoute, w(lang, Key::GlVia)));
+    }
+    if gl_on {
+        rows = Vec::new();
+        note = None;
+        no_mev = None;
+    }
+    let gl_err = gl_got.and_then(|g| g.as_ref().err());
+    if let Some(mine) = gl_err.filter(|e| e.name == eravon_wallet::gasless::E_GL_LOW).and_then(|e| eravon_wallet::gasless::low_of(&e.detail)) {
+        let eth = format!("{} {get_name}", brief(lang, &mine.to_dec(), Some(k7::NATIVE_DECIMALS)));
+        gl_rows.insert(0, row(Key::GlMine, filln_in(lang, Key::WlAbout, &[&eth])));
+    }
+    let lit = if gl_on { lacked.as_ref().is_none_or(|l| l.name == sw::E_UNWRAP_FEE || l.name == "E_V_PRECHECK") && matches!(gl_got, Some(Ok(_))) && !busy && !over } else { lacked.is_none() && !pool_gone && !over && got.is_some() && !busy && !quoting && (no_mev.is_none()) };
+    let word = if gl_on { w(lang, Key::GlSign) } else { word };
+    let why = if gl_on { gl_err.map(|e| crate::house::refusal::line(lang, &e.name, &e.detail)).or(why) } else { why };
     let sub = (seller && crate::house::orders::company_mode(&sh.desk.data, &sh.desk.addr).is_some()).then(|| w(lang, Key::WlOwnOnly));
     Some(View {
         chain,
@@ -271,6 +305,8 @@ pub fn view(sh: &crate::shell::Shell, lang: Lang) -> Option<View> {
         half: wl.said.as_ref().filter(|x| x.tone == crate::house::seller::Tone::Bad).and_then(|_| crate::house::flows::half_on(sh, lang, chain, f.pay.as_deref(), true)),
         min: got.filter(|_| !wrap).map(|g| g.min_out(f.slippage).to_dec()),
         legs,
+        eth_way,
+        gasless: gl_shown.then_some(Gl { on: gl_on, rows: gl_rows }),
     })
 }
 
@@ -290,6 +326,7 @@ impl View {
             ("deadlines", Out::A(self.minutes_all.iter().map(|m| obj(vec![("mins", n(*m)), ("word", s(filln_in(lang, Key::MinutesN, &[&m.to_string()])))])).collect())),
             ("get", coin(&self.get)),
             ("legs", self.legs.map_or(Out::Null, |l| Out::N(l as u64))),
+            ("ethWay", self.eth_way.as_ref().map_or(Out::Null, |e| crate::house::flows::eth_way_out(e.chain, e))),
             ("main", obj(vec![("lit", Out::B(self.main.lit)), ("why", self.main.why.clone().map_or(Out::Null, s)), ("word", s(self.main.word.clone()))])),
             ("min", self.min.clone().map_or(Out::Null, s)),
             ("noMev", self.no_mev.clone().map_or(Out::Null, |t| obj(vec![("addBack", s(w(lang, Key::WlAddBack))), ("byTable", s(w(lang, Key::WlByTable))), ("text", s(t)), ("url", crate::house::swap::add_back_url(self.chain).map_or(Out::Null, s))]))),
@@ -306,6 +343,7 @@ impl View {
             ("sub", self.sub.clone().map_or(Out::Null, s)),
             ("title", s(w(lang, Key::WlSwap))),
             ("wrap", Out::B(self.wrap)),
+            ("gasless", self.gasless.as_ref().map_or(Out::Null, |g| obj(vec![("on", Out::B(g.on)), ("rows", Out::A(g.rows.iter().map(|r| obj(vec![("label", s(r.label.clone())), ("value", s(r.value.clone())), ("warn", Out::B(r.warn))])).collect())), ("say", s(w(lang, Key::GlSay))), ("sub", s(w(lang, Key::GlSwitchSub))), ("word", s(w(lang, Key::GlSwitch))), ("foot", s(w(lang, Key::GlFoot)))]))),
         ])
     }
 }
@@ -332,4 +370,40 @@ mod have_tests {
         let c = coin(&wallet(true), 10, Lang::Zh, Some(USDC), true);
         assert_eq!(c.said.as_deref(), Some("可用 380 USDC"), "the sheet's available line names the coin in the wallet page's figure");
     }
+}
+
+pub fn card_rows(sh: &crate::shell::Shell, lang: Lang, verb: &str, args: &[(String, String)]) -> Vec<(String, String)> {
+    let arg = |k: &str| args.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let mut out = Vec::new();
+    if verb.ends_with("-wallet-swap-cancel") {
+        out.push((w(lang, Key::OrdersOrder), arg("flow").unwrap_or_default()));
+        out.push((w(lang, Key::FlowRoute), w(lang, Key::GlVia)));
+        out.push((w(lang, Key::BoActCancel), w(lang, Key::GlCancelNote)));
+        return out;
+    }
+    if !(verb.ends_with("-wallet-swap") && arg("gasless").as_deref() == Some("true")) {
+        return out;
+    }
+    let chain: u64 = arg("chain").and_then(|c| c.parse().ok()).unwrap_or(0);
+    let usdc = eravon_wallet::gasless::usdc_on(chain);
+    let dp = sh.desk.sh.wallet.as_ref().and_then(|wl| decimals_or(wl, chain, usdc));
+    let pay = match (arg("amount-text"), arg("amount")) {
+        (Some(t), _) => t,
+        (None, Some(raw)) => shown(lang, &raw, dp),
+        _ => String::new(),
+    };
+    out.push((w(lang, Key::WlKindPay), format!("{pay} USDC")));
+    let got = sh.desk.sh.wallet.as_ref().and_then(|wl| wl.gl_quote.as_ref()).filter(|(k, _)| k.chain == chain).map(|(_, g)| g);
+    match got {
+        Some(Ok(o)) => {
+            let eth = |v: &U256| format!("{} ETH", shown(lang, &v.to_dec(), Some(k7::NATIVE_DECIMALS)));
+            out.push((w(lang, Key::WlMinGet), eth(&o.least)));
+            out.push((w(lang, Key::GlServiceFee), filln_in(lang, Key::GlServiceFeeValue, &[&shown(lang, &o.fee.to_dec(), dp)])));
+            out.push((w(lang, Key::BoExpiry), eravon_orders::when::short(o.valid_to)));
+        }
+        Some(Err(e)) => out.push((w(lang, Key::WlMinGet), crate::house::refusal::line(lang, &e.name, &e.detail))),
+        None => out.push((w(lang, Key::WlMinGet), w(lang, Key::DoingQuote))),
+    }
+    out.push((w(lang, Key::FlowRoute), w(lang, Key::GlVia)));
+    out
 }

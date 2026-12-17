@@ -122,7 +122,7 @@ fn scan_one(eps: &[Endpoint], basis_bytes: &[u8], facts: &dyn Facts, pick: &scan
     if eps.is_empty() {
         return Err(Trouble::new(Code::NoEndpoint, Why::NoNodes));
     }
-    let r = match rounds_over(eps, basis_bytes, &known_for(eps, basis_bytes, facts), pick) {
+    let r = match rounds_over(eps, basis_bytes, &known_for(eps, facts), pick) {
         Ok(r) => r,
         Err(no_label) => return Ok(no_label),
     };
@@ -148,13 +148,11 @@ fn scan_one(eps: &[Endpoint], basis_bytes: &[u8], facts: &dyn Facts, pick: &scan
     }))
 }
 
-fn known_for(eps: &[Endpoint], basis_bytes: &[u8], facts: &dyn Facts) -> scan::Known {
+fn known_for(eps: &[Endpoint], facts: &dyn Facts) -> scan::Known {
     let mut chains: Vec<u64> = eps.iter().map(|e| e.chain).collect();
     chains.sort_unstable();
     chains.dedup();
-    let lists: Vec<(u64, String)> = chains.iter().map(|c| (*c, node_list(eps, *c))).collect();
-    let served_single = scan::served_single_chains(basis_bytes, &lists);
-    let alone: Vec<u64> = chains.into_iter().filter(|c| eravon_chain::endpoints::distinct_places(eps.iter().filter(|e| e.chain == *c).map(|e| e.url.for_transport())) < 2 || served_single.contains(c)).collect();
+    let alone: Vec<u64> = chains.into_iter().filter(|c| eravon_chain::endpoints::distinct_places(eps.iter().filter(|e| e.chain == *c).map(|e| e.url.for_transport())) < 2).collect();
     let mut known = facts.known();
     if !alone.is_empty() {
         known.0.extend(facts.known_single().0.into_iter().filter(|(k, _)| alone.contains(&k.0) && !known.0.contains_key(k)).collect::<Vec<_>>());

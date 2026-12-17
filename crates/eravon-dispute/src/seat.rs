@@ -51,7 +51,7 @@ fn reason(form: u64) -> String {
 
 fn resigned_form(w: &Wire<'_>, instance: &str, opened: u64) -> Result<Option<u64>, Why> {
     let (rows, _) =
-        eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::instance_from(opened), eravon_chain::seam::Upto::Latest))
+        eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::instance_from(w.table, opened), eravon_chain::seam::Upto::Latest))
             .map_err(|e| why(e.name(), e.detail()))?;
     let mut form = None;
     for row in &rows {

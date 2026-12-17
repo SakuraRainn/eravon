@@ -148,7 +148,7 @@ impl Home {
         let w = eravon_watch::Wire { t: &t, table: &table, chain_id, logic: eravon_literals::constants::STANDARD_TABLE.logic, registries: &regs };
         let now = eravon_home::chain_now(&w);
         let tbl = match &now {
-            Ok(_) => eravon_orders::table::table(data, addr, eravon_scan::scan::Side::Seller, &w).and_then(eravon_orders::table::Table::complete),
+            Ok((at, _)) => eravon_orders::table::table_at(data, addr, eravon_scan::scan::Side::Seller, &w, *at).and_then(eravon_orders::table::Table::complete),
             Err(e) => Err(e.clone()),
         };
         let goods = goods_of(data, addr).1(now.as_ref().map(|x| x.0).unwrap_or(0));
@@ -174,7 +174,7 @@ impl Home {
         let w = eravon_watch::Wire { t: &t, table: &table, chain_id, logic, registries: &regs };
         let now = eravon_home::chain_now(&w);
         let tbl = match &now {
-            Ok(_) => eravon_orders::table::table(data, addr, eravon_scan::scan::Side::Seller, &w).and_then(eravon_orders::table::Table::complete),
+            Ok((at, _)) => eravon_orders::table::table_at(data, addr, eravon_scan::scan::Side::Seller, &w, *at).and_then(eravon_orders::table::Table::complete),
             Err(e) => Err(e.clone()),
         };
         let chain_t = now.as_ref().map(|x| x.0).unwrap_or(0);
@@ -233,7 +233,7 @@ impl Home {
         }
         let at = crate::house::desk::wall_now();
         let mine = eravon_wallet::flows::read(data, &self.me).unwrap_or_default();
-        let mut add = notes::claims(&mine, |f| crate::house::flows::head_for(lang, f));
+        let mut add = crate::house::flows::claims_of(lang, &mine, at);
         self.others = Vec::new();
         if let Some(s) = s.filter(|_| eravon_vault::store::others_on(data)) {
             for o in crate::house::flows::others_due(s, data, &self.me, eravon_store::vault::Seat::Seller, at, lang) {

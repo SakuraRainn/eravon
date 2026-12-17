@@ -54,11 +54,13 @@ pub enum Doc {
     NoticeRead,
     IdentitySettings,
     Reading,
+    CasePost,
+    EvidenceOutbox,
     MachineSealed,
 }
 
 impl Doc {
-    pub const ALL: [Doc; 22] = [
+    pub const ALL: [Doc; 24] = [
         Doc::Registry,
         Doc::Checked,
         Doc::Settings,
@@ -80,6 +82,8 @@ impl Doc {
         Doc::NoticeRead,
         Doc::IdentitySettings,
         Doc::Reading,
+        Doc::CasePost,
+        Doc::EvidenceOutbox,
         Doc::MachineSealed,
     ];
 
@@ -119,7 +123,7 @@ impl Doc {
             Doc::Checked | Doc::Settings | Doc::HomeLabel | Doc::BackupIndex => Some(Code::SettingsShape),
             Doc::Machine | Doc::MachineSealed => Some(Code::MachineShape),
             Doc::Plan => None,
-            Doc::GlobalSettings | Doc::IdentitySettings | Doc::Product | Doc::Draft | Doc::TermsOriginal | Doc::OfferSignature | Doc::Payload | Doc::Receipt | Doc::OrderArchive | Doc::Candidates | Doc::OrderLabel | Doc::TxReceipt | Doc::NoticeRead | Doc::Reading => None,
+            Doc::GlobalSettings | Doc::IdentitySettings | Doc::Product | Doc::Draft | Doc::TermsOriginal | Doc::OfferSignature | Doc::Payload | Doc::Receipt | Doc::OrderArchive | Doc::Candidates | Doc::OrderLabel | Doc::TxReceipt | Doc::NoticeRead | Doc::Reading | Doc::CasePost | Doc::EvidenceOutbox => None,
         }
     }
 }
@@ -141,6 +145,8 @@ fn house_tag(d: Doc) -> &'static str {
         Doc::NoticeRead => K[11],
         Doc::IdentitySettings => K[12],
         Doc::Reading => K[13],
+        Doc::CasePost => K[15],
+        Doc::EvidenceOutbox => K[16],
         Doc::Registry | Doc::Checked | Doc::Settings | Doc::Machine | Doc::Plan | Doc::HomeLabel | Doc::BackupIndex | Doc::MachineSealed => "",
     }
 }

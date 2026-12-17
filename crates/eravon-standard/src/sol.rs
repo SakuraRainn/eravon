@@ -228,14 +228,7 @@ pub fn event_by_topic(t0: &[u8; 32]) -> Option<Ev> {
 pub const TRIAL_EVENTS: [Ev; 3] = [TRIAL_PANEL_FROZEN, TRIAL_LAPSED, TRIAL_ENGAGED];
 
 pub fn error_by_selector(sel: &[u8; 4]) -> Option<&'static str> {
-    src_abi::ITEMS
-        .iter()
-        .filter(|(_, kind, _, _)| *kind == "error")
-        .map(|(_, _, sig, _)| *sig)
-        .find(|sig| {
-            let h = k2::derive::keccak(sig.as_bytes());
-            &h[..4] == sel
-        })
+    eravon_literals::contract::sig_of(sel)
 }
 
 pub const JUDGE_FACE: [Fun; 3] = [

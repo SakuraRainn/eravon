@@ -306,6 +306,7 @@ impl Win {
         let why = crate::house::shown::pay::pay_why(pl, lang);
         let mut back_press = false;
         let mut go_order: Option<String> = None;
+        let mut way: Option<crate::house::flows::KeyView> = None;
         let landed = ui.scope(|ui| match &pl.paid {
             Some(Ok(p)) => card::card(ui, |ui| {
                 use crate::house::shown::pay::Paid;
@@ -334,9 +335,13 @@ impl Win {
                     back_press = card_keys(ui, |ui| key::key(ui, &crate::house::i18n::filln(crate::house::i18n::Key::PlBackKey, &[shown]), Role::Primary, true).clicked());
                 }
             }),
-            Some(Err(s)) => states::err_box(ui, "pl-pay", &t(crate::house::i18n::Key::PlPayFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
+            Some(Err(s)) => {
+                states::err_box(ui, "pl-pay", &t(crate::house::i18n::Key::PlPayFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail));
+                way = fee_way(ui, &self.shell, &s.detail);
+            }
             None => {}
         });
+        self.way_step(way);
         if pl.paid.is_some() && pl.paid_gen != self.shell.desk.pl_paid_seen {
             self.shell.desk.pl_paid_seen = pl.paid_gen;
             landed.response.scroll_to_me(Some(egui::Align::Center));
@@ -371,6 +376,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let form = pl.form_of();
+        let mut way: Option<crate::house::flows::KeyView> = None;
         let mut chose: Option<eravon_pay::company::Form> = None;
         card::section(ui, &t(crate::house::i18n::Key::SetCompanyMode), "", |ui| card::card(ui, |ui| {
             let at = match form {
@@ -428,23 +434,31 @@ impl Win {
                     });
                 }
             }),
-            Some(Err(s)) => states::err_box(ui, "pl-company", &t(crate::house::i18n::Key::PlPayFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
+            Some(Err(s)) => {
+                states::err_box(ui, "pl-company", &t(crate::house::i18n::Key::PlPayFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail));
+                way = way.or(fee_way(ui, &self.shell, &s.detail));
+            }
             None => {}
         }
         if let Some(Err(s)) = &pl.paid {
             states::err_box(ui, "pl-company-fork", &t(crate::house::i18n::Key::PlPayFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail));
+            way = way.or(fee_way(ui, &self.shell, &s.detail));
         }
         match &pl.co_open {
             Some(Ok(tx)) => card::card(ui, |ui| {
                 eravon_ui::states::okline(ui, eravon_ui::mark::Mark::Ok, &t(crate::house::i18n::Key::OrdersSentDeploy));
                 eravon_ui::fold::fold(ui, "pl-co-open-raw", &t(crate::house::i18n::Key::ToastDetail), |ui| ui.add(egui::Label::new(egui::RichText::new(tx).font(eravon_ui::tokens::Type::Mono.font()).color(c(C::Ink2))).selectable(true).wrap()));
             }),
-            Some(Err(s)) => states::err_box(ui, "pl-company-open", &t(crate::house::i18n::Key::PlPayFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
+            Some(Err(s)) => {
+                states::err_box(ui, "pl-company-open", &t(crate::house::i18n::Key::PlPayFailed), &crate::house::refusal::line(lang, &s.name, &s.detail), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail));
+                way = way.or(fee_way(ui, &self.shell, &s.detail));
+            }
             None => {}
         }
         if open {
             self.step(Step::PlCompanyOpen, &[]);
         }
+        self.way_step(way);
     }
 
     fn paylink_import(&mut self, ui: &mut egui::Ui, pl: &crate::house::paylink::PayLink) {

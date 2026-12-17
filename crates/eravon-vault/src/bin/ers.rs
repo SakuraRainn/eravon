@@ -268,7 +268,7 @@ fn delete(f: &Flags) -> Result<Out, Misuse> {
     let kind = need(f, "--kind")?;
     ans((|| {
         let k = a5::record::Kind::from_word(&kind)
-            .ok_or_else(|| a5::fault::Fault::Kind(format!("{kind} 不在十二类闭集里")))?;
+            .ok_or_else(|| a5::fault::Fault::Kind(format!("{kind} 不在十四类闭集里")))?;
         let s = eravon_vault::store::open_write(&data, &writer, now)?;
         s.delete(&addr, k, &id)?;
         Ok(ok(vec![("deleted", Out::S(id.clone())), ("kind", Out::S(kind.clone()))]))

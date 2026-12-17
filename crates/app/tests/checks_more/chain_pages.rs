@@ -137,7 +137,7 @@ fn a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_a
         let _ = s.drain();
         let got = s.chain_gas.each.iter().find(|(c, _)| *c == 777_777).map(|(_, g)| g.clone());
         let Some(app::chainpages::Gas::Failed(why)) = got else { panic!("REST {on}: the row says it was not read: {got:?}") };
-        assert_eq!(why == no_nodes, !on, "REST {on}: nodes unset is said only when the chain has no node in the table its contracts are read through: {why}");
+        assert_eq!(why.spoken() == no_nodes, !on, "REST {on}: nodes unset is said only when the chain has no node in the table its contracts are read through: {why:?}");
     }
 }
 
@@ -159,4 +159,19 @@ fn a_gas_read_begun_before_a_chain_was_voided_does_not_write_that_chain_back() {
     assert_eq!(g.of(10, &who), Some(&app::chainpages::Gas::Held(3)), "begun after the void: lands");
     g.clear();
     assert_eq!(g.begin(), after + 1, "the turns keep counting across a clear");
+}
+
+#[test]
+fn a_test_home_draws_both_its_chains_and_offers_no_removal_on_either() {
+    if super::alone_in(module_path!(), "a_test_home_draws_both_its_chains_and_offers_no_removal_on_either") {
+        return;
+    }
+    let (mut s, _) = r39_author("test-home");
+    eravon_vault::chains::lay_factory(&mut s.settings, true);
+    let ctx = eravon_ui::egui::Context::default();
+    let _ = eravon_ui::skin::dress(&ctx);
+    let (_, g) = app::window::probe_face(&ctx, s, app::nav::Place::Settings(app::nav::Section::Network), 1180.0, 4000.0);
+    let texts: Vec<&str> = g.texts.iter().map(String::as_str).collect();
+    assert_eq!(texts.iter().filter(|x| **x == app::lang::t(app::lang::Key::IdGas)).count(), 2, "victim: one whose test home shows one chain of the two it writes to: {texts:?}");
+    assert!(!texts.contains(&app::lang::t(app::lang::Key::KitRemove)), "a test home's chains are fixed: no removal offered: {texts:?}");
 }

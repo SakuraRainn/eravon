@@ -31,7 +31,7 @@ fn tools() -> Vec<(&'static str, Vec<&'static str>)> {
         .collect()
 }
 
-const AT_RELEASE: [&str; 201] = [
+const AT_RELEASE: [&str; 247] = [
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -80,13 +80,17 @@ const AT_RELEASE: [&str; 201] = [
     "seller-chain-check",
     "seller-chain-add",
     "seller-chain-remove",
+    "seller-chain-home",
     "seller-settings-rest-add",
     "seller-settings-rest-remove",
+    "seller-settings-log-index-add",
+    "seller-settings-log-index-remove",
     "seller-settings-rest-mode",
     "seller-settings-log-asks",
     "seller-face-consent",
     "seller-home-measure",
     "seller-home-change",
+    "seller-home-move",
     "seller-self-check",
     "seller-note-list",
     "seller-wallet-flows",
@@ -97,11 +101,29 @@ const AT_RELEASE: [&str; 201] = [
     "seller-wallet-wrap",
     "seller-wallet-unwrap",
     "seller-wallet-allowance-revoke",
+    "seller-wallet-swap-cancel",
     "seller-book-list",
     "seller-book-add",
     "seller-book-rename",
     "seller-book-readdress",
     "seller-book-remove",
+    "seller-message-lines",
+    "seller-message-list",
+    "seller-message-inbox",
+    "seller-message-status",
+    "seller-message-read",
+    "seller-message-send",
+    "seller-message-send-file",
+    "seller-message-resend",
+    "seller-message-fetch",
+    "seller-message-mute",
+    "seller-message-receiving",
+    "seller-message-evidence",
+    "seller-settings-messages",
+    "seller-settings-inbox-add",
+    "seller-settings-inbox-remove",
+    "seller-settings-files-add",
+    "seller-settings-files-remove",
     "seller-wallet-balance",
     "seller-wallet-tx",
     "seller-settings-zikaron",
@@ -178,13 +200,17 @@ const AT_RELEASE: [&str; 201] = [
     "buyer-chain-check",
     "buyer-chain-add",
     "buyer-chain-remove",
+    "buyer-chain-home",
     "buyer-settings-rest-add",
     "buyer-settings-rest-remove",
+    "buyer-settings-log-index-add",
+    "buyer-settings-log-index-remove",
     "buyer-settings-rest-mode",
     "buyer-settings-log-asks",
     "buyer-face-consent",
     "buyer-home-measure",
     "buyer-home-change",
+    "buyer-home-move",
     "buyer-self-check",
     "buyer-note-list",
     "buyer-wallet-flows",
@@ -195,11 +221,30 @@ const AT_RELEASE: [&str; 201] = [
     "buyer-wallet-wrap",
     "buyer-wallet-unwrap",
     "buyer-wallet-allowance-revoke",
+    "buyer-wallet-swap-cancel",
     "buyer-book-list",
     "buyer-book-add",
     "buyer-book-rename",
     "buyer-book-readdress",
     "buyer-book-remove",
+    "buyer-order-label",
+    "buyer-message-lines",
+    "buyer-message-list",
+    "buyer-message-inbox",
+    "buyer-message-status",
+    "buyer-message-read",
+    "buyer-message-send",
+    "buyer-message-send-file",
+    "buyer-message-resend",
+    "buyer-message-fetch",
+    "buyer-message-mute",
+    "buyer-message-receiving",
+    "buyer-message-evidence",
+    "buyer-settings-messages",
+    "buyer-settings-inbox-add",
+    "buyer-settings-inbox-remove",
+    "buyer-settings-files-add",
+    "buyer-settings-files-remove",
     "buyer-settings-zikaron",
     "buyer-settings-zikaron-link",
     "buyer-settings-zone",
@@ -224,6 +269,7 @@ const AT_RELEASE: [&str; 201] = [
     "buyer-direct-give-up",
     "buyer-direct-resend",
     "contract",
+    "terms-export",
     "seller-vault-list",
     "seller-home-stand",
     "seller-terms-hash",
@@ -262,7 +308,7 @@ fn the_write_tools_are_the_rows_the_door_takes_less_the_secret_and_the_key_turni
     assert_eq!(writes, WRITE_TOOLS);
 }
 
-const WRITE_TOOLS: usize = 148;
+const WRITE_TOOLS: usize = 185;
 
 #[test]
 fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {
@@ -283,7 +329,7 @@ fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {
 
 #[test]
 fn the_read_tools_write_nothing_and_withhold_flags_of_their_row() {
-    assert_eq!(T.reads.len(), 10);
+    assert_eq!(T.reads.len(), 11);
     for &(verb, withheld) in T.reads {
         assert!(!homed(verb), "{verb} is not a desktop verb");
         if let Some((seat, v)) = verbwire::split(verb) {
@@ -294,7 +340,11 @@ fn the_read_tools_write_nothing_and_withhold_flags_of_their_row() {
             assert!(row(verb, false).contains(f), "{verb} withholds --{f}, a flag of its row");
         }
     }
-    assert!(T.writes_too.is_empty() && T.home_optional.is_empty() && T.as_home.is_empty() && T.joined.is_empty());
+    assert_eq!(T.writes_too, ["terms-export"], "a read tool that writes a file the caller names is no read-only tool");
+    for v in T.writes_too {
+        assert!(T.reads.iter().any(|(r, _)| r == v), "{v} writes too, so it is a read row first");
+    }
+    assert!(T.home_optional.is_empty() && T.as_home.is_empty() && T.joined.is_empty());
 }
 
 #[test]

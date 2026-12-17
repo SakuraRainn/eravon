@@ -94,6 +94,9 @@ fn places() -> Vec<(&'static str, String)> {
         ("eravon_seal::credential::DOMAIN", utf8(eravon_seal::credential::DOMAIN)),
         ("eravon_seal::credential::PASS_ENV", eravon_seal::credential::PASS_ENV.into()),
         ("eravon_seal::credential::PASS_PREFIX", eravon_seal::credential::PASS_PREFIX.into()),
+        ("eravon_casepost::PROTOCOL", eravon_casepost::PROTOCOL.into()),
+        ("eravon_casepost::KEY_INFO", eravon_casepost::KEY_INFO.into()),
+        ("eravon_casepost::BINDING_HEAD", eravon_casepost::BINDING_HEAD.into()),
     ]
 }
 

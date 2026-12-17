@@ -16,6 +16,6 @@ pub fn of(t: &Auto, table: &Table, data: &str, me: &str, seat: Seat, store: &Sto
     let regs = crate::house::orders::injected();
     let logic = eravon_literals::constants::STANDARD_TABLE.logic;
     let w = eravon_watch::Wire { t, table, chain_id: table.on, logic, registries: &regs };
-    let rows = eravon_chain::recall::within(&Recall::over(Arc::new(store.clone())), || eravon_orders::table::table(data, me, side, &w));
+    let rows = eravon_chain::recall::within(&Recall::over(Arc::new(store.clone())), || eravon_orders::table::table_at(data, me, side, &w, chain_time));
     eravon_cli::deskops::chain::left(t, table, data, me, side, rows, chain_time)
 }

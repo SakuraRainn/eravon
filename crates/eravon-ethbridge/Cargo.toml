@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "ETH deposits from a mainnet to its L2s over the official bridges: the deposit call, how its arrival is known, the record of one deposit in flight, and the scan and find that take a deposit back from the chain"
+description = "ETH deposits from a mainnet to its L2s and withdrawals from an L2 back over the official bridges: the deposit and withdrawal calls, how arrival is known, the proof of a withdrawal checked here, the record of one move in flight, and the scan and find that take it back from the chain"
 
 [dependencies]
 eravon = { path = "../eravon" }

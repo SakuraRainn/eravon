@@ -18,7 +18,8 @@ fn given(verb: &str, file: &str) -> Vec<String> {
         "history" => vec!["--who", SOMEONE],
         "product-show" | "product-live" => vec!["--id", "x"],
         "candidate-show" => vec!["--candidate", SOMEONE],
-        "order-show" | "show" | "offers" => vec!["--instance", INSTANCE],
+        "order-show" | "show" | "offers" | "message-lines" => vec!["--instance", INSTANCE],
+        "message-list" => vec!["--instance", INSTANCE, "--line", "all"],
         "settle-sign" => vec!["--settle", "x"],
         "wallet-tx" => vec!["--tx", "0x00"],
         _ => vec![],
@@ -68,7 +69,7 @@ fn a_verb_off_the_door_answers_locked_and_one_on_it_needs_the_vault() {
             sealed += 1;
         }
     }
-    assert_eq!((here, sealed), (11, 46), "eleven run here; the reads of sealed data, the chain list and check, the wallet, quote, notice and address book reads, the countersignatures, the complaints and the rotations need the vault");
+    assert_eq!((here, sealed), (11, 54), "eleven run here; the reads of sealed data, the chain list and check, the wallet, quote, notice, address book and case message reads, the countersignatures, the complaints and the rotations need the vault");
 }
 
 fn chains_of(h: &Home, seat: &str) -> (Vec<u64>, bool) {
@@ -134,4 +135,16 @@ fn a_chain_named_on_a_home_already_there_is_refused_by_name_and_the_same_chain_o
     }
     let r = with(&one, "buyer-seat-set", &["--chain", "10"]);
     assert!(r.code != 0 && !r.get("downToken").is_empty(), "a chain the home has not added is refused by name: {}", r.text);
+}
+
+#[test]
+fn a_second_seat_of_one_key_on_a_chain_other_than_mainnet_is_laid_whichever_seat_came_first() {
+    for (first, second) in [("seller", "buyer"), ("buyer", "seller")] {
+        let h = born(&format!("second-seat-{first}"), first, Some("11155111"));
+        let r = h.run(&[&format!("{second}-seat-set"), "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--chain", "11155111"], |_| {});
+        assert_eq!(r.code, 0, "victim: one key both selling and buying on Sepolia, whose {second} seat laid after the {first} seat is refused as standing on mainnet: {} {}", r.text, r.err);
+        assert_eq!(chains_of(&h, second), (vec![11_155_111], false), "the {second} seat stands on the chain it named");
+        let r = h.run(&[&format!("{second}-seat-set"), "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", PIN, "--chain", "1"], |_| {});
+        assert!(r.code != 0 && ["E_CHAIN_PICK", "E_CHAIN_NOT_ADDED"].contains(&r.get("downToken").as_str()), "a seat whose own settings stand on Sepolia is still refused another chain by name: {}", r.text);
+    }
 }

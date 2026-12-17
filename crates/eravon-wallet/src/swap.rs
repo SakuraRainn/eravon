@@ -391,6 +391,11 @@ fn fee_of(w: &Wire, me: &str, call: &a1::call::Call, value: &str, gas: Option<u6
     Ok(need.overflowing_sub(&v).0)
 }
 
+fn least_on_chain(least: &U256) -> U256 {
+    *least
+}
+
+
 fn swap_call(w: &Wire, me: &str, q: &Quote, least: &U256, deadline: u64, permit: Option<&a1::call::Permit>) -> CR<(a1::call::Call, String)> {
     let chain = w.chain_id;
     let router = contract(chain, Protocol::UniRouter)?;
@@ -400,6 +405,7 @@ fn swap_call(w: &Wire, me: &str, q: &Quote, least: &U256, deadline: u64, permit:
     if let Some(p) = permit {
         steps.push(a1::call::uni_self_permit_step(&tin, p)?);
     }
+    let least = least_on_chain(least);
     match q.get {
         Some(_) => steps.push(a1::call::uni_swap_step(&single, me, &least.to_be())?),
         None => {
@@ -458,7 +464,7 @@ fn within(w: &Wire, me: &str, a: &SwapAsk<'_>, amount: &U256, call: &a1::call::C
 }
 
 fn flow_on<'a>(flows: &'a [eravon_store::settings::Flow], chain: u64) -> Option<&'a eravon_store::settings::Flow> {
-    flows.iter().find(|f| f.kind == k7::FLOW_SWAP && f.from == chain && !f.handed)
+    flows.iter().find(|f| matches!(k7::FlowKind::of(&f.kind), Some(k7::FlowKind::Swap | k7::FlowKind::Gasless)) && f.from == chain && !f.handed && f.kept(crate::gasless::KEEP_ENDED).is_none())
 }
 
 pub fn resumable(f: &eravon_store::settings::Flow, pay: Option<&str>) -> bool {
@@ -478,7 +484,7 @@ pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
     let amount = amount_in(k, w, a)?;
     let live = crate::flows::read(k.data, me).map_err(|(n, d)| p9(&n, d))?;
     let resume = match flow_on(&live, w.chain_id) {
-        Some(f) if resumable(f, a.pay.as_deref()) => Some(f.clone()),
+        Some(f) if f.kind == k7::FLOW_SWAP && resumable(f, a.pay.as_deref()) => Some(f.clone()),
         Some(_) => return Err(p9(E_SWAP_IN_FLIGHT, format!("链 {} 上还有一笔兑换没落定,收回授权或继续兑换之后再换", w.chain_id))),
         None => None,
     };
@@ -535,7 +541,7 @@ pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
         if reset {
             calls.push((crate::flows::STEP_RESET, a1::call::erc20_approve(&token, &q.spender, &[0u8; 32])?));
         }
-        calls.push((crate::flows::STEP_APPROVE, a1::call::erc20_approve(&token, &q.spender, &amount.to_be())?));
+        calls.push((crate::flows::STEP_APPROVE, a1::call::erc20_approve(&token, &q.spender, &crate::flows::approve_amount(&amount).to_be())?));
     }
     calls.push((crate::flows::STEP_SWAP, call));
     if !send {
@@ -565,6 +571,7 @@ pub fn swap_out(k: &Keep<'_>, w: &Wire, s: &eravon_vault::session::Session, me: 
             id
         }
     };
+    let _signing = crate::flows::signing_until_return(&id);
     if resumed {
         let names: Vec<&'static str> = calls.iter().map(|(n, _)| *n).collect();
         let _ = crate::flows::change(k.data, me, &id, |x| crate::flows::swap_again(x, &amount.to_dec(), &names));

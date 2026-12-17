@@ -38,6 +38,7 @@ pub trait Listener: Send + Sync {
     fn turned(&self, events: String);
     fn notify(&self, id: String, title: String, body: String) -> Option<String>;
     fn open_external(&self, url: String) -> Option<String>;
+    fn install_package(&self, path: String) -> Option<String>;
 }
 
 #[derive(uniffi::Record)]
@@ -85,6 +86,11 @@ fn json(s: &str) -> Result<In, MobileError> {
 }
 
 fn host_ports(outbox: &str, listener: &Arc<dyn Listener>) -> Result<(), MobileError> {
+    let installs = listener.clone();
+    app::update_phone::set_installer(move |path| match installs.install_package(path.to_string()) {
+        None => Ok(()),
+        Some(e) => Err(e),
+    });
     let said = listener.clone();
     app::notifier::set_host_notifier(move |id, title, body| match said.notify(id.to_string(), title.to_string(), body.to_string()) {
         None => Ok(()),
@@ -339,6 +345,14 @@ pub fn watch_round(path: String, key: Vec<u8>, now_ms: u64) -> Result<WatchRound
 }
 
 #[uniffi::export]
+pub fn watch_posted(path: String, key: Vec<u8>, ids: Vec<String>) -> Result<(), MobileError> {
+    let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| refused(format!("the watch key is 32 bytes, not {}", key.len())))?;
+    let path = std::path::Path::new(&path);
+    let list = app::house::lookout::read(path, &key).map_err(refused)?;
+    app::house::lookout::write(path, &key, &app::house::lookout::posted(&list, &ids)).map_err(refused)
+}
+
+#[uniffi::export]
 pub fn version() -> String {
     app::about::VERSION.to_string()
 }
@@ -373,6 +387,11 @@ pub fn word_named(lang: String, name: String) -> Result<String, MobileError> {
 #[uniffi::export]
 pub fn day_range(lang: String, from: String, to: String) -> Result<String, MobileError> {
     Ok(app::house::shown::figure::range_said(lang_of(&lang)?, &from, &to))
+}
+
+#[uniffi::export]
+pub fn size_said(lang: String, bytes: u64) -> Result<String, MobileError> {
+    Ok(app::house::shown::figure::size_said(lang_of(&lang)?, bytes))
 }
 
 #[uniffi::export]
@@ -443,6 +462,9 @@ mod tests {
             None
         }
         fn open_external(&self, _url: String) -> Option<String> {
+            None
+        }
+        fn install_package(&self, _path: String) -> Option<String> {
             None
         }
     }

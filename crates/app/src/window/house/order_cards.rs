@@ -255,7 +255,7 @@ impl Win {
             if let Some(e) = &co_err {
                 said_note(ui, "order_cards-said-8", lang, &e.name, &e.detail);
             }
-            chosen_row(ui, &m.path, lang);
+            chosen_row_optional(ui, &m.path, lang);
             if m.reading {
                 eravon_ui::states::skeleton_lines(ui, &eravon_ui::house::SKELETON_TWO);
             }
@@ -269,7 +269,7 @@ impl Win {
                 Some(Err(s)) => said_hint(ui, "order_cards-said-2", lang, &s.name, &s.detail, true),
                 None => {}
             }
-            field(ui, &t(crate::house::i18n::Key::OrdersNote), None, |ui| {
+            field(ui, &t(crate::house::i18n::Key::OrdersNote), Some(&t(crate::house::i18n::Key::DeliverOptional)), |ui| {
                 input::line(ui, &mut note, "");
             });
             field(ui, &t(crate::house::i18n::Key::OrdersMethod), None, |ui| {
@@ -277,6 +277,8 @@ impl Win {
             });
             if !m.key_on {
                 states::note_box(ui, &crate::house::i18n::library(lang, &m.key_note));
+            } else if m.path.is_empty() && note.trim().is_empty() && !m.reading {
+                states::note_box(ui, &t(crate::house::i18n::Key::DeliverEmptyHint));
             }
             let ready = m.key_on && co_err.is_none() && !m.reading && !matches!(m.sheet, Some(Err(_)));
             let go = if co { t(crate::house::i18n::Key::OrdersCompanyExportKey) } else { t(crate::house::i18n::Key::OrdersDeliverKey) };

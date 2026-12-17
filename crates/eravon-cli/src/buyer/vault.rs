@@ -5,23 +5,30 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
         return Err(home::down(h2::add::outside_key()));
     }
     if h2::vault::exists(&c.data) {
+        if f.one("--mnemonic-out").is_some() {
+            return Err(Fault::Exists(format!("{} 里已经有一本密钥库了", c.data)));
+        }
+        if f.one("--test-mode").is_some() {
+            return Err(Fault::Arg("--test-mode 只在新建密钥库时收;已有密钥库时这一席照现家铺".into()));
+        }
         return crate::deskverbs::seat_set(c, f);
     }
     let label = f.opt("--label").unwrap_or_else(|| "买家钥".to_string());
-    let chain = crate::home::birth_on(f.opt_int("--chain")?)?;
+    let landed = crate::home::landing_on(c, f, None, f.opt_int("--chain")?)?;
     let s = c.write()?;
     let passcode = f.opt("--passcode").ok_or_else(|| Fault::Arg("要 --passcode".into()))?;
-    let phrase = f.opt("--phrase").ok_or_else(|| {
-        Fault::Arg("要 --phrase(十二个词);生成并摆出来那一路在桌面应用的首启向导里".into())
-    })?;
+    let (phrase, out) = crate::home::words_asked(f)?;
     let mut born = h2::vault::create(
         &passcode,
         Seat::Buyer,
         &label,
-        Some(&phrase),
+        phrase.as_deref(),
         c.now,
     )
     .map_err(home::down)?;
+    if let Some(at) = out.as_deref() {
+        crate::home::words_out(at, &born.phrase)?;
+    }
     let g = eravon_store::settings::Global { buyer_ready: true, last_writer: c.writer.clone(), ..Default::default() };
     let aside = born.write(&c.data).map_err(home::down)?;
     c.open_now(&passcode)?;
@@ -29,7 +36,7 @@ pub(super) fn vault_init(c: &Ctx, f: &Flags) -> R<Out> {
     s.init(&g)?;
     s.init_identity(&born.address, c.now)?;
     h2::firstseat::mark(&c.data, &born.address).map_err(home::down)?;
-    h2::store::change_home(&c.data, &born.address, |h| h2::store::found_on(h, chain, false))?;
+    h2::store::change_home(&c.data, &born.address, |h| h2::store::found_on(h, landed.ground, landed.testing))?;
     let (params, ms) = born.sealed_at;
     Ok(ok(vec![
         ("address", Out::S(born.address.clone())),

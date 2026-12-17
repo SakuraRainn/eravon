@@ -176,6 +176,18 @@ fun Box2(box: JSONObject?) {
 }
 
 @Composable
+fun EthWayKey(host: Host, way: JSONObject?, enabled: Boolean = true) {
+    if (way == null) return
+    way.text("say")?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
+    way.obj("key")?.let { k ->
+        androidx.compose.material3.TextButton(onClick = {
+            val a = k.obj("args") ?: JSONObject()
+            host.step(k.optString("step"), *a.keys().asSequence().map { it to a.optString(it) }.toList().toTypedArray(), face = "wallet")
+        }, enabled = enabled) { Text(k.optString("word")) }
+    }
+}
+
+@Composable
 fun Note(text: String?, icon: ImageVector = Sym.info, bad: Boolean = false, ok: Boolean = false) {
     if (text.isNullOrEmpty()) return
     Banner(text, if (bad && icon == Sym.info) Sym.error else icon, if (bad) "bad" else if (ok) "ok" else "note")

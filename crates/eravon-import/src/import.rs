@@ -78,7 +78,7 @@ pub fn run(s: &Session, me: &str, bytes: &[u8], writer: &str, now: u64) -> R<Don
     if let Some(home) = eravon_vault::store::home_settings(s.data(), me)? {
         eravon_vault::chains::open_on(&home, pk.chain_id).map_err(|x| match x {
             eravon_vault::chains::Closed::NotAdded(c) => Fault::new(E_CHAIN_NOT_ADDED, format!("这份订单文件在链 {c},这个家没添过它:先添这条链再导入")),
-            eravon_vault::chains::Closed::TestMode(c) => Fault::new(E_TEST_MODE_FIXED, format!("这份订单文件在链 {c},测试模式的家不添别的链")),
+            eravon_vault::chains::Closed::TestMode(c) => Fault::new(E_TEST_MODE_FIXED, format!("这份订单文件在链 {c},测试模式的家只在 Sepolia 与 OP Sepolia 上,不添别的链")),
         })?;
     }
     let buyer = pk.receipt.buyer_key.to_ascii_lowercase();
@@ -130,7 +130,7 @@ fn wire(data: &str, me: &str, chain: u64) -> R<Wire> {
     if nodes.is_empty() {
         return Err(Fault::new("E_P4_NO_ENDPOINT", "未配置节点"));
     }
-    Ok(Wire { t: a2::transport::Auto::web_roots()?, table: a2::endpoints::Table::new(chain, nodes)?.with_facts(facts) })
+    Ok(Wire { t: a2::transport::Auto::web_roots()?, table: a2::endpoints::Table::new(chain, nodes)?.with_facts(facts).with_indexes(eravon_vault::store::indexes(data, me)) })
 }
 
 fn blank() -> Order {

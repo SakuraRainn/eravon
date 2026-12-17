@@ -126,7 +126,7 @@ impl Win {
 pub(super) enum OwnChainPress {
     PastCases(bool),
     Bridge(u64, u64),
-    Explorer(u64, usize),
+    NetKey(u64, usize, usize),
 }
 
 pub(super) struct GasTail {
@@ -148,6 +148,7 @@ fn refused_words(r: &eravon_vault::chains::Refused) -> String {
         Refused::Rest(_) => t(Key::NetRestBaseBad).to_string(),
         Refused::TestMode => t(Key::FaultWhatTestModeFixed).to_string(),
         Refused::Listed(_) => t(Key::FaultWhatNetworkListed).to_string(),
+        Refused::Preset(c) => crate::action::chain::preset_words(*c),
     }
 }
 
@@ -196,6 +197,14 @@ impl Win {
 
     pub(super) fn own_chain_removable(&self, chain: u64) -> Result<(), String> {
         crate::action::chain::removable(&self.shell, chain).map_err(|k| crate::action::chain::kept_word(k).unwrap_or_default())
+    }
+
+    pub(super) fn own_chain_homeable(&self, chain: u64) -> bool {
+        eravon_vault::chains::set_home(&mut self.shell.settings.clone(), chain) == Ok(true)
+    }
+
+    pub(super) fn own_chain_home(&self, chain: u64) -> Action {
+        Action::House(crate::house::act::Act::with(crate::house::action::Action::SetChainHome, &[("chain", chain.to_string().as_str())]))
     }
 
     pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
@@ -283,8 +292,20 @@ impl Win {
         Action::RemoveRest { chain: chain.to_string(), base: base.to_string() }
     }
 
+    pub(super) fn own_chain_log_indexes(&self, chain: u64) -> Vec<(String, bool)> {
+        self.shell.settings.chain(chain).map(|c| c.log_indexes.iter().map(|u| (u.clone(), crate::chainx::log_index_in_use(c, u))).collect()).unwrap_or_default()
+    }
+
+    pub(super) fn own_chain_log_index_add(&self, chain: u64, url: &str) -> Action {
+        Action::AddLogIndex { chain: chain.to_string(), url: url.to_string() }
+    }
+
+    pub(super) fn own_chain_log_index_remove(&self, chain: u64, url: &str) -> Action {
+        Action::RemoveLogIndex { chain: chain.to_string(), url: url.to_string() }
+    }
+
     pub(super) fn own_chain_saved(&self, r: &Applied) -> bool {
-        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. })
+        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. } | Applied::LogIndexAdded { .. })
     }
 
     pub(super) fn own_chain_contracts(&self) -> Vec<(String, String)> {
@@ -452,7 +473,7 @@ impl Win {
 
     pub(super) fn own_network_row(&mut self, f: &mut card::Form, ui: &mut egui::Ui, salt: &str) {
         let custom = eravon_vault::chains::home_record(&self.shell.settings).filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !self.shell.settings.test_mode()).map(|c| c.chain_id);
-        let test = self.shell.desk.new_test;
+        let test = self.shell.desk.new_test.unwrap_or_else(|| self.shell.settings.test_mode());
         let on_custom = custom.is_some() && self.shell.desk.new_chain == custom;
         let mut chose = None;
         fields::off(ui, test, |ui| {
@@ -469,7 +490,8 @@ impl Win {
             self.shell.desk.new_chain = c;
         }
         if f.switch(ui, t(Key::ChainTagTest), if test { t(Key::ChainSepoliaFull) } else { "" }, test, true) {
-            self.shell.desk.new_test = !test;
+            self.shell.desk.new_test = Some(!test);
+            self.shell.desk.new_chain = None;
         }
     }
 

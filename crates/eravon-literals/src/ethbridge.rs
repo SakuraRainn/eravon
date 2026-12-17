@@ -35,6 +35,67 @@ pub const LANES: [EthLane; 4] = [TO_OP, TO_BASE, TO_ARBITRUM, TO_OP_SEPOLIA];
 
 pub const DEPOSIT_MIN_GAS: u32 = 200_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WithdrawLane {
+    pub from: u64,
+    pub to: u64,
+    pub portal: &'static str,
+    pub passer: &'static str,
+    pub l2_bridge: &'static str,
+}
+
+pub const OP_WITHDRAW: WithdrawLane = WithdrawLane { from: 10, to: 1, portal: "0xbEb5Fc579115071764c7423A4f12eDde41f106Ed", passer: "0x4200000000000000000000000000000000000016", l2_bridge: L2_BRIDGE };
+
+pub const WITHDRAW_LANES: [WithdrawLane; 1] = [OP_WITHDRAW];
+
+pub fn withdraw_lane(from: u64, to: u64) -> Option<WithdrawLane> {
+    WITHDRAW_LANES.iter().copied().find(|l| l.from == from && l.to == to)
+}
+
+pub fn withdraw_targets(from: u64) -> Vec<u64> {
+    WITHDRAW_LANES.iter().filter(|l| l.from == from).map(|l| l.to).collect()
+}
+
+pub const STEP_INITIATE: &str = "initiate";
+pub const STEP_PROVE: &str = "prove";
+pub const STEP_FINALIZE: &str = "finalize";
+pub const KEEP_HASH: &str = "withdrawalHash";
+pub const KEEP_NONCE: &str = "wNonce";
+pub const KEEP_SENDER: &str = "wSender";
+pub const KEEP_TARGET: &str = "wTarget";
+pub const KEEP_VALUE: &str = "wValue";
+pub const KEEP_GAS: &str = "wGas";
+pub const KEEP_DATA: &str = "wData";
+pub const KEEP_L2_BLOCK: &str = "l2Block";
+pub const KEEP_L2_TIME: &str = "l2Time";
+pub const KEEP_GAME: &str = "game";
+pub const KEEP_GAME_INDEX: &str = "gameIndex";
+pub const KEEP_PROVEN_AT: &str = "provenAt";
+pub const KEEP_PROVABLE_AT: &str = "provableAt";
+pub const WITHDRAW_MIN_GAS: u32 = 100_000;
+pub const PROVE_GAS: u64 = 500_000;
+pub const FINALIZE_GAS: u64 = 500_000;
+
+pub fn withdraw<X>(id: &str, kind: &str, from: u64, to: u64, me: &str, coin: &str, amount: &str, now: u64) -> Flow<X> {
+    let step = |n: &str, chain: u64, state: &str| FlowStep { step: n.into(), chain, state: state.into(), tx: String::new() };
+    Flow {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        from,
+        to,
+        coin: coin.to_ascii_lowercase(),
+        amount: amount.to_string(),
+        key: me.to_ascii_lowercase(),
+        steps: vec![step(STEP_INITIATE, from, SIGNING), step(STEP_PROVE, to, ""), step(STEP_FINALIZE, to, "")],
+        keep: Vec::new(),
+        next_at: None,
+        hands: false,
+        began: now,
+        handed: false,
+        extra: Vec::new(),
+    }
+}
+
 pub fn lane(from: u64, to: u64) -> Option<EthLane> {
     if from == to {
         return None;
@@ -47,6 +108,8 @@ pub fn targets(from: u64) -> Vec<u64> {
 }
 
 pub const KIND: &str = "eth-deposit";
+pub const KIND_ETH_WITHDRAW: &str = "eth-withdraw";
+pub const KIND_TOKEN_WITHDRAW: &str = "token-withdraw";
 pub const COIN_NATIVE: &str = "native";
 pub const STEP_DEPOSIT: &str = "deposit";
 pub const STEP_ARRIVE: &str = "arrive";

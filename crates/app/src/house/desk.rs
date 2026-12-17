@@ -92,6 +92,7 @@ pub struct SwapForm {
     pub amount: String,
     pub slippage: u32,
     pub minutes: u32,
+    pub gasless: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -118,6 +119,21 @@ pub struct DoorLocal {
     pub until: std::time::Instant,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomedOther {
+    pub seat: &'static str,
+    pub address: String,
+    pub moved: bool,
+    pub skipped: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Homed {
+    pub chain: u64,
+    pub moved: bool,
+    pub others: Vec<HomedOther>,
+}
+
 pub struct Desk {
     pub door_held: std::collections::VecDeque<crate::house::approve::Held>,
     pub door_cleared: bool,
@@ -133,6 +149,7 @@ pub struct Desk {
     pub first: Option<crate::house::first::First>,
     pub ready: crate::house::first::Ready,
     pub wizard_due: bool,
+    pub net_due: bool,
     pub wizard_up: Option<&'static str>,
     pub owed: Vec<Duty>,
     pub pending_export: Option<String>,
@@ -162,7 +179,9 @@ pub struct Desk {
     pub door_local: Option<DoorLocal>,
     pub nodes_touched: Vec<u64>,
     pub new_chain: Option<u64>,
-    pub new_test: bool,
+    pub new_test: Option<bool>,
+    pub new_landing: Option<eravon_vault::onboard::Landing>,
+    pub chain_homed: Option<Homed>,
     pub wiz_custom: bool,
     pub pending_url: VecDeque<String>,
     pub pay_cancel: Option<Arc<AtomicBool>>,
@@ -210,6 +229,8 @@ pub struct Desk {
     pub sync_said_at: Option<u64>,
     pub catch_up_due: bool,
     pub one_act: bool,
+    pub post_listener: Option<crate::house::post::listen::Listener>,
+    pub post: crate::house::post::page::Page,
     pub quiet: bool,
     pub lookout: Option<(String, Vec<crate::house::lookout::Entry>)>,
     pub watch_at: Option<(std::path::PathBuf, [u8; 32])>,
@@ -259,6 +280,7 @@ impl Default for Desk {
             first: None,
             ready: crate::house::first::Ready::default(),
             wizard_due: false,
+            net_due: false,
             wizard_up: None,
             owed: Vec::new(),
             pending_export: None,
@@ -288,7 +310,9 @@ impl Default for Desk {
             door_local: None,
             nodes_touched: Vec::new(),
             new_chain: None,
-            new_test: false,
+            new_test: None,
+            new_landing: None,
+            chain_homed: None,
             wiz_custom: false,
             pending_url: VecDeque::new(),
             pay_cancel: None,
@@ -336,6 +360,8 @@ impl Default for Desk {
             sync_said_at: None,
             catch_up_due: false,
             one_act: false,
+            post_listener: None,
+            post: crate::house::post::page::Page::default(),
             quiet: false,
             lookout: None,
             watch_at: None,

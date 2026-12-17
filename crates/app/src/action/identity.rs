@@ -32,6 +32,7 @@ pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, rest
         }
     }
     let landed = row.seat_here_or_first(shell.settings.role);
+    shell.land_before_birth();
     match enter(shell, &row, landed, Back::To(was)) {
         Ok(()) => {
             shell.key_born(&row);

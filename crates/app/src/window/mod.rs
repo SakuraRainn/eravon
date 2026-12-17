@@ -28,7 +28,9 @@ const UPDATE_OPEN_TAG: u64 = u64::MAX - 3;
 struct Typed {
     proxy: crate::proxycells::Cells,
     home: String,
+    migrate: String,
     node_new: std::collections::BTreeMap<u64, String>,
+    index_new: std::collections::BTreeMap<u64, String>,
     rest_new: std::collections::BTreeMap<u64, (String, crate::secret::Secret)>,
     chain_cells: Vec<String>,
     wiz_cells: Vec<String>,
@@ -557,6 +559,7 @@ pub struct CellFit {
 
 #[derive(Default)]
 struct Ux {
+    update_notice: Option<(u64, crate::update::Say)>,
     about_open: bool,
     about_icon: Option<egui::TextureHandle>,
     register_at: Option<String>,
@@ -586,14 +589,15 @@ struct Ux {
     wizard_asked: bool,
     vault_absent: Option<bool>,
     wizard_forced: bool,
-    lang_applied: bool,
+    lang_for: Option<Option<std::path::PathBuf>>,
     page_seen: Option<Page>,
     page_drops: bool,
     now: f64,
     dir_sheet: Option<settings::DirSheet>,
     asks_edit: fields::SavedEdit,
-    node_err: std::collections::BTreeMap<u64, String>,
-    rest_err: std::collections::BTreeMap<u64, (bool, String)>,
+    node_err: std::collections::BTreeMap<u64, crate::lang::Words>,
+    index_err: std::collections::BTreeMap<u64, crate::lang::Words>,
+    rest_err: std::collections::BTreeMap<u64, (bool, crate::lang::Words)>,
     chain_sheet: bool,
     chain_wallet: bool,
     chain_rm: Option<u64>,

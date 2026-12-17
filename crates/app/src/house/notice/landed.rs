@@ -9,7 +9,8 @@ pub fn of_landed(o: &crate::task::Outcome) -> Option<Notice> {
         Ok(Done::BackupMade { path, .. }) => Some(Notice::note(fill1(Key::SaidBackupMade, &eravon_ui::width::file_name(path)))),
         Ok(Done::CliPath(eravon_os::cli_path::State::On)) => Some(Notice::note(t(Key::SaidCliPathOn).to_string())),
         Ok(Done::CliPath(eravon_os::cli_path::State::Off)) => Some(Notice::note(t(Key::SaidCliPathOff).to_string())),
-        Ok(Done::BackupSeen { .. } | Done::Vault(_) | Done::House(_) | Done::Archive { .. } | Done::Path(_) | Done::CliPath(_) | Done::Door(_) | Done::Seated(_) | Done::Kept(_) | Done::ChainGas { .. } | Done::ChainsGas { .. } | Done::Updated(_) | Done::PhoneUpdate(..)) => None,
+        Ok(Done::Copied { root, .. }) => Some(Notice::note(fill1(Key::SaidMigrated, &root.display().to_string()))),
+        Ok(Done::BackupSeen { .. } | Done::Vault(_) | Done::House(_) | Done::Archive { .. } | Done::Path(_) | Done::CliPath(_) | Done::Door(_) | Done::Seated(_) | Done::Kept(_) | Done::ChainGas { .. } | Done::ChainsGas { .. } | Done::Updated(_) | Done::PhoneUpdate(..) | Done::PhoneFetched(_)) => None,
         Err(_) => None,
     }
 }

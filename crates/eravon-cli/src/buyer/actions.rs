@@ -34,11 +34,20 @@ pub(super) fn act_with(c: &Ctx, f: &Flags, a: a1::call::Action, evidence: Option
     Ok(ok(rows))
 }
 
+pub(super) fn signs(c: &Ctx, f: &Flags) -> R<bool> {
+    match c.opened() {
+        crate::home::Opened::Failed(e) => Err(e),
+        crate::home::Opened::Open => Ok(exporting(f).is_none()),
+        crate::home::Opened::Closed => Ok(false),
+    }
+}
+
 pub(super) fn confirm(c: &Ctx, f: &Flags) -> R<Out> {
+    let signing = signs(c, f)?;
     let mut answer = act(c, f, a1::call::Action::Confirm)?;
-    if let (Some(pass), None) = (f.one("--passcode"), exporting(f)) {
+    if signing {
         let who = c.who(f.one("--address"))?;
-        let key = c.key(&who, Some(pass))?;
+        let key = c.key(&who, f.one("--passcode"))?;
         let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
         let chain_id = f.opt_int("--chain")?.unwrap_or_else(|| super::case::pack_chain(c, &who, &instance));
         let d = bysig_digest(chain_id, &instance, &k2::derive::Action::Confirm);
@@ -179,14 +188,15 @@ pub(super) fn dispute(c: &Ctx, f: &Flags) -> R<Out> {
             other => return Err(Fault::Arg(format!("--advance 只收 wallet 与 personal,给的是 {other:?}"))),
         }
     }
+    let signing = signs(c, f)?;
     let mut answer = if exporting(f).is_some() {
         act(c, f, a1::call::Action::Dispute)?
     } else {
         dispute_send(c, f)?
     };
-    if let (Some(pass), None) = (f.one("--passcode"), exporting(f)) {
+    if signing {
         let who = c.who(f.one("--address"))?;
-        let key = c.key(&who, Some(pass))?;
+        let key = c.key(&who, f.one("--passcode"))?;
         let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
         let chain_id = f.opt_int("--chain")?.unwrap_or_else(|| super::case::pack_chain(c, &who, &instance));
         let d = bysig_digest(chain_id, &instance, &k2::derive::Action::Dispute);
@@ -320,6 +330,7 @@ fn commit_built(c: &Ctx, f: &Flags, case_id: [u8; 32]) -> R<Out> {
         let name = format!("evidence-{}.json", &tx.trim_start_matches("0x")[..8.min(tx.len().saturating_sub(2))]);
         let kept = super::case::keep_evidence(c, &who, &instance, &case, &name, ev.bytes.clone());
         eravon_watch::send::after_send(tx, kept.map_err(|e| (e.name().to_string(), e.detail()))).map_err(p6)?;
+        m.extend(shared::evidence_staged(c, f, &who, &instance, w.chain_id, &case, &ev));
     }
     m.extend(shared::evidence_rows(&ev));
     Ok(Out::O(m))

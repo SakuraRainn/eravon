@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use app::house::drive::{self, Run};
 use app::house::i18n::{self, Lang};
 use app::house::seam;
-use eravon_literals::json::{write, Out};
+use eravon_literals::json::{write, In, Out};
 use eravon_literals::misuse::Misuse;
 use eravon_literals::schema::{Arg, Verb, T_ARR, T_INT, T_PATH, T_STR};
 
@@ -126,13 +126,114 @@ fn answer(args: &[String]) -> Result<Out, Misuse> {
     }) {
         return Ok(refuse("E_APP_SCRIPT", e));
     }
-    match drive::run(&bytes, &r) {
+    let mut w = Watch::default();
+    match drive::run_with(&bytes, &r, &mut |sh, what, st| own_step(&mut w, sh, what, st)) {
         Err(e) => Ok(refuse("E_APP_SCRIPT", e)),
         Ok(d) => {
             let mut rows = drive::rows(&d);
             rows.push(("ok", Out::B(true)));
+            if w.used {
+                rows.push(("watch", w.out()));
+            }
             rows.sort_by(|a, b| a.0.cmp(b.0));
             Ok(Out::O(rows))
         }
     }
+}
+
+const STEP_WATCH_SET: &str = "watch-set";
+const STEP_WATCH_ROUND: &str = "watch-round";
+const POST_SHOWN: &str = "shown";
+const POST_BLOCKED: &str = "blocked";
+
+#[derive(Default)]
+struct Watch {
+    used: bool,
+    on: Option<bool>,
+    rounds: Vec<Out>,
+}
+
+impl Watch {
+    fn out(&self) -> Out {
+        Out::O(vec![("on", self.on.map_or(Out::Null, Out::B)), ("rounds", Out::A(self.rounds.clone()))])
+    }
+}
+
+fn own_step(w: &mut Watch, sh: &mut app::shell::Shell, what: &str, st: &In) -> Option<Result<String, String>> {
+    w.used |= what == STEP_WATCH_SET || what == STEP_WATCH_ROUND;
+    match what {
+        STEP_WATCH_SET => Some(watch_set(w, sh, st)),
+        STEP_WATCH_ROUND => Some(watch_round(w, sh, st)),
+        _ => None,
+    }
+}
+
+fn step_text<'a>(st: &'a In, k: &str) -> Option<&'a str> {
+    st.get(k).and_then(In::as_str)
+}
+
+fn step_path(st: &In) -> Result<String, String> {
+    step_text(st, "path").map(str::to_string).ok_or_else(|| "这一步要 path(守望单的档)".to_string())
+}
+
+fn hex(s: &str) -> Option<Vec<u8>> {
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| s.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok())).collect()
+}
+
+fn step_key(st: &In) -> Result<Option<Vec<u8>>, String> {
+    match step_text(st, "key") {
+        None => Ok(None),
+        Some(k) => hex(k).map(Some).ok_or_else(|| format!("key 要是十六进制字节:{k}")),
+    }
+}
+
+fn watch_set(w: &mut Watch, sh: &mut app::shell::Shell, st: &In) -> Result<String, String> {
+    let path = step_path(st)?;
+    let key = step_key(st)?;
+    app::house::lookout::set(sh, &path, key.as_deref())?;
+    w.on = Some(key.is_some());
+    Ok(format!("{STEP_WATCH_SET} {}", if key.is_some() { "on" } else { "off" }))
+}
+
+fn watch_round(w: &mut Watch, sh: &mut app::shell::Shell, st: &In) -> Result<String, String> {
+    let path = step_path(st)?;
+    let key = step_key(st)?.ok_or_else(|| "这一步要 key(守望单的钥)".to_string())?;
+    let now = match step_text(st, "now") {
+        Some(n) => n.parse::<u64>().map_err(|_| format!("now 要是秒数:{n}"))?,
+        None => sh.desk.now(),
+    };
+    let post = step_text(st, "post").unwrap_or(POST_SHOWN);
+    let shown = match post {
+        POST_SHOWN => true,
+        POST_BLOCKED => false,
+        other => return Err(format!("post 只收 {POST_SHOWN} 或 {POST_BLOCKED}:{other}")),
+    };
+    let round = match eravon_mobile::watch_round(path.clone(), key.clone(), now.saturating_mul(1000)) {
+        Err(e) => vec![("count", Out::N(0)), ("notes", Out::A(Vec::new())), ("post", Out::S(post.to_string())), ("refused", Out::S(e.to_string())), ("said", Out::Null)],
+        Ok(r) => {
+            let ids: Vec<String> = r.notes.iter().map(|n| n.id.clone()).collect();
+            if shown && !ids.is_empty() {
+                eravon_mobile::watch_posted(path, key, ids).map_err(|e| e.to_string())?;
+            }
+            let notes = r
+                .notes
+                .iter()
+                .map(|n| {
+                    let (kind, instance) = match app::house::lookout::about(&n.id) {
+                        Some((ev, i)) => (ev.word(), Out::S(i)),
+                        None => ("flow", Out::Null),
+                    };
+                    Out::O(vec![("id", Out::S(n.id.clone())), ("instance", instance), ("kind", Out::S(kind.to_string()))])
+                })
+                .collect::<Vec<_>>();
+            vec![("count", Out::N(notes.len() as u64)), ("notes", Out::A(notes)), ("post", Out::S(post.to_string())), ("refused", Out::Null), ("said", r.said.map_or(Out::Null, Out::S))]
+        }
+    };
+    let count = round.first().map(|(_, c)| c.clone());
+    w.rounds.push(Out::O(round));
+    Ok(format!("{STEP_WATCH_ROUND} {}", count.map_or(0, |c| if let Out::N(n) = c { n } else { 0 })))
 }

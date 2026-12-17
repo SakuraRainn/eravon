@@ -7,6 +7,7 @@ use crate::house::seller::Said;
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Ready {
     pub seat: bool,
+    pub chained: bool,
     pub tail: bool,
     pub payout: String,
     pub unread: Option<(String, String)>,
@@ -22,7 +23,8 @@ impl Ready {
             Err(e) => (false, Some((e.name().to_string(), e.detail()))),
         };
         let payout = if laid && seat == Seat::Seller { h2::payout::effective(data, me).ok().map(|s| s.trim().to_string()).unwrap_or_default() } else { String::new() };
-        Ready { seat: laid, tail: !payout.is_empty(), payout, unread }
+        let chained = laid && h2::store::home_settings(data, me).ok().flatten().is_none_or(|s| !s.chains.is_empty());
+        Ready { seat: laid, chained, tail: !payout.is_empty(), payout, unread }
     }
 }
 
@@ -108,6 +110,11 @@ pub fn land_key(data: &str, me: &str, l: h2::onboard::Landing, now: u64) -> Resu
         n += 1;
     }
     Ok(n)
+}
+
+pub fn land_unplaced(data: &str, me: &str, now: u64) -> Result<(), Said> {
+    let s = h2::store::open_write(data, seam::WRITER, now).map_err(|e| Said::bad(e.name(), e.detail()))?;
+    h2::onboard::born_unplaced(&s, data, me, now).map_err(|e| crate::house::said_of(&e))
 }
 
 pub fn land_seat(data: &str, seat: Seat, me: &str, chain: h2::chains::Ground, now: u64) -> Result<h2::onboard::Born, Said> {

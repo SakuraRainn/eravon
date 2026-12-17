@@ -14,7 +14,10 @@ fn step(sh: &mut Shell, a: &Act) -> Said {
     need_seller(sh)?;
     let (data, addr, now) = (sh.desk.data.clone(), sh.desk.addr.clone(), sh.desk.now());
     let w = |k: crate::house::i18n::Key| crate::house::i18n::t(k);
-    let pay = sh.desk.sh.seller.pay.as_mut().ok_or_else(|| "先打开付款方式那一页".to_string())?;
+    if sh.desk.sh.seller.pay.as_ref().is_none_or(|p| !p.held_for(&addr)) {
+        sh.open_pay();
+    }
+    let pay = sh.desk.sh.seller.pay.as_mut().ok_or_else(|| format!("{}:{}", crate::house::STALE, w(crate::house::i18n::Key::ErrESTORESTALE)))?;
     let (say, feature) = match a.step {
         Step::Fund => {
             pay.fund = a.arg("v")?;

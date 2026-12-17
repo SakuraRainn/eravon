@@ -8,7 +8,7 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-const SCRIPTS: [&str; 3] = ["packaging/linux/build.sh", "packaging/linux/cross-build.sh", "packaging/macos/build.sh"];
+const SCRIPTS: [&str; 4] = ["packaging/linux/build.sh", "packaging/linux/cross-build.sh", "packaging/linux/build-server.sh", "packaging/macos/build.sh"];
 
 #[test]
 fn the_path_mappings_are_spelled_in_one_place() {

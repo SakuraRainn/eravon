@@ -75,6 +75,11 @@ pub(super) fn claim(c: &Ctx, f: &Flags) -> R<Out> {
     rows.extend(post.finish("S5", r)?);
     if let Some(tx) = sent {
         rows.push(("handOver", hand_over_row(eravon_deliver::deliver::hand_over(&sw, &tx))));
+        if !dir.is_empty() {
+            let origins = eravon_dispute::seal::Origins { kit_root: None, drop: Some(shared::whole_place(&dir)) };
+            let held = eravon_dispute::outbox::hold_delivery(&c.data, &c.writer, c.now, &who, &o.instance, w.chain_id, &o.case_id, &s5.bytes, &origins);
+            rows.push(("outbox", eravon_dispute::outbox::rows(&held)));
+        }
     }
     rows.extend(w.rows());
     Ok(ok(rows))
@@ -343,8 +348,9 @@ fn commit_built(c: &Ctx, f: &Flags, case_id: [u8; 32]) -> R<Out> {
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let mut post = ActPost::new(c, f, &w, &who);
     let r = eravon_dispute::evidence::commit(&c.data, &c.writer, c.now, &who, &sw, &o, &ev, &mut post);
-    let mut rows = vec![("action", Out::S("commit".into())), ("instance", Out::S(instance))];
+    let mut rows = vec![("action", Out::S("commit".into())), ("instance", Out::S(instance.clone()))];
     rows.extend(post.finish("S6", r)?);
+    rows.extend(shared::evidence_staged(c, f, &who, &instance, w.chain_id, &case, &ev));
     rows.extend(shared::evidence_rows(&ev));
     rows.extend(w.rows());
     Ok(ok(rows))

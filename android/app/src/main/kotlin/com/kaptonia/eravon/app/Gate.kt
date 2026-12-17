@@ -55,13 +55,17 @@ fun gateFace(ui: Ui): String = "gate:${ui.card}:" + when {
 fun GateScreen(host: Host, act: MainActivity) {
     val ui = host.ui
     FaceOwns(ui, gateFace(ui))
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp)) {
-        when (ui.card) {
-            "passcode", "reseal" -> Passcode(host, act)
-            "recover", "keyfile", "dead" -> Recover(host, act, locked = ui.card == "dead")
-            "reset" -> Reset(host)
-            "damaged" -> Damaged(host)
+    val recovering = ui.card in listOf("recover", "keyfile", "dead")
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp)) {
+            when (ui.card) {
+                "passcode", "reseal" -> Passcode(host, act)
+                "recover", "keyfile", "dead" -> Recover(host, act, locked = ui.card == "dead")
+                "reset" -> Reset(host)
+                "damaged" -> Damaged(host)
+            }
         }
+        if (recovering) RecoverKeys(host, locked = ui.card == "dead")
     }
 }
 
@@ -197,7 +201,7 @@ private fun Recover(host: Host, act: MainActivity, locked: Boolean) {
             Secure()
             ImportBoard(g.words, !busy) { g.words = it }
             Spacer(Modifier.height(16.dp))
-            if (g.words.all { it.isNotBlank() }) {
+            if (wordsReady(g.words)) {
                 newPin { pin, again ->
                     g.first = ""
                     host.family(JSONObject().put("do", "RecoverWords").put("words", g.words.joinToString(" ")).put("pin", pin).put("again", again), face)
@@ -219,8 +223,14 @@ private fun Recover(host: Host, act: MainActivity, locked: Boolean) {
     }
     Busy(busy)
     Trouble(ui.troubleOn(face))
-    Spacer(Modifier.height(16.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+}
+
+@Composable
+private fun RecoverKeys(host: Host, locked: Boolean) {
+    val ui = host.ui
+    val g = ui.gate
+    val busy = ui.flying("vault")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         if (!g.fromBackup) {
             OutlinedButton(onClick = { g.fromBackup = true; g.first = ""; g.pin = "" }, enabled = !busy) { Text(w("BackupRestoreTitle")) }
         }

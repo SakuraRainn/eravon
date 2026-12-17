@@ -17,6 +17,7 @@ pub mod reset;
 pub mod said;
 pub mod seal;
 pub mod settle;
+pub mod terms;
 pub mod tokens;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

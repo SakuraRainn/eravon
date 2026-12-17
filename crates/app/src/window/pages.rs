@@ -3,7 +3,7 @@ use super::*;
 impl Win {
     pub(super) fn rail_count(&self, item: Place) -> usize {
         if matches!(item, Place::View(crate::nav::View::Alerts, _)) {
-            self.alert_count()
+            self.alert_count() + crate::house::post::page::rail_more(&self.shell.desk.post)
         } else {
             0
         }

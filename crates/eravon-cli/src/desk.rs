@@ -14,8 +14,8 @@ pub fn ask(a: &Args) -> Answer {
         let f = crate::shared::Flags::read(&argv).unwrap_or_else(|m| crate::verbwire::misused(m, &as_given));
         crate::verbwire::judge(seat, verb, &f).unwrap_or_else(|m| crate::verbwire::misused(m, &as_given));
     }
-    let machine = match eravon_os::machine::here() {
-        Ok((m, _)) => m,
+    let machine = match machine_of(&home) {
+        Ok(m) => m,
         Err(_) => return absent(Door::NoMachine, Said::NoMachine),
     };
     let place = crate::door::place(&machine, &home);
@@ -40,6 +40,14 @@ pub fn ask(a: &Args) -> Answer {
     match crate::door::take(&mut door).ok().and_then(|b| Reply::of_bytes(&b)) {
         Some(r) => answer_of(r),
         None => absent(Door::Broken, Said::DoorBroken),
+    }
+}
+
+pub fn machine_of(home: &std::path::Path) -> Result<std::path::PathBuf, eravon_os::machine::Unread> {
+    let at = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    match at.ancestors().skip(1).find(|a| a.join(eravon_seal::writer::MACHINE_FILE).is_file()) {
+        Some(m) => Ok(m.to_path_buf()),
+        None => eravon_os::machine::here().map(|(m, _)| m),
     }
 }
 
@@ -89,7 +97,7 @@ fn whole_place(path: &str) -> String {
     }
 }
 
-fn absent(why: Door, said: Said) -> Answer {
+pub(crate) fn absent(why: Door, said: Said) -> Answer {
     out::unanswered(Reason::Desktop, vec![(Key::Detail, s(why.as_str()))]).telling(said.text().to_string())
 }
 

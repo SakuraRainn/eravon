@@ -190,6 +190,7 @@ fn the_wizard_seat_step_whose_switch_fails_says_so_and_lays_nothing_out() {
     let b = Bench::new("wiz-fails");
     b.wizard_to_role();
     let id = std::fs::read_dir(&b.data).expect("the data root lists").flatten().map(|e| e.path()).find(|p| p.join("seller").is_dir()).expect("the identity's folder");
+    let _ = std::fs::remove_dir_all(id.join("buyer"));
     std::fs::write(id.join("buyer"), b"not a home").expect("a file where the buyer home goes");
     let (code, out) = b.drive("fails", r#"{"do":"role","to":"buyer"}"#, true);
     assert_eq!(code, Some(0), "{out}");

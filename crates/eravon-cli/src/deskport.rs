@@ -6,11 +6,11 @@ use crate::fault::{Fault, R};
 use crate::home::Ctx;
 use crate::shared::Flags;
 
-pub const LOCAL: [&str; 33] = ["settings-endpoints", "chain-list", "chain-check", "chain-add", "chain-remove", "settings-rest-add", "settings-rest-remove", "settings-rest-mode", "settings-log-asks", "face-consent", "home-measure", "home-change", "self-check", "note-list", "book-list", "book-add", "book-rename", "book-readdress", "book-remove", "wallet-flows", "wallet-bridge", "wallet-bridge-next", "wallet-quote", "wallet-swap", "wallet-wrap", "wallet-unwrap", "wallet-allowance-revoke", "update-check", "update-fetch", "update-cancel", "update-install", "settings-update-check", "settings-update-fetch"];
+pub const LOCAL: [&str; 55] = ["settings-endpoints", "chain-list", "chain-check", "chain-add", "chain-remove", "chain-home", "settings-rest-add", "settings-rest-remove", "settings-log-index-add", "settings-log-index-remove", "settings-rest-mode", "settings-log-asks", "face-consent", "home-measure", "home-change", "home-move", "self-check", "note-list", "book-list", "book-add", "book-rename", "book-readdress", "book-remove", "wallet-flows", "wallet-bridge", "wallet-bridge-next", "wallet-quote", "wallet-swap", "wallet-wrap", "wallet-unwrap", "wallet-allowance-revoke", "wallet-swap-cancel", "update-check", "update-fetch", "update-cancel", "update-install", "settings-update-check", "settings-update-fetch", "message-lines", "message-list", "message-inbox", "message-status", "message-read", "message-send", "message-send-file", "message-resend", "message-fetch", "message-mute", "message-receiving", "message-evidence", "settings-messages", "settings-inbox-add", "settings-inbox-remove", "settings-files-add", "settings-files-remove"];
 
 pub const SELLER_LOCAL: [&str; 5] = ["wallet-balance", "wallet-tx", "order-label", "wallet-send", "receipt-paste"];
 
-pub const BUYER_LOCAL: [&str; 4] = ["wallet-balance", "wallet-tx", "wallet-send", "withdraw-to"];
+pub const BUYER_LOCAL: [&str; 5] = ["wallet-balance", "wallet-tx", "wallet-send", "withdraw-to", "order-label"];
 
 pub const E_NO_DESK: &str = "E_NO_DESK";
 
@@ -45,7 +45,7 @@ pub fn local_seated(verb: &str) -> bool {
     crate::verbwire::split(verb).is_some_and(|(seat, v)| local(v) || (seat == crate::seam::SEAT_SELLER && SELLER_LOCAL.contains(&v)) || (seat == crate::seam::SEAT_BUYER && BUYER_LOCAL.contains(&v)))
 }
 
-pub const FLAGS: [&str; 49] = ["--address", "--amount", "--amount-text", "--asks", "--base", "--chain", "--chain-kind", "--coins", "--deadline-mins", "--endpoint", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--id", "--identity", "--instance", "--label", "--listing", "--max-fee", "--new-home", "--nodes", "--on", "--preset", "--priority-fee", "--proxy", "--q", "--receipt", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--usd", "--via", "--wait", "--was"];
+pub const FLAGS: [&str; 62] = ["--address", "--after", "--amount", "--amount-text", "--asks", "--base", "--chain", "--chain-kind", "--check", "--coins", "--count", "--deadline-mins", "--endpoint", "--file", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--gasless", "--id", "--identity", "--instance", "--label", "--line", "--listing", "--log-index", "--max-fee", "--message", "--messages", "--new-home", "--nodes", "--on", "--out", "--preset", "--priority-fee", "--proxy", "--q", "--receipt", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--text", "--through", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--unread", "--url", "--via", "--wait", "--was"];
 
 pub fn args_of(f: &Flags) -> Vec<(String, String)> {
     FLAGS.iter().flat_map(|k| f.many(k).into_iter().map(move |v| (k.trim_start_matches("--").to_string(), v))).collect()

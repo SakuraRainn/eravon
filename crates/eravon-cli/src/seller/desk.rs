@@ -104,11 +104,16 @@ pub(super) fn pending_bump(c: &Ctx, f: &Flags) -> R<Out> {
     let w = shared::wire(f, c, Some(&who))?;
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let mut p = watch::ActPost::new(c, f, &w, &who);
-    let r = eravon_watch::send::bump(&c.data, &c.writer, c.now, &who, &sw, &o.id, &mut p).map(|t| t.order.note);
+    let t = eravon_watch::send::bump(&c.data, &c.writer, c.now, &who, &sw, &o.id, &mut p);
+    let refused = t.as_ref().ok().and_then(|t| t.refused.clone());
+    let r = t.map(|t| t.order.note);
     let mut rows = p.finish("S4", r.clone())?;
     rows.push(("instance", Out::S(o.instance)));
     rows.push(("note", Out::S(r.unwrap_or_default())));
-    Ok(ok(rows))
+    match refused {
+        Some(e) => Ok(super::watch::not_sent(rows, &e)),
+        None => Ok(ok(rows)),
+    }
 }
 
 pub(super) fn pending_void(c: &Ctx, f: &Flags) -> R<Out> {

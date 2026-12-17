@@ -54,8 +54,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DIST"
 cp -X packaging/icon/eravon.icns "$APP/Contents/Resources/eravon.icns"
 # The notices for everything the bundle holds, with the licences of the three fonts the macOS build embeds.
 "$PACK" notices --target "$(rustc -vV | sed -n 's/^host: //p')" --root app --root eravon-cli \
-  --with crates/eravon-ui/fonts/OFL-Inter.txt --with crates/eravon-ui/fonts/OFL-JetBrainsMono.txt \
+  --with packaging/licences/BIP39-english-wordlist.txt --with crates/eravon-ui/fonts/OFL-Inter.txt --with crates/eravon-ui/fonts/OFL-JetBrainsMono.txt \
   --with crates/eravon-ui/fonts/OFL-NotoSansSC.txt --out "$APP/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+"$PACK" own-licences --into "$APP/Contents/Resources"
 xattr -cr "$APP"
 
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/MacOS/eravon"

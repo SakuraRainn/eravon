@@ -295,6 +295,11 @@ fn orders_send(sh: &mut Shell, a: &Act, x: Sends) -> Said {
     let why = sh.write_why(on).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
     let asked = sh.desk.sh.seller.orders.as_ref().map_or(Ok(()), |o| crate::house::asked(o.plan(&data, &addr, &key, &plan))).and_then(|()| why.map_or(Ok(()), Err));
     if let Err(s) = asked {
+        if s.name == eravon_deliver::deliver::E_DELIVER_LATE
+            && let Some(o) = sh.desk.sh.seller.orders.as_mut()
+        {
+            o.deliver_close();
+        }
         sh.desk.tr.push(a.step, eravon_watch::mark::FEATURE, format!("{say} · 未起 · {}", s.name));
         let line = format!("{} · {}", s.name, s.detail);
         sh.orders_said(s);
@@ -302,13 +307,14 @@ fn orders_send(sh: &mut Shell, a: &Act, x: Sends) -> Said {
     }
     sh.desk.retry_on(crate::task::Kind::Orders, a.clone());
     let now = sh.desk.now();
+    let messages = a.opt("messages").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     sh.desk.act_company = sh.desk.sh.seller.orders.as_ref().is_some_and(|o| o.open.co.is_some());
     sh.spawn_orders(Site::Sheet(site), true, move |mut o, t| {
         let key = key.bound(t);
         match x {
             Sends::Deliver => o.deliver_send(&data, &addr, now, &key),
             Sends::Refund => o.refund_send(&data, &addr, &key),
-            Sends::Evidence => o.evidence_send(&data, &addr, now, &key),
+            Sends::Evidence => o.evidence_send(&data, &addr, now, &key, messages),
             Sends::Settle(b, d) => o.settle_make(&data, &addr, now, &key, &b, &d),
             Sends::SigConfirm(v) => o.paste_confirm(&data, &addr, now, &key, &v),
             Sends::SigSettle(v) => o.paste_settle(&data, &addr, now, &key, &v),

@@ -25,27 +25,25 @@ impl Answer {
     }
 }
 
-pub(crate) fn obj(members: Vec<(Key, Value)>) -> Value {
-    Value::Obj(
-        members
-            .into_iter()
-            .map(|(k, v)| (k.as_str().to_string(), v))
-            .collect(),
-    )
-}
-
 pub fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 
-pub fn affirmed(members: Vec<(Key, Value)>) -> Answer {
-    let mut ms = vec![(Key::Ok, Value::Bool(true))];
-    ms.extend(members);
-    Answer {
-        exit: Exit::Affirmed,
-        value: obj(ms),
-        told: None,
+pub fn shaped(exit: Exit, reason: Option<Reason>, members: Vec<(String, Value)>) -> Answer {
+    let mut ms = vec![(Key::Ok.as_str().to_string(), Value::Bool(exit == Exit::Affirmed))];
+    if let Some(r) = reason {
+        ms.push((Key::Reason.as_str().to_string(), s(r.as_str())));
     }
+    ms.extend(members.into_iter().filter(|(k, _)| k != Key::Ok.as_str() && k != Key::Reason.as_str()));
+    Answer { exit, value: Value::Obj(ms), told: None }
+}
+
+fn named(members: Vec<(Key, Value)>) -> Vec<(String, Value)> {
+    members.into_iter().map(|(k, v)| (k.as_str().to_string(), v)).collect()
+}
+
+pub fn affirmed(members: Vec<(Key, Value)>) -> Answer {
+    shaped(Exit::Affirmed, None, named(members))
 }
 
 pub fn denied(reason: Reason, members: Vec<(Key, Value)>) -> Answer {
@@ -91,20 +89,15 @@ pub(crate) fn script_line(x: eravon_chain::rpc::PacTrouble) -> String {
 }
 
 fn at(exit: Exit, reason: Reason, members: Vec<(Key, Value)>) -> Answer {
-    let mut ms = vec![
-        (Key::Ok, Value::Bool(false)),
-        (Key::Reason, s(reason.as_str())),
-    ];
-    ms.extend(members);
-    Answer {
-        exit,
-        value: obj(ms),
-        told: None,
-    }
+    shaped(exit, Some(reason), named(members))
 }
 
 pub fn verbatim(exit: Exit, value: Value) -> Answer {
     Answer { exit, value, told: None }
+}
+
+pub fn tell(said: Said) {
+    eprintln!("{}", said.text());
 }
 
 pub fn emit(a: Answer) -> ! {
@@ -296,6 +289,7 @@ pub enum Said {
     PacRemoteHttp,
     PacUnfetched,
     PacFailed,
+    BroadcastRefused,
     McpAbsolute,
     McpNotAParameter,
     McpNotText,
@@ -310,7 +304,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 64] = [
+    pub const ALL: [Said; 65] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -364,6 +358,7 @@ impl Said {
         Said::PacRemoteHttp,
         Said::PacUnfetched,
         Said::PacFailed,
+        Said::BroadcastRefused,
         Said::McpAbsolute,
         Said::McpNotAParameter,
         Said::McpNotText,
@@ -382,74 +377,75 @@ impl Said {
             Said::Usage => (crate::args::usage(), crate::args::usage()),
             Said::NotAVerb => ("不是一个动词", "not a verb"),
             Said::NotAFlag => ("不是 --名字 的形", "not in the form --name"),
-            Said::NeedsValue => ("这一旗要一个值", "this flag needs a value"),
-            Said::NotThisVerbsFlag => ("不在这个动词的旗单里", "not among this verb's flags"),
+            Said::NeedsValue => ("此选项需要一个值", "this flag needs a value"),
+            Said::NotThisVerbsFlag => ("不在此动词的选项列表中", "not among this verb's flags"),
             Said::Repeated => ("给了不止一次", "given more than once"),
-            Said::Missing => ("缺这一旗", "this flag is missing"),
-            Said::OneOf => ("这几旗之中恰要一面", "exactly one of these flags is wanted"),
-            Said::AnyOf => ("这几旗之中至少要一面", "at least one of these flags is wanted"),
+            Said::Missing => ("缺少此选项", "this flag is missing"),
+            Said::OneOf => ("这些选项中须恰好给出一个", "exactly one of these flags is wanted"),
+            Said::AnyOf => ("这些选项中须至少给出一个", "at least one of these flags is wanted"),
             Said::NotInt => ("不是一个整数", "not an integer"),
-            Said::KeyNotHex => ("不是六十四位十六进制", "not 64 hex digits"),
+            Said::KeyNotHex => ("不是 64 位十六进制", "not 64 hex digits"),
             Said::KeyOutOfRange => ("不在曲线的范围里", "not within the curve's range"),
-            Said::Unreadable => ("读不出", "cannot be read"),
+            Said::Unreadable => ("无法读取", "cannot be read"),
             Said::NotJson => ("不是 JSON", "not JSON"),
             Said::NotLawJson => ("不是法 §3.5 收的 JSON", "not JSON the law takes (§3.5)"),
             Said::NotUtf8 => ("参数不是合法 UTF-8", "an argument is not valid UTF-8"),
-            Said::Sealed => ("已锁定:这是 Eravon 封存的本机数据;命令行只凭凭据读桌面所管之家的账本", "Locked: this is local data Eravon keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential"),
+            Said::Sealed => ("已锁定:这是 Eravon 加密保存的本机数据;命令行只能凭凭据读取桌面所管数据目录的账本", "Locked: this is local data Eravon keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential"),
             Said::EndpointShape => ("--endpoint 的形是 <链号>=<url>", "--endpoint is <chain id>=<url>"),
             Said::EndpointScheme => ("端点只认 http:// 或 https:// 地址", "an endpoint is an http:// or https:// address"),
             Said::ProxyShape => ("--proxy 取 system、none 或代理地址", "--proxy takes system, none or a proxy address"),
-            Said::NeedEndpoint => ("至少要一个 --endpoint <链号>=<url>", "at least one --endpoint <chain id>=<url> is wanted"),
-            Said::OneEndpoint => ("anchor 只往一条链上发,各 --endpoint 要同一链号", "anchor sends to one chain: every --endpoint names the same chain"),
+            Said::NeedEndpoint => ("至少需要一个 --endpoint <链号>=<url>", "at least one --endpoint <chain id>=<url> is wanted"),
+            Said::OneEndpoint => ("anchor 只向一条链发送,各 --endpoint 须为同一链号", "anchor sends to one chain: every --endpoint names the same chain"),
             Said::ChainIdNotInt => ("链号不是十进制整数", "the chain id is not a decimal integer"),
             Said::NotHex => ("不是十六进制", "not hex"),
-            Said::Not32 => ("不是三十二字节", "not 32 bytes"),
-            Said::Not20 => ("不是二十字节", "not 20 bytes"),
+            Said::Not32 => ("不是 32 字节", "not 32 bytes"),
+            Said::Not20 => ("不是 20 字节", "not 20 bytes"),
             Said::RpcNotObject => ("录制的 rpc 不是对象", "the recording's rpc is not an object"),
             Said::FormWord => ("--form 只认 registry", "--form takes registry"),
-            Said::NeedHashOrCalldata => ("至少要一个 --hash,或一段 --calldata", "at least one --hash, or a --calldata, is wanted"),
+            Said::NeedHashOrCalldata => ("至少需要一个 --hash,或一段 --calldata", "at least one --hash, or a --calldata, is wanted"),
             Said::FileShape => ("--file 的形是 <包内路径>=<盘上的路>", "--file is <path in the bundle>=<path on disk>"),
-            Said::EntryNotId => ("不是六十四位小写十六进制", "not 64 lowercase hex digits"),
-            Said::SeqPrevPair => ("--seq 与 --prev 要么都给,要么都不给", "--seq and --prev go together or not at all"),
-            Said::NotWithFixture => ("读录制那一路不用这一旗", "a run over recordings does not take this flag"),
-            Said::EndpointPort => ("端点地址的端口要是 0 到 65535 之间的整数", "an endpoint's port must be a whole number from 0 to 65535"),
+            Said::EntryNotId => ("不是 64 位小写十六进制", "not 64 lowercase hex digits"),
+            Said::SeqPrevPair => ("--seq 与 --prev 须同时给出或同时不给", "--seq and --prev go together or not at all"),
+            Said::NotWithFixture => ("读取录制时不接受此选项", "a run over recordings does not take this flag"),
+            Said::EndpointPort => ("端点地址的端口须为 0 至 65535 之间的整数", "an endpoint's port must be a whole number from 0 to 65535"),
             Said::EndpointAddress => ("不是一处端点地址(主机缺、方括号里不是 IPv6 地址，或带了用户名或空白)", "not an endpoint address (no host, a bracket that is not an IPv6 address, or a user name or white space in it)"),
             Said::PastIntCeiling => ("过了整数上界 9007199254740991", "past the whole-number ceiling 9007199254740991"),
-            Said::KeyFileOpen => ("这份密钥档别的账户也读得到(只许本人可读)", "other accounts can read this key file (it must be readable by its owner only)"),
+            Said::KeyFileOpen => ("该密钥文件可被其他账户读取(只允许本人可读)", "other accounts can read this key file (it must be readable by its owner only)"),
             Said::NotWithHome => ("带 --desktop 时不收这一旗(桌面那一侧用它自己开着的金库)", "not taken together with --desktop (the desktop uses its own open vault)"),
             Said::DesktopLocked => ("桌面锁着、没有运行、没有以写者开着这个数据目录,或「经桌面 App 操作」关着;解锁桌面、在设置里打开「经桌面 App 操作」,或把 --desktop 改成桌面开着的那个数据目录", "The desktop is locked, not running, not holding this data folder as its writer, or has “Through the desktop app” off; unlock it, turn that switch on in Settings, or give --desktop the data folder the desktop holds"),
             Said::DoorAlone => ("纯命令行写入开着,桌面不收 --desktop;去掉 --desktop 直写", "Writing alone is on, so the desktop takes no --desktop; write without --desktop"),
-            Said::DesktopClosed => ("桌面在答之前锁上、关了这处数据或退出了", "The desktop locked, closed this data folder or quit before it answered"),
-            Said::DoorPathLong => ("本机数据所在文件夹的路径太长,连不到桌面", "The path of this machine's data folder is too long to reach the desktop"),
-            Said::DoorNotYou => ("桌面那一端不是本机这位用户", "The desktop at the other end is another user's"),
-            Said::DoorBroken => ("桌面答到一半断了,或答的形这一版读不出", "The desktop broke off, or answered in a form this version cannot read"),
-            Said::NoMachine => ("找不到本机数据所在的文件夹", "This machine's data folder cannot be found"),
-            Said::DataNotAbsolute => ("这个环境变量要写成完整的文件夹路径,这一次什么也没做", "this environment variable must be a full folder path; nothing was done"),
+            Said::DesktopClosed => ("桌面在响应之前已锁定、关闭此数据目录或退出", "The desktop locked, closed this data folder or quit before it responded"),
+            Said::DoorPathLong => ("本机数据所在文件夹的路径太长,无法连接桌面", "The path of this machine's data folder is too long to reach the desktop"),
+            Said::DoorNotYou => ("桌面一端不是本机当前用户", "The desktop at the other end is another user's"),
+            Said::DoorBroken => ("桌面响应中途中断,或响应格式无法被此版本读取", "The desktop broke off, or responded in a form this version cannot read"),
+            Said::NoMachine => ("未找到本机数据所在的文件夹", "This machine's data folder cannot be found"),
+            Said::DataNotAbsolute => ("此环境变量须为完整的文件夹路径,本次未执行任何操作", "this environment variable must be a full folder path; nothing was done"),
             Said::OnDesktop => ("此动作须在桌面上做", "This action must be done on the desktop"),
             Said::Queued => ("已在队列,待用户在桌面上发", "Queued; waiting for the user to send it from the desktop"),
             Said::Words(zh, en) => (zh, en),
             Said::ProxyCredentialsMissing => (
-                "代理要用户名与密码:在 --proxy 写成 协议://用户名:密码@主机:端口(其中的 @、: 写成 %40、%3A)",
+                "代理需要用户名与密码:请在 --proxy 中写成 协议://用户名:密码@主机:端口(其中的 @、: 写成 %40、%3A)",
                 "The proxy asks for a user name and password: write them in --proxy as scheme://user:password@host:port (an @ or : in them as %40, %3A)",
             ),
             Said::ProxyCredentialsRefused => (
-                "代理不收所给的用户名与密码:请核对 --proxy 里写的(其中的 @、: 写成 %40、%3A)",
+                "代理拒绝了所给的用户名与密码:请核对 --proxy 里写的(其中的 @、: 写成 %40、%3A)",
                 "The proxy refused the user name and password given: check the ones written in --proxy (an @ or : in them as %40, %3A)",
             ),
-            Said::PacRemoteHttp => ("代理脚本在远程 http 上,未用:请用 --proxy 指定代理", "Proxy script is on remote http, not used: give a proxy with --proxy"),
-            Said::PacUnfetched => ("取不到代理脚本:请开启代理软件,或用 --proxy 指定代理", "Can't fetch the proxy script: start your proxy app, or give a proxy with --proxy"),
+            Said::PacRemoteHttp => ("代理脚本位于远程 http 地址,未使用:请用 --proxy 指定代理", "Proxy script is on remote http, not used: give a proxy with --proxy"),
+            Said::PacUnfetched => ("无法获取代理脚本:请开启代理软件,或用 --proxy 指定代理", "Can't fetch the proxy script: start your proxy app, or give a proxy with --proxy"),
             Said::PacFailed => ("代理脚本出错({0}):请用 --proxy 指定代理", "Proxy script failed ({0}): give a proxy with --proxy"),
-            Said::McpAbsolute => ("要一条完整路径(从根起)", "a full path is needed (from the root)"),
-            Said::McpNotAParameter => ("不是这个工具的参数", "not a parameter of this tool"),
-            Said::McpNotText => ("要一段文字", "text is needed"),
-            Said::McpNotTexts => ("要一列文字", "a list of texts is needed"),
-            Said::McpNoProgram => ("起不了命令行程序", "the command line program could not be started"),
-            Said::McpNotThroughDesktop => ("经桌面这一路不收这一参", "the way through the desktop does not take this parameter"),
+            Said::BroadcastRefused => ("所有节点都拒绝了这笔交易,交易未发出。请查看 detail 中各节点的原话后重试", "Every node refused this transaction; it was not sent. Check each node's words in detail, then try again"),
+            Said::McpAbsolute => ("需要完整路径(从根目录开始)", "a full path is needed (from the root)"),
+            Said::McpNotAParameter => ("不是此工具的参数", "not a parameter of this tool"),
+            Said::McpNotText => ("需要一段文字", "text is needed"),
+            Said::McpNotTexts => ("需要一列文字", "a list of texts is needed"),
+            Said::McpNoProgram => ("无法启动命令行程序", "the command line program could not be started"),
+            Said::McpNotThroughDesktop => ("经由桌面时不接受此参数", "the way through the desktop does not take this parameter"),
             Said::CredentialExpired => ("命令行凭据已过期;到桌面重新打开纯命令行写入", "The command-line credential has expired; turn writing alone on again on the desktop"),
             Said::CredentialMissing => ("本机没有命令行凭据;到桌面打开纯命令行写入", "This machine has no command-line credential; turn writing alone on in the desktop"),
             Said::CredentialShape => ("命令行凭据无效;到桌面关掉再打开纯命令行写入", "The command-line credential is not valid; turn writing alone off and on again on the desktop"),
-            Said::CredentialPassMissing => ("没有带程序钥:把钥放进 ERAVON_CLI_PASS", "No program key brought: put it in ERAVON_CLI_PASS"),
-            Said::CredentialPassUnknown => ("这把程序钥开不了凭据:到桌面添一把新钥", "This program key opens nothing: add a new one on the desktop"),
+            Said::CredentialPassMissing => ("未提供程序钥:请把程序钥放入 ERAVON_CLI_PASS", "No program key brought: put it in ERAVON_CLI_PASS"),
+            Said::CredentialPassUnknown => ("该程序钥无法打开凭据:请在桌面添加新的程序钥", "This program key opens nothing: add a new one on the desktop"),
         }
     }
 
@@ -464,7 +460,7 @@ impl Said {
 
 pub fn body_line(member: &str, (zh, en): (&str, &str)) -> String {
     match lang() {
-        Lang::Zh => format!("{member}: 缺或不成形,由 {zh} 给"),
+        Lang::Zh => format!("{member}: 缺少或格式无效,请用 {zh} 给出"),
         Lang::En => format!("{member}: missing or malformed; given by {en}"),
     }
 }
@@ -473,4 +469,23 @@ pub fn misuse(reason: Reason, subject: Subject, said: Said) -> ! {
     eprintln!("{} {}", reason.as_str(), subject.spelled());
     eprintln!("{}", said.text());
     std::process::exit(Exit::Misuse.code() as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_answer_says_ok_from_its_exit_and_nothing_given_overrides_it() {
+        for exit in Exit::ALL {
+            for reason in [None, Some(Reason::Args)] {
+                let given = vec![("ok".to_string(), Value::Bool(exit != Exit::Affirmed)), ("reason".to_string(), s("E_OTHER")), ("check".to_string(), Value::Obj(Vec::new()))];
+                let a = shaped(exit, reason, given);
+                assert_eq!(a.exit, exit);
+                assert_eq!(a.value.member("ok"), Some(&Value::Bool(exit == Exit::Affirmed)), "{exit:?}: ok is the exit's");
+                assert_eq!(a.value.member("reason").and_then(Value::as_str), reason.map(|r| r.as_str()), "{exit:?}: reason only as given to the shape");
+                assert_eq!(a.value.member("check"), Some(&Value::Obj(Vec::new())), "{exit:?}: the members stand under it as they were");
+            }
+        }
+    }
 }

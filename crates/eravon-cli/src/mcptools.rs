@@ -5,7 +5,7 @@ pub static TABLE: Table = Table {
     name: "eravon",
     withheld: &WITHHELD,
     reads: &READS,
-    writes_too: &[],
+    writes_too: &WRITES_TOO,
     home_optional: &[],
     as_home: &[],
     paths: &PATHS,
@@ -65,8 +65,13 @@ const WITHHELD: [&str; 42] = [
 const HELD: [&str; 4] = ["passcode", "writer", "proxy", "roots"];
 
 
-const READS: [(&str, &[&str]); 10] = [
+const HELD_BARE: [&str; 2] = ["proxy", "roots"];
+
+const WRITES_TOO: [&str; 1] = ["terms-export"];
+
+const READS: [(&str, &[&str]); 11] = [
     ("contract", &[]),
+    ("terms-export", &HELD_BARE),
     ("seller-vault-list", &HELD),
     ("seller-home-stand", &HELD),
     ("seller-terms-hash", &HELD),
@@ -78,7 +83,7 @@ const READS: [(&str, &[&str]); 10] = [
     ("buyer-choose", &HELD),
 ];
 
-const DOOR_READS: [&str; 43] = [
+const DOOR_READS: [&str; 51] = [
     "seller-wallet-quote",
     "buyer-wallet-quote",
     "seller-vault-derive",
@@ -118,6 +123,14 @@ const DOOR_READS: [&str; 43] = [
     "buyer-note-list",
     "seller-book-list",
     "buyer-book-list",
+    "seller-message-lines",
+    "seller-message-list",
+    "seller-message-inbox",
+    "seller-message-status",
+    "buyer-message-lines",
+    "buyer-message-list",
+    "buyer-message-inbox",
+    "buyer-message-status",
     "seller-wallet-balance",
     "seller-wallet-tx",
     "seller-wallet-flows",
@@ -146,7 +159,7 @@ const PATHS: [(&str, &str); 19] = [
     ("", "terms"),
 ];
 
-const SENDS: [&str; 45] = [
+const SENDS: [&str; 49] = [
     "seller-watch",
     "seller-pending-bump",
     "seller-deploy",
@@ -188,17 +201,22 @@ const SENDS: [&str; 45] = [
     "seller-wallet-wrap",
     "seller-wallet-unwrap",
     "seller-wallet-allowance-revoke",
+    "seller-wallet-swap-cancel",
     "buyer-wallet-swap",
     "buyer-wallet-wrap",
     "buyer-wallet-unwrap",
     "buyer-wallet-allowance-revoke",
+    "buyer-wallet-swap-cancel",
+    "seller-message-evidence",
+    "buyer-message-evidence",
 ];
 
 fn told(tool: &str) -> &'static str {
     let (zh, en) = match tool {
+        "terms-export" => ("导出条款文件:按订单或条款哈希从公告板取原文,核过哈希再写入", "Export a terms file: fetch the text from the board by order or by terms hash, check its hash, then write it"),
         "seller-terms-build" => ("生成条款文件", "Build a terms document"),
         "seller-offer-sign" => ("签一份要约", "Sign an offer"),
-        "seller-receipt-paste" => ("收下买家回执,记下订单;给了口令即当场轮一趟,见款自动开案开着就开", "Take a buyer's receipt and record the order; with the passcode it polls the order once and opens it when the product opens on payment"),
+        "seller-receipt-paste" => ("收下买家回执,记下订单;金库开着(口令或凭据)即当场轮一趟,见款自动开案开着就开", "Take a buyer's receipt and record the order; with the vault open (passcode or credential) it polls the order once and opens it when the product opens on payment"),
         "seller-watch" => ("查看各单链上状态,可开案", "Watch orders on chain; may open cases"),
         "seller-deploy" => ("为一单开案", "Open the case for one order"),
         "seller-expire" => ("让一单过期", "Expire an order"),
@@ -230,13 +248,17 @@ fn told(tool: &str) -> &'static str {
         "seller-chain-check" | "buyer-chain-check" => ("检测一条链上的必要合约,不存", "Check a chain's required contracts without saving"),
         "seller-chain-add" | "buyer-chain-add" => ("检测过后添一条链", "Add a chain once its check passes"),
         "seller-chain-remove" | "buyer-chain-remove" => ("移除一条链", "Remove a chain"),
+        "seller-chain-home" | "buyer-chain-home" => ("设为家链", "Set as home chain"),
         "seller-settings-rest-add" | "buyer-settings-rest-add" => ("给一条链添 REST 行", "Add a REST row to a chain"),
         "seller-settings-rest-remove" | "buyer-settings-rest-remove" => ("移除一条链的 REST 行", "Remove a REST row from a chain"),
+        "seller-settings-log-index-add" | "buyer-settings-log-index-add" => ("给一条链添日志索引节点", "Add a log index node to a chain"),
+        "seller-settings-log-index-remove" | "buyer-settings-log-index-remove" => ("移除一条链的日志索引节点", "Remove a log index node from a chain"),
         "seller-settings-rest-mode" | "buyer-settings-rest-mode" => ("开关 REST", "Turn REST on or off"),
         "seller-settings-log-asks" | "buyer-settings-log-asks" => ("设置节点最大问数", "Set the most asks a node is sent"),
         "seller-face-consent" | "buyer-face-consent" => ("用这一席的钥签一份签入 Zikaron 身份的同意书", "Sign a consent to join a Zikaron identity with this seat's key"),
         "seller-home-measure" | "buyer-home-measure" => ("量这个家的大小", "Measure this home"),
-        "seller-home-change" | "buyer-home-change" => ("把这一席的家换到另一个目录", "Move this seat's home to another folder"),
+        "seller-home-change" | "buyer-home-change" => ("把这一席换到另一个数据目录:已有的即打开,空文件夹即在那里新建,原数据留在原处", "Switch this seat to another data folder: an existing one opens, an empty folder gets a new one, the former data stays where it was"),
+        "seller-home-move" | "buyer-home-move" => ("把这一席的数据目录整个迁移到一个空文件夹", "Move this seat's whole data folder to an empty folder"),
         "seller-self-check" | "buyer-self-check" => ("自检这个进程的字体与追踪", "Check this process's fonts and trace"),
         "seller-settings-zikaron" | "buyer-settings-zikaron" => ("设置 ZIKARON 目录", "Set the ZIKARON folder"),
         "seller-settings-zikaron-link" | "buyer-settings-zikaron-link" => ("开关 ZIKARON 连接", "Turn the ZIKARON link on or off"),
@@ -266,7 +288,7 @@ fn told(tool: &str) -> &'static str {
         "seller-product-delete" => ("删除商品", "Delete a product"),
         "seller-product-export-proposal" => ("导出商品的公司提案", "Export a product's company proposal"),
         "seller-pending-void" => ("放弃一笔永不会上链的待发交易", "Give up a pending transaction that can never be included"),
-        "seller-order-label" => ("给买家加备注", "Label a buyer"),
+        "seller-order-label" | "buyer-order-label" => ("给该订单的对方或判官加备注名(--role judge 时是判官)", "Name the order's other party, or its judge with --role judge, in the address book"),
         "seller-deliver-save" => ("保存一单的交付原件", "Save an order's delivered originals"),
         "buyer-open" => ("打开付款链接", "Open a payment link"),
         "buyer-order-sign" => ("签订单", "Sign an order"),
@@ -316,18 +338,36 @@ fn told(tool: &str) -> &'static str {
         "buyer-offers" => ("读一单下卖家的和解要约", "Read the seller's settlement offers on an order"),
         "buyer-settle-sign" => ("会签一份和解要约", "Countersign a settlement offer"),
         "buyer-wallet-balance" => ("读钱包余额", "Read the wallet's balance"),
-        "buyer-wallet-tx" => ("读一笔交易", "Read one transaction"),
+        "buyer-wallet-tx" => ("读钱包的交易,或 --tx 那一笔", "Read the wallet's transactions, or the one --tx names"),
         "seller-wallet-balance" => ("读钱包各链余额", "Read the wallet's balance on each chain"),
         "seller-wallet-tx" => ("读钱包的交易,或 --tx 那一笔", "Read the wallet's transactions, or the one --tx names"),
         "seller-note-list" | "buyer-note-list" => ("列出首页的提醒", "List the home page's reminders"),
         "seller-wallet-flows" | "buyer-wallet-flows" => ("列出在途的搬钱;--scan true 另从链上找回本钥还在途的存入,答里写扫了多远;--tx 与 --from-chain 按交易号找回一笔,答里 found 是它的流号", "List money moves in flight; --scan true also finds this key's deposits still in flight on chain and says how far it scanned; --tx with --from-chain finds one move by its transaction and answers its flow id in found"),
-        "seller-wallet-bridge" | "buyer-wallet-bridge" => ("跨链搬到本钥:不给 --token 是 ETH 从主网存入 OP;--token 给 USDC 走 Circle CCTP,给主网 USDT 走 OP 官方桥,都要 --from-chain 与 --to-chain;--send true 才发", "Move to this same key on another chain: without --token, ETH from Ethereum to OP; --token USDC goes by Circle CCTP and Ethereum USDT by the OP bridge, both with --from-chain and --to-chain; sends only with --send true"),
+        "seller-wallet-bridge" | "buyer-wallet-bridge" => ("跨链转到本钥:不给 --token 是 ETH 从主网存入 OP、Base 或 Arbitrum;--token 给 USDC 走 Circle CCTP,给主网 USDT 走 OP 官方桥,都要 --from-chain 与 --to-chain;--send true 才发", "Move to this same key on another chain: without --token, ETH from Ethereum to OP, Base or Arbitrum; --token USDC goes by Circle CCTP and Ethereum USDT by the OP bridge, both with --from-chain and --to-chain; sends only with --send true"),
         "seller-wallet-bridge-next" | "buyer-wallet-bridge-next" => ("按 --flow 那一条在途记录的态做下一步:证明出了即在去链领取,已授权未销毁或未存入即发末一笔;没到时答 nextAt;--send true 才发", "Take the next step of the --flow record: claim on the destination once the attestation is out, or send the last leg after an approval; not yet answers nextAt; sends only with --send true"),
-        "seller-wallet-quote" | "buyer-wallet-quote" => ("问一笔兑换的价:各费档取收到最多的那一档,答里有最少收到、授权与手续费;币只收地址,ETH 写 eth", "Quote a swap: the fee tier that gives the most, with the minimum received, the approval and the fee; coins are addresses, ETH is eth"),
-        "seller-wallet-swap" | "buyer-wallet-swap" => ("在 Uniswap 兑换;发的那一刻重问价,只授权这一笔;主网只交 MEV Blocker,没有那一行给 --via table;--send true 才发", "Swap on Uniswap; quotes again when sending and approves only this amount; on Ethereum it goes only to MEV Blocker, or give --via table without it; sends only with --send true"),
+        "seller-wallet-quote" | "buyer-wallet-quote" => ("问一笔兑换的价:各费档取收到最多的那一档,答里有最少收到、授权与手续费;币只收地址,ETH 写 eth;--gasless true 问第三方 CoW Protocol 的免 Gas 价(只 USDC 换 ETH,以太坊与 Base)", "Quote a swap: the fee tier that gives the most, with the minimum received, the approval and the fee; coins are addresses, ETH is eth; --gasless true asks the third-party CoW Protocol for a gas-free price (USDC to ETH only, on Ethereum and Base)"),
+        "seller-wallet-swap" | "buyer-wallet-swap" => ("在 Uniswap 兑换;发的那一刻重问价,只授权这一笔;主网只交 MEV Blocker,没有那一行给 --via table;--gasless true 改为签一张免 Gas 单交第三方 CoW Protocol 成交;--send true 才发", "Swap on Uniswap; quotes again when sending and approves only this amount; on Ethereum it goes only to MEV Blocker, or give --via table without it; --gasless true signs a gas-free order for the third-party CoW Protocol to fill instead; sends only with --send true"),
         "seller-wallet-wrap" | "buyer-wallet-wrap" => ("把 ETH 包成 WETH,一笔;--send true 才发", "Wrap ETH to WETH in one transaction; sends only with --send true"),
         "seller-wallet-unwrap" | "buyer-wallet-unwrap" => ("把 WETH 解包成 ETH,一笔,手续费付 ETH;--send true 才发", "Unwrap WETH to ETH in one transaction, paying the fee in ETH; sends only with --send true"),
+        "seller-wallet-swap-cancel" | "buyer-wallet-swap-cancel" => ("撤掉 --flow 那一张免 Gas 挂单:签一张撤单交给第三方订单服务;答读不准即按没撤成,单子到期作废;--send true 才发", "Cancel the gas-free order --flow names: signs a cancellation for the third-party order service; an answer that cannot be read counts as not cancelled and the order expires on its own; sends only with --send true"),
         "seller-wallet-allowance-revoke" | "buyer-wallet-allowance-revoke" => ("收回给本链兑换合约的授权,并结掉那一条兑换记录;额度已为零即只结记录;--send true 才发", "Revoke the approval to this chain's swap router and close that swap record; with a zero allowance it only closes the record; sends only with --send true"),
+        "seller-message-lines" | "buyer-message-lines" => ("读一单的消息线:各线未读数、成员与各自能否收件、本单静音与收件开关", "Read an order's message lines: unread counts, the members and whether each can receive, and the order's mute and receiving switches"),
+        "seller-message-list" | "buyer-message-list" => ("读一条线上的消息,--after 接着上次的游标,每封带投递与文件状态", "Read the messages on a line; --after continues from the last cursor; each message carries its delivery and file state"),
+        "seller-message-inbox" | "buyer-message-inbox" => ("列出有消息的对话,带未读数、静音与末一条", "List the conversations with messages, with unread counts, mute and the last message"),
+        "seller-message-status" | "buyer-message-status" => ("读案内消息的开通状态与收件站、文件站;--check true 当场检测各站", "Read whether case messages are set up and the relays and file servers; --check true tests each one now"),
+        "seller-message-read" | "buyer-message-read" => ("把一条线标为已读到某一封", "Mark a line read up to a message"),
+        "seller-message-send" | "buyer-message-send" => ("以本人名义在一单的一条线上发一段文字", "Send a text on a line of an order in your own name"),
+        "seller-message-send-file" | "buyer-message-send-file" => ("以本人名义在一条线上发一个文件,加密后传文件站", "Send a file on a line in your own name, encrypted and put on a file server"),
+        "seller-message-resend" | "buyer-message-resend" => ("把没投到的那几位再投一次", "Deliver a message again to those who did not get it"),
+        "seller-message-fetch" | "buyer-message-fetch" => ("取一封消息里的文件,核过两样哈希才存下并自动回执", "Fetch the file in a message; it is kept and receipted only when both hashes match"),
+        "seller-message-mute" | "buyer-message-mute" => ("打开或关上一单的消息提醒", "Turn an order's message alerts off or on"),
+        "seller-message-receiving" | "buyer-message-receiving" => ("关闭或重开一单的收件,并告知其他成员", "Close or reopen receiving for an order and tell the other members"),
+        "seller-message-evidence" | "buyer-message-evidence" => ("把选中的消息做成誊本上交为证据并经私线送达判官;不给 --send true 只答清单与要发的一笔", "Submit the chosen messages as a transcript and deliver it to the judge on the judge line; without --send true it answers the manifest and the transaction it would send"),
+        "seller-settings-messages" | "buyer-settings-messages" => ("开通或开关接收案内消息,并向目录站发布", "Set up or turn case messages on or off, and publish it to the directory relays"),
+        "seller-settings-inbox-add" | "buyer-settings-inbox-add" => ("添一个收件站并发布名单", "Add a relay and publish the list"),
+        "seller-settings-inbox-remove" | "buyer-settings-inbox-remove" => ("移除一个收件站并发布名单", "Remove a relay and publish the list"),
+        "seller-settings-files-add" | "buyer-settings-files-add" => ("添一个文件站并发布名单", "Add a file server and publish the list"),
+        "seller-settings-files-remove" | "buyer-settings-files-remove" => ("移除一个文件站并发布名单", "Remove a file server and publish the list"),
         "seller-book-list" | "buyer-book-list" => ("列出这一席的地址簿,--q 按备注名、地址或订单号搜", "List this seat's address book; --q searches by name, address or order number"),
         "seller-book-add" | "buyer-book-add" => ("把一个地址连同备注名存进地址簿;或给 --instance 从订单存对方", "Save an address with a name to the address book; or give --instance to save an order's other party"),
         "seller-book-rename" | "buyer-book-rename" => ("改地址簿里一条的备注名", "Rename an address book entry"),

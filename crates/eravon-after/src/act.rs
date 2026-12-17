@@ -279,7 +279,7 @@ fn ruling_kind(state: u64) -> Ruling {
 }
 
 fn ruled_rung(w: &Wire, c: &Case) -> R<Option<u64>> {
-    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c), eravon_chain::seam::Upto::Latest)).map_err(|e| Fault::new(e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c, &w.table), eravon_chain::seam::Upto::Latest)).map_err(|e| Fault::new(e.name(), e.detail()))?;
     for r in &rows {
         let Ok(l) = eravon_scan::log::Log::read(r) else { continue };
         let Ok(d) = a1::event::decode(&l.topics, &l.data) else { continue };
@@ -290,8 +290,8 @@ fn ruled_rung(w: &Wire, c: &Case) -> R<Option<u64>> {
     Ok(None)
 }
 
-fn events_from(c: &Case) -> u64 {
-    c.chain.as_ref().and_then(|v| v.events.iter().find(|e| e.name == "Opened")).map_or(0, |e| eravon_chain::read::instance_from(e.block))
+fn events_from(c: &Case, table: &eravon_chain::endpoints::Table) -> u64 {
+    c.chain.as_ref().and_then(|v| v.events.iter().find(|e| e.name == "Opened")).map_or(0, |e| eravon_chain::read::instance_from(table, e.block))
 }
 
 const LAPSED_STATE: u64 = 4;
@@ -301,7 +301,7 @@ fn share_of(amount: &U256, bps: u64) -> U256 {
 }
 
 fn lapse_split(w: &Wire, c: &Case) -> Result<(u64, u64, u64), String> {
-    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c), eravon_chain::seam::Upto::Latest)).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c, &w.table), eravon_chain::seam::Upto::Latest)).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
     let t0 = a1::sol::OPENED.topic0();
     let opened = rows
         .iter()

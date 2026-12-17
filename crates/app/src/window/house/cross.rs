@@ -7,6 +7,7 @@ enum Press {
     Go,
     EthIn(u64),
     ToNet,
+    Way(crate::house::flows::KeyView),
     Close,
 }
 
@@ -103,11 +104,25 @@ impl Win {
                     press = Some(Press::EthIn(from));
                 }
             }
+            if let Some(way) = &v.eth_way {
+                if let Some(say) = &way.say {
+                    states::hint(ui, say);
+                }
+                if key::key(ui, &way.key.word, Role::Secondary, true).clicked() {
+                    press = Some(Press::Way(way.key.clone()));
+                }
+            }
+            if let Some(n) = &v.route_note {
+                states::hint(ui, n);
+            }
             if v.eth_line && eravon_ui::house::quiet_link(ui, &tt(Key::XEthLine)) {
                 press = Some(Press::ToNet);
             }
             Self::sheet_keys(keys, &cancel, Some((&v.main.word, Role::Commit, v.main.lit)));
-            keys.note = foot.clone();
+            keys.note = match (&v.note, foot.0.is_empty()) {
+                (Some(n), true) => (n.clone(), false),
+                _ => foot.clone(),
+            };
         });
         if edited && press.is_none() {
             press = Some(Press::Form(vec![("amount", amount.trim().to_string())]));
@@ -139,6 +154,7 @@ impl Win {
                 self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS)]);
                 self.step(Step::SetSection, &[("s", "network")]);
             }
+            Some(Press::Way(k)) => self.way_step(Some(k)),
             Some(Press::Close) => self.step(Step::FlowDeposit, &[("sheet", "close")]),
             None => {}
         }
@@ -152,7 +168,7 @@ mod one_sheet {
     fn drawn(seller: bool, cross_last: bool) -> Vec<String> {
         let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
         sh.desk.sh.wallet = Some(crate::house::wallet::Wallet::default());
-        let swap = crate::house::desk::SwapForm { chain: 1, pay: None, get: None, amount: String::new(), slippage: eravon_literals::constants::SLIPPAGE_DEFAULT_BPS, minutes: eravon_literals::constants::DEADLINE_DEFAULT_MINS };
+        let swap = crate::house::desk::SwapForm { chain: 1, pay: None, get: None, amount: String::new(), slippage: eravon_literals::constants::SLIPPAGE_DEFAULT_BPS, minutes: eravon_literals::constants::DEADLINE_DEFAULT_MINS, gasless: None };
         let cross = crate::house::desk::BridgeForm { from: 10, to: 1, token: Some("0x0b2c639c533813f4aa9d7837caf62653d097ff85".into()), entry: crate::house::desk::Entry::Wallet, ..Default::default() };
         if cross_last {
             sh.desk.open_swap(swap);

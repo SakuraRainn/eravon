@@ -167,7 +167,7 @@ impl Cost {
 }
 
 pub fn fee_short(chain_id: u64, balance: &str, need: &str) -> Fault {
-    Fault::Precheck { gate: crate::fault::GATE_FEE.into(), why: fee_why(eravon_literals::constants::native_of(chain_id), balance, need) }
+    Fault::Precheck { gate: crate::fault::GATE_FEE.into(), why: format!("{}{FEE_CHAIN}{chain_id}", fee_why(eravon_literals::constants::native_of(chain_id), balance, need)) }
 }
 
 pub fn afford(w: &Wire, who: &str, call: &a1::call::Call) -> R<()> {
@@ -204,13 +204,18 @@ impl Plan {
     }
 }
 
+fn capped_gas(leg: &Leg<'_>) -> Option<u64> {
+    match leg {
+        Leg::Capped(call, gas) => Some(gas.saturating_add(push_room(call))),
+        Leg::Call(_) => None,
+    }
+}
+
+
 pub fn plan(w: &Wire, who: &str, legs: &[Leg<'_>], base: &Opts) -> R<Plan> {
     let Some((lead, rest)) = legs.split_first() else { return Err(Fault::Arg("没有要发的笔".into())) };
     let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(Fault::from)?;
-    let capped = |leg: &Leg<'_>| match leg {
-        Leg::Capped(call, gas) => Some(gas.saturating_add(push_room(call))),
-        Leg::Call(_) => None,
-    };
+    let capped = |leg: &Leg<'_>| capped_gas(leg);
     let lead_o = Opts { gas_limit: base.gas_limit.or(capped(lead)), ..base.clone() };
     let c = cost_at(w, head, who, lead.call(), "0", &lead_o)?;
     let fees = Some((dec(&c.max_fee), dec(&c.priority_fee)));
@@ -384,7 +389,7 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         }
         eravon_watch::send::Voided::Held(d) => Err(Fault::Down { layer: "S4", token: eravon_watch::send::NOT_VOID.to_string(), why: d }),
         eravon_watch::send::Voided::Unused { .. } => {
-            let again = Opts { nonce: Some(last.nonce), gas_limit: Some(last.carried.gas_limit), ..o.clone() };
+            let again = Opts { nonce: Some(last.nonce), ..o.clone() };
             closed(deliver_key_landed(key_of, &again, w, who, call, value, &mut record(&dir)))
         }
     }
@@ -459,12 +464,24 @@ fn land_then_hand(land: Land<'_>, carried: &eravon_watch::order::Broadcast, w: &
 
 fn hand_by(w: &Wire, raw: &[u8], tx_hash: &str, via: &Via) -> R<a2send::Sent> {
     match via {
-        Via::Table => a2send::send_everywhere(&w.t, &w.table, raw, tx_hash).map_err(|f| unheard(tx_hash, f)),
+        Via::Table => a2send::send_everywhere_said(&w.t, &w.table, raw, tx_hash).map_err(|u| match u {
+            a2send::Unsent::Refused(each) => refused_by(tx_hash, &each),
+            a2send::Unsent::Failed(f) => unheard(tx_hash, f),
+        }),
         Via::One(row) => {
             let at = eravon_chain::seam::NodeAt::new(row.clone());
-            a2send::send_to_one(&w.t, &at, raw, tx_hash).map_err(|f| Fault::Unheard { tx_hash: tx_hash.to_string(), why: format!("{tx_hash} 只交给 {at},它没收下({}:{});签好的字节已记下,别家一个字节也没收到。同一条命令再跑即再交给它,或给 --via table 照节点表交给各家", f.name(), f.detail()) })
+            let unheard = |f: &eravon_chain::fault::Fault| Fault::Unheard { tx_hash: tx_hash.to_string(), why: format!("{tx_hash} 只交给 {at},它没收下({}:{});签好的字节已记下,别家一个字节也没收到。同一条命令再跑即再交给它,或给 --via table 照节点表交给各家", f.name(), f.detail()) };
+            a2send::send_to_one_said(&w.t, &at, raw, tx_hash).map_err(|u| match u {
+                a2send::Unsent::Refused(each) => refused_by(tx_hash, &each),
+                a2send::Unsent::Failed(f) => unheard(&f),
+            })
         }
     }
+}
+
+fn refused_by(tx_hash: &str, each: &[(eravon_chain::seam::NodeAt, eravon_chain::fault::Fault)]) -> Fault {
+    let said: Vec<String> = each.iter().map(|(n, f)| format!("{n}: {}", f.detail())).collect();
+    Fault::Refused { tx_hash: tx_hash.to_string(), why: said.join("; ") }
 }
 
 fn unheard(tx_hash: &str, f: eravon_chain::fault::Fault) -> Fault {
@@ -624,6 +641,7 @@ fn most_spent(max_fee: &[u8; 32], gas_limit: u64, value: &[u8; 32], l1: &[u8; 32
 const FEE_HAVE: &str = "余额 ";
 const FEE_NEED: &str = " wei 付不起这一笔最多要花的 ";
 const FEE_TAIL: &str = " wei";
+const FEE_CHAIN: &str = " · chain ";
 
 fn fee_why(native: Option<&str>, balance: &str, need: &str) -> String {
     let coin = native.map(|n| format!("{n} ")).unwrap_or_default();
@@ -634,6 +652,7 @@ fn fee_why(native: Option<&str>, balance: &str, need: &str) -> String {
 pub struct FeeGap {
     pub wei: String,
     pub native: Option<String>,
+    pub chain: Option<u64>,
 }
 
 pub fn fee_native(detail: &str) -> Option<Option<String>> {
@@ -651,10 +670,11 @@ pub fn fee_gap(detail: &str) -> Option<FeeGap> {
     }
     let (coin, rest) = why.split_once(FEE_HAVE)?;
     let (have, rest) = rest.split_once(FEE_NEED)?;
-    let (need, _) = rest.split_once(FEE_TAIL)?;
+    let (need, tail) = rest.split_once(FEE_TAIL)?;
     let (have, need) = (have.parse::<u128>().ok()?, need.parse::<u128>().ok()?);
     let native = Some(coin.trim()).filter(|c| !c.is_empty()).map(str::to_string);
-    Some(FeeGap { wei: need.saturating_sub(have).to_string(), native })
+    let chain = tail.strip_prefix(FEE_CHAIN).and_then(|c| c.trim().parse().ok());
+    Some(FeeGap { wei: need.saturating_sub(have).to_string(), native, chain })
 }
 
 fn covers(balance: &str, need: &str) -> bool {
@@ -841,11 +861,12 @@ mod tests {
     #[test]
     fn a_fee_refusal_says_how_much_is_short() {
         let f = Fault::Precheck { gate: crate::fault::GATE_FEE.into(), why: super::fee_why(Some("ETH"), "10", "25") };
-        assert_eq!(super::fee_gap(&f.detail()), Some(super::FeeGap { wei: "15".into(), native: Some("ETH".into()) }));
+        assert_eq!(super::fee_gap(&f.detail()), Some(super::FeeGap { wei: "15".into(), native: Some("ETH".into()), chain: None }));
+        assert_eq!(super::fee_gap(&super::fee_short(10, "10", "25").detail()).and_then(|g| g.chain), Some(10), "victim: one told to add ETH without being told on which chain");
         let later = format!("{};前面 1 笔已上链:0xab", f.detail());
         assert_eq!(super::fee_gap(&later).map(|g| g.wei), Some("15".into()), "a note after the reason keeps the gap");
         let bare = Fault::Precheck { gate: crate::fault::GATE_FEE.into(), why: super::fee_why(None, "10", "25") };
-        assert_eq!(super::fee_gap(&bare.detail()), Some(super::FeeGap { wei: "15".into(), native: None }), "a chain without a known coin names none");
+        assert_eq!(super::fee_gap(&bare.detail()), Some(super::FeeGap { wei: "15".into(), native: None, chain: None }), "a chain without a known coin names none");
         let g = Fault::Precheck { gate: "funds".into(), why: super::fee_why(Some("ETH"), "10", "25") };
         assert_eq!(super::fee_gap(&g.detail()), None);
     }

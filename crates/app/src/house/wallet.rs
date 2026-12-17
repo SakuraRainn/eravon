@@ -34,6 +34,7 @@ pub struct Wallet {
     pub sent_out: Option<Result<Out, eravon_cli::fault::Fault>>,
     pub bridge: Option<(crate::house::desk::BridgeKey, String, Result<BridgeDry, Said>)>,
     pub quote: Option<crate::house::swap::QuoteRead>,
+    pub gl_quote: Option<(crate::house::swap::QuoteKey, Result<eravon_wallet::gasless::Offer, Said>)>,
     pub swap_all: Option<(u64, Option<String>, Result<String, Said>)>,
 }
 
@@ -48,6 +49,9 @@ pub struct BridgeDry {
     pub legs: Vec<String>,
     pub claim_fee: Option<Result<String, (String, String)>>,
     pub claim_have: Option<Result<String, (String, String)>>,
+    pub l1_need: Option<String>,
+    pub l1_have: Option<String>,
+    pub wait: Option<u64>,
 }
 
 fn dry_of(rows: &[(&'static str, Out)]) -> BridgeDry {
@@ -75,7 +79,10 @@ fn dry_of(rows: &[(&'static str, Out)]) -> BridgeDry {
         Some(Out::B(b)) => *b,
         _ => !fee.is_empty(),
     };
-    BridgeDry { available: at("available"), balance: at("balance"), fee, fee_unread: pair("feeUnread").and_then(Result::err), covered, kind: at("kind"), legs, claim_fee: pair("claimFee"), claim_have: pair("claimHave") }
+    BridgeDry { available: at("available"), balance: at("balance"), fee, fee_unread: pair("feeUnread").and_then(Result::err), covered, kind: at("kind"), legs, claim_fee: pair("claimFee"), claim_have: pair("claimHave"), l1_need: Some(at("l1Need")).filter(|x| !x.is_empty()), l1_have: Some(at("l1Have")).filter(|x| !x.is_empty()), wait: match get("claimAfter") {
+        Some(Out::N(n)) => Some(*n),
+        _ => None,
+    } }
 }
 
 pub fn order_tokens(s: &eravon_vault::session::Session, data: &str, me: &str, seller: bool) -> Vec<(u64, String)> {
@@ -441,7 +448,7 @@ impl Wallet {
         let calls = (|| -> Result<Setup, Said> {
             let units = |w: &eravon_cli::shared::Wire| -> Result<eravon_terms::u256::U256, Said> {
                 let rows = eravon_vault::tokens::current();
-                let d = eravon_standard::chain::amount_decimals(&w.t, &w.table, &rows, token).ok_or_else(|| Said::bad("E_P7_DECIMALS", format!("读不到 {token} 的位数")))?;
+                let d = eravon_standard::chain::amount_decimals(&w.t, &w.table, &rows, token).ok_or_else(|| Said::bad("E_P7_DECIMALS", crate::fill!(crate::house::i18n::Key::P7DecimalsUnread; token.to_string())))?;
                 eravon_wallet::send::amount_of(amount, d).map_err(|e| Said::bad(&e.token, e.detail))
             };
             if let Some((c, time_on)) = crate::house::orders::company_mode(data, me) {
@@ -548,7 +555,7 @@ impl Wallet {
                     None => crate::house::coin::native_shown(chain, lang, &x.amount),
                 };
                 self.said = Some(match done.unkept {
-                    Some(e) => Said::bad("E_P7_KEEP", format!("{} 已上链,本机交易回执没记下:{}:{}", x.tx, e.token, e.detail)),
+                    Some(e) => Said::bad("E_P7_KEEP", crate::fill!(crate::house::i18n::Key::P7KeepSaid; x.tx.clone(), e.token.clone(), e.detail.clone())),
                     None => Said::ok(format!("{} · {word} · {}", crate::house::i18n::t(crate::house::i18n::Key::WlSentSaid), x.tx)),
                 });
                 self.sheet = false;
@@ -605,7 +612,9 @@ impl Wallet {
         let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: me };
         let dry = !eravon_cli::send::asked(flags);
         let asked = eravon_wallet::send::amount_asked(flags).unwrap_or_default();
+        let wd_wires = crate::house::flows::wires(data.to_string(), me.to_string());
         let got = match key.coin.clone() {
+            _ if eravon_wallet::withdraw::goes_back(key.coin.as_deref(), from, to) => eravon_wallet::withdraw::withdraw_out(&k, &wd_wires, s, me, from, to, key.coin.as_deref(), flags, now, still),
             None => eravon_wallet::send::deposit_out(&k, &|| wire_once(data, me, from, flags), s, me, to, flags, now, still),
             Some(coin) => wire_once(data, me, from, flags).and_then(|w| {
                 let held = crate::house::swap::held_on(data, me, from, Some(&coin), seller).map_err(|e| eravon_cli::fault::Fault::Down { layer: "P9", token: e.name.clone(), why: e.detail.clone() })?;
@@ -627,7 +636,7 @@ impl Wallet {
                     Some(c) => (crate::house::coin::pair(from, lang, &x.amount, None, c).0, if eravon_literals::constants::lane(Some(c), from, to).is_some_and(|l| l.way == eravon_literals::constants::Way::Cctp) { crate::house::i18n::Key::XBurnedSaid } else { crate::house::i18n::Key::FlowDepositedSaid }),
                 };
                 self.said = Some(match done.unkept {
-                    Some(e) => Said::bad("E_P7_KEEP", format!("{} 已上链,本机交易回执没记下:{}:{}", x.tx, e.token, e.detail)),
+                    Some(e) => Said::bad("E_P7_KEEP", crate::fill!(crate::house::i18n::Key::P7KeepSaid; x.tx.clone(), e.token.clone(), e.detail.clone())),
                     None => Said::ok(format!("{} · {word} · {}", crate::house::i18n::t(said), x.tx)),
                 });
                 self.reload(s, data, me);
@@ -840,6 +849,13 @@ impl Wallet {
     }
 }
 
+pub fn fee_partial(t: &Tx) -> bool {
+    match t.fee_whole {
+        Some(w) => !w,
+        None => !t.fee.is_empty() && eravon_wallet::tx::op_family_known(t.chain) == Some(true),
+    }
+}
+
 pub fn tx_out(chain: u64, t: &Tx) -> Out {
     let s = |x: &str| Out::S(x.to_string());
     Out::O(vec![
@@ -849,10 +865,12 @@ pub fn tx_out(chain: u64, t: &Tx) -> Out {
         ("at", Out::N(t.at)),
         ("block", s(&t.block)),
         ("fee", s(&t.fee)),
+        ("feePartial", Out::B(fee_partial(t))),
         ("feeText", s(&text_of(&t.fee, Some(eravon_literals::constants::NATIVE_DECIMALS)))),
         ("from", s(&t.from)),
         ("hash", s(&t.hash)),
         ("kind", s(&t.kind)),
+        ("l1Fee", s(&t.l1_fee)),
         ("order", s(&t.order)),
         ("status", s(&t.status)),
         ("to", s(&t.to)),
@@ -882,6 +900,10 @@ pub fn kind_key(k: eravon_wallet::tx::Kind) -> crate::house::i18n::Key {
         Kind::Unwrap => Key::WlKindUnwrap,
         Kind::Swap => Key::WlSwap,
         Kind::Revoke => Key::WlRevoke,
+        Kind::Gasless => Key::WlKindGasless,
+        Kind::Prove => Key::WlKindProve,
+        Kind::Finalize => Key::WlKindFinalize,
+        Kind::Withdraw => Key::WlKindWithdraw,
     }
 }
 
@@ -1049,7 +1071,7 @@ impl Wallet {
 
 crate::house::merge::lands!(Wallet {
     whole: [me],
-    data: [purses, balances, txs, filled, qr, fill_said, copied, all, vault, vaults, vault_set, orders_in, formers, bridge, quote, swap_all],
+    data: [purses, balances, txs, filled, qr, fill_said, copied, all, vault, vaults, vault_set, orders_in, formers, bridge, quote, gl_quote, swap_all],
     page: [open_tx, sheet],
     keyed(|_: &Wallet| ()): [],
     nested: [],
@@ -1121,7 +1143,7 @@ mod txs_tests {
 
     fn tx(at: u64, hash: &str) -> eravon_wallet::tx::Tx {
         let e = String::new;
-        eravon_wallet::tx::Tx { id: e(), hash: hash.to_string(), from: e(), to: e(), kind: e(), order: e(), token: e(), amount: e(), block: e(), status: "1".into(), gas_used: e(), gas_price: e(), fee: e(), at, chain: 1, tx_index: None }
+        eravon_wallet::tx::Tx { id: e(), hash: hash.to_string(), from: e(), to: e(), kind: e(), order: e(), token: e(), amount: e(), block: e(), status: "1".into(), gas_used: e(), gas_price: e(), fee: e(), at, chain: 1, tx_index: None, l1_fee: e(), fee_whole: None, service_fee: e(), bought: e() }
     }
 
     #[test]

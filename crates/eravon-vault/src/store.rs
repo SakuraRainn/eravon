@@ -521,6 +521,15 @@ pub fn reach(data: &str, addr: &str, chain: u64) -> R<(Vec<String>, eravon_liter
     Ok((nodes_on(&s, chain), facts_on(&s, chain)))
 }
 
+pub fn indexes_of(s: &crate::settings::Settings) -> eravon_chain::table::Indexes {
+    let t = crate::chainx::index_table(s);
+    eravon_chain::table::Indexes { nodes: t.nodes, seeded: t.seeded }
+}
+
+pub fn indexes(data: &str, addr: &str) -> eravon_chain::table::Indexes {
+    home_settings(data, addr).ok().flatten().map(|s| indexes_of(&s)).unwrap_or_default()
+}
+
 pub fn kin(data: &str, addr: &str) -> eravon_chain::table::Kin {
     let (data, addr) = (data.to_string(), addr.to_string());
     eravon_chain::table::Kin::of(move |chain| {
@@ -530,7 +539,7 @@ pub fn kin(data: &str, addr: &str) -> eravon_chain::table::Kin {
         if nodes.is_empty() {
             return None;
         }
-        eravon_chain::endpoints::Table::new(chain, nodes).ok().map(|t| t.with_facts(facts_on(&s, chain)).with_kin(kin(&data, &addr)))
+        eravon_chain::endpoints::Table::new(chain, nodes).ok().map(|t| t.with_facts(facts_on(&s, chain)).with_kin(kin(&data, &addr)).with_indexes(indexes_of(&s)))
     })
 }
 
@@ -599,7 +608,25 @@ pub fn home_settings(data: &str, addr: &str) -> R<Option<crate::settings::Settin
         return Ok(None);
     }
     let home = crate::home::Home::open(&at).map_err(sf)?;
-    Ok(Some(crate::settings::Settings::read(&home).map_err(sf)?))
+    Ok(Some(filled(crate::settings::Settings::read(&home).map_err(sf)?)))
+}
+
+pub fn written_settings(data: &str, addr: &str) -> R<Option<crate::settings::Settings>> {
+    let Some(at) = home_at(data, addr)? else { return Ok(None) };
+    if !at.is_dir() {
+        return Ok(None);
+    }
+    let home = crate::home::Home::open(&at).map_err(sf)?;
+    let p = home.dir(crate::home::Slot::Settings).join(crate::settings::FILE);
+    if crate::local::read(&p, crate::local::Doc::Settings).map_err(sf)?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(filled(crate::settings::Settings::read(&home).map_err(sf)?)))
+}
+
+pub fn filled(mut s: crate::settings::Settings) -> crate::settings::Settings {
+    crate::chains::fill_test_set(&mut s);
+    s
 }
 
 pub fn network(data: &str, addr: &str) -> R<u64> {
@@ -704,10 +731,40 @@ pub fn change_home(data: &str, addr: &str, f: impl FnOnce(&mut crate::settings::
     s.write(&home).map_err(sf)
 }
 
+fn no_file_under(root: &std::path::Path) -> bool {
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(e.path()),
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+pub fn home_born_of(data: &str, addr: &str, seat: crate::roles::Role) -> R<()> {
+    if let Some(at) = home_at(data, addr)? {
+        home_born(&at, seat).map_err(sf)?;
+    }
+    Ok(())
+}
+
+pub fn home_born(root: &std::path::Path, role: crate::roles::Role) -> Result<crate::home::Home, crate::fault::Fault> {
+    let fresh = no_file_under(root);
+    let home = crate::home::Home::open_or_create(root)?;
+    if fresh && !home.dir(crate::home::Slot::Settings).join(crate::settings::FILE).exists() {
+        crate::settings::Settings { role, ..crate::settings::Settings::default() }.write(&home)?;
+    }
+    Ok(home)
+}
+
 fn settings_to_write(data: &str, addr: &str) -> R<(crate::home::Home, crate::settings::Settings)> {
     let at = home_at(data, addr)?.ok_or_else(|| sf(crate::fault::Fault::known(crate::fault::Known::NoHome, addr.to_string())))?;
     let home = crate::home::Home::open_or_create(&at).map_err(sf)?;
-    let s = crate::settings::Settings::read(&home).map_err(sf)?;
+    let s = filled(crate::settings::Settings::read(&home).map_err(sf)?);
     Ok((home, s))
 }
 

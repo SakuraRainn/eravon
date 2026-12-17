@@ -33,7 +33,7 @@ pub const OP: Factory = Factory {
 };
 
 pub const BASE: Factory = Factory {
-    kind: Kind::Wallet,
+    kind: Kind::Trade,
     chain_id: 8453,
     name: "base",
     native: "ETH",

@@ -11,16 +11,56 @@ use crate::{Why, Wire, a1w, why};
 
 pub const FUNDED: u64 = 1;
 
-pub fn phase(w: &Wire<'_>, instance: &str) -> Result<u64, Why> {
-    let st = a1::chain::status(w.t, w.table, instance).map_err(a1w)?.value;
-    st.get(a1::chain::status_col::PHASE).ok_or_else(|| why("E_DELIVER_READ", "status 没有 phase 一栏"))?.small().map_err(a1w)
+pub const E_DELIVER_PHASE: &str = "E_DELIVER_PHASE";
+pub const E_DELIVER_LATE: &str = "E_DELIVER_LATE";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stand {
+    pub live: a1::precheck::Live,
+    pub now: u64,
 }
 
-pub fn gate(phase: u64) -> Result<(), Why> {
-    if phase == FUNDED {
-        Ok(())
+pub fn stand(w: &Wire<'_>, instance: &str, case_id: &str) -> Result<Stand, Why> {
+    use a1::chain::{seat_col, status_col};
+    let st = a1::chain::status(w.t, w.table, instance).map_err(a1w)?.value;
+    let col = |i: usize, what: &str| st.get(i).ok_or_else(|| why("E_DELIVER_READ", format!("status 没有 {what} 一栏")));
+    let phase = col(status_col::PHASE, "phase")?.small().map_err(a1w)?;
+    let seats = col(status_col::SEATS, "seats")?.small().map_err(a1w)?;
+    let pending_redraw = col(status_col::PENDING_REDRAW, "pendingRedraw")?.boolean().map_err(a1w)?;
+    let redraw_deadline = col(status_col::REDRAW_DEADLINE, "redrawDeadline")?.small().map_err(a1w)?;
+    let seat = if seats == 0 {
+        None
     } else {
-        Err(why("E_DELIVER_PHASE", format!("案在阶段 {phase}:交付只在开案受理之后、申报之前")))
+        let case = a1::order::b32_of("案号", case_id).map_err(a1w)?;
+        let s = a1::chain::seat_of(w.t, w.table, instance, &case, seats - 1).map_err(a1w)?.value;
+        let at = |i: usize, what: &str| s.get(i).ok_or_else(|| why("E_DELIVER_READ", format!("seatOf 没有 {what} 一栏")))?.small().map_err(a1w);
+        Some(a1::precheck::Seat { state: at(seat_col::STATE, "state")?, accepted: at(seat_col::ACCEPTED, "accepted")? != 0, window_end: at(seat_col::WINDOW_END, "windowEnd")? })
+    };
+    let now = a1::precheck::chain_now(w.t, w.table).map_err(a1w)?;
+    Ok(Stand { live: a1::precheck::Live { phase, pending_redraw, redraw_deadline, seat }, now })
+}
+
+pub fn gate(s: &Stand) -> Result<(), Why> {
+    phase_gate(s)?;
+    late_gate(s)
+}
+
+fn phase_gate(s: &Stand) -> Result<(), Why> {
+    let phase = s.live.phase;
+    if phase != FUNDED {
+        return Err(why(E_DELIVER_PHASE, format!("案在阶段 {phase}:交付只在开案受理之后、申报之前")));
+    }
+    match a1::precheck::clock_of(&s.live) {
+        Some((a1::precheck::Clock::Delivery, _)) => Ok(()),
+        _ => Err(why(E_DELIVER_PHASE, "判官尚未接单:交付只在判官接单之后")),
+    }
+}
+
+
+fn late_gate(s: &Stand) -> Result<(), Why> {
+    match a1::precheck::ran_out(&s.live, s.now) {
+        Some(a1::precheck::Clock::Delivery) => Err(why(E_DELIVER_LATE, format!("交付期限到 {} 为止,链上时刻 {}", s.live.seat.map_or(0, |x| x.window_end), s.now))),
+        _ => Ok(()),
     }
 }
 
@@ -92,15 +132,6 @@ pub fn items(path: &str) -> Result<Items, Why> {
     Ok(items)
 }
 
-pub fn told(items: &Items, note: Option<&str>) -> Result<(), Why> {
-    if items.is_empty() && note.is_none_or(|n| n.trim().is_empty()) {
-        return Err(why(E_DELIVER_EMPTY, "没有交付物"));
-    }
-    Ok(())
-}
-
-pub const E_DELIVER_EMPTY: &str = "E_DELIVER_EMPTY";
-
 pub fn sheet_of(
     items: Items,
     me: &str,
@@ -110,7 +141,6 @@ pub fn sheet_of(
     note: Option<String>,
 ) -> Result<Sheet, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    told(&items, note.as_deref())?;
     let subject = k1::Value::Obj(vec![
         ("chainId".into(), k1::Value::Int(chain_id)),
         (
@@ -193,7 +223,7 @@ pub fn claim(
     post: &mut dyn Post,
 ) -> Result<String, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    gate(phase(w, &o.instance)?)?;
+    gate(&stand(w, &o.instance, &o.case_id)?)?;
     a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
     let tx = post.post(
         &a1::call::Action::ClaimDelivery(s.manifest)
@@ -432,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn a_note_alone_is_a_delivery_and_nothing_at_all_is_refused() {
+    fn a_note_alone_is_a_delivery_and_nothing_at_all_is_one_too() {
         let (me, logic) = (format!("0x{}", "55".repeat(20)), format!("0x{}", "44".repeat(20)));
         let o = bare_order();
         let w = std::env::temp_dir().join(format!("eravon-deliver-note-{}", std::process::id()));
@@ -448,7 +478,10 @@ mod tests {
             let other = sheet(path, &me, &o, 31_337, &logic, Some("顺丰 SF1234567891".into())).unwrap();
             assert_ne!(one.manifest, other.manifest, "哈希盖住备注");
             for note in [None, Some(String::new()), Some("  ".into())] {
-                assert_eq!(sheet(path, &me, &o, 31_337, &logic, note).map(|_| ()).map_err(|(n, _)| n), Err(E_DELIVER_EMPTY.to_string()));
+                let bare = sheet(path, &me, &o, 31_337, &logic, note).expect("victim: a seller who delivered in person and has nothing to attach");
+                assert!(bare.files.is_empty() && bare.manifest != [0u8; 32], "an empty sheet still hashes to a nonzero manifest, so claimDelivery takes it");
+                let m = k6::sheet::check(&bare.bytes).expect("reads back");
+                assert!(m.files.is_empty() && !String::from_utf8(bare.bytes.clone()).unwrap().contains("\"note_md\""), "a blank note is no member");
             }
         }
         let _ = std::fs::remove_dir_all(&w);

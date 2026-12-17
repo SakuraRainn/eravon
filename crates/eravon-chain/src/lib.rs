@@ -6,6 +6,8 @@ pub mod ask;
 pub mod attest;
 pub mod book;
 pub mod clock;
+pub mod cow;
+pub mod deploy;
 pub mod endpoints;
 pub mod fault;
 pub mod gas;

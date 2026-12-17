@@ -176,7 +176,7 @@ pub fn run(j: &Job, w: &Wire, still: &dyn Fn() -> bool) -> Result<Outcome, No> {
     match j.kind {
         Kind::Dossier => {
             let name = eravon_export::seam::dossier_name(&a.case_id, j.now);
-            let opts = eravon_recheck::check::Opts { events_from: eravon_chain::read::instance_from(ask.opened), ..eravon_export::export::opts_for(&j.registries) };
+            let opts = eravon_recheck::check::Opts { events_from: (ask.opened > 0).then(|| eravon_chain::read::instance_from(&w.table, ask.opened)), ..eravon_export::export::opts_for(&j.registries) };
             let done = eravon_export::export::export(&w.t, &w.table, &a, &j.dir, &name, &opts).map_err(why)?;
             keep(j, &a);
             Ok(Outcome {

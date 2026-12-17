@@ -55,9 +55,9 @@ Use a phone without Eravon installed for items 1 to 4.
 
 14. **Refused**: refuse the notification permission when asked. It is not asked again on the next start. A reminder that
     would have been a notification is said in the app, not more than once per kind in a row.
-15. **Allowed**: allow notifications in the system settings (Settings › Notifications in the app opens them). With the
+15. **Allowed**: allow notifications in the system settings (Settings › Messages and notifications in the app opens them). With the
     app open, an order near its deadline gives one system notification.
-16. **Background watch, locked**: turn on Settings › Notifications › Background watch, lock the phone, and have the
+16. **Background watch, locked**: turn on Settings › Messages and notifications › Background watch, lock the phone, and have the
     seller deliver an order. Within about fifteen minutes one notification comes: the product name as its title,
     "The seller delivered; please confirm receipt" as its text, no order number. Tapping it opens the app.
 17. **Background watch, killed**: with the watch on, force-stop the app in system settings, restart the phone, and
@@ -87,8 +87,20 @@ Use a phone without Eravon installed for items 1 to 4.
 25. **Not checked elsewhere**: note whether the app keeps the right time zone after the phone's zone changes, whether hard links and `/dev/urandom` work on this vendor's build, whether the phone uses 16 KB pages,
     whether a system proxy set in Wi-Fi settings is followed (Settings › Network › Proxy › System), and that the app's
     data is not in the system's cloud backup (Settings › System › Backup lists no Eravon data). The app's permissions
-    (Settings › Apps › Eravon › Permissions) are network, network state, notifications, fingerprint, camera and running
-    at startup (for the background watch), and nothing else.
+    (Settings › Apps › Eravon › Permissions) are network, network state, notifications, fingerprint, camera, running
+    at startup (for the background watch) and installing unknown apps (for the in-app update), and nothing else.
+
+## Update
+
+25a. **In-app update**: with a newer release on the release page, Settings › About shows it with **Download update**;
+    press it: the progress shows, then the checksum and the on-chain record are checked and **Install** appears. With
+    installing unknown apps not allowed, **Install** first asks to allow it in system settings; allow it, come back,
+    and the system install dialog opens. Turn the network off while downloading: the row says the download was
+    interrupted and offers to download again. Close the app after the package is verified and open About again: it
+    still offers **Install** without downloading again. Cancel the system dialog: About says it was not installed and
+    the package is kept.
+25b. **Background reminders when notifications are off**: turn notifications off for Eravon, let a reminder come due
+    while the app is closed, turn notifications on again: the next background round or opening the app shows it.
 
 ## Scanning
 

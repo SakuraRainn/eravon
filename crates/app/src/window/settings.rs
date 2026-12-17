@@ -139,7 +139,7 @@ impl Win {
         let desktop = path == crate::machine::CliPath::Desktop;
         let unlocked = self.shell.unlocked();
         let alone_say = match (alone, self.shell.credential) {
-            (true, Some(c)) => cli_expiry_said(c.expires),
+            (true, Some(c)) => cli_expiry_said(c.expires, crate::when::zone()),
             _ => String::new(),
         };
         let desktop_say = match (alone, desktop, self.shell.door_why()) {
@@ -317,7 +317,7 @@ impl Win {
         };
         let pin_full = self.ux.cli_pin.chars() == len;
         let trouble = self.ux.cli_trouble.clone();
-        let said = cli_span_said(span, self.shell.desk.pace_now());
+        let said = cli_span_said(span, self.shell.desk.pace_now(), crate::when::zone());
         let (mut go, mut close) = (false, false);
         let out = sheet::show(
             ctx,
@@ -433,9 +433,14 @@ impl Win {
                 if f.act_path(ui, t(Key::SetHomeOfSeat), &path, key::Key::new(t(Key::SetChangeHome), Role::Secondary).enabled(seat_ok)).clicked() {
                     open = Some(DirSheet::Home);
                 }
+                let moving = self.phase_of(crate::task::Kind::Migrate);
+                if f.act_value(ui, t(Key::MigrateLabel), "", "", key::Key::new(t(Key::DoMigrate), Role::Secondary).enabled(seat_ok && self.shell.home.is_some()).phase(moving)).clicked() {
+                    open = Some(DirSheet::Migrate);
+                }
                 measure = f.act_value(ui, t(Key::SetUsage), "", &usage, key::Key::new(t(Key::DoMeasure), Role::Secondary).enabled(seat_ok).phase(measure_phase)).clicked();
             });
             self.stage_line(ui, crate::task::Kind::Archive);
+            self.stage_line(ui, crate::task::Kind::Migrate);
         });
         let lock = match self.shell.lock.as_ref() {
             None => t(Key::HomeNoLock).to_string(),
@@ -480,6 +485,7 @@ impl Win {
     fn dir_slot(&mut self, d: DirSheet) -> &mut String {
         match d {
             DirSheet::Home => &mut self.typed.home,
+            DirSheet::Migrate => &mut self.typed.migrate,
         }
     }
 
@@ -487,10 +493,12 @@ impl Win {
         let Some(d) = self.ux.dir_sheet else { return };
         let title = match d {
             DirSheet::Home => Key::SetChangeHome,
+            DirSheet::Migrate => Key::MigrateLabel,
         };
         let at = self.dir_slot(d).clone();
         let ready = match d {
             DirSheet::Home => Self::landing_ok(&at),
+            DirSheet::Migrate => !at.trim().is_empty(),
         };
         let (mut go, mut close, mut picked) = (false, false, None);
         let out = sheet::show(
@@ -502,6 +510,7 @@ impl Win {
                 card::form(ui, |ui, f| {
                     let label = match d {
                         DirSheet::Home => t(Key::SetHomeOfSeat),
+                        DirSheet::Migrate => t(Key::MigrateLabel),
                     };
                     f.folder(ui, label, &at, t(Key::PickNone));
                 });
@@ -509,6 +518,7 @@ impl Win {
             |ui, _me| {
                 let k = match d {
                     DirSheet::Home => key::Key::new(t(Key::DoOpenHome), Role::Primary),
+                    DirSheet::Migrate => key::Key::new(t(Key::DoMigrate), Role::Primary),
                 };
                 go = key::show(ui, k.enabled(ready)).clicked();
                 close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
@@ -529,7 +539,11 @@ impl Win {
             DirSheet::Home => {
                 let a = Action::ChangeHome { root: self.typed.home.clone() };
                 self.act(a, now);
-                self.ux.lang_applied = false;
+                self.ux.dir_sheet = None;
+            }
+            DirSheet::Migrate => {
+                let a = Action::MigrateHome { to: self.typed.migrate.clone() };
+                self.act(a, now);
                 self.ux.dir_sheet = None;
             }
         }
@@ -626,6 +640,18 @@ impl Win {
         stagger(ui, 2, |ui| details_card(ui, "about-details", &rows));
         stagger(ui, 3, |ui| {
             card::form(ui, |ui, f| {
+                let _ = f.fold(ui, "about-licence", t(Key::SetOwnLicence), crate::about::OWN_LICENCE_FILES, |ui, f| {
+                    f.free(ui, |ui| {
+                        let lines = crate::about::own_licence_lines();
+                        let row_h = Type::MonoSmall.line();
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        eravon_ui::scroll::nested_rows(ui, egui::ScrollArea::both().id_salt("about-licence-text").max_height(320.0).auto_shrink([false, true]), row_h, lines.len(), |ui, range| {
+                            for l in &lines[range] {
+                                ui.add(egui::Label::new(egui::RichText::new(*l).font(Type::MonoSmall.font()).color(c(C::Ink2)).line_height(Some(row_h))).wrap_mode(egui::TextWrapMode::Extend));
+                            }
+                        });
+                    })
+                });
                 let _ = f.fold(ui, "about-notices", t(Key::SetNotices), &crate::about::count().to_string(), |ui, f| {
                     f.free(ui, |ui| {
                         let lines = crate::about::notice_lines();
@@ -666,6 +692,7 @@ enum Point {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DirSheet {
     Home,
+    Migrate,
 }
 
 const CLI_SPAN: [(Key, u64, u64); 3] = [(Key::CliLastsDays, 365, 86_400), (Key::CliLastsHours, 23, 3_600), (Key::CliLastsMinutes, 59, 60)];
@@ -695,7 +722,7 @@ fn cli_span(cells: &[String; 3], never: bool) -> Span {
     }
 }
 
-fn cli_span_said(span: Span, now: u64) -> (String, bool) {
+fn cli_span_said(span: Span, now: u64, zone: crate::when::Zone) -> (String, bool) {
     use crate::machine::Lasts;
     match span {
         Span::Empty | Span::Lasts(Lasts::Never) => (String::new(), false),
@@ -705,7 +732,7 @@ fn cli_span_said(span: Span, now: u64) -> (String, bool) {
         }
         Span::Zero => (t(Key::CliLastsZero).to_string(), true),
         Span::PastYear => (t(Key::CliLastsPastYear).to_string(), true),
-        Span::Lasts(Lasts::Secs(s)) => (cli_expiry_said(Some(now + s)), false),
+        Span::Lasts(Lasts::Secs(s)) => (cli_expiry_said(Some(now + s), zone), false),
     }
 }
 
@@ -749,12 +776,13 @@ mod cli_lasts_tests {
     #[test]
     fn the_line_under_the_switch_says_the_expiry_or_why_not() {
         use crate::machine::Lasts;
-        assert_eq!(cli_span_said(Span::Lasts(Lasts::Secs(60)), 1_000), (cli_expiry_said(Some(1_060)), false));
-        assert_eq!(cli_span_said(Span::Zero, 0), (t(Key::CliLastsZero).to_string(), true));
-        assert_eq!(cli_span_said(Span::PastYear, 0), (t(Key::CliLastsPastYear).to_string(), true));
-        let over = cli_span_said(Span::Over([true, false, true]), 0);
+        let utc = crate::when::Zone::Utc;
+        assert_eq!(cli_span_said(Span::Lasts(Lasts::Secs(60)), 1_000, utc), (cli_expiry_said(Some(1_060), utc), false));
+        assert_eq!(cli_span_said(Span::Zero, 0, utc), (t(Key::CliLastsZero).to_string(), true));
+        assert_eq!(cli_span_said(Span::PastYear, 0, utc), (t(Key::CliLastsPastYear).to_string(), true));
+        let over = cli_span_said(Span::Over([true, false, true]), 0, utc);
         assert!(over.1 && over.0.contains("365") && over.0.contains("59") && !over.0.contains("23"), "{over:?}");
-        assert_eq!(cli_span_said(Span::Empty, 0), (String::new(), false));
-        assert_eq!(cli_span_said(Span::Lasts(Lasts::Never), 0), (String::new(), false));
+        assert_eq!(cli_span_said(Span::Empty, 0, utc), (String::new(), false));
+        assert_eq!(cli_span_said(Span::Lasts(Lasts::Never), 0, utc), (String::new(), false));
     }
 }

@@ -9,7 +9,6 @@ pub enum View {
     Goods,
     Cands,
     Export,
-    Payways,
     Alerts,
     PayLink,
     Wallet,
@@ -17,7 +16,7 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 10] = [View::Orders, View::Queue, View::Goods, View::Cands, View::Export, View::Payways, View::Alerts, View::PayLink, View::Wallet, View::Addrbook];
+    pub const ALL: [View; 9] = [View::Orders, View::Queue, View::Goods, View::Cands, View::Export, View::Alerts, View::PayLink, View::Wallet, View::Addrbook];
 
     pub fn key(self) -> Key {
         match self {
@@ -26,7 +25,6 @@ impl View {
             View::Goods => Key::NavGoods,
             View::Cands => Key::NavCands,
             View::Export => Key::IdExportGroup,
-            View::Payways => Key::NavPayways,
             View::Alerts => Key::NavAlerts,
             View::PayLink => Key::TaskPaylink,
             View::Wallet => Key::TaskWallet,
@@ -41,7 +39,6 @@ impl View {
             View::Goods => crate::house::seam::PAGE_GOODS,
             View::Cands => crate::house::seam::PAGE_CANDS,
             View::Export => crate::house::seam::PAGE_EXPORT,
-            View::Payways => crate::house::seam::PAGE_PAYWAYS,
             View::Alerts => crate::house::seam::PAGE_ALERTS,
             View::PayLink => crate::house::seam::PAGE_PAYLINK,
             View::Wallet => crate::house::seam::PAGE_WALLET,
@@ -60,20 +57,19 @@ pub const AUTHOR: [Group; 1] = [Group {
     items: &[
         HOME,
         ORDERS,
-        QUEUE,
         it(Place::View(View::Goods, 0), Key::NavGoods, Glyph::Kit),
         it(Place::View(View::Cands, 0), Key::NavCands, Glyph::House(eravon_ui::page_marks::PageMark::Scale)),
         it(Place::View(View::Wallet, 0), Key::TaskWallet, Glyph::Vault),
-        it(Place::View(View::Payways, 0), Key::NavPayways, Glyph::House(eravon_ui::page_marks::PageMark::Card)),
         ADDRBOOK,
         EXPORT,
+        QUEUE,
         ALERTS,
     ],
 }];
 
 pub const GRANTEE: [Group; 1] = [Group {
     title: None,
-    items: &[HOME, ORDERS, QUEUE, it(Place::View(View::PayLink, 0), Key::TaskPaylink, Glyph::Inbox), it(Place::View(View::Wallet, 0), Key::TaskWallet, Glyph::Vault), ADDRBOOK, EXPORT, ALERTS],
+    items: &[HOME, ORDERS, it(Place::View(View::PayLink, 0), Key::TaskPaylink, Glyph::Inbox), it(Place::View(View::Wallet, 0), Key::TaskWallet, Glyph::Vault), ADDRBOOK, EXPORT, QUEUE, ALERTS],
 }];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -192,7 +188,7 @@ pub struct SeatDone {
 
 impl SeatDone {
     pub fn of(shell: &crate::shell::Shell) -> SeatDone {
-        SeatDone { network: shell.desk.ready.seat || shell.desk.wiz_chain_done, role: shell.desk.ready.seat, tail: shell.desk.ready.tail, on: shell.settings.role }
+        SeatDone { network: (shell.desk.ready.seat && !shell.desk.net_due) || shell.desk.wiz_chain_done, role: shell.desk.ready.seat, tail: shell.desk.ready.tail, on: shell.settings.role }
     }
 
     pub fn done(&self, s: SeatStep) -> bool {

@@ -158,7 +158,7 @@ fn the_network_step_puts_the_home_on_the_row_and_keeps_the_nodes_on_disk() {
         app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", &chain.to_string())])).expect("the network step again");
         assert_eq!(std::fs::read(&file).expect("the settings file"), before, "{}: nothing written", n.name);
     }
-    for (test, want) in [(false, vec![1, 10]), (true, vec![11_155_111])] {
+    for (test, want) in [(false, vec![1, 10, 8453]), (true, vec![11_155_111, 11_155_420])] {
         let args: &[(&str, &str)] = if test { &[("test", "on")] } else { &[] };
         app::house::act::apply(&mut s, Act::with(Step::Network, args)).expect("the network step with no chain");
         for t in 0..4 {
@@ -229,7 +229,7 @@ fn the_network_step_chosen_again_before_the_wizard_ends_is_what_stands_on_disk()
         (h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing)
     };
     app::house::act::apply(&mut s, Act::with(Step::Network, &[("test", "on")])).expect("test mode chosen");
-    assert_eq!(stands(&data), (vec![eravon_literals::constants::NETWORK_SEPOLIA.chain_id], true));
+    assert_eq!(stands(&data), (vec![eravon_literals::constants::NETWORK_SEPOLIA.chain_id, eravon_literals::constants::NETWORK_OP_SEPOLIA.chain_id], true));
     app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", "1")])).expect("the mainnet chosen instead");
     assert_eq!(stands(&data), (vec![1], false), "victim: one who turned test mode on by a slip and chose again before the wizard ended");
 }

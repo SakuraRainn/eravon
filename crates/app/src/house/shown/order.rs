@@ -6,7 +6,7 @@ pub fn state_shade(r: &eravon_orders::table::Row) -> Shade {
         Err(e) if crate::house::shell::not_read_yet(&e.0) => Shade::Grey,
         Err(_) => Shade::Bad,
         Ok(s) if s.word.done() => Shade::Grey,
-        Ok(s) if matches!(s.word, eravon_orders::status::Word::Disputed | eravon_orders::status::Word::AwaitRedraw) => Shade::Warn,
+        Ok(s) if matches!(s.word, eravon_orders::status::Word::Disputed | eravon_orders::status::Word::AwaitRedraw) || overdue(s.word) => Shade::Warn,
         Ok(s) if matches!(s.word, eravon_orders::status::Word::Reading | eravon_orders::status::Word::AwaitPay) => Shade::Grey,
         Ok(s) if s.word == eravon_orders::status::Word::Opening => Shade::Blue,
         Ok(_) if !opened(r) => match r.local {
@@ -250,18 +250,49 @@ pub fn word_shade(w: eravon_orders::status::Word) -> Shade {
     match w {
         _ if w.done() => Shade::Grey,
         Word::Disputed | Word::AwaitRedraw => Shade::Warn,
+        _ if overdue(w) => Shade::Warn,
         _ => Shade::Ok,
     }
+}
+
+pub fn terms_exportable(r: &eravon_orders::table::Row) -> bool {
+    r.chain.as_ref().is_some_and(|v| v.phase != 0) && !r.instance.is_empty()
+}
+
+pub fn overdue(w: eravon_orders::status::Word) -> bool {
+    use eravon_orders::status::Word;
+    matches!(w, Word::DeliveryOverdue | Word::AcceptOverdue | Word::ConfirmPassed | Word::JudgeOverdue)
+}
+
+pub fn overdue_line(r: &eravon_orders::table::Row, seller: bool, lang: crate::lang::Lang) -> Option<String> {
+    use crate::house::i18n::Key as K;
+    use eravon_orders::status::Word;
+    let word = r.status.as_ref().ok()?.word;
+    let guild = r.chain.as_ref().is_some_and(eravon_orders::status::guild);
+    let day = super::figure::day_or(r.deadline);
+    let fill = |k: K| crate::house::i18n::filln_in(lang, k, &[&day]);
+    Some(match (word, seller, guild) {
+        (Word::DeliveryOverdue, true, _) => fill(K::OrdersHeadDeliveryOverdue),
+        (Word::DeliveryOverdue, false, _) => fill(K::BoHeadDeliveryOverdue),
+        (Word::AcceptOverdue, _, true) => fill(K::HeadAcceptOverdueGuild),
+        (Word::AcceptOverdue, true, false) => fill(K::OrdersHeadAcceptOverdue),
+        (Word::AcceptOverdue, false, false) => fill(K::BoHeadAcceptOverdue),
+        (Word::ConfirmPassed, true, _) => fill(K::OrdersHeadConfirmPassed),
+        (Word::ConfirmPassed, false, _) => fill(K::BoHeadConfirmPassed),
+        (Word::JudgeOverdue, _, _) => fill(K::HeadJudgeOverdue),
+        _ => return None,
+    })
 }
 
 pub fn turn_word(w: eravon_orders::status::Word, lang: crate::lang::Lang) -> String {
     use eravon_orders::status::Word;
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     match w {
-        Word::AwaitConfirm => t(crate::house::i18n::Key::BoTurnYou),
+        Word::AwaitConfirm | Word::ConfirmPassed => t(crate::house::i18n::Key::BoTurnYou),
         Word::AwaitDelivery | Word::AwaitAccept => t(crate::house::i18n::Key::IdSeatAuthor),
         Word::Disputed => t(crate::house::i18n::Key::PlCands),
         Word::AwaitRedraw => t(crate::house::i18n::Key::BoTurnAnyone),
+        _ if overdue(w) => t(crate::house::i18n::Key::BoTurnAnyone),
         _ => String::new(),
     }
 }
@@ -491,7 +522,7 @@ mod past_tests {
             product: String::new(),
             amount: "0".into(),
             token: String::new(),
-            status: Ok(eravon_orders::status::Status { word: eravon_orders::status::Word::AwaitConfirm, reason: String::new() }),
+            status: Ok(eravon_orders::status::Status::of(eravon_orders::status::Word::AwaitConfirm)),
             deadline: 0,
             placed: 0,
             block: None,
@@ -558,7 +589,7 @@ mod count_tests {
                 product: "月订".into(),
                 amount: "1".into(),
                 token: String::new(),
-                status: Ok(Status { word, reason: String::new() }),
+                status: Ok(Status::of(word)),
                 deadline: 0,
                 placed: n,
                 block: None,

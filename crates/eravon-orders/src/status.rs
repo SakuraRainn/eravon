@@ -1,4 +1,5 @@
 use eravon_dispute::view::CaseView;
+use eravon_standard::precheck::{self, Clock};
 use eravon_watch::order::State;
 
 use crate::{Why, why};
@@ -16,6 +17,10 @@ pub enum Word {
     ConfirmHanded,
     Disputed,
     AwaitRedraw,
+    DeliveryOverdue,
+    AcceptOverdue,
+    ConfirmPassed,
+    JudgeOverdue,
     Completed,
     Ruled,
     Settled,
@@ -30,6 +35,9 @@ pub enum Word {
 pub enum Act {
     Deliver,
     PasteConfirm,
+    Refund,
+    Advance,
+    Settle,
 }
 
 impl Act {
@@ -37,12 +45,15 @@ impl Act {
         match self {
             Act::Deliver => "deliver",
             Act::PasteConfirm => "pasteConfirm",
+            Act::Refund => "refund",
+            Act::Advance => "advance",
+            Act::Settle => "settle",
         }
     }
 }
 
 impl Word {
-    pub const ALL: [Word; 19] = [
+    pub const ALL: [Word; 23] = [
         Word::Reading,
         Word::AwaitPay,
         Word::Opening,
@@ -54,6 +65,10 @@ impl Word {
         Word::ConfirmHanded,
         Word::Disputed,
         Word::AwaitRedraw,
+        Word::DeliveryOverdue,
+        Word::AcceptOverdue,
+        Word::ConfirmPassed,
+        Word::JudgeOverdue,
         Word::Completed,
         Word::Ruled,
         Word::Settled,
@@ -63,15 +78,6 @@ impl Word {
         Word::Cancelled,
         Word::Revoked,
     ];
-
-    pub fn acts(self) -> &'static [Act] {
-        match self {
-            Word::AwaitDelivery => &[Act::Deliver],
-            Word::AwaitConfirm | Word::ConfirmHanded => &[Act::PasteConfirm],
-            _ => &[],
-        }
-    }
-
 
     pub fn say(self) -> &'static str {
         match self {
@@ -86,6 +92,10 @@ impl Word {
             Word::ConfirmHanded => "已确认,待对方提交",
             Word::Disputed => "争议中",
             Word::AwaitRedraw => "待抽签",
+            Word::DeliveryOverdue => "交付已逾期",
+            Word::AcceptOverdue => "接单已逾期",
+            Word::ConfirmPassed => "确认期已过",
+            Word::JudgeOverdue => "判官逾期",
             Word::Completed => "已完成",
             Word::Ruled => "已裁决",
             Word::Settled => "已和解",
@@ -110,6 +120,10 @@ impl Word {
             Word::ConfirmHanded => "confirmHanded",
             Word::Disputed => "disputed",
             Word::AwaitRedraw => "awaitRedraw",
+            Word::DeliveryOverdue => "deliveryOverdue",
+            Word::AcceptOverdue => "acceptOverdue",
+            Word::ConfirmPassed => "confirmPassed",
+            Word::JudgeOverdue => "judgeOverdue",
             Word::Completed => "completed",
             Word::Ruled => "ruled",
             Word::Settled => "settled",
@@ -138,6 +152,77 @@ impl Word {
 pub struct Status {
     pub word: Word,
     pub reason: String,
+    pub ran_out: Option<Clock>,
+}
+
+impl Status {
+    pub fn of(word: Word) -> Status {
+        Status { word, reason: String::new(), ran_out: None }
+    }
+
+    pub fn said(word: Word, reason: impl Into<String>) -> Status {
+        Status { word, reason: reason.into(), ran_out: None }
+    }
+
+    pub fn acts(&self) -> &'static [Act] {
+        seller_acts(self.word, self.ran_out)
+    }
+
+
+    pub fn buyer_acts(&self, company: bool) -> &'static [&'static str] {
+        buyer_acts(self.word, self.ran_out, company)
+    }
+
+    pub fn second(&self) -> Option<Act> {
+        match self.word {
+            Word::DeliveryOverdue => self.acts().contains(&Act::Advance).then_some(Act::Advance),
+            _ => None,
+        }
+    }
+
+    pub fn buyer_lead(&self, company: bool) -> Option<&'static str> {
+        let pick = match self.word {
+            Word::ConfirmPassed => "confirm",
+            _ if self.ran_out.is_some() => "advance",
+            _ => return None,
+        };
+        self.buyer_acts(company).contains(&pick).then_some(pick)
+    }
+
+    pub fn lead(&self) -> Option<Act> {
+        match self.word {
+            Word::DeliveryOverdue => Some(Act::Refund),
+            _ => self.acts().iter().copied().find(|a| matches!(a, Act::Deliver | Act::Advance)),
+        }
+    }
+}
+
+fn seller_acts(word: Word, ran_out: Option<Clock>) -> &'static [Act] {
+    match (word, ran_out) {
+        (Word::AwaitDelivery, _) => &[Act::Deliver],
+        (Word::AwaitConfirm, _) => &[Act::PasteConfirm],
+        (Word::ConfirmHanded, Some(Clock::Confirm)) => &[Act::PasteConfirm, Act::Advance, Act::Refund, Act::Settle],
+        (Word::ConfirmHanded, _) => &[Act::PasteConfirm],
+        (Word::DeliveryOverdue, _) => &[Act::Refund, Act::Advance, Act::Settle],
+        (Word::AcceptOverdue | Word::JudgeOverdue, _) | (Word::AwaitRedraw, Some(Clock::Draw)) => &[Act::Advance, Act::Refund, Act::Settle],
+        (Word::ConfirmPassed, _) => &[Act::Advance, Act::PasteConfirm, Act::Refund, Act::Settle],
+        _ => &[],
+    }
+}
+
+fn buyer_acts(word: Word, _ran_out: Option<Clock>, company: bool) -> &'static [&'static str] {
+    match word {
+        Word::AwaitAccept | Word::AwaitRedraw | Word::AwaitDelivery | Word::AcceptOverdue | Word::DeliveryOverdue => &["advance"],
+        Word::AwaitConfirm if company => &["confirm", "dispute", "advance"],
+        Word::AwaitConfirm => &["confirm", "confirmHand", "dispute", "advance"],
+        Word::ConfirmPassed if company => &["confirm", "advance"],
+        Word::ConfirmPassed => &["confirm", "confirmHand", "advance"],
+        Word::ConfirmHanded => &["confirm", "advance"],
+        Word::Disputed => &["commit", "settle", "advance"],
+        Word::JudgeOverdue => &["settle", "advance"],
+        w if w.done() => &["sweep"],
+        _ => &[],
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,12 +289,12 @@ fn refunded(cause: Option<u64>) -> Result<Status, Why> {
         Some(4) => (Word::Cancelled, ""),
         other => return Err(why("E_ORDERS_STATE", format!("Refunded 的缘由认不出:{other:?}"))),
     };
-    Ok(Status { word, reason: reason.into() })
+    Ok(Status::said(word, reason))
 }
 
 
 fn plain(word: Word) -> Status {
-    Status { word, reason: String::new() }
+    Status::of(word)
 }
 
 pub fn judge(local: Option<State>, chain: Option<&CaseView>) -> Result<Status, Why> {
@@ -218,6 +303,35 @@ pub fn judge(local: Option<State>, chain: Option<&CaseView>) -> Result<Status, W
 
 pub fn judge_handed(local: Option<State>, chain: Option<&CaseView>, handed: bool) -> Result<Status, Why> {
     judge_noted(local, chain, handed, "")
+}
+
+pub fn live_of(v: &CaseView) -> precheck::Live {
+    precheck::Live {
+        phase: v.phase,
+        pending_redraw: v.pending_redraw,
+        redraw_deadline: v.redraw_deadline,
+        seat: v.seat_state.map(|state| precheck::Seat { state, accepted: v.accepted != 0, window_end: v.window_end }),
+    }
+}
+
+fn clock_ran_out(v: &CaseView, now: u64) -> Option<Clock> {
+    precheck::ran_out(&live_of(v), now)
+}
+
+
+fn overdue(word: Word, ran_out: Option<Clock>) -> Status {
+    let word = match (word, ran_out) {
+        (Word::AwaitAccept, Some(Clock::Offer)) => Word::AcceptOverdue,
+        (Word::AwaitDelivery, Some(Clock::Delivery)) => Word::DeliveryOverdue,
+        (Word::AwaitConfirm, Some(Clock::Confirm)) => Word::ConfirmPassed,
+        (Word::Disputed, Some(Clock::Ruling)) => Word::JudgeOverdue,
+        (w, _) => w,
+    };
+    Status { word, reason: String::new(), ran_out }
+}
+
+pub fn guild(v: &CaseView) -> bool {
+    v.events.iter().any(|e| e.name == "PanelFrozen")
 }
 
 fn holds_hand(handed: bool) -> bool {
@@ -288,42 +402,43 @@ pub fn seen_of(o: &eravon_watch::order::Order) -> Seen {
 }
 
 pub fn judge_noted(local: Option<State>, chain: Option<&CaseView>, handed: bool, note: &str) -> Result<Status, Why> {
-    judge_seen(local, chain, handed, note, Seen::default())
+    judge_seen(local, chain, handed, note, Seen::default(), &Ok(0))
 }
 
-pub fn judge_seen(local: Option<State>, chain: Option<&CaseView>, handed: bool, note: &str, seen: Seen) -> Result<Status, Why> {
+pub fn judge_seen(local: Option<State>, chain: Option<&CaseView>, handed: bool, note: &str, seen: Seen, now: &Result<u64, Why>) -> Result<Status, Why> {
     if let Some(v) = chain.filter(|v| v.phase != 0) {
+        let live = |word: Word| -> Result<Status, Why> {
+            let now = now.as_ref().map_err(Clone::clone)?;
+            Ok(overdue(word, clock_ran_out(v, *now)))
+        };
         return match v.phase {
-            1 => Ok(plain(match seat(v) {
+            1 => live(match seat(v) {
                 Seat::Redraw => Word::AwaitRedraw,
                 Seat::AwaitAccept | Seat::NotAccepted => Word::AwaitAccept,
                 Seat::Accepted => Word::AwaitDelivery,
-            })),
-            2 if holds_hand(handed) => Ok(plain(Word::ConfirmHanded)),
-            2 => Ok(plain(Word::AwaitConfirm)),
-            3 => Ok(plain(Word::Disputed)),
+            }),
+            2 if holds_hand(handed) => live(Word::ConfirmHanded),
+            2 => live(Word::AwaitConfirm),
+            3 => live(Word::Disputed),
             4 => refunded(last_arg(v, "Refunded", 0)),
             5 => Ok(plain(Word::Completed)),
             6 => Ok(plain(Word::Settled)),
             7 => Ok(plain(Word::Ruled)),
-            8 => Ok(Status {
-                word: Word::Refunded,
-                reason: if last_arg(v, "Resigned", 1) == Some(3) { "未抽到判官" } else { "判官辞任" }.into(),
-            }),
+            8 => Ok(Status::said(Word::Refunded, if last_arg(v, "Resigned", 1) == Some(3) { "未抽到判官" } else { "判官辞任" })),
             9 => Ok(plain(Word::Lapsed)),
             n => Err(why("E_ORDERS_STATE", format!("阶段号 {n} 认不出"))),
         };
     }
     match local {
         Some(State::Awaiting) if seen.unread => Ok(plain(Word::Reading)),
-        Some(s) if s.open() && seen.opening.is_some() => Ok(Status { word: Word::Opening, reason: format!("{SENT_SAYS} \u{b7} {}", seen.opening.unwrap_or_default()) }),
+        Some(s) if s.open() && seen.opening.is_some() => Ok(Status::said(Word::Opening, format!("{SENT_SAYS} \u{b7} {}", seen.opening.unwrap_or_default()))),
         Some(State::Awaiting) | Some(State::Short) => Ok(plain(Word::AwaitPay)),
         Some(State::Ready) if !seen.seller => Ok(plain(Word::AwaitDeploy)),
-        Some(State::Ready) if note == eravon_watch::send::OPEN_OFF_NOTE => Ok(Status { word: Word::PaidAwaitOpen, reason: OPEN_OFF_SAYS.into() }),
-        Some(State::Ready) if note == eravon_watch::limit::LIMIT_FULL_SAYS => Ok(Status { word: Word::PaidAwaitOpen, reason: note.to_string() }),
+        Some(State::Ready) if note == eravon_watch::send::OPEN_OFF_NOTE => Ok(Status::said(Word::PaidAwaitOpen, OPEN_OFF_SAYS)),
+        Some(State::Ready) if note == eravon_watch::limit::LIMIT_FULL_SAYS => Ok(Status::said(Word::PaidAwaitOpen, note)),
         Some(State::Ready) => Ok(plain(Word::PaidAwaitOpen)),
-        Some(State::PendingConsent) | Some(State::PriceStale) | Some(State::Blocked) | Some(State::AwaitPrev) => Ok(Status { word: Word::AwaitDeploy, reason: note.to_string() }),
-        Some(State::DepositShort) => Ok(Status { word: Word::PaidAwaitOpen, reason: DEPOSIT_SHORT_SAYS.into() }),
+        Some(State::PendingConsent) | Some(State::PriceStale) | Some(State::Blocked) | Some(State::AwaitPrev) => Ok(Status::said(Word::AwaitDeploy, note)),
+        Some(State::DepositShort) => Ok(Status::said(Word::PaidAwaitOpen, DEPOSIT_SHORT_SAYS)),
         Some(State::Expired) => Ok(plain(Word::Expired)),
         Some(State::Revoked) => Ok(plain(Word::Revoked)),
         Some(State::Cancelled) => Ok(plain(Word::Cancelled)),
@@ -339,7 +454,7 @@ mod open_off_tests {
     #[test]
     fn a_paid_order_waiting_for_the_seller_says_so() {
         let seller = Seen { seller: true, ..Seen::default() };
-        let judge_noted = |l, h, n: &str| judge_seen(l, None, h, n, seller.clone());
+        let judge_noted = |l, h, n: &str| judge_seen(l, None, h, n, seller.clone(), &Ok(0));
         assert_eq!(super::judge_noted(Some(State::Ready), None, false, "").map(|s| s.word), Ok(Word::AwaitDeploy), "the buyer's unopened order keeps its word");
         let off = judge_noted(Some(State::Ready), false, eravon_watch::send::OPEN_OFF_NOTE).expect("读得出");
         assert_eq!((off.word, off.reason.as_str()), (Word::PaidAwaitOpen, OPEN_OFF_SAYS));
@@ -354,15 +469,15 @@ mod open_off_tests {
     #[test]
     fn a_pasted_order_says_reading_until_its_balance_is_read_and_opening_while_a_send_is_on_disk() {
         let unread = Seen { seller: true, unread: true, opening: None };
-        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", unread).map(|s| s.word), Ok(Word::Reading), "victim: a seller told to chase a buyer whose payment was never read");
-        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", Seen::default()).map(|s| s.word), Ok(Word::AwaitPay));
+        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", unread, &Ok(0)).map(|s| s.word), Ok(Word::Reading), "victim: a seller told to chase a buyer whose payment was never read");
+        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", Seen::default(), &Ok(0)).map(|s| s.word), Ok(Word::AwaitPay));
         let tx = format!("0x{}", "31".repeat(32));
         let opening = Seen { seller: true, unread: false, opening: Some(tx.clone()) };
-        let open = judge_seen(Some(State::Ready), None, false, "", opening.clone()).expect("读得出");
+        let open = judge_seen(Some(State::Ready), None, false, "", opening.clone(), &Ok(0)).expect("读得出");
         assert_eq!(open.word, Word::Opening, "victim: a seller who opens the same paid order twice");
         assert_eq!(open.reason, format!("{SENT_SAYS} \u{b7} {tx}"), "victim: a seller on a slow chain who cannot tell which transaction the opening waits on");
-        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", Seen { unread: false, ..opening.clone() }).map(|s| s.word), Ok(Word::Opening), "the first send on disk: opening, not reading");
-        assert_eq!(judge_seen(Some(State::Expired), None, false, "", opening).map(|s| s.word), Ok(Word::Expired), "an expiry refund is not an opening");
+        assert_eq!(judge_seen(Some(State::Awaiting), None, false, "", Seen { unread: false, ..opening.clone() }, &Ok(0)).map(|s| s.word), Ok(Word::Opening), "the first send on disk: opening, not reading");
+        assert_eq!(judge_seen(Some(State::Expired), None, false, "", opening, &Ok(0)).map(|s| s.word), Ok(Word::Expired), "an expiry refund is not an opening");
     }
 }
 
@@ -435,6 +550,64 @@ mod ended_tests {
             judge(None, Some(&v)).expect("phase 1 reads").word
         };
         assert_eq!([phase_one(true, 0), phase_one(false, 0), phase_one(false, 7)], [Word::AwaitRedraw, Word::AwaitAccept, Word::AwaitDelivery], "the order word asks the same seat");
+    }
+
+    #[test]
+    fn past_each_clock_the_order_takes_its_overdue_word_and_the_contracts_exits() {
+        let at = |phase: u64, pending: bool, accepted: u64, seat_state: u64, handed: bool, now: u64| {
+            let mut v = view(phase, vec![]);
+            v.pending_redraw = pending;
+            v.accepted = accepted;
+            v.seat_state = Some(seat_state);
+            v.redraw_deadline = 1_800_000_000;
+            judge_seen(None, Some(&v), handed, "", Seen::default(), &Ok(now)).expect("reads")
+        };
+        let end = 1_800_000_000;
+        let cases = [
+            (1, false, 0, 0, false, Word::AwaitAccept, Word::AcceptOverdue, "victim: a buyer told the judge may still take the case"),
+            (1, false, 7, 0, false, Word::AwaitDelivery, Word::DeliveryOverdue, "victim: a seller sent to deliver into a WindowClosed revert"),
+            (2, false, 7, 0, false, Word::AwaitConfirm, Word::ConfirmPassed, "victim: an agent offered a dispute the contract refuses"),
+            (3, false, 7, 1, false, Word::Disputed, Word::JudgeOverdue, "victim: both parties waiting on a ruling that can no longer land"),
+            (2, false, 7, 0, true, Word::ConfirmHanded, Word::ConfirmHanded, "the handed confirm comes first; the clock adds the exit"),
+            (1, true, 0, 5, false, Word::AwaitRedraw, Word::AwaitRedraw, "the draw clock takes no word of its own"),
+        ];
+        for (phase, pending, accepted, state, handed, inside, past, why) in cases {
+            assert_eq!(at(phase, pending, accepted, state, handed, end).word, inside, "the last second belongs to the action: {why}");
+            let late = at(phase, pending, accepted, state, handed, end + 1);
+            assert_eq!(late.word, past, "{why}");
+            assert!(late.ran_out.is_some(), "{why}");
+        }
+        let late_seller = |phase, pending, accepted, state, handed| at(phase, pending, accepted, state, handed, end + 1).acts();
+        assert!(!late_seller(1, false, 7, 0, false).contains(&Act::Deliver), "victim: a seller sent to deliver past T1");
+        assert_eq!(at(1, false, 7, 0, false, end + 1).lead(), Some(Act::Refund), "past T1 the seller's lead is the refund");
+        assert_eq!(at(2, false, 7, 0, false, end + 1).lead(), Some(Act::Advance));
+        assert_eq!(at(1, false, 7, 0, false, end + 1).second(), Some(Act::Advance), "past T1 the head carries settle at deadline beside the refund");
+        assert_eq!(at(2, false, 7, 0, false, end + 1).second(), None);
+        assert_eq!(at(2, false, 7, 0, false, end + 1).buyer_lead(false), Some("confirm"), "victim: a buyer past T2 pointed to settle before confirming receipt");
+        assert_eq!(at(1, false, 7, 0, false, end + 1).buyer_lead(false), Some("advance"));
+        assert_eq!(at(1, false, 7, 0, false, end).buyer_lead(false), None, "inside a window the page picks its own keys");
+        assert!(late_seller(2, false, 7, 0, true).contains(&Act::Advance), "a handed confirm past T2 adds the clock's exit");
+        assert!(late_seller(1, true, 0, 5, false).contains(&Act::Advance), "past the draw deadline only advance moves the case");
+        assert!(at(1, true, 0, 5, false, end).acts().is_empty(), "inside the draw deadline the desk draws, nothing to press");
+        let late_buyer = |phase, accepted, state| at(phase, false, accepted, state, false, end + 1).buyer_acts(false);
+        assert!(!late_buyer(2, 7, 0).contains(&"dispute"), "victim: an agent offered a dispute past T2");
+        assert!(at(2, false, 7, 0, false, end).buyer_acts(false).contains(&"dispute"));
+        assert_eq!(late_buyer(1, 7, 0), &["advance"]);
+        assert_eq!(late_buyer(1, 0, 0), &["advance"]);
+        assert_eq!(at(1, false, 7, 0, false, end).buyer_acts(false), &["advance"], "inside T1 the advance stays listed, the window stamps it with its due time");
+        assert!(late_buyer(3, 7, 1).contains(&"advance"));
+        let unread: Result<u64, Why> = Err(("E_CHAIN_UNREAD".into(), "head".into()));
+        let v = view(1, vec![]);
+        assert_eq!(judge_seen(None, Some(&v), false, "", Seen::default(), &unread).map(|s| s.word), Err(unread.clone().unwrap_err()), "victim: a seller told to deliver while the head is unread; the word is not guessed");
+        assert_eq!(judge_seen(None, Some(&view(5, vec![])), false, "", Seen::default(), &unread).map(|s| s.word), Ok(Word::Completed), "a terminal asks no clock");
+    }
+
+    #[test]
+    fn a_new_overdue_word_is_no_ended_cause_and_holds_the_money_open() {
+        for w in [Word::DeliveryOverdue, Word::AcceptOverdue, Word::ConfirmPassed, Word::JudgeOverdue] {
+            assert!(!w.done() && !w.unopened(), "{w:?}");
+            assert!(![Ended::DeliveryLate.word(), Ended::JudgeLate.word()].contains(&w.word()), "victim: an agent reading state and ended alike: {w:?}");
+        }
     }
 
     #[test]

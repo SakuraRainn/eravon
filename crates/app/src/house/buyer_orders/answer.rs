@@ -119,7 +119,7 @@ mod budget_acts_tests {
             product: String::new(),
             amount: "0".into(),
             token: String::new(),
-            status: Ok(eravon_orders::status::Status { word, reason: String::new() }),
+            status: Ok(eravon_orders::status::Status::of(word)),
             deadline: 0,
             placed: 0,
             block: None,
@@ -143,6 +143,7 @@ mod budget_acts_tests {
         assert_eq!(acts(&row(Word::AwaitConfirm, Access::Key)), &["confirm", "confirmHand", "dispute", "advance"]);
         assert_eq!(acts(&row(Word::ConfirmHanded, Access::Key)), &["confirm", "advance"]);
         assert_eq!(acts(&row(Word::AwaitConfirm, Access::Company)), &["confirm", "dispute", "advance"]);
+        assert_eq!(acts(&row(Word::ConfirmPassed, Access::Key)), &["confirm", "confirmHand", "advance"], "victim: a buyer offered a refund the contract no longer takes");
         assert!(acts(&row(Word::AwaitConfirm, Access::ByCall)).is_empty());
     }
 

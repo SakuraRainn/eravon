@@ -19,7 +19,10 @@ eravon-store = { path = "../eravon-store" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-watch = { path = "../eravon-watch" }
 eravon-cands = { path = "../eravon-cands" }
+eravon-casepost = { path = "../eravon-casepost" }
+eravon-vault = { path = "../eravon-vault" }
 
 [dev-dependencies]
+eravon = { path = "../eravon" }
 galeed = { path = "../../vendor/galeed-crates/crates/galeed" }
 galeed-evidence = { path = "../../vendor/galeed-crates/crates/galeed-evidence" }

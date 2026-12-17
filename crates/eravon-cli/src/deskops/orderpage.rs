@@ -18,6 +18,7 @@ pub fn row_cells(r: &Row) -> Vec<(&'static str, Out)> {
         ("ended", ended_out(r)),
         ("instance", s(&r.instance)),
         ("label", s(&r.label)),
+        ("lead", r.status.as_ref().ok().and_then(|st| st.lead()).filter(|a| acts(r).contains(a)).map_or(Out::Null, |a| s(a.word()))),
         ("number", s(&r.number)),
         ("past", Out::B(r.past)),
         ("product", s(&r.product)),
@@ -55,7 +56,7 @@ pub fn shown_acts(r: &Row) -> &'static [eravon_orders::status::Act] {
     if r.unrecorded() {
         return &[];
     }
-    r.status.as_ref().map(|s| s.word.acts()).unwrap_or(&[])
+    r.status.as_ref().map(|s| s.acts()).unwrap_or(&[])
 }
 
 pub fn order_company(data: &str, addr: &str, o: &eravon_watch::order::Order, wire: &dyn Fn() -> Option<crate::shared::Wire>, route: Route) -> Result<Option<String>, Said> {
@@ -240,6 +241,8 @@ pub fn detail_out(d: &Detail, r: &Row, order: Option<&eravon_watch::order::Order
                     ("files", e.files.as_ref().map_or_else(|(n, d)| Said::bad(n, d.clone()).out(), |f| Out::A(f.iter().map(|(n, b)| Out::O(vec![("bytes", Out::N(*b)), ("name", s(n))])).collect()))),
                     ("manifest", s(&e.manifest)),
                     ("ours", Out::B(e.ours)),
+                    ("who", Out::S(e.who.into())),
+                    ("kind", Out::S(e.kind.into())),
                     ("tx", s(&e.tx)),
                 ])
             })
@@ -284,7 +287,7 @@ pub fn detail_out(d: &Detail, r: &Row, order: Option<&eravon_watch::order::Order
 mod unrecorded_tests {
     #[test]
     fn a_row_with_no_local_record_offers_no_write_action() {
-        let st = Ok(eravon_orders::status::Status { word: eravon_orders::status::Word::AwaitDelivery, reason: String::new() });
+        let st = Ok(eravon_orders::status::Status::of(eravon_orders::status::Word::AwaitDelivery));
         let mut r = eravon_orders::table::Row {
             chain_id: 1,
             instance: "0xi".into(),

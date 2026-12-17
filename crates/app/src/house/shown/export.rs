@@ -316,7 +316,7 @@ mod tests {
                 product: String::new(),
                 amount: String::new(),
                 token: String::new(),
-                status: Ok(eravon_orders::status::Status { word, reason: String::new() }),
+                status: Ok(eravon_orders::status::Status::of(word)),
                 deadline: 0,
                 placed: 0,
                 block: None,

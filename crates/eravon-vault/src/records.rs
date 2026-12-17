@@ -11,7 +11,7 @@ pub const BOXES: [&str; 4] = ["products", "orders", "cases", "packs"];
 
 pub const RECORD: &str = "record";
 
-pub const KINDS: [(&str, Doc); 10] = [
+pub const KINDS: [(&str, Doc); 12] = [
     ("product", Doc::Product),
     ("draft", Doc::Draft),
     ("terms", Doc::TermsOriginal),
@@ -22,6 +22,8 @@ pub const KINDS: [(&str, Doc); 10] = [
     ("label", Doc::OrderLabel),
     ("tx", Doc::TxReceipt),
     ("read", Doc::NoticeRead),
+    ("post", Doc::CasePost),
+    ("outbox", Doc::EvidenceOutbox),
 ];
 
 pub const SINGLES: [(&str, Doc); 3] = [("identity.json", Doc::IdentitySettings), ("candidates.json", Doc::Candidates), ("reading.json", Doc::Reading)];
@@ -69,6 +71,8 @@ pub fn of_record(k: Kind) -> Doc {
         Kind::OrderLabel => Doc::OrderLabel,
         Kind::TxReceipt => Doc::TxReceipt,
         Kind::NotificationRead => Doc::NoticeRead,
+        Kind::CasePost => Doc::CasePost,
+        Kind::EvidenceOutbox => Doc::EvidenceOutbox,
     }
 }
 

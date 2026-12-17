@@ -15,6 +15,7 @@ pub enum Reason {
     TxStatus,
     TxNotYet,
     TxVoid,
+    SendRefused,
     Kit,
     Badge,
     Fragment,
@@ -66,6 +67,7 @@ impl Reason {
             Reason::TxStatus => "E_TX_STATUS",
             Reason::TxNotYet => "E_TX_NOT_YET",
             Reason::TxVoid => "E_TX_VOID",
+            Reason::SendRefused => eravon_watch::send::SEND_REFUSED,
             Reason::Kit => "E_KIT",
             Reason::Badge => "E_BADGE",
             Reason::Fragment => "E_FRAGMENT",
@@ -100,8 +102,8 @@ impl Reason {
         }
     }
 
-    pub const ALL: [Reason; 45 + DESK.len()] = {
-        const FIXED: [Reason; 45] = [
+    pub const ALL: [Reason; 46 + DESK.len()] = {
+        const FIXED: [Reason; 46] = [
             Reason::Args,
             Reason::Unreadable,
             Reason::Key,
@@ -117,6 +119,7 @@ impl Reason {
             Reason::TxStatus,
             Reason::TxNotYet,
             Reason::TxVoid,
+            Reason::SendRefused,
             Reason::Kit,
             Reason::Badge,
             Reason::Fragment,
@@ -148,10 +151,10 @@ impl Reason {
             Reason::VState,
             Reason::VUnconfirmed,
         ];
-        let mut all = [Reason::Args; 45 + DESK.len()];
+        let mut all = [Reason::Args; 46 + DESK.len()];
         let mut i = 0;
         while i < all.len() {
-            all[i] = if i < 45 { FIXED[i] } else { Reason::Desk((i - 45) as u16) };
+            all[i] = if i < 46 { FIXED[i] } else { Reason::Desk((i - 46) as u16) };
             i += 1;
         }
         all
@@ -162,7 +165,7 @@ impl Reason {
     }
 }
 
-pub const DESK: [(&str, &str); 301] = [
+pub const DESK: [(&str, &str); 303] = [
     ("FONT_MISSING", "E_FONT_MISSING"),
     ("E_APP_FILE_MISSING", "E_APP_FILE_MISSING"),
     ("E_APP_DENIED", "E_APP_DENIED"),
@@ -463,67 +466,529 @@ pub const DESK: [(&str, &str); 301] = [
     ("LOCKED", "E_LOCKED"),
     ("NO_HOME", "E_NO_HOME"),
     ("DOOR_SHUT", "E_DOOR_SHUT"),
+    ("BOOK_NOT_WHOLE", "E_BOOK_NOT_WHOLE"),
+    ("CLI_QUEUE_ONLY", "E_CLI_QUEUE_ONLY"),
     ("unknown", "E_UNKNOWN"),
 ];
 
 pub fn down_names() -> &'static [&'static str] {
-    &DOWN
+    static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let upper: Vec<&str> = Reason::ALL.iter().map(|r| r.as_str()).collect();
+        let mut v: Vec<&'static str> = DOWN.iter().copied().chain(lower_names()).chain(NON_E.iter().map(|(n, _)| *n)).filter(|n| !upper.contains(n)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    })
 }
 
-pub const DOWN: [&str; 72] = [
+pub const NON_E: [(&str, &str); 2] = [
+    ("token-decimals-manual", "settings-token-add on a token whose decimals the chain does not answer and no --decimals given (deskverbs)"),
+    ("token-decimals-bad", "settings-token-add with --decimals outside 0 to 36 (eravon-vault tokens::manual_decimals)"),
+];
+
+pub const LOWER: [(&str, &str); 14] = [
+    ("eravon-terms", include_str!("../../eravon-terms/src/token.rs")),
+    ("eravon-link", include_str!("../../eravon-link/src/token.rs")),
+    ("eravon-dossier", include_str!("../../eravon-dossier/src/token.rs")),
+    ("eravon-roster", include_str!("../../eravon-roster/src/pool.rs")),
+    ("eravon-goods", include_str!("../../eravon-goods/src/goods.rs")),
+    ("eravon-payways", include_str!("../../eravon-payways/src/fault.rs")),
+    ("eravon-cands", include_str!("../../eravon-cands/src/fault.rs")),
+    ("eravon-chain", include_str!("../../eravon-chain/src/fault.rs")),
+    ("eravon-chain", include_str!("../../eravon-chain/src/scan.rs")),
+    ("eravon-scan", include_str!("../../eravon-scan/src/fault.rs")),
+    ("eravon-store", include_str!("../../eravon-store/src/fault.rs")),
+    ("eravon-standard", include_str!("../../eravon-standard/src/fault.rs")),
+    ("eravon-recheck", include_str!("../../eravon-recheck/src/fault.rs")),
+    ("eravon-zikaron", include_str!("../../eravon-zikaron/src/fault.rs")),
+];
+
+pub fn lower_names() -> Vec<&'static str> {
+    let mut v = Vec::new();
+    for (_, text) in LOWER {
+        for piece in text.split("=> \"").skip(1) {
+            let name = piece.split('"').next().unwrap_or_default();
+            if name.starts_with("E_") && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+                v.push(name);
+            }
+        }
+    }
+    v
+}
+
+pub const DOWN: [&str; 527] = [
+    "E_A1_PAST_CONTRACT",
+    "E_A1_PAST_LISTING",
     "E_A1_READ",
+    "E_A1_REVOKED",
+    "E_ABSENT",
+    "E_ACK_FPM",
+    "E_ACK_NOTE",
+    "E_ACK_RECIPIENT",
+    "E_ACK_VARIANT",
+    "E_ACT_AMANAH_DISCARDED",
+    "E_ACT_BAD_QUOTE",
+    "E_ACT_FORM",
+    "E_ACT_GAS",
+    "E_ACT_GUILD_AMANAH",
+    "E_ACT_JUDGE_AMANAH",
+    "E_ACT_JUDGE_LINEAGE",
+    "E_ACT_JUDGE_MISMATCH",
+    "E_ACT_JUDGE_NONE",
+    "E_ACT_JUDGE_PARTY",
+    "E_ACT_JUDGE_PAUSED",
+    "E_ACT_LEDGER_BROKEN",
+    "E_ACT_LEDGER_UNDECIDED",
+    "E_ACT_NO_QUOTE",
+    "E_ACT_QUOTE",
+    "E_ACT_STANDARD_LOGIC",
+    "E_ACT_STANDARD_NO_CODE",
+    "E_APP_AMOUNT",
+    "E_APP_BROWSER",
+    "E_APP_BUYER_ONLY",
+    "E_APP_CLIPBOARD",
+    "E_APP_I18N",
+    "E_APP_IO",
+    "E_APP_KEY_CHANGED",
+    "E_APP_NO_DATA",
+    "E_APP_NO_DOWNLOADS",
+    "E_APP_NO_KEY",
+    "E_APP_PASS_UNLANDED",
+    "E_APP_SCRIPT",
+    "E_APP_SETTLE_LINK",
+    "E_APP_SETTLE_NONE",
+    "E_APP_SETTLE_ORDER",
+    "E_APP_STALE",
+    "E_APP_SWITCH",
+    "E_APP_URL_SCHEME",
+    "E_APP_WRITE",
+    "E_ARG",
+    "E_AUDIT_ABORTED",
+    "E_AUTHOR",
+    "E_BACK_B64",
+    "E_BACK_CHARS",
+    "E_BACK_EMPTY",
+    "E_BACK_HOST",
+    "E_BACK_LONG",
+    "E_BACK_SCHEME",
+    "E_BACK_UTF8",
+    "E_BADGE_B64",
+    "E_BADGE_CAP",
+    "E_BADGE_ENTRY",
+    "E_BADGE_INCOMPLETE",
+    "E_BADGE_LINK",
+    "E_BADGE_PREFIX",
+    "E_BADGE_TYPE",
+    "E_BAD_NAME",
+    "E_BAD_PATH",
+    "E_BODY",
+    "E_BODY_FIELD",
     "E_BOOK_ADDRESS",
     "E_BOOK_LABEL",
     "E_BOOK_NAMED",
     "E_BOOK_NOT_IN",
     "E_BOOK_NO_ORDER",
+    "E_CALL_TO",
     "E_CANCEL_OPENED",
+    "E_CASE_COVENANT_ABSENT",
+    "E_CASE_NOT_HELD",
+    "E_CASE_NOT_OPEN",
     "E_CHAIN_CELL",
     "E_CHAIN_PICK",
     "E_CHAIN_PRESET",
-    "E_CLI_QUEUE_ONLY",
+    "E_CHELEK_ABI",
+    "E_COMPLAINT_DIR",
+    "E_COMPLAINT_EXISTS",
+    "E_COMPLAINT_FILE",
+    "E_COMPLAINT_FORM",
+    "E_COMPLAINT_LISTING",
+    "E_COMPLAINT_NO_GUILD",
+    "E_COMPLAINT_PICK",
+    "E_COMPLAINT_SEAT",
+    "E_COMPLAINT_SIGNER",
+    "E_COMPLAINT_TEXT",
+    "E_COMPLAINT_WRITE",
+    "E_CONSTANTS_BEARER",
+    "E_CONSTANTS_INCOMPLETE",
+    "E_CONSTANTS_LADDER",
     "E_CREDENTIAL_DESKTOP_HOLDS",
+    "E_DELIVER_COMPANY",
+    "E_DELIVER_LATE",
+    "E_DELIVER_LIST",
     "E_DELIVER_ORIGINAL",
+    "E_DELIVER_PHASE",
+    "E_DELIVER_READ",
+    "E_DELIVER_READING",
+    "E_DEPTH",
+    "E_DESK_BOOT",
+    "E_DESK_OTHER_SEAT",
+    "E_DESK_STEP",
+    "E_DISPUTE_ADVANCE_NOT_DUE",
+    "E_DISPUTE_BPS",
+    "E_DISPUTE_CLOSED",
+    "E_DISPUTE_DRAW_GIVEN",
+    "E_DISPUTE_DRAW_NOT_DUE",
+    "E_DISPUTE_EMPTY",
+    "E_DISPUTE_EXPIRY",
+    "E_DISPUTE_FULL_REFUND",
+    "E_DISPUTE_LIST",
+    "E_DISPUTE_LOCKED",
+    "E_DISPUTE_NOT_OPEN",
+    "E_DISPUTE_NO_OFFER",
+    "E_DISPUTE_POST_UNSEEN",
+    "E_DISPUTE_READ",
+    "E_DISPUTE_T3",
+    "E_DISPUTE_UNPOSTED",
+    "E_DISPUTE_WINDOW",
+    "E_DISTINCT_BLIND",
+    "E_DISTINCT_FALSE_ALARM",
+    "E_DOC",
+    "E_DOCUMENT_KIND",
+    "E_DOCUMENT_NAME",
+    "E_DOCUMENT_SHA256",
+    "E_DOC_CLOSED",
+    "E_DOC_MISSING",
+    "E_DOOR_OTHER_KEY",
+    "E_DUPLICATE_PATH",
+    "E_DUP_KEY",
+    "E_ENTRYTYPE",
+    "E_ENVELOPE",
+    "E_ENVELOPE_CLOSED",
+    "E_ENVELOPE_MISSING",
+    "E_EVIDENCE_CHANGED",
+    "E_EVIDENCE_EXISTS",
+    "E_EVIDENCE_NAME_TAKEN",
+    "E_EVIDENCE_NONE",
     "E_EVIDENCE_NOT_KEPT",
+    "E_EVIDENCE_NO_RECIPIENT",
+    "E_EVIDENCE_SEATS",
+    "E_EVIDENCE_WRITE",
+    "E_FILE_MAGIC",
+    "E_FILE_ORDER",
+    "E_FILE_OVERSIZE",
+    "E_FILE_PATH",
+    "E_FILE_TRUNCATED",
     "E_FLOW_ATTEST_DOWN",
+    "E_FLOW_CLAIM_FAILS",
     "E_FLOW_FIND_KIND",
     "E_FLOW_FIND_OTHER",
     "E_FLOW_FIND_PENDING",
+    "E_FLOW_GAME_TYPE",
     "E_FLOW_IN_FLIGHT",
+    "E_FLOW_L1_CODE",
+    "E_FLOW_L1_SHORT",
     "E_FLOW_NOTHING_NEXT",
     "E_FLOW_NOT_HELD",
     "E_FLOW_NOT_YET",
     "E_FLOW_NO_BRIDGE",
     "E_FLOW_NO_FLOW",
     "E_FLOW_NO_LANE",
+    "E_FLOW_PROOF_BAD",
+    "E_FLOW_PROOF_UNREAD",
+    "E_FLOW_UNKNOWN",
     "E_FLOW_UNREAD",
     "E_FLOW_UNSAVED",
+    "E_FLOW_USDT0",
+    "E_FOREIGN_EMPTY",
+    "E_FOREIGN_ENTRY_FORM",
+    "E_FOREIGN_MANY_BLOCKS",
+    "E_FOREIGN_NO_BLOCK",
+    "E_FOREIGN_NO_ENTRIES",
+    "E_FOREIGN_NO_FAMILY",
+    "E_FOREIGN_NO_REGISTRY",
+    "E_FOREIGN_UNCLOSED",
+    "E_FPM_AUTHOR",
+    "E_FPM_DUP_RECIPIENT",
+    "E_FPM_DUP_VARIANT",
+    "E_FPM_GRANT",
+    "E_FPM_NOTE",
+    "E_FPM_ROW",
+    "E_FPM_ROWS",
+    "E_FPM_ROW_ORDER",
+    "E_FPM_WORK",
+    "E_GENESIS_PLACE",
+    "E_GL_CHAIN",
+    "E_GL_CHECK",
+    "E_GL_CODE",
+    "E_GL_DOWN",
+    "E_GL_FEE",
+    "E_GL_FILLED",
+    "E_GL_LOW",
+    "E_GL_NOT_CANCELLED",
+    "E_GL_PERMIT",
+    "E_GL_REFUSED",
+    "E_GL_UID",
+    "E_GOODS_AWAITING",
+    "E_GOODS_CAP",
+    "E_GOODS_CHAIN_UNREAD",
+    "E_GOODS_COMPANY_PROPOSES",
+    "E_GOODS_COMPANY_SHUT",
+    "E_GOODS_CR",
+    "E_GOODS_DECIMALS",
+    "E_GOODS_DRAFT",
+    "E_GOODS_EMPTY",
+    "E_GOODS_FEES_CHANGED",
+    "E_GOODS_FEES_UNSEEN",
+    "E_GOODS_FORM",
+    "E_GOODS_FUND",
+    "E_GOODS_FUND_FROM",
     "E_GOODS_FUND_SELLER",
     "E_GOODS_FUND_UNSET",
     "E_GOODS_GUILD_OPEN",
+    "E_GOODS_GUILD_STATE",
+    "E_GOODS_IMAGE_DIFFERS",
+    "E_GOODS_IO",
+    "E_GOODS_KEY",
+    "E_GOODS_KEY_HANDED_ON",
+    "E_GOODS_LEDGER_UNREAD",
+    "E_GOODS_LINK",
+    "E_GOODS_LINK_UNPOSTED",
+    "E_GOODS_NOT_ACCEPTING",
+    "E_GOODS_NOT_IN_TABLE",
+    "E_GOODS_NO_CANDIDATE",
+    "E_GOODS_NO_IMAGES",
+    "E_GOODS_NO_LINK",
+    "E_GOODS_NO_QUOTE",
+    "E_GOODS_ORDERS_LEFT",
+    "E_GOODS_PAYOUT",
+    "E_GOODS_PENDING",
+    "E_GOODS_POST_UNSEEN",
+    "E_GOODS_QUOTE",
+    "E_GOODS_QUOTE_MOVED",
+    "E_GOODS_QUOTE_UNREAD",
+    "E_GOODS_REVOKE_UNSEEN",
+    "E_GOODS_SELLER_KEY",
+    "E_GOODS_SERIES",
+    "E_GOODS_SERIES_JUDGE",
+    "E_GOODS_SERIES_ONE",
     "E_GOODS_SERIES_PREV",
+    "E_GOODS_SERIES_UNKNOWN",
+    "E_GOODS_SIGS",
+    "E_GOODS_STALE",
+    "E_GOODS_TIME_SHORT",
+    "E_GOODS_TOKEN_FOLLOWS",
+    "E_GOODS_TOKEN_NOT_ON_CHAIN",
+    "E_GOODS_UNLISTED",
+    "E_GP_CONTENT",
+    "E_GP_NO_CODE",
+    "E_GP_ROOT",
+    "E_GP_TERMS",
+    "E_GP_UNCARRIED",
+    "E_GRANT_FILE_CHAIN",
+    "E_GRANT_FILE_CODE",
+    "E_HOME_SHARE_UNTOLD",
+    "E_I18N_BLIND",
+    "E_I18N_DASH",
+    "E_I18N_DUPLICATE",
+    "E_I18N_FALSE_ALARM",
+    "E_I18N_KEYSET",
+    "E_I18N_KEYSET_BLIND",
+    "E_I18N_KEYSET_FALSE_ALARM",
+    "E_I18N_MULTILINE",
+    "E_I18N_NEGATIVE_CONTRAST",
+    "E_I18N_SLOTS",
+    "E_I18N_STATUS_LENGTH",
+    "E_IO",
+    "E_ISSUE",
+    "E_JSON",
+    "E_JSON_CONTROL",
+    "E_JSON_DEPTH",
+    "E_JSON_DUPLICATE_KEY",
+    "E_JSON_ESCAPE",
+    "E_JSON_INT_RANGE",
+    "E_JSON_NOT_INT",
+    "E_JSON_NUMBER",
+    "E_JSON_SYNTAX",
+    "E_JSON_TRAILING",
+    "E_JSON_UTF8",
     "E_JUDGE_NONE",
+    "E_JUDGE_NOT_LISTED",
+    "E_JUDGE_UNREAD",
+    "E_KEY_CHARSET",
+    "E_KIT_CONTENT",
+    "E_KIT_ENTRY_BYTES",
+    "E_KIT_EXTRA",
+    "E_KIT_FILE",
+    "E_KIT_MANIFEST",
+    "E_KIT_MANIFEST_ABSENT",
+    "E_KIT_PROOF_BYTES",
+    "E_KIT_UNREADABLE",
     "E_L1_FEE",
+    "E_LEG_CANON",
+    "E_LEG_CARRIED",
+    "E_LEG_ENVELOPE",
+    "E_LEG_KECCAK",
+    "E_LEG_SHA256",
+    "E_LEG_SIGN",
+    "E_LINK_OTHER_CHAIN",
     "E_LINK_UNPOSTED",
+    "E_LOCAL_AFTER_SEND",
+    "E_MSG_AUTH_REFUSED",
+    "E_MSG_CHAIN_UNREAD",
+    "E_MSG_CLOSED",
+    "E_MSG_COMPANY",
+    "E_MSG_CONFLICT",
+    "E_MSG_EMPTY",
+    "E_MSG_ENTROPY",
+    "E_MSG_FILES_DOWN",
+    "E_MSG_FILES_MEDIA",
+    "E_MSG_FILES_REFUSED",
+    "E_MSG_FILE_GONE",
+    "E_MSG_FILE_HASH",
+    "E_MSG_FILE_NAME",
+    "E_MSG_KEY",
+    "E_MSG_LINE_ALONE",
+    "E_MSG_NOT_CURRENT",
+    "E_MSG_NOT_FILE",
+    "E_MSG_NOT_MEMBER",
+    "E_MSG_NOT_MINE",
+    "E_MSG_NOT_SET_UP",
+    "E_MSG_NO_CASE",
+    "E_MSG_NO_FILES",
+    "E_MSG_NO_MESSAGE",
+    "E_MSG_OFF",
+    "E_MSG_PARTIES_SHORT",
+    "E_MSG_PICK_LINE",
+    "E_MSG_RELAY_DOWN",
+    "E_MSG_RELAY_REFUSED",
+    "E_MSG_SHAPE",
+    "E_MSG_STATION_HAVE",
+    "E_MSG_STATION_LAST",
+    "E_MSG_STATION_NOT_IN",
+    "E_MSG_STATION_URL",
+    "E_MSG_STORE",
+    "E_MSG_TOO_LARGE",
+    "E_MSG_TOO_LONG",
+    "E_MSG_TRANSCRIPT",
+    "E_MSG_TRANSCRIPT_CHANGED",
+    "E_MSG_TRANSCRIPT_MEMBER",
+    "E_MSG_TRANSCRIPT_SIGNED",
+    "E_MSG_UNSENT",
+    "E_NAME_NOT_A_TARGET",
+    "E_NAME_NOT_IN_LEDGER",
+    "E_NAME_SHAPE",
     "E_NOTE_KEEPS",
+    "E_NOT_A_DIRECTORY",
+    "E_NOT_A_FILE",
+    "E_NOT_CANONICAL",
     "E_NO_DESK",
+    "E_NUMBER",
     "E_OPEN_OPENED",
+    "E_ORDERS_CARD",
+    "E_ORDERS_COMPANY_OFF",
+    "E_ORDERS_COMPANY_SHUT",
+    "E_ORDERS_DATE",
+    "E_ORDERS_EXPORT_DIR",
+    "E_ORDERS_LIMIT_FULL",
+    "E_ORDERS_NONE",
+    "E_ORDERS_NO_RECORD",
+    "E_ORDERS_OWN",
+    "E_ORDERS_SELLER_KEY",
+    "E_ORDERS_SELLER_UNKNOWN",
+    "E_ORDERS_STATE",
     "E_ORDER_OPENBY_BYCALL",
+    "E_P1_NOT_LISTING",
+    "E_P3_COMPANY_FORM",
+    "E_P3_COMPANY_OFF",
+    "E_P3_COMPANY_SHUT",
+    "E_P3_EXPORT_DIR",
+    "E_P3_JUDGE_PARTY",
+    "E_P3_NOT_LINK",
+    "E_P3_NO_CANDIDATE",
+    "E_P3_NO_KEY",
+    "E_P3_OFFER_RETIRED",
+    "E_P3_OVER_CAP",
+    "E_P3_PAY",
+    "E_P3_PRICE_STALE",
+    "E_P3_QUOTE",
     "E_P3_SERIES_PREV",
     "E_P3_SERIES_SAME",
+    "E_P3_SHORT",
+    "E_P5_COMPANY_SHUT",
+    "E_P5_NONE",
+    "E_P6_DEPOSIT_SHORT",
+    "E_P6_FEE_GIVEN",
+    "E_P6_HANDED",
+    "E_P6_PAST_LACKS",
+    "E_P6_SETTLE_UNPOSTED",
+    "E_P6_SETTLE_UNREAD",
+    "E_P6_SWEEP_WHO",
     "E_P7_AGAIN",
+    "E_P7_FEES",
     "E_P7_NO_ETH",
     "E_P7_NO_TOKEN",
+    "E_P7_RECORD",
+    "E_PASTE_ACTION",
+    "E_PASTE_DOMAIN",
+    "E_PASTE_FORM",
+    "E_PASTE_NO_OFFER",
+    "E_PASTE_SIGNER",
     "E_PAYOUT_OWN_SEAT",
+    "E_PL_SEGMENT_HASH",
+    "E_PL_SEGMENT_READ",
     "E_POOL_BOOK_UNREAD",
+    "E_POOL_GAS",
+    "E_PREV",
+    "E_PREV_SEQ",
+    "E_PROPOSAL_CHAIN",
+    "E_PROPOSAL_CONTRIBUTION",
+    "E_PROPOSAL_DUP_DOCUMENT",
+    "E_PROPOSAL_DUP_ISSUE",
+    "E_PROPOSAL_EMPTY",
+    "E_PROPOSAL_ISSUE",
+    "E_PROPOSAL_ISSUE_TOKEN",
+    "E_PROPOSAL_READ",
+    "E_PROPOSAL_SHARE_ZERO",
+    "E_PROPOSAL_TOKEN",
+    "E_PROPOSAL_V",
+    "E_PROPOSAL_WINDOW",
+    "E_QUOTE_FORM",
+    "E_R2_DOSSIER",
+    "E_R2_FORM",
+    "E_R2_LISTING",
+    "E_R2_NO_COMPLIANCE",
+    "E_R2_RECEIPT",
+    "E_RECIPIENT",
+    "E_REGISTRY_CROSS_ROLE",
+    "E_REGISTRY_DUPLICATE",
+    "E_REGISTRY_EMPTY",
+    "E_REGISTRY_NO_SOURCE",
+    "E_RETRACT_NOT_A_WORK",
+    "E_RETRACT_NOT_IN_LEDGER",
+    "E_RETRACT_REPEATED",
+    "E_RETRACT_SHAPE",
+    "E_REVOKE_NOT_A_GRANT",
+    "E_REVOKE_NOT_IN_LEDGER",
+    "E_S7_BIND",
+    "E_S7_FORM",
+    "E_S7_LISTING",
     "E_S7_MISSING",
     "E_S7_NONE",
+    "E_S7_NOT_WHOLE",
+    "E_S7_NO_DIR",
+    "E_S7_NO_ORDER",
+    "E_S7_PACK",
+    "E_S7_RECEIPT",
+    "E_S7_SELFCHECK",
+    "E_S7_TRANSCRIPT",
+    "E_S7_UNWRITABLE",
     "E_S9_COMPANY_FORM",
     "E_S9_COMPANY_SHUT",
     "E_S9_NETWORK_UNKNOWN",
+    "E_S9_NO_ENDPOINTS",
+    "E_S9_NO_KEY",
+    "E_S9_SECTION",
     "E_S9_ZK_OFF",
+    "E_SCAN_UNTRACED",
+    "E_SEAM_FILE",
+    "E_SEAM_FORM",
+    "E_SEAM_PATH",
+    "E_SEAM_PREFIX",
     "E_SEGMENT_HASH",
     "E_SEGMENT_INLINE",
+    "E_SEQ",
+    "E_SPEC",
     "E_SWAP_IN_FLIGHT",
     "E_SWAP_MOVED",
     "E_SWAP_NO_CONTRACT",
@@ -535,14 +1000,51 @@ pub const DOWN: [&str; 72] = [
     "E_SWAP_SAME",
     "E_SWAP_TIER",
     "E_SWAP_UNREAD",
+    "E_TAG",
+    "E_TERMS_EXPORT_MISMATCH",
+    "E_TERMS_EXPORT_NOT_OPENED",
+    "E_TERMS_EXPORT_NO_NODES",
+    "E_TERMS_EXPORT_UNPOSTED",
+    "E_TOO_LARGE",
     "E_TX_NOT_LANDED",
     "E_TX_NO_CALL",
+    "E_UNACCOUNTED",
+    "E_UNCHECKED",
     "E_UNWRAP_FEE",
+    "E_UPDATE_NONE",
+    "E_UTF8",
+    "E_VALUE_CHARSET",
     "E_V_COMPANY_GUILD",
     "E_V_COMPANY_PROPOSES",
+    "E_V_NOT_SENT",
+    "E_V_ROTATE_DECIDED",
+    "E_V_ROTATE_DESKTOP",
+    "E_V_ROTATE_ENTERED",
+    "E_V_ROTATE_HELD",
+    "E_V_ROTATE_MOVED",
+    "E_V_ROTATE_NOT_LANDED",
+    "E_V_ROTATE_NO_CHAIN",
+    "E_V_ROTATE_RECORD",
     "E_V_ROTATE_WORDS_GONE",
     "E_WALLET_CHAIN",
+    "E_WALLET_NO_TX",
+    "E_WATCH_ARCHIVE",
+    "E_WATCH_BIND",
+    "E_WATCH_CANDIDATE",
+    "E_WATCH_COMPANY_CODE",
+    "E_WATCH_COMPANY_GUILD",
     "E_WATCH_NOT_VOID",
+    "E_WATCH_NO_ENDPOINT",
+    "E_WATCH_NO_PENDING",
+    "E_WATCH_POOL",
+    "E_WATCH_READ",
+    "E_WATCH_RECORD",
+    "E_WATCH_SELLER",
+    "E_WATCH_SERIES",
+    "E_WATCH_SIG",
+    "E_WATCH_STATUS",
+    "E_WATCH_TERMS",
+    "E_ZK_ABSENT",
 ];
 
 pub fn desk_names() -> Vec<&'static str> {
@@ -1615,8 +2117,18 @@ mod exit_sets {
 
 #[cfg(test)]
 mod down_names {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::path::Path;
+
+    const NOT_NAMES: [(&str, &str); 7] = [
+        ("E_ACTION", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+        ("E_FILE", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+        ("E_LADDER", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+        ("E_OFFER", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+        ("E_ORDER", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+        ("E_QUOTE", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+        ("E_SIG", "a family prefix the refusal words match by (app refusal FORMS), never a whole name"),
+    ];
 
     fn sources(dir: &Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).expect("a source folder reads").flatten() {
@@ -1624,46 +2136,88 @@ mod down_names {
             if p.is_dir() {
                 sources(&p, out);
             } else if p.extension().is_some_and(|x| x == "rs") {
-                out.push(std::fs::read_to_string(&p).expect("a source file reads"));
+                out.push(without_tests(&std::fs::read_to_string(&p).expect("a source file reads")));
             }
         }
     }
 
-    fn name_like(s: &str) -> bool {
-        s.starts_with("E_") && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-    }
-
-    fn consts(texts: &[String]) -> BTreeMap<String, String> {
-        let mut m = BTreeMap::new();
-        for t in texts {
-            for line in t.lines() {
-                let Some(rest) = line.trim().strip_prefix("pub ").or_else(|| line.trim().strip_prefix("pub(crate) ")).and_then(|l| l.strip_prefix("const ")) else { continue };
-                let Some((name, value)) = rest.split_once(": &str = \"") else { continue };
-                let Some(value) = value.strip_suffix("\";") else { continue };
-                if name_like(value) {
-                    m.insert(name.to_string(), value.to_string());
+    fn without_tests(t: &str) -> String {
+        let mut out = String::new();
+        let mut i = 0;
+        while let Some(j) = t[i..].find("#[cfg(test)]").map(|j| i + j) {
+            let line_end = t[j..].find('\n').map_or(t.len(), |k| j + k + 1);
+            let rest = t[line_end..].trim_start();
+            let rest = ["pub(crate) ", "pub(super) ", "pub "].iter().find_map(|p| rest.strip_prefix(p)).unwrap_or(rest);
+            match rest.strip_prefix("mod ").and_then(|r| r.find('{').map(|b| (r, b))) {
+                Some((r, b)) if !r[..b].contains(';') => {
+                    out.push_str(&t[i..j]);
+                    let open = t.len() - r.len() + b + 1;
+                    let k = block_end(t, open);
+                    i = k;
+                }
+                _ => {
+                    out.push_str(&t[i..line_end]);
+                    i = line_end;
                 }
             }
         }
-        m
+        out.push_str(&t[i..]);
+        out
     }
 
-    fn given(texts: &[String], known: &BTreeMap<String, String>) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        for t in texts {
-            for head in ["token: ", "No::new(", "p9(", "waits("] {
-                for piece in t.split(head).skip(1) {
-                    let expr: String = piece.chars().take_while(|c| !matches!(c, ',' | '}' | ')')).collect();
-                    let expr = expr.trim().trim_end_matches(".into()").trim_end_matches(".to_string()");
-                    if let Some(lit) = expr.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
-                        if name_like(lit) {
-                            out.insert(lit.to_string());
-                        }
+    fn block_end(t: &str, open: usize) -> usize {
+        let b = t.as_bytes();
+        let (mut depth, mut k) = (1usize, open);
+        while k < b.len() {
+            match b[k] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return k + 1;
+                    }
+                }
+                b'/' if b.get(k + 1) == Some(&b'/') => {
+                    k = t[k..].find('\n').map_or(b.len(), |n| k + n);
+                    continue;
+                }
+                b'r' if matches!(b.get(k + 1), Some(b'#' | b'"')) && !b[k.saturating_sub(1)].is_ascii_alphanumeric() => {
+                    let hashes = b[k + 1..].iter().take_while(|c| **c == b'#').count();
+                    if b.get(k + 1 + hashes) == Some(&b'"') {
+                        let close = format!("\"{}", "#".repeat(hashes));
+                        k = t[k + 2 + hashes..].find(&close).map_or(b.len(), |n| k + 2 + hashes + n + close.len());
                         continue;
                     }
-                    if let Some(v) = known.get(expr.rsplit("::").next().unwrap_or(expr)) {
-                        out.insert(v.clone());
+                }
+                b'"' => {
+                    k += 1;
+                    while k < b.len() && b[k] != b'"' {
+                        k += if b[k] == b'\\' { 2 } else { 1 };
                     }
+                }
+                b'\'' if b.get(k + 2) == Some(&b'\'') || (b.get(k + 1) == Some(&b'\\') && b.get(k + 3) == Some(&b'\'')) => {
+                    k += if b[k + 1] == b'\\' { 4 } else { 3 };
+                    continue;
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        b.len()
+    }
+
+    fn name_like(s: &str) -> bool {
+        s.len() > 2 && s.starts_with("E_") && !s.ends_with('_') && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    }
+
+    fn literals(texts: &[String]) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for t in texts {
+            for piece in t.split("\"E_").skip(1) {
+                let body: String = piece.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+                let lit = format!("E_{body}");
+                if matches!(piece[body.len()..].chars().next(), Some('"' | ':')) && name_like(&lit) {
+                    out.insert(lit);
                 }
             }
         }
@@ -1680,7 +2234,7 @@ mod down_names {
             let toml = std::fs::read_to_string(crates.join(&c).join("Cargo.toml")).expect("a member's manifest reads");
             for piece in toml.split("path = \"../").skip(1) {
                 let dep: String = piece.chars().take_while(|ch| *ch != '"').collect();
-                if crates.join(&dep).join("src").is_dir() {
+                if !dep.contains('/') && crates.join(&dep).join("src").is_dir() {
                     todo.push(dep);
                 }
             }
@@ -1698,19 +2252,55 @@ mod down_names {
     }
 
     #[test]
-    fn every_name_the_command_line_gives_as_a_lower_token_is_in_the_contracts_list() {
+    fn every_literal_shaped_like_a_refusal_name_is_in_the_contracts_list() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut mine = Vec::new();
         for c in closure(&crates, &["eravon-cli", "app"]) {
             sources(&crates.join(c).join("src"), &mut mine);
         }
-        let all = mine.clone();
-        let listed: BTreeSet<&str> = super::Reason::ALL.iter().map(|r| r.as_str()).chain(super::DOWN.iter().copied()).collect();
-        let missing: Vec<String> = given(&mine, &consts(&all)).into_iter().filter(|n| !listed.contains(n.as_str())).collect();
+        let seen = literals(&mine);
+        let listed: BTreeSet<&str> = super::Reason::ALL.iter().map(|r| r.as_str()).chain(super::down_names().iter().copied()).chain(NOT_NAMES.iter().map(|(n, _)| *n)).collect();
+        let missing: Vec<&String> = seen.iter().filter(|n| !listed.contains(n.as_str())).collect();
         assert!(missing.is_empty(), "victim: a script that branches on the names `eravon contract` lists meets these unlisted: {missing:?}");
+        let stale: Vec<&str> = NOT_NAMES.iter().map(|(n, _)| *n).filter(|n| !seen.contains(*n)).collect();
+        assert!(stale.is_empty(), "an exemption with no literal left is stale: {stale:?}");
+        let names: BTreeSet<&str> = super::down_names().iter().copied().collect();
+        let exempt_listed: Vec<&str> = NOT_NAMES.iter().map(|(n, _)| *n).filter(|n| names.contains(n)).collect();
+        assert!(exempt_listed.is_empty(), "a prefix is not a name: {exempt_listed:?}");
         let reasons: BTreeSet<&str> = super::Reason::ALL.iter().map(|r| r.as_str()).collect();
-        let twice: Vec<&&str> = super::DOWN.iter().filter(|n| reasons.contains(**n)).collect();
-        assert!(twice.is_empty(), "a lower token that is already a reason is listed once: {twice:?}");
-        assert!(super::DOWN.windows(2).all(|w| w[0] < w[1]), "the list is in order with no name twice");
+        assert!(super::down_names().iter().all(|n| !reasons.contains(n)), "a lower token that is already a reason is listed once");
+        assert!(super::down_names().windows(2).all(|w| w[0] < w[1]), "the list is in order with no name twice");
+        assert!(super::DOWN.windows(2).all(|w| w[0] < w[1]), "the hand list is in order with no name twice");
+        for (n, why) in super::NON_E {
+            assert!(!n.starts_with("E_") && !why.is_empty() && super::down_names().contains(&n), "{n}: a name the shape scan cannot see is listed by hand with its reason");
+        }
+        for (krate, _) in super::LOWER {
+            assert!(super::LOWER.iter().any(|(k, text)| *k == krate && text.contains("=> \"E_")), "{krate}: a lower closed set read whole");
+        }
+    }
+
+    #[test]
+    fn every_code_the_desktop_can_refuse_with_has_its_name_through_the_door() {
+        let broken: Vec<&str> = eravon_vault::fault::Known::ALL.iter().map(|k| k.as_str()).filter(|c| super::desk_reason(c).is_none()).collect();
+        assert!(broken.is_empty(), "victim: a script told the door is broken when the desktop refused by name: {broken:?}");
+    }
+
+    #[test]
+    fn the_shape_scan_sees_through_every_way_a_name_is_built() {
+        let src = vec![without_tests(concat!(
+            "fn a() { Down { token: \"E_ONE\".into() } }\n",
+            "fn b() { Said::bad(\"E_TWO\", x) }\n",
+            "const C: &str = \"E_THREE\";\n",
+            "fn d() { Err(format!(\"E_FOUR: {x}\")) }\n",
+            "#[cfg(test)]\nmod t { fn e() { let s = \"}\"; let c = '{'; Said::bad(\"E_TEST_ONLY\", x) } }\n",
+            "#[cfg(test)]\npub(crate) mod u { fn g() { Said::bad(\"E_TEST_TOO\", x) } }\n",
+            "fn f() { \"E_FIVE\".to_string() }\n",
+        ))];
+        let got = literals(&src);
+        for n in ["E_ONE", "E_TWO", "E_THREE", "E_FIVE", "E_FOUR"] {
+            assert!(got.contains(n), "victim: a name built with {n}'s form slips the old head list: {got:?}");
+        }
+        assert!(!got.contains("E_TEST_ONLY") && !got.contains("E_TEST_TOO"), "a test module's placeholder is no product name");
+        assert!(got.contains("E_FOUR"), "victim: a house step's refusal that leads its words with the name");
     }
 }

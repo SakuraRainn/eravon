@@ -20,11 +20,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -59,7 +62,7 @@ private val SECTION_ICON = mapOf("security" to Sym.fingerprint, "network" to Sym
 fun settingsWord(id: String): String = when (id) {
     "network" -> w("SetNetwork")
     "tokens" -> w("SetSecTokens")
-    "notify" -> w("NavAlerts")
+    "notify" -> w("SetSecMessages")
     "data" -> w("SetSecData")
     "general" -> w("SetSecGeneral")
     "look" -> w("SetAppearance")
@@ -174,7 +177,7 @@ private fun IdentityPage(host: Host, act: MainActivity) {
     if (!me.optBoolean("primary")) Item(w("PrimaryTitle"), lead = Sym.star, onClick = { ui.dialog = "primary" })
     Item(w("IdSwitchTitle"), sub = ids.optString("countWord"), lead = Sym.swapHoriz, enabled = ids.optLong("count") > 1, onClick = { ui.dialog = "switch" })
     Item(w("IdNewTitle"), lead = Sym.personAdd, onClick = { openNew(host) })
-    Item(w("IdImportTitle"), lead = Sym.uploadFile, onClick = { ui.wiz.importWords = List(12) { "" }; ui.newLabel = ""; ui.wordsPage = "import" })
+    Item(w("IdImportTitle"), lead = Sym.uploadFile, onClick = { ui.wiz.importWords = List(12) { "" }; ui.newLabel = ""; ui.newTest = testHome(ui); ui.wordsPage = "import" })
     Item(w("IdRotate"), lead = Sym.autorenew, enabled = !ui.flying("settings-rotate"), onClick = { host.step("set-rotate", face = "settings") }, trailing = { if (ui.flying("settings-rotate")) Spin() })
     Gap(16)
     Fold(w("ToastDetail")) { KvList(ids.optJSONArray("details"), mono = true) }
@@ -399,7 +402,9 @@ private fun BridgeSheet(host: Host, s: JSONObject) {
         SheetKvList(s.arr("rows"))
         s.text("dryBad")?.let { Banner(it, Sym.error, "bad", modifier = Modifier.padding(top = 12.dp)) }
         s.optJSONObject("said")?.takeIf { it.optBoolean("bad") }?.let { Banner("", Sym.error, "bad", head = it.optString("head"), modifier = Modifier.padding(top = 12.dp)) }
-        SheetKeys(w("FlowDepositKey"), { host.step("flow-deposit", "from-chain" to "${s.optLong("from")}", "to-chain" to "${s.optLong("to")}", "amount" to amount, "send" to "true") }, enabled = !busy && s.text("all") != null && amount.isNotBlank(), busy = busy, back = w("CfBack"), onBack = close)
+        EthWayKey(host, s.obj("ethWay"), enabled = !busy)
+        s.text("foot")?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
+        SheetKeys(s.text("key") ?: w("FlowDepositKey"), { host.step("flow-deposit", "from-chain" to "${s.optLong("from")}", "to-chain" to "${s.optLong("to")}", "amount" to amount, "send" to "true") }, enabled = !busy && s.text("all") != null && amount.isNotBlank(), busy = busy, back = w("CfBack"), onBack = close)
         if (busy) Busy(true, "DoingDeposit")
     }
 }
@@ -489,13 +494,21 @@ private fun NetworkPage(host: Host) {
     for (c in homes) {
         val id = c.optLong("chainId")
         val live = net.firstOrNull { it.optLong("chainId") == id }
-        Head(c.optString("name"), c.arr("tags").objects().filter { it.optString("tone") != "warn" }.map { it.optString("word") to "" } + listOf((live?.optString("say") ?: "") to (live?.optString("shade") ?: "")))
+        Head(c.optString("name"), c.arr("tags").objects().filter { it.optString("tone") != "warn" }.map { it.optString("word") to "" } + listOf((live?.optString("say") ?: "") to (live?.optString("shade") ?: "")), trailing = if (c.optBoolean("homeable")) ({ HomeMenu(host, id, !busy) }) else null)
         val br = c.optJSONObject("bridge")
         val gasSay = c.optString("gasSay")
         if (gasSay.isNotEmpty() || br != null) Item(w("IdGas"), sub = gasSay, trailing = br?.let { b -> { BridgeKey(host, b) } })
         for (f in c.arr("flows").objects()) {
-            val warn = f.optString("state") == "late" || f.optString("state") == "failed"
-            Item(f.optString("head"), sub = f.optString("sub"), lead = if (warn) Sym.error else Sym.schedule, wrap = true, trailing = if (f.text("explorer") != null && f.optString("state") == "late") ({ TextButton(onClick = { host.step("url-open", "k" to "flow-explorer", "a" to f.optString("id")) }) { Text(w("OrdersExplorer")) } }) else null)
+            val warn = f.optString("mark") == "warn"
+            val keys = f.arr("keys").objects()
+            Item(f.optString("head"), sub = f.text("whyLine")?.let { f.optString("sub") + " · " + it } ?: f.optString("sub"), lead = if (warn) Sym.error else Sym.schedule, wrap = true, trailing = if (keys.isNotEmpty()) ({
+                Row {
+                    for (k in keys) TextButton(enabled = k.optBoolean("lit") && !busy, onClick = {
+                        val a = k.obj("args") ?: JSONObject()
+                        host.step(k.optString("step"), *a.keys().asSequence().map { it to a.optString(it) }.toList().toTypedArray(), face = "settings")
+                    }) { Text(k.optString("word")) }
+                }
+            }) else null)
         }
         c.optJSONObject("bridgeSheet")?.let { BridgeSheet(host, it) }
         val nodes = c.arr("nodes").texts()
@@ -504,6 +517,12 @@ private fun NetworkPage(host: Host) {
         LaunchedEffect(ui.nodePrefill) { ui.nodePrefill?.takeIf { it.first == id }?.let { adding = it.second; ui.nodePrefill = null } }
         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) { Line(w("NetRpcTitle"), adding, { adding = it.trim() }, hint = "https://…") }
         AddRow(w("NetRpcAdd"), enabled = adding.isNotEmpty() && !busy) { host.family(JSONObject().put("do", "SetEndpoints").put("specs", (nodes + adding).joinToString(" ") { "$id=$it" }), "settings"); adding = "" }
+        Head(w("NetLogIndexTitle"))
+        val idle = c.arr("logIndexesIdle").texts()
+        for (u in c.arr("logIndexes").texts()) Item(u, maxLines = 1, sub = if (u in idle) w("NetLogIndexIdle") else "", trailing = { IconButton(onClick = { host.family(JSONObject().put("do", "RemoveLogIndex").put("chain", "$id").put("url", u), "settings") }, enabled = !busy) { Icon(Sym.close, contentDescription = w("KitRemove"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) } })
+        var indexAdding by remember(id) { mutableStateOf("") }
+        Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) { Line(w("NetLogIndexAdd"), indexAdding, { indexAdding = it.trim() }, hint = "https://…") }
+        AddRow(w("ReadNetAdd"), enabled = indexAdding.isNotEmpty() && !busy) { host.family(JSONObject().put("do", "AddLogIndex").put("chain", "$id").put("url", indexAdding), "settings"); indexAdding = "" }
         val keptSay = c.optString("keptSay").ifEmpty { null } ?: kept[id]
         keptSay?.let { Item(it, wrap = true, subTint = null) }
         if (c.opt("removable") == true && keptSay == null) Item(w("CandsRemoveDots"), danger = true, enabled = !busy, onClick = { removing = c })
@@ -723,7 +742,59 @@ private fun NotifyPage(host: Host, act: MainActivity) {
     Head(w("PhoneNotifyKind"))
     Item(w("PhoneNotifyAct"), leading = { RadioButton(selected = !all, onClick = null) }, onClick = { if (all) host.setting("set-notify-all", "v" to "off") })
     Item(w("PhoneNotifyAll"), leading = { RadioButton(selected = all, onClick = null) }, onClick = { if (!all) host.setting("set-notify-all", "v" to "on") })
+    PostRows(host)
 }
+
+@Composable
+private fun PostRows(host: Host) {
+    val post = host.ui.settings?.obj("shown")?.obj("post")?.takeIf { !it.has("refused") }
+    LaunchedEffect(Unit) { host.step("msg-status", "check" to "true", face = "settings") }
+    if (post == null) return
+    val on = post.optBoolean("setUp") && post.optBoolean("on")
+    Head(w("MsgNet"))
+    Item(w("MsgMaster"), sub = w("MsgMasterSub"), onClick = { host.step("set-messages", "on" to if (on) "false" else "true", face = "settings") }, trailing = { Switch(checked = on, onCheckedChange = { host.step("set-messages", "on" to if (it) "true" else "false", face = "settings") }) })
+    var adding by remember { mutableStateOf<Station?>(null) }
+    for (st in listOf(Station(w("MsgRelays"), "inbox", "set-inbox-add", "set-inbox-remove", "wss://"), Station(w("MsgFilesTitle"), "files", "set-files-add", "set-files-remove", "https://"))) {
+        Head(st.title)
+        for (r in post.arr(st.key).objects()) {
+            val said = when (r.optString("state")) {
+                "unreachable" -> w("NetSaidUnreachable")
+                "mediaOnly" -> w("MsgStationMedia")
+                "refused" -> w("MsgDFilesRefused")
+                "ok" -> ""
+                else -> w("MsgUnchecked")
+            }
+            val at = r.optLong("checkedAt")
+            val note = listOf(said, if (at > 0) Words.fill("MsgCheckedAt", chatClock(at)) else "").filter { it.isNotEmpty() }.joinToString(" · ")
+            val badNote = r.optString("state") in listOf("unreachable", "mediaOnly", "refused")
+            Item(r.optString("url"), sub = note, subTint = if (badNote) MaterialTheme.colorScheme.error else null, trailing = { IconButton(onClick = { host.step(st.remove, "url" to r.optString("url"), face = "settings") }) { Icon(Sym.close, contentDescription = w("KitRemove")) } })
+        }
+        AddRow(w(if (st.key == "inbox") "MsgAddRelay" else "MsgAddFiles")) { adding = st }
+    }
+    adding?.let { st ->
+        var typed by remember(st.key) { mutableStateOf("") }
+        var asked by remember(st.key) { mutableStateOf(false) }
+        val listed = post.arr(st.key).objects().any { it.optString("url").trimEnd('/') == typed.trimEnd('/') }
+        LaunchedEffect(asked, listed) { if (asked && listed) adding = null }
+        val said = host.ui.settings?.obj("shown")?.optString("postSaid").orEmpty()
+        AlertDialog(
+            onDismissRequest = { adding = null },
+            modifier = Modifier.touches(),
+            title = { Text(w(if (st.key == "inbox") "MsgAddRelay" else "MsgAddFiles")) },
+            text = {
+                Column {
+                    Line(w("MsgStationAt"), typed, { typed = it.trim(); asked = false }, hint = st.hint + "…")
+                    if (asked && said.isNotEmpty()) Text(said, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+                }
+            },
+            confirmButton = { TextButton(enabled = typed.isNotEmpty(), onClick = { asked = true; host.step(st.add, "url" to typed, face = "settings") }) { Text(w("ReadNetAdd")) } },
+            dismissButton = { TextButton(onClick = { adding = null }) { Text(w("CfBack")) } },
+        )
+    }
+    Text(w("MsgPhoneFoot"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+}
+
+private data class Station(val title: String, val key: String, val add: String, val remove: String, val hint: String)
 
 @Composable
 private fun DataPage(host: Host, act: MainActivity) {
@@ -804,10 +875,7 @@ private fun AboutPage(host: Host) {
     val code = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode }
     val up = sh.obj("update") ?: JSONObject()
     LaunchedEffect(Unit) { host.family(JSONObject().put("do", "CheckPhoneUpdate").put("code", code).put("auto", true), "") }
-    when (up.optString("state")) {
-        "newer" -> Item(up.optString("line"), sub = up.optString("go"), trailing = { Icon(Sym.openInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = { host.step("url-open", "k" to "update-page") })
-        "asking", "unchecked", "current" -> Item(up.optString("line"), enabled = false)
-    }
+    UpdateRow(host, up)
     Item(w("UpdateCheckGo"), enabled = up.optString("state") != "asking", onClick = { host.family(JSONObject().put("do", "CheckPhoneUpdate").put("code", code).put("auto", false), "settings") })
     Item(w("UpdateAutoCheck"), onClick = { host.family(JSONObject().put("do", "SetUpdateCheck").put("on", !up.optBoolean("autoCheck")), "settings") }, trailing = { Switch(checked = up.optBoolean("autoCheck"), onCheckedChange = { on -> host.family(JSONObject().put("do", "SetUpdateCheck").put("on", on), "settings") }) })
     Kv(w("PhoneLicence"), "MIT")
@@ -824,6 +892,39 @@ private fun AboutPage(host: Host) {
 }
 
 @Composable
+private fun UpdateRow(host: Host, up: JSONObject) {
+    val state = up.optString("state")
+    val step = { st: String -> host.family(JSONObject().put("do", "PhoneUpdate").put("step", st), "settings") }
+    val key = up.obj("key")
+    when (state) {
+        "none" -> {}
+        "pageOnly" -> Item(up.optString("line"), sub = up.optString("sub"), trailing = { Icon(Sym.openInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = { host.step("url-open", "k" to "update-page") })
+        "asking", "unchecked", "current", "updated" -> Item(up.optString("line"), enabled = false)
+        else -> {
+            Item(up.optString("line"), sub = up.optString("sub"), wrap = true, trailing = key?.let { k -> { TextButton(onClick = { step(k.optString("step")) }) { Text(k.optString("word")) } } })
+            up.obj("progress")?.let { p ->
+                val total = p.optLong("total")
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    if (total > 0) LinearProgressIndicator(progress = { (p.optLong("got").toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(p.optString("text"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            for (r in up.arr("rows").objects()) Item(r.optString("word"), enabled = false, trailing = { if (r.optBoolean("done")) Icon(Sym.checkCircle, contentDescription = null) else Spin() })
+        }
+    }
+    val said = up.obj("said")
+    if (said?.optBoolean("allow") == true) {
+        AlertDialog(
+            onDismissRequest = { host.family(JSONObject().put("do", "PhoneUpdate").put("step", "installed").put("status", 3L).put("message", ""), "settings") },
+            title = { Text(said.optString("title")) },
+            text = { Text(said.optString("text")) },
+            confirmButton = { TextButton(onClick = { host.activity?.let { Install.allow(it) } }) { Text(said.optString("go")) } },
+            dismissButton = { TextButton(onClick = { host.family(JSONObject().put("do", "PhoneUpdate").put("step", "installed").put("status", 3L).put("message", ""), "settings") }) { Text(w("CfBack")) } },
+        )
+    } else said?.text("text")?.let { Banner(it, Sym.error, "bad", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+}
+
+@Composable
 private fun Licences() {
     val text = remember { uniffi.eravon_mobile.thirdParty() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -831,9 +932,12 @@ private fun Licences() {
     }
 }
 
+fun testHome(ui: Ui): Boolean = ui.settings?.obj("chainAdd")?.optBoolean("testMode") ?: false
+
 private fun openNew(host: Host) {
     val ui = host.ui
-    host.family(JSONObject().put("do", "NewIdentity"), "settings")
+    host.step("set-new", face = "settings")
+    ui.newTest = testHome(ui)
     ui.wiz.wordsOpen = true
     ui.wiz.wordsSeen = false
     ui.newStep = 1
@@ -896,6 +1000,7 @@ private fun WordsPage(host: Host) {
                     ImportBoard(z.importWords, !busy) { z.importWords = it }
                     Gap(16)
                     Line(w("IdLabel"), ui.newLabel, { ui.newLabel = it }, hint = w("IdLabelExample"), enabled = !busy)
+                    TestSwitch(ui, busy)
                 }
                 ui.newStep == 1 -> body {
                     StepCount(1, 2)
@@ -908,6 +1013,7 @@ private fun WordsPage(host: Host) {
                     CheckBoard(picks, ui.newAnswers, !busy) { k, typed -> ui.newAnswers = ui.newAnswers.toMutableList().also { it[k] = typed } }
                     Gap(16)
                     Line(w("IdLabel") + " · " + w("ProxyCellOptional"), ui.newLabel, { ui.newLabel = it }, hint = w("IdLabelExample"), enabled = !busy)
+                    TestSwitch(ui, busy)
                 }
             }
         }
@@ -916,19 +1022,46 @@ private fun WordsPage(host: Host) {
             Spacer(Modifier.weight(1f))
             when {
                 ui.wordsPage == "reveal" || ui.wordsPage == "rotate" -> Next(w("WizFinish"), true) { leaveWords(host) }
-                ui.wordsPage == "import" -> Next(w("IdImportTitle"), z.importWords.all { it.isNotBlank() } && !busy) {
-                    host.family(JSONObject().put("do", "ImportIdentity").put("words", z.importWords.joinToString(" ")).put("label", ui.newLabel.trim()), "settings") { r -> if (r.optBoolean("ok")) closeWords(ui) }
+                ui.wordsPage == "import" -> Next(w("IdImportTitle"), wordsReady(z.importWords) && !busy) {
+                    val test = ui.newTest
+                    host.step("set-import", "words" to z.importWords.joinToString(" "), "label" to ui.newLabel.trim(), "test" to onOff(test), face = "settings") { r -> born(ui, r, test) }
                 }
                 ui.newStep == 1 -> Next(w("IdDoCopied"), z.wordsSeen) { ui.newStep = 2 }
                 else -> {
                     val picks = ui.vault?.obj("fresh")?.arr("picks")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty()
                     Next(w("IdDoConfirm"), picks.isNotEmpty() && ui.newAnswers.take(picks.size).all { it.isNotBlank() } && !busy) {
-                        val answers = JSONArray()
-                        picks.forEachIndexed { k, at -> answers.put(JSONArray().put(at).put(ui.newAnswers[k])) }
-                        host.family(JSONObject().put("do", "ConfirmIdentity").put("answers", answers).put("label", ui.newLabel.trim()), "settings") { r -> if (r.optBoolean("ok")) closeWords(ui) }
+                        val test = ui.newTest
+                        host.step("set-new-verify", "w" to ui.newAnswers.take(picks.size).joinToString(","), "label" to ui.newLabel.trim(), "test" to onOff(test), face = "settings") { r -> born(ui, r, test) }
                     }
                 }
             }
+        }
+    }
+}
+
+private fun onOff(on: Boolean): String = if (on) "on" else "off"
+
+private fun born(ui: Ui, r: JSONObject, test: Boolean) {
+    if (!r.optBoolean("ok")) return
+    closeWords(ui)
+    if (test) ui.say(Words.fill("IdBornTest", w("ChainSepoliaFull")))
+}
+
+@Composable
+private fun TestSwitch(ui: Ui, busy: Boolean) {
+    Item(w("ChainTagTest"), sub = if (ui.newTest) w("ChainSepoliaFull") else "", enabled = !busy, onClick = { ui.newTest = !ui.newTest }, trailing = { Switch(checked = ui.newTest, onCheckedChange = { ui.newTest = it }, enabled = !busy) })
+}
+
+@Composable
+private fun HomeMenu(host: Host, id: Long, enabled: Boolean) {
+    var open by remember(id) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled) { Icon(Sym.moreVert, contentDescription = w("ChainMakeHome")) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text(w("ChainMakeHome")) }, onClick = {
+                open = false
+                host.step("set-chain-home", "chain" to "$id", face = "settings")
+            })
         }
     }
 }

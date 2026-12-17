@@ -18,7 +18,7 @@ pub fn section_word(lang: Lang, id: &str) -> String {
             "network" => Key::SetNetwork,
             "tokens" => Key::SetSecTokens,
             "addrbook" => Key::NavAddrbook,
-            "notify" => Key::NavAlerts,
+            "notify" => Key::SetSecMessages,
             "data" => Key::SetSecData,
             "general" => Key::SetSecGeneral,
             "look" => Key::SetAppearance,
@@ -215,6 +215,17 @@ pub fn chains_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
     )
 }
 
+pub fn tone_word(t: eravon_ui::palette::Tone) -> &'static str {
+    use eravon_ui::palette::Tone;
+    match t {
+        Tone::Ok => "ok",
+        Tone::Warn => "warn",
+        Tone::Bad => "bad",
+        Tone::Grey => "grey",
+        Tone::Blue => "blue",
+    }
+}
+
 pub fn chain_tags(s: &eravon_vault::settings::Settings, chain: u64) -> Vec<(Key, eravon_ui::palette::Tone)> {
     use eravon_ui::palette::Tone;
     let mut tags = Vec::new();
@@ -225,7 +236,7 @@ pub fn chain_tags(s: &eravon_vault::settings::Settings, chain: u64) -> Vec<(Key,
     if eravon_vault::chains::is_wallet(s, chain) {
         tags.push((Key::ChainTagWallet, Tone::Grey));
     }
-    if trade.first() == Some(&chain) {
+    if eravon_vault::chains::home_record(s).is_some_and(|c| c.chain_id == chain) {
         tags.push((Key::ChainTagHome, Tone::Blue));
     }
     if trade.len() > 1 && eravon_vault::chains::publish_chain(s) == chain {
@@ -244,16 +255,26 @@ pub fn gas_say(sh: &crate::shell::Shell, lang: Lang, chain: u64) -> String {
                 None => shown,
             }
         }
-        Some(crate::chainpages::Gas::Failed(why)) => filln_in(lang, Key::SetReadFailedNow, &[why]),
+        Some(crate::chainpages::Gas::Failed(why)) => filln_in(lang, Key::SetReadFailedNow, &[why.of(lang)]),
         None => w(lang, Key::SetNotRead),
     }
 }
 
 pub fn chain_says(sh: &crate::shell::Shell, lang: Lang, chain: u64) -> Vec<(&'static str, Out)> {
     let kept = crate::action::chain::removable(sh, chain).err().and_then(crate::action::chain::kept_word).unwrap_or_default();
-    let trade = eravon_vault::chains::trade_chains(&sh.settings);
-    let home = trade.first() == Some(&chain);
-    let next = trade.get(1).filter(|_| home).map(|c| crate::house::coin::chain_name_in(lang, *c, sh.settings.chain(*c).and_then(|x| x.name.as_deref())));
+    let home = eravon_vault::chains::home_record(&sh.settings).is_some_and(|c| c.chain_id == chain);
+    let next = home.then(|| {
+        let mut left = sh.settings.clone();
+        eravon_vault::chains::remove(&mut left, chain);
+        eravon_vault::chains::home_record(&left).map(|c| crate::house::coin::chain_name_in(lang, c.chain_id, c.name.as_deref()))
+    })
+    .flatten();
+    let homing = eravon_vault::chains::set_home(&mut sh.settings.clone(), chain);
+    let home_say = homing.err().map(|u| {
+        let no = eravon_cli::deskops::chain::unhomed_no(u);
+        crate::house::refusal::said(lang, &no.name, &no.detail())
+    });
+    let kind = if eravon_vault::chains::is_wallet(&sh.settings, chain) { "wallet" } else { "trade" };
     let bridge = crate::house::flows::bridge_at(sh, chain).map_or(Out::Null, |b| {
         let mut o = vec![("word", s(w(lang, crate::house::flows::to_word(&crate::house::flows::home_of(sh), chain))))];
         if let Out::O(rows) = crate::house::flows::bridge_out(&b) {
@@ -262,19 +283,29 @@ pub fn chain_says(sh: &crate::shell::Shell, lang: Lang, chain: u64) -> Vec<(&'st
         o.sort_by(|a, b| a.0.cmp(b.0));
         Out::O(o)
     });
-    let flows = sh.desk.sh.flows.as_ref().map(|f| f.on(&sh.desk.addr, chain).into_iter().map(|r| {
-        let (head, sub) = crate::house::flows::row_words(r);
-        obj(vec![("explorer", r.explorer.clone().map_or(Out::Null, s)), ("head", s(head)), ("id", s(r.flow.id.clone())), ("state", s(r.state.word())), ("sub", s(sub))])
-    }).collect()).unwrap_or_default();
+    let rows: Vec<&eravon_wallet::flows::Row> = sh.desk.sh.flows.as_ref().map(|f| f.on(&sh.desk.addr, chain)).unwrap_or_default();
+    let flows: Vec<Out> = crate::house::flows::net_views(sh, lang, chain).iter().zip(rows).map(|(v, r)| {
+        let mut m = match crate::house::flows::view_out(v) {
+            Out::O(m) => m,
+            _ => Vec::new(),
+        };
+        m.push(("explorer", r.explorer.clone().map_or(Out::Null, s)));
+        m.push(("state", s(r.state.word())));
+        m.sort_by(|a, b| a.0.cmp(b.0));
+        Out::O(m)
+    }).collect();
     vec![
         ("bridge", bridge),
         ("bridgeSheet", crate::house::flows::sheet_out(sh, lang, chain)),
         ("flows", Out::A(flows)),
         ("gasSay", s(gas_say(sh, lang, chain))),
         ("home", Out::B(home)),
+        ("homeSay", s(home_say.unwrap_or_default())),
+        ("homeable", Out::B(homing == Ok(true))),
         ("keptSay", s(kept)),
+        ("kind", s(kind)),
         ("removeSay", s(next.map(|n| filln_in(lang, Key::ChainRemoveMoves, &[&n])).unwrap_or_default())),
-        ("tags", Out::A(chain_tags(&sh.settings, chain).into_iter().map(|(k, tone)| obj(vec![("tone", s(format!("{tone:?}").to_ascii_lowercase())), ("word", s(w(lang, k)))])).collect())),
+        ("tags", Out::A(chain_tags(&sh.settings, chain).into_iter().map(|(k, tone)| obj(vec![("tone", s(tone_word(tone))), ("word", s(w(lang, k)))])).collect())),
     ]
 }
 
@@ -283,16 +314,73 @@ pub fn zone_example(lang: Lang, now: u64) -> String {
     eravon_orders::when::minute(now)
 }
 
+fn update_key(word: String, step: &str) -> Out {
+    obj(vec![("step", s(step)), ("word", s(&word))])
+}
+
 fn update_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
-    use crate::update_phone::Seen;
-    let (state, line, url) = match &sh.update_phone.seen {
-        Seen::Current if sh.update_phone.by_hand => ("current", w(lang, Key::UpdateCurrent), Out::Null),
-        Seen::Unasked | Seen::Current => ("none", String::new(), Out::Null),
-        Seen::Asking => ("asking", w(lang, Key::UpdateChecking), Out::Null),
-        Seen::Newer { name, url } => ("newer", filln_in(lang, Key::UpdateFound, &[name.as_str()]), s(url)),
-        Seen::Unchecked(_) => ("unchecked", w(lang, Key::PhoneUpdateUnchecked), Out::Null),
+    use crate::update_phone::{Phase, Said, Seen};
+    let p = &sh.update_phone;
+    let size = |n: u64| crate::house::shown::figure::size_said(lang, n);
+    let fill = |k: Key, a: &str| filln_in(lang, k, &[a]);
+    let mut m: Vec<(&'static str, Out)> = vec![("autoCheck", Out::B(sh.machine.update_check)), ("go", s(&w(lang, Key::PhoneUpdateGo)))];
+    let (state, line, sub, key): (&str, String, String, Out) = match (&p.phase, &p.seen) {
+        (Phase::Fetching { name, .. }, _) => {
+            let (got, total, stage) = p.progress.read();
+            if stage == crate::update::VERIFYING {
+                m.push(("rows", Out::A(vec![obj(vec![("done", Out::B(true)), ("word", s(&w(lang, Key::PhoneUpdateSumsOk)))]), obj(vec![("done", Out::B(false)), ("word", s(&w(lang, Key::PhoneUpdateChainOk)))])])));
+                ("verifying", fill(Key::UpdateVerifying, name), String::new(), Out::Null)
+            } else {
+                m.push(("progress", obj(vec![("got", Out::N(got)), ("text", s(&format!("{} / {}", size(got), size(total)))), ("total", Out::N(total))])));
+                ("fetching", fill(Key::UpdateFetching, name), String::new(), update_key(w(lang, Key::CfBack), "cancel"))
+            }
+        }
+        (Phase::Ready(r), _) => ("ready", fill(Key::UpdateReady, &r.name), fill(Key::UpdateReadySmall, &r.block.to_string()), update_key(w(lang, Key::UpdateInstall), "install")),
+        (Phase::Unverified { name, .. }, _) => ("unverified", fill(Key::UpdateUnverified, name), format!("{} · {}", w(lang, Key::UpdateNoMainnet), w(lang, Key::PhoneUpdateNoInstall)), update_key(w(lang, Key::UpdateRetry), "fetch")),
+        (Phase::SumsFailed { name }, _) => ("sumsFailed", fill(Key::UpdateSumsFailed, name), w(lang, Key::UpdateDeletedSmall), update_key(w(lang, Key::UpdateRefetch), "fetch")),
+        (Phase::ChainFailed { name }, _) => ("chainFailed", fill(Key::UpdateChainFailed, name), w(lang, Key::UpdateDeletedSmall), update_key(w(lang, Key::UpdateRefetch), "fetch")),
+        (Phase::Broken { name }, _) => ("broken", w(lang, Key::PhoneUpdateBroken), fill(Key::UpdateFetching, name), update_key(w(lang, Key::UpdateRefetch), "fetch")),
+        (Phase::Idle, Seen::Newer(n)) => {
+            let bytes = n.release.as_ref().map(|r| r.package.size).unwrap_or(0);
+            let when = n.release.as_ref().map(|r| r.published.clone()).unwrap_or_default();
+            let small = filln_in(lang, Key::UpdateFoundSmall, &[&when, &size(bytes)]);
+            let sub = if n.android_only { format!("{} · {small}", w(lang, Key::PhoneUpdateOnlyAndroid)) } else { small };
+            match &n.release {
+                Some(_) => ("newer", fill(Key::UpdateFound, &n.name), sub, update_key(w(lang, Key::UpdateFetchGo), "fetch")),
+                None => ("pageOnly", fill(Key::UpdateFound, &n.name), w(lang, Key::PhoneUpdatePageOnly), Out::Null),
+            }
+        }
+        (Phase::Idle, _) if p.updated.is_some() && !p.by_hand => ("updated", fill(Key::PhoneUpdated, p.updated.as_deref().unwrap_or_default()), String::new(), Out::Null),
+        (Phase::Idle, Seen::Current) if p.by_hand => ("current", w(lang, Key::UpdateCurrent), String::new(), Out::Null),
+        (Phase::Idle, Seen::Asking) => ("asking", w(lang, Key::UpdateChecking), String::new(), Out::Null),
+        (Phase::Idle, Seen::Unchecked(_)) => ("unchecked", w(lang, Key::PhoneUpdateUnchecked), String::new(), Out::Null),
+        (Phase::Idle, _) => ("none", String::new(), String::new(), Out::Null),
     };
-    obj(vec![("autoCheck", Out::B(sh.machine.update_check)), ("go", s(&w(lang, Key::PhoneUpdateGo))), ("line", s(&line)), ("state", s(state)), ("url", url)])
+    let url = match &p.seen {
+        Seen::Newer(n) => s(&n.url),
+        _ => Out::Null,
+    };
+    let said = match &p.said {
+        None => Out::Null,
+        Some(Said::Allow) => obj(vec![("allow", Out::B(true)), ("go", s(&w(lang, Key::PhoneAllowGo))), ("text", s(&w(lang, Key::PhoneAllowSay))), ("title", s(&w(lang, Key::PhoneAllowTitle)))]),
+        Some(Said::NotInstalled) => obj(vec![("text", s(&w(lang, Key::PhoneNotInstalled)))]),
+        Some(Said::Failed(status, message)) => {
+            use crate::update_phone as up;
+            let text = match *status {
+                up::STATUS_BLOCKED => w(lang, Key::PhoneInstallBlocked),
+                up::STATUS_ABORTED => w(lang, Key::PhoneNotInstalled),
+                up::STATUS_INVALID => w(lang, Key::PhoneInstallInvalid),
+                up::STATUS_CONFLICT => w(lang, Key::PhoneInstallConflict),
+                up::STATUS_STORAGE => w(lang, Key::PhoneInstallStorage),
+                up::STATUS_INCOMPATIBLE => w(lang, Key::PhoneInstallIncompatible),
+                _ => fill(Key::PhoneInstallFailed, if message.is_empty() { "" } else { message }),
+            };
+            obj(vec![("status", Out::N(*status)), ("text", s(&text))])
+        }
+    };
+    m.extend([("key", key), ("line", s(&line)), ("said", said), ("state", s(state)), ("sub", s(&sub)), ("url", url)]);
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    obj(m)
 }
 
 pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
@@ -325,6 +413,32 @@ mod tests {
         assert!(one.contains(&get(Lang::Zh, Key::IdSeatRowGrantee).0), "victim: a buyer deleting an identity not told which ledger loses its writer: {one}");
         let both = super::ledger_say(Lang::En, &[Role::Author, Role::Grantee]).expect("both named");
         assert!(both.contains(&get(Lang::En, Key::IdSeatRowAuthor).0) && both.contains(&get(Lang::En, Key::IdSeatRowGrantee).0), "{both}");
+    }
+
+    #[test]
+    fn just_installed_is_said_whatever_this_check_answered() {
+        use crate::update_phone::{Phase, Seen};
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.update_phone.phase = Phase::Idle;
+        sh.update_phone.updated = Some("0.1.5".to_string());
+        let state = |sh: &crate::shell::Shell| match super::update_out(sh, crate::house::i18n::Lang::Zh) {
+            eravon_literals::json::Out::O(m) => m.into_iter().find_map(|(k, v)| match v {
+                eravon_literals::json::Out::S(x) if k == "state" => Some(x),
+                _ => None,
+            }),
+            _ => None,
+        };
+        for seen in [Seen::Unchecked("offline".to_string()), Seen::Asking, Seen::Unasked, Seen::Current] {
+            sh.update_phone.seen = seen.clone();
+            assert_eq!(state(&sh).as_deref(), Some("updated"), "victim: a buyer who installed offline and is told nothing was checked instead of the version now installed ({seen:?})");
+        }
+        sh.update_phone.by_hand = true;
+        sh.update_phone.seen = Seen::Asking;
+        assert_eq!(state(&sh).as_deref(), Some("asking"), "a check asked by hand is answered, not covered by the install");
+        sh.update_phone.by_hand = false;
+        sh.update_phone.updated = None;
+        sh.update_phone.seen = Seen::Unchecked("offline".to_string());
+        assert_eq!(state(&sh).as_deref(), Some("unchecked"));
     }
 
     #[test]

@@ -90,6 +90,7 @@ pub enum OnChain {
     Anchored { first_at: u64 },
     NotAnchored,
     Unread,
+    NeedsLedger,
 }
 
 impl OnChain {
@@ -98,6 +99,7 @@ impl OnChain {
             OnChain::Anchored { .. } => "anchored",
             OnChain::NotAnchored => "notAnchored",
             OnChain::Unread => "unread",
+            OnChain::NeedsLedger => "needsLedger",
         }
     }
 
@@ -106,6 +108,7 @@ impl OnChain {
             ("anchored", Some(t)) => Some(OnChain::Anchored { first_at: t }),
             ("notAnchored", None) => Some(OnChain::NotAnchored),
             ("unread", None) => Some(OnChain::Unread),
+            ("needsLedger", None) => Some(OnChain::NeedsLedger),
             _ => None,
         }
     }

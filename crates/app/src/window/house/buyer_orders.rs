@@ -123,11 +123,11 @@ impl Win {
             let (goods, sub, say, shade) = crate::house::shown::bo::head(r, lang);
             Self::hero(ui, &goods, &sub, &[hero_pill(&say, tone(shade))]);
         }
-        let tabs = [Tab::Overview, Tab::Delivery, Tab::Dispute, Tab::Record, Tab::Fee];
+        let tabs = [Tab::Overview, Tab::Delivery, Tab::Dispute, Tab::Record, Tab::Fee, Tab::Messages];
         let labels: Vec<String> = tabs.iter().map(|x| crate::house::i18n::get_named(lang, &format!("bo.tab.{}", x.word())).0).collect();
         let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
         let at = tabs.iter().position(|x| *x == o.tab).unwrap_or(0);
-        if let Some(i) = eravon_ui::seg::tabs(ui, &&refs.join("\u{1f}"), &refs, at) {
+        if let Some(i) = super::chatcard::tabs_with_unread(ui, &refs.join("\u{1f}"), &refs, at, crate::house::post::page::unread_here(&self.shell.desk.post, &o.instance), crate::house::post::page::muted_here(&self.shell.desk.post, &o.instance)) {
             self.step(Step::BoTab, &[("v", tabs[i].word())]);
         }
         let mut hit: Option<&'static str> = None;
@@ -135,6 +135,10 @@ impl Win {
         let reading = self.shell.key_busy(crate::task::Kind::Bo, Step::ComplaintWrite);
         self.complaint_sheet(ui.ctx(), &o.instance, o.complaint.as_ref(), b.said.as_ref(), reading);
         match o.tab {
+            Tab::Messages => {
+                let i = o.instance.clone();
+                self.chat_tab(ui, &i);
+            }
             Tab::Overview => {
                 if let Some(r) = &row {
                     if let Some(x) = self.buyer_overview(ui, r, &d, co, &judge_named(&self.shell.desk.cand_names.2, o, &pick(&d, &["overview", "judge"])), o.advance.as_ref(), o.sweepable.as_ref()) {
@@ -520,7 +524,7 @@ impl Win {
         let judge = pick(d, &["overview", "judge"]);
         let opened = r.row.chain.as_ref().is_some_and(|v| v.phase != 0);
         let judge_say = crate::house::shown::bo::judge_say(r, d, named, lang);
-        let crate::house::shown::bo::Acts { all: acts, main, .. } = crate::house::shown::bo::overview_acts(r, self.shell.desk.now(), advance, sweepable);
+        let crate::house::shown::bo::Acts { all: acts, main, .. } = crate::house::shown::bo::overview_acts(r, advance, sweepable);
         let amount = crate::house::coin::pair(r.row.chain_id, lang, &r.row.amount, r.row.decimals, &r.row.token).0;
         let mut used: Vec<&'static str> = Vec::new();
         match r.budget.as_ref() {
@@ -539,6 +543,7 @@ impl Win {
                 let (glyph, tint) = match (done, word) {
                     (true, _) => (Glyph::Ok, card::Tint::Ok),
                     (_, Some(eravon_orders::status::Word::Disputed | eravon_orders::status::Word::AwaitRedraw)) => (Glyph::Warn, card::Tint::Warn),
+                    (_, Some(w)) if crate::house::shown::order::overdue(w) => (Glyph::Warn, card::Tint::Warn),
                     _ => (Glyph::Receipt, card::Tint::Blue),
                 };
                 let _ = tone;
@@ -625,13 +630,18 @@ impl Win {
         let ops: Vec<&'static str> = acts.iter().copied().filter(|a| !used.contains(a)).collect();
         let seated = crate::house::complaint::buyer_may(r).is_ok();
         let mut complain = false;
-        if !ops.is_empty() || seated || explorer.is_some() {
+        let terms = crate::house::shown::order::terms_exportable(&r.row);
+        let mut terms_hit = false;
+        if !ops.is_empty() || seated || explorer.is_some() || terms {
             card::section(ui, &t(crate::house::i18n::Key::OrdersOps), "", |ui| {
                 card::form(ui, |ui, f| {
                     for a in &ops {
                         if f.go(ui, &crate::house::i18n::get_named(lang, &format!("bo.act.{a}")).0, "", can, &why).clicked() {
                             hit = Some(a);
                         }
+                    }
+                    if terms && f.go(ui, &t(crate::house::i18n::Key::TermsExport), "", true, "").clicked() {
+                        terms_hit = true;
                     }
                     if seated && f.go(ui, &t(crate::house::i18n::Key::OrdersComplain), "", true, "").clicked() {
                         complain = true;
@@ -648,6 +658,7 @@ impl Win {
         if browse {
             self.open_foreign(crate::house::opens::EXPLORER);
         }
+        self.terms_export_sheet(ui.ctx(), terms_hit);
         let mono = [t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::OrdersKvStateRaw)];
         let det = crate::house::shown::bo::detail_rows(r, &judge, lang);
         let rows: Vec<(&str, kv::Val)> = det.iter().map(|(k, v)| (k.as_str(), if *k == mono[0] { kv::Val::Text(v.clone()) } else if *k == mono[1] { kv::Val::Figure(v.clone()) } else { kv::Val::Mono(v.clone()) })).collect();

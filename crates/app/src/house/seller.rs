@@ -15,9 +15,12 @@ pub use cands::{pill_of, Cands, Field, Pill};
 pub(crate) mod goods;
 pub mod fees;
 pub use goods::{GasRow, Goods, GoodsEdit, GoodsInner, Leave, Pass, Qr, Short, Shown};
+pub fn payout_row_shown(own_shown: bool, payout_own: bool) -> bool {
+    !(own_shown && payout_own)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    Payways,
     Cands,
     Goods,
     Settings,
@@ -33,7 +36,6 @@ pub enum Page {
 impl Page {
     pub const fn name(self) -> &'static str {
         match self {
-            Page::Payways => seam::PAGE_PAYWAYS,
             Page::Cands => seam::PAGE_CANDS,
             Page::Goods => seam::PAGE_GOODS,
             Page::Settings => seam::PAGE_SETTINGS,
@@ -48,7 +50,7 @@ impl Page {
     }
     pub fn of(s: &str) -> Option<Option<Page>> {
         match s {
-            seam::PAGE_PAYWAYS => Some(Some(Page::Payways)),
+            seam::PAGE_PAYWAYS => Some(Some(Page::Wallet)),
             seam::PAGE_CANDS => Some(Some(Page::Cands)),
             seam::PAGE_GOODS => Some(Some(Page::Goods)),
             seam::PAGE_SETTINGS => Some(Some(Page::Settings)),

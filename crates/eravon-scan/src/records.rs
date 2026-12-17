@@ -118,16 +118,16 @@ pub fn for_record<T: Transport>(t: &T, table: &Table, chain_id: u64, logic: &str
     instances.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     let reads: Vec<a2::read::LogAsk> = instances
         .chunks(a2::seam::FILTER_FAN)
-        .map(|part| a2::read::LogAsk::instances(&part.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(), part.iter().map(|(_, b)| a2::read::instance_from(*b)).min().unwrap_or(0), a2::seam::Upto::Latest))
+        .map(|part| a2::read::LogAsk::instances(&part.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(), part.iter().map(|(_, b)| a2::read::instance_from(table, *b)).min().unwrap_or(0), a2::seam::Upto::Latest))
         .collect();
     a2::read::logs_asked_ahead(t, table, &reads, false);
     for part in instances.chunks(a2::seam::FILTER_FAN) {
         let addrs: Vec<String> = part.iter().map(|(i, _)| i.clone()).collect();
-        let from = part.iter().map(|(_, b)| a2::read::instance_from(*b)).min().unwrap_or(0);
+        let from = part.iter().map(|(_, b)| a2::read::instance_from(table, *b)).min().unwrap_or(0);
         let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instances(&addrs, from, a2::seam::Upto::Latest))?;
         for row in &rows {
             let l = Log::read(row)?;
-            if !part.iter().any(|(i, b)| i.eq_ignore_ascii_case(&l.address) && l.block >= a2::read::instance_from(*b)) {
+            if !part.iter().any(|(i, b)| i.eq_ignore_ascii_case(&l.address) && l.block >= a2::read::instance_from(table, *b)) {
                 continue;
             }
             let Ok(d) = a1::event::decode(&l.topics, &l.data) else { continue };

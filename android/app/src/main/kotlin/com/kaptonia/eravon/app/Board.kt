@@ -176,6 +176,10 @@ fun CheckBoard(picks: List<Int>, answers: List<String>, enabled: Boolean, onChan
     }
 }
 
+fun strangeAt(words: List<String>): List<Int> = uniffi.eravon_mobile.strangers(words).withIndex().filter { it.value }.map { it.index + 1 }
+
+fun wordsReady(words: List<String>): Boolean = words.all { it.isNotBlank() } && strangeAt(words).isEmpty()
+
 @Composable
 fun ImportBoard(words: List<String>, enabled: Boolean, onChange: (List<String>) -> Unit) {
     var plain by remember { mutableStateOf(false) }
@@ -198,4 +202,6 @@ fun ImportBoard(words: List<String>, enabled: Boolean, onChange: (List<String>) 
             }
         }
     }
+    val strange = remember(words) { strangeAt(words) }
+    if (strange.isNotEmpty()) Note(Words.fill("WordsNotInList", strange.joinToString(if (Words.lang == "zh") "、" else ", ")), bad = true)
 }

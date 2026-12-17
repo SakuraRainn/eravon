@@ -194,8 +194,8 @@ impl Wallet {
                 None => Some(k7::NATIVE_DECIMALS),
                 Some(t) => eravon_cli::shared::decimals_for(data, chain, Some(&w), t),
             };
-            let raw = eravon_cli::shared::amount_given(flags, d).map_err(|f| crate::house::wallet::bad(eravon_wallet::fault::lift(f)))?.ok_or_else(|| Said::bad(eravon_cli::former::AMOUNT, "要 --amount(或 --amount-text)"))?;
-            let amount = U256::from_dec(&raw).ok_or_else(|| Said::bad(eravon_cli::former::AMOUNT, format!("--amount 要是十进制整数:{raw}")))?;
+            let raw = eravon_cli::shared::amount_given(flags, d).map_err(|f| crate::house::wallet::bad(eravon_wallet::fault::lift(f)))?.ok_or_else(|| Said::bad(eravon_cli::former::AMOUNT, crate::house::i18n::t(crate::house::i18n::Key::SwapAmountNeeded)))?;
+            let amount = U256::from_dec(&raw).ok_or_else(|| Said::bad(eravon_cli::former::AMOUNT, crate::fill!(crate::house::i18n::Key::SwapAmountNotInt; raw.clone())))?;
             sw::read_quote(&w, me, pay.as_deref(), get.as_deref(), &amount).map(|q| (raw, q)).map_err(crate::house::wallet::bad)
         })();
         let (amount, got) = match got {
@@ -203,6 +203,54 @@ impl Wallet {
             Err(e) => (flags.opt(eravon_cli::shared::AMOUNT_FLAG).unwrap_or_default(), Err(e)),
         };
         self.quote = Some(QuoteRead { key: QuoteKey { chain, pay, get, amount }, at: now, got });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn gasless_quote_on(&mut self, data: &str, me: &str, chain: u64, pay: Option<String>, flags: &eravon_cli::shared::Flags, slippage: u32) {
+        let mut raw = String::new();
+        let got = (|| -> Result<eravon_wallet::gasless::Offer, Said> {
+            let w = crate::house::wallet::wire_once(data, me, chain, flags).map_err(|f| crate::house::wallet::bad(eravon_wallet::fault::lift(f)))?;
+            let d = || pay.as_deref().and_then(|t| eravon_cli::shared::decimals_for(data, chain, Some(&w), t));
+            raw = eravon_cli::shared::amount_given(flags, d).map_err(|f| crate::house::wallet::bad(eravon_wallet::fault::lift(f)))?.ok_or_else(|| Said::bad(eravon_cli::former::AMOUNT, crate::house::i18n::t(crate::house::i18n::Key::SwapAmountNeeded)))?;
+            let amount = U256::from_dec(&raw).ok_or_else(|| Said::bad(eravon_cli::former::AMOUNT, crate::fill!(crate::house::i18n::Key::SwapAmountNotInt; raw.clone())))?;
+            eravon_wallet::gasless::quote(&w, me, &amount, slippage).map_err(|f| crate::house::wallet::bad(eravon_wallet::fault::lift(f)))
+        })();
+        self.gl_quote = Some((QuoteKey { chain, pay, get: None, amount: raw }, got));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn gasless_send(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, chain: u64, ask: &Ask, seller: bool, now: u64, still: &dyn Fn() -> bool) {
+        if !self.me.eq_ignore_ascii_case(me) {
+            return self.key_changed(me);
+        }
+        let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: me };
+        let mut asked = String::new();
+        let got = crate::house::wallet::wire_once(data, me, chain, &ask.flags).and_then(|w| {
+            let held = held_on(data, me, chain, ask.pay.as_deref(), seller).map_err(|e| eravon_cli::fault::Fault::Down { layer: "P9", token: e.name.clone(), why: e.detail.clone() })?;
+            let d = || ask.pay.as_deref().and_then(|t| eravon_cli::shared::decimals_for(data, chain, Some(&w), t));
+            let raw = eravon_cli::shared::amount_given(&ask.flags, d)?.ok_or_else(|| eravon_cli::fault::Fault::Arg("--amount (or --amount-text) is needed".into()))?;
+            asked = raw.clone();
+            let amount = U256::from_dec(&raw).ok_or_else(|| eravon_cli::fault::Fault::Arg(format!("--amount takes a whole number: {raw}")))?;
+            let a = eravon_wallet::gasless::Ask { amount, slippage: ask.slippage, send: eravon_cli::send::asked(&ask.flags), held, flags: &ask.flags };
+            eravon_wallet::gasless::order_out(&k, &w, s, me, &a, now, still)
+        });
+        if let Err(f) = &got {
+            let said = crate::house::wallet::bad(eravon_wallet::fault::lift(f.clone()));
+            if [eravon_wallet::gasless::E_GL_LOW, eravon_wallet::gasless::E_GL_FEE].contains(&said.name.as_str()) {
+                self.gl_quote = Some((QuoteKey { chain, pay: ask.pay.clone(), get: None, amount: asked }, Err(said)));
+            }
+        }
+        self.landed_out(s, data, me, got, crate::house::i18n::Key::GlPlacedSaid);
+    }
+
+    pub fn gasless_cancel(&mut self, s: &eravon_vault::session::Session, data: &str, me: &str, id: &str, send: bool, now: u64) {
+        if !self.me.eq_ignore_ascii_case(me) {
+            return self.key_changed(me);
+        }
+        let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: me };
+        let wires = crate::house::flows::wires(data.to_string(), me.to_string());
+        let got = eravon_wallet::gasless::cancel_out(&k, &wires, s, me, id, send, now);
+        self.landed_out(s, data, me, got, crate::house::i18n::Key::GlCancelledSaid);
     }
 
     pub fn swap_all_on(&mut self, data: &str, me: &str, chain: u64, pay: Option<String>, get: Option<String>, seller: bool) {
@@ -270,7 +318,7 @@ impl Wallet {
                 self.sent_out = Some(Ok(eravon_cli::answer::ok(done.rows)));
                 let Some(x) = done.sent else { return };
                 self.said = Some(match done.unkept {
-                    Some(e) => Said::bad("E_P7_KEEP", format!("{} 已上链,本机交易回执没记下:{}:{}", x.tx, e.token, e.detail)),
+                    Some(e) => Said::bad("E_P7_KEEP", crate::fill!(crate::house::i18n::Key::P7KeepSaid; x.tx.clone(), e.token.clone(), e.detail.clone())),
                     None => Said::ok(format!("{} · {}", crate::house::i18n::t(said), x.tx)),
                 });
                 self.quote = None;
@@ -298,6 +346,7 @@ pub(crate) fn held_on(data: &str, me: &str, chain: u64, pay: Option<&str>, selle
 }
 
 pub struct Ask {
+    pub gasless: bool,
     pub flags: eravon_cli::shared::Flags,
     pub pay: Option<String>,
     pub get: Option<String>,
@@ -313,6 +362,7 @@ pub(crate) fn run(sh: &mut Shell, a: &Act) -> Option<crate::house::act::Said> {
         Step::WlQuote => quote(sh, a),
         Step::WlSwap | Step::WlWrap | Step::WlUnwrap => swap(sh, a),
         Step::WlRevoke => revoke(sh, a),
+        Step::WlSwapCancel => cancel(sh, a),
         _ => return None,
     })
 }
@@ -343,6 +393,9 @@ fn form(sh: &mut Shell, a: &Act) -> crate::house::act::Said {
     }
     me_of(sh)?;
     let opening = a.opt("open") == Some("true") || sh.desk.swap_form.is_none();
+    if a.opt("open") == Some("true") && sh.desk.sh.seller.page() != Some(crate::house::seller::Page::Wallet) && !sh.go_page_now(Some(crate::house::seller::Page::Wallet)) {
+        return Err(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
+    }
     if opening {
         let f = open_form(sh, a)?;
         sh.desk.open_swap(f);
@@ -381,6 +434,12 @@ fn form(sh: &mut Shell, a: &Act) -> crate::house::act::Said {
         if let Some(x) = a.opt("amount") {
             f.amount = x.trim().to_string();
         }
+        if let Some(g) = a.opt("gasless") {
+            f.gasless = Some(g == "true");
+        }
+    }
+    if !eravon_wallet::gasless::offered(f.chain, f.pay.as_deref(), f.get.as_deref()) {
+        f.gasless = None;
     }
     if let Some(b) = whole(a, "slippage-bps")? {
         f.slippage = tier(sw::slippage_of(Some(b)))?;
@@ -414,7 +473,7 @@ fn open_form(sh: &Shell, a: &Act) -> Result<SwapForm, String> {
         let get = r.flow.kept(eravon_wallet::flows::KEEP_GET).and_then(sw::coin_back);
         let d = decimals(&w, r.flow.from, pay.as_deref()).unwrap_or(k7::NATIVE_DECIMALS);
         let amount = eravon_literals::units::units_text(&r.flow.amount, d, false);
-        return Ok(SwapForm { chain: r.flow.from, pay, get, amount, slippage: k7::SLIPPAGE_DEFAULT_BPS, minutes: k7::DEADLINE_DEFAULT_MINS });
+        return Ok(SwapForm { chain: r.flow.from, pay, get, amount, slippage: k7::SLIPPAGE_DEFAULT_BPS, minutes: k7::DEADLINE_DEFAULT_MINS, gasless: None });
     }
     let chain = match whole(a, "chain")? {
         Some(c) => c,
@@ -425,13 +484,36 @@ fn open_form(sh: &Shell, a: &Act) -> Result<SwapForm, String> {
         Some(_) => coin_arg(a, "to-token")?,
         None => default_get(&w, chain, pay.as_deref()),
     };
-    Ok(SwapForm { chain, pay, get, amount: String::new(), slippage: k7::SLIPPAGE_DEFAULT_BPS, minutes: k7::DEADLINE_DEFAULT_MINS })
+    Ok(SwapForm { chain, pay, get, amount: String::new(), slippage: k7::SLIPPAGE_DEFAULT_BPS, minutes: k7::DEADLINE_DEFAULT_MINS, gasless: a.opt("gasless").map(|g| g == "true") })
+}
+
+pub fn gasless_on(w: &Wallet, f: &SwapForm) -> bool {
+    if !eravon_wallet::gasless::offered(f.chain, f.pay.as_deref(), f.get.as_deref()) {
+        return false;
+    }
+    f.gasless.unwrap_or_else(|| {
+        let native = w.purse(f.chain).and_then(|p| p.balances.as_ref().ok()).and_then(|b| b.native.as_ref().ok()).and_then(|n| U256::from_dec(n));
+        let need = w.quote.as_ref().filter(|q| q.key.chain == f.chain).and_then(|q| q.got.as_ref().ok()).and_then(|q| q.fee_need.as_ref().ok().copied());
+        match (native, need) {
+            (Some(n), Some(f)) => n.cmp_u(&f) == std::cmp::Ordering::Less,
+            (Some(n), None) => n.is_zero(),
+            (None, _) => false,
+        }
+    })
 }
 
 pub(crate) fn requote(sh: &mut Shell) {
     let Some(f) = sh.desk.swap_form.clone() else { return };
     let Some(w) = sh.desk.sh.wallet.as_ref() else { return };
     let Some(key) = key_of(w, &f) else { return };
+    if gasless_on(w, &f) {
+        if w.gl_quote.as_ref().is_some_and(|(k, _)| *k == QuoteKey { get: None, ..key.clone() }) || sh.act_in_flight(crate::task::Kind::Wallet, Step::WlQuote) {
+            return;
+        }
+        let a = Act::with(Step::WlQuote, &[("chain", &key.chain.to_string()), ("from-token", &sw::coin_key(key.pay.as_deref())), ("to-token", k7::FLOW_COIN_NATIVE), ("units", &key.amount), ("gasless", "true"), ("slippage-bps", &f.slippage.to_string())]);
+        let _ = quote(sh, &a);
+        return;
+    }
     if sw::route(f.chain, f.pay.as_deref(), f.get.as_deref()).refusal().is_some() {
         return;
     }
@@ -468,8 +550,52 @@ fn quote(sh: &mut Shell, a: &Act) -> crate::house::act::Said {
         return Err(l.refusal());
     }
     let said = format!("{chain} {} → {}", sw::coin_key(pay.as_deref()), sw::coin_key(get.as_deref()));
+    if gasless_of(a)? {
+        if !eravon_wallet::gasless::offered(chain, pay.as_deref(), get.as_deref()) {
+            return Err(format!("{}:the gas-free swap only sells USDC for ETH on Ethereum or Base", eravon_wallet::gasless::E_GL_CHAIN));
+        }
+        let flags = flags(a)?;
+        let slippage = tier(sw::slippage_of(whole(a, "slippage-bps")?))?;
+        let go = sh.spawn_wallet_at(Site::Sheet(SWAP_QUOTE), crate::house::flow::Ask::Asked, move |_s, data, me, mut w, _t| {
+            if w.me.is_empty() {
+                w.me = me.to_ascii_lowercase();
+            }
+            w.gasless_quote_on(data, me, chain, pay, &flags, slippage);
+            w
+        });
+        sh.started(go)?;
+        sh.desk.tr.push(Step::WlQuote, eravon_literals::trace::Feature::P9, said.clone());
+        return Ok(said);
+    }
     spawn_quote(sh, a, chain, pay, get)?;
     sh.desk.tr.push(Step::WlQuote, eravon_literals::trace::Feature::P9, said.clone());
+    Ok(said)
+}
+
+fn gasless_of(a: &Act) -> Result<bool, String> {
+    match a.opt("gasless").map(str::trim) {
+        None | Some("") | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(x) => Err(format!("E_ARG:--gasless takes true or false: {x:?}")),
+    }
+}
+
+fn cancel(sh: &mut Shell, a: &Act) -> crate::house::act::Said {
+    me_of(sh)?;
+    let id = a.opt("flow").map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| "E_ARG:--flow is needed".to_string())?.to_string();
+    let fl = flags(a)?;
+    let send = eravon_cli::send::asked(&fl);
+    let now = sh.desk.pace_now();
+    let said = format!("cancel {id}");
+    let i2 = id.clone();
+    sh.spawn_wallet_at(Site::Page, true, move |s, data, me, mut w, _t| {
+        if w.me.is_empty() {
+            w.me = me.to_ascii_lowercase();
+        }
+        w.gasless_cancel(s, data, me, &i2, send, now);
+        w
+    });
+    sh.desk.tr.push(Step::WlSwapCancel, eravon_literals::trace::Feature::P9, said.clone());
     Ok(said)
 }
 
@@ -498,7 +624,11 @@ fn swap(sh: &mut Shell, a: &Act) -> crate::house::act::Said {
     };
     let seen = sw::Seen { min_out: a.opt("min").and_then(U256::from_dec), legs: whole(a, "legs")?.map(|n| n as usize) };
     let seller = sh.desk.seat() == crate::house::shell::Seat::Seller;
-    let ask = Ask { flags: fl, pay, get, slippage, minutes, via_table, seen };
+    let gasless = gasless_of(a)?;
+    if gasless && !eravon_wallet::gasless::offered(chain, pay.as_deref(), get.as_deref()) {
+        return Err(format!("{}:the gas-free swap only sells USDC for ETH on Ethereum or Base", eravon_wallet::gasless::E_GL_CHAIN));
+    }
+    let ask = Ask { gasless, flags: fl, pay, get, slippage, minutes, via_table, seen };
     if window {
         sh.desk.retry_on(crate::task::Kind::Wallet, a.clone());
     }
@@ -509,7 +639,11 @@ fn swap(sh: &mut Shell, a: &Act) -> crate::house::act::Said {
         if w.me.is_empty() {
             w.me = me.to_ascii_lowercase();
         }
-        w.swap_send(s, data, me, chain, &ask, seller, now, &move || t.live());
+        if ask.gasless {
+            w.gasless_send(s, data, me, chain, &ask, seller, now, &move || t.live());
+        } else {
+            w.swap_send(s, data, me, chain, &ask, seller, now, &move || t.live());
+        }
         w
     });
     let said = format!("{} {chain} {}", step.name(), a.opt("units").or(a.opt("amount")).unwrap_or("all"));

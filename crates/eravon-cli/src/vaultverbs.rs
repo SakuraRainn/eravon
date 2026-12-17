@@ -209,7 +209,7 @@ fn restore(c: &Ctx, f: &Flags) -> R<Out> {
 
 fn rebuild(c: &Ctx, f: &Flags) -> R<Out> {
     let path = need(f, "--file")?;
-    let ground = crate::home::birth_on(c.asked)?;
+    let landing = crate::home::landing_on(c, f, None, c.asked)?;
     let file_pass = need(f, "--file-passcode")?;
     let next = need(f, "--new-passcode")?;
     let again = need(f, "--again")?;
@@ -238,7 +238,6 @@ fn rebuild(c: &Ctx, f: &Flags) -> R<Out> {
         g.last_writer = c.writer.clone();
         after.note(eravon_vault::store::write_global(&c.data, &g).map_err(Fault::from));
     }
-    let landing = h2::onboard::Landing { ground, testing: false, custom: None, defaults: true };
     let mut out = after.land(&s, &c.data, &address, landing, c.now);
     out.extend([
         ("address", Out::S(address)),

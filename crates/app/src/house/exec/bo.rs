@@ -265,6 +265,8 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
     let kit = a.opt("kit").map(str::to_string);
     let note = a.opt("note").unwrap_or_default().to_string();
     let path = a.opt("path").map(str::to_string);
+    let messages = a.opt("messages").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let chat = a.opt("from") == Some("chat");
     let site = if send { Site::Sheet("bo-act") } else { Site::Page };
     let now = sh.desk.now();
     let registries = sh.desk.sh.seller.field.registries.clone();
@@ -320,7 +322,12 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
             "disputeSend" => b.act(s, data, me, &crate::house::i18n::t(crate::house::i18n::Key::BoDisputeSaid), |w, r, b| eravon_after::act::dispute(w, b, &r.case())),
             "disputePull" => b.act(s, data, me, &crate::house::i18n::t(crate::house::i18n::Key::BoDisputeSaid), |w, r, b| eravon_after::act::dispute_pull(w, b, &r.case())),
             "commit" => b.evidence_open(data, me, &home),
-            "commitSend" => b.commit(s, data, me, &home, path.as_deref(), kit.as_deref(), &note, now),
+            "commitSend" => {
+                b.commit(s, data, me, &home, path.as_deref(), kit.as_deref(), &note, now, messages);
+                if chat && b.said.as_ref().is_some_and(|x| x.tone != crate::house::seller::Tone::Bad) {
+                    b.said = None;
+                }
+            }
             "settle" => b.offer_paste(data, me, &text),
             "offersScan" => b.offers_scan(data, me),
             "settleSign" | "settleCall" => {

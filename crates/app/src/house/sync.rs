@@ -34,7 +34,7 @@ pub fn table_on(data: &str, addr: &str, chain: u64) -> Endpoints {
         return Endpoints::Unset;
     }
     match Table::new(chain, nodes) {
-        Ok(t) => Endpoints::Ready(t.with_facts(facts).with_kin(eravon_vault::store::kin(data, addr))),
+        Ok(t) => Endpoints::Ready(t.with_facts(facts).with_kin(eravon_vault::store::kin(data, addr)).with_indexes(eravon_vault::store::indexes(data, addr))),
         Err(e) => Endpoints::Bad(e),
     }
 }
@@ -55,8 +55,13 @@ pub const TRADE: Option<eravon_vault::chains::Kind> = Some(eravon_vault::chains:
 pub fn chains_of(data: &str, addr: &str, kind: Option<eravon_vault::chains::Kind>) -> Vec<u64> {
     match eravon_vault::store::home_settings(data, addr) {
         Ok(Some(h)) if !h.chains.is_empty() => eravon_vault::chains::of_kind(&h, kind),
+        Ok(Some(_)) if unplaced(data, addr) => Vec::new(),
         _ => vec![crate::house::coin::here(data, addr)],
     }
+}
+
+fn unplaced(data: &str, addr: &str) -> bool {
+    eravon_vault::store::written_settings(data, addr).ok().flatten().is_some_and(|h| h.chains.is_empty())
 }
 
 pub fn wallet_chains_of(data: &str, addr: &str) -> Vec<u64> {
@@ -185,12 +190,25 @@ pub fn fault_toast_on(e: &a2::fault::Fault, name: &str) -> Toast {
 }
 
 pub fn fault_toast(e: &a2::fault::Fault) -> Toast {
-    Toast {
-        tone: crate::house::seller::Tone::Bad,
-        head: crate::house::i18n::t(crate::house::i18n::Key::SyncReadFail),
-        next: next_step(e),
-        detail: Some(format!("{} · {}", e.name(), e.detail())),
+    let head = match e {
+        a2::fault::Fault::Execution(_) => execution_head(e),
+        _ => crate::house::i18n::t(crate::house::i18n::Key::SyncReadFail),
+    };
+    Toast { tone: crate::house::seller::Tone::Bad, head, next: next_step(e), detail: Some(format!("{} · {}", e.name(), e.detail())) }
+}
+
+fn execution_head(e: &a2::fault::Fault) -> String {
+    use crate::house::i18n::{t, Key};
+    match a2::fault::contract_of(e) {
+        Some(a2::fault::Contract::Named(n)) => crate::fill!(Key::ToastContractRefused; contract_words(n)),
+        Some(a2::fault::Contract::NoData) => t(Key::ContractNoReasonLine),
+        None if a2::fault::reverted(e) => t(Key::ToastContractRefusedBare),
+        None => t(Key::ToastNodeRefused),
     }
+}
+
+pub fn contract_words(name: &str) -> String {
+    crate::house::i18n::contract::said(crate::lang::lang(), name).map_or_else(|| name.to_string(), str::to_string)
 }
 
 
@@ -267,6 +285,7 @@ fn next_step(e: &a2::fault::Fault) -> String {
         a2::fault::Fault::Transport(d) if d.starts_with("thread ") => crate::house::i18n::Key::SyncNextThread,
         a2::fault::Fault::Transport(_) => crate::house::i18n::Key::SyncNextTransport,
         a2::fault::Fault::Endpoint(_) => crate::house::i18n::Key::SyncNextEndpoint,
+        a2::fault::Fault::Execution(_) if matches!(a2::fault::contract_of(e), Some(a2::fault::Contract::Named(_))) => crate::house::i18n::Key::ToastNotSent,
         a2::fault::Fault::Execution(_) => execution_step(e),
         a2::fault::Fault::Disagree(_) => crate::house::i18n::Key::SyncNextDisagree,
         a2::fault::Fault::WrongChain(d) => {
@@ -387,6 +406,8 @@ pub fn task_key(k: crate::task::Kind) -> crate::house::i18n::Key {
         Kind::Flows => Key::TaskFlows,
         Kind::UpdateCheck => Key::TaskUpdateCheck,
         Kind::UpdateFetch => Key::TaskUpdateFetch,
+        Kind::Post => Key::BoTabMessages,
+        Kind::Migrate => Key::TaskMigrate,
         Kind::Addrbook => Key::NavAddrbook,
         Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal => task_key(k.page_of()),
         k => task_key(k.page_of()),
@@ -494,6 +515,24 @@ mod tests {
             assert_eq!(&next_of(&down), want, "{detail}");
         }
         assert_eq!(next_of(&crate::house::seller::Said::bad("E_V_ARG", "金额不对")), "");
+    }
+
+    #[test]
+    fn a_refused_send_is_headed_by_what_happened_not_by_a_read() {
+        use crate::house::i18n::{t, Key};
+        let h = eravon::cryptox::keccak256(b"WindowClosed()");
+        let named = a2::fault::node_refusal(&format!(r#"{{"code":3,"message":"execution reverted","data":"0x{}"}}"#, eravon::hexfmt::encode(&h[..4]).trim_start_matches("0x")));
+        let toast = fault_toast(&named);
+        assert_eq!(toast.head, crate::fill!(Key::ToastContractRefused; contract_words("WindowClosed")), "victim: a seller told the chain could not be read when the contract refused a late delivery");
+        assert_eq!(toast.next, t(Key::ToastNotSent));
+        assert!(toast.detail.is_some_and(|d| d.contains("WindowClosed")), "the detail keeps the node's words");
+        let bare = fault_toast(&a2::fault::node_refusal(r#"{"code":3,"message":"execution reverted"}"#));
+        assert_eq!(bare.head, t(Key::ContractNoReasonLine), "victim: a user told a reason the node never gave");
+        let refused = fault_toast(&a2::fault::node_refusal(r#"{"code":-32000,"message":"insufficient funds"}"#));
+        assert_eq!(refused.head, t(Key::ToastNodeRefused));
+        assert_eq!(fault_toast(&a2::fault::Fault::Transport("x".into())).head, t(Key::SyncReadFail), "a read that failed is still a read");
+        let folded = crate::house::seller::Said::bad(named.name(), &named.detail());
+        assert_eq!(said_toast(&folded).head, toast.head, "the action's refusal folds back to the same head");
     }
 
     #[test]

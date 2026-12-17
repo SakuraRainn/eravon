@@ -53,7 +53,7 @@ fn kinds(traces: bool, tx: &str) -> Vec<String> {
     let initcode = eravon_standard::order::hex_of(&eravon_terms::derive::initcode(&c.logic));
     let t = Chain { tx: tx.to_string(), instance: c.instance.clone(), initcode, traces };
     let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).expect("端点表");
-    let rows = eravon_recheck::check::rows_of(&t, &table, &c, &[tx.to_string()], 0).expect("行读得成");
+    let rows = eravon_recheck::check::rows_of(&t, &table, &c, &[tx.to_string()], None).expect("行读得成");
     rows.iter().filter(|r| r.tx == tx).map(|r| r.kind.clone()).collect()
 }
 

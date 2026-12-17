@@ -125,7 +125,9 @@ pub enum Done {
     Path(Option<String>),
     Updated(Box<crate::update::Landed>),
     PhoneUpdate(crate::update_phone::Seen, u64),
+    PhoneFetched(Box<crate::update_phone::Fetch>),
     Kept(Vec<crate::shell::Kept>),
+    Copied { old: std::path::PathBuf, root: std::path::PathBuf },
     CliPath(eravon_os::cli_path::State),
     Seated(Seated),
     BackupMade { path: String, summary: crate::backup::Summary },
@@ -218,6 +220,7 @@ pub struct Tasks {
     flying_serial: std::collections::BTreeMap<Kind, u64>,
     hands: Vec<(Kind, u64, JoinHandle<()>)>,
     carried: Option<eravon_chain::action::Action>,
+    log_indexes: crate::chainx::IndexTable,
     turnless: std::collections::BTreeSet<Kind>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     started: std::collections::BTreeMap<Kind, u64>,
@@ -249,6 +252,7 @@ impl Tasks {
             flying_serial: std::collections::BTreeMap::new(),
             hands: Vec::new(),
             carried: None,
+            log_indexes: crate::chainx::IndexTable::default(),
             turnless: std::collections::BTreeSet::new(),
             waker: None,
             started: std::collections::BTreeMap::new(),
@@ -266,6 +270,10 @@ impl Tasks {
 
     pub fn polled(&self) -> bool {
         self.flying.keys().any(|k| !k.wakes_when_done())
+    }
+
+    pub fn read_logs_at(&mut self, indexes: crate::chainx::IndexTable) {
+        self.log_indexes = indexes;
     }
 
     pub fn carry(&mut self, action: Option<eravon_chain::action::Action>) {
@@ -377,6 +385,7 @@ impl Tasks {
         let ticket = kind.follows_source().then(|| (epoch, self.epoch_now.clone()));
         let store_era = kind.follows_source().then(eravon_store::atomic::era);
         let keeper = kind.keeps_reads().then(Kind::keeper).flatten();
+        let indexes = if kind.reads_logs_by_index() { self.log_indexes.clone() } else { crate::chainx::IndexTable::default() };
         let carried = self.carried.clone().filter(|_| kind.carries());
         let wake = self.waker.clone().filter(|_| kind.wakes_when_done());
         let part = Part { kind, epoch, nodes, tx: self.tx.clone(), wake: self.waker.clone() };
@@ -388,6 +397,7 @@ impl Tasks {
                     Some(a) => eravon_chain::action::enter(a),
                     None => eravon_chain::action::open(keeper),
                 };
+                crate::chainx::read_index_table(indexes);
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
                     Ok(r) => r,
                     Err(p) => Err(Fault::known(

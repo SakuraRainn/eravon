@@ -59,7 +59,10 @@
   {"role": "registry-key", "literal": "Software\\Kaptonia\\Eravon", "at": "eravon_pack::own::WINDOWS.registry", "says": "the registry key, on the machine side or the user's, where the Windows installer records the folder it installed into; the command-line switch and the update check read it there (a contact path)"},
   {"role": "derivation-purpose", "literal": "eravon/cli-credential/2", "at": "eravon_seal::credential::DOMAIN", "says": "the additional data each row of the command line's credential seals the master key under its program key with"},
   {"role": "environment", "literal": "ERAVON_CLI_PASS", "at": "eravon_seal::credential::PASS_ENV", "says": "the program key a program brings to the command line, given by the environment; read only where a sealed home is opened"},
-  {"role": "payload-prefix", "literal": "evp_", "at": "eravon_seal::credential::PASS_PREFIX", "says": "a program key's text: this prefix and its 32 bytes as 64 hex digits"}
+  {"role": "payload-prefix", "literal": "evp_", "at": "eravon_seal::credential::PASS_PREFIX", "says": "a program key's text: this prefix and its 32 bytes as 64 hex digits"},
+  {"role": "document-form", "literal": "casepost/1", "at": "eravon_casepost::PROTOCOL", "says": "the protocol tag of case post (casepost/1), written in every letter and binding; every house of the family registers the same bytes, since two houses read each other's letters"},
+  {"role": "derivation-purpose", "literal": "casepost/1 key", "at": "eravon_casepost::KEY_INFO", "says": "the HKDF info under which a communication key is derived from its identity key (casepost/1); the same bytes in every house of the family"},
+  {"role": "signing-domain", "literal": "casepost/1 binding", "at": "eravon_casepost::BINDING_HEAD", "says": "the head of the statement an identity key signs to bind its communication key (casepost/1); the same bytes in every house of the family"}
  ],
  "pairs": [
   {"literal": "ERAVON", "roles": ["name", "request-product-name"]},

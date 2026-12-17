@@ -32,6 +32,7 @@ pub fn action_of(a: &Asked) -> R<Action> {
             if v == "chain-add" { Action::AddChain { cells } } else { Action::CheckChain { cells } }
         }
         "chain-remove" => Action::RemoveChain { chain: need(a, "chain")?.to_string() },
+        "chain-home" => Action::House(Act::with(Step::SetChainHome, &[("chain", need(a, "chain")?)])),
         "settings-endpoints" => {
             let on = endpoints_chain(a)?;
             let specs = eravon_cli::deskops::home::endpoint_specs(on, &eravon_cli::deskops::home::nodes_of(need(a, "nodes")?)).map_err(|n| n.fault())?;
@@ -43,6 +44,8 @@ pub fn action_of(a: &Asked) -> R<Action> {
             Action::AddRest { chain: need(a, "chain")?.to_string(), base: need(a, "base")?.to_string(), key: crate::secret::Secret::of(key.trim()) }
         }
         "settings-rest-remove" => Action::RemoveRest { chain: need(a, "chain")?.to_string(), base: need(a, "base")?.to_string() },
+        "settings-log-index-add" => Action::AddLogIndex { chain: need(a, "chain")?.to_string(), url: need(a, "url")?.to_string() },
+        "settings-log-index-remove" => Action::RemoveLogIndex { chain: need(a, "chain")?.to_string(), url: need(a, "url")?.to_string() },
         "settings-rest-mode" => Action::SetRestMode { on: match need(a, "on")? {
             "true" => true,
             "false" => false,
@@ -52,6 +55,7 @@ pub fn action_of(a: &Asked) -> R<Action> {
         "face-consent" => Action::FaceConsent { identity: need(a, "identity")?.to_string(), role: role_of(need(a, "role")?)?, pin: crate::secret::Secret::default() },
         "home-measure" => Action::Measure,
         "home-change" => Action::ChangeHome { root: need(a, "new-home")?.to_string() },
+        "home-move" => Action::MigrateHome { to: need(a, "new-home")?.to_string() },
         "self-check" => Action::SelfCheck,
         "update-check" => Action::CheckUpdate,
         "update-fetch" => Action::FetchUpdate,
@@ -70,11 +74,12 @@ pub fn action_of(a: &Asked) -> R<Action> {
         "wallet-send" | "withdraw-to" => Action::House(send_act(a)),
         "wallet-bridge" => Action::House(bridge_act(a)),
         "wallet-bridge-next" => Action::House(next_act(a)),
-        "wallet-quote" => Action::House(swap_act(a, Step::WlQuote)),
-        "wallet-swap" => Action::House(swap_act(a, Step::WlSwap)),
-        "wallet-wrap" => Action::House(swap_act(a, Step::WlWrap)),
-        "wallet-unwrap" => Action::House(swap_act(a, Step::WlUnwrap)),
-        "wallet-allowance-revoke" => Action::House(swap_act(a, Step::WlRevoke)),
+        "wallet-quote" => Action::House(swap_act(a, Step::WlQuote)?),
+        "wallet-swap" => Action::House(swap_act(a, Step::WlSwap)?),
+        "wallet-wrap" => Action::House(swap_act(a, Step::WlWrap)?),
+        "wallet-unwrap" => Action::House(swap_act(a, Step::WlUnwrap)?),
+        "wallet-allowance-revoke" => Action::House(swap_act(a, Step::WlRevoke)?),
+        "wallet-swap-cancel" => Action::House(cancel_act(a)),
         "wallet-flows" => Action::House(match (arg(a, "tx"), arg(a, "scan")) {
             (Some(tx), _) => Act::with(Step::FlowList, &[("tx", tx), ("from-chain", need(a, "from-chain")?)]),
             (None, Some(v)) => Act::with(Step::FlowList, &[("scan", v)]),
@@ -109,7 +114,13 @@ pub fn action_of(a: &Asked) -> R<Action> {
             let refs: Vec<(&str, &str)> = ps.iter().map(|(k, v)| (*k, v.as_str())).collect();
             Action::House(Act::with(Step::OrderPaste, &refs))
         }
-        "order-label" if a.seat == eravon_store::vault::Seat::Seller => Action::House(Act::with(Step::OrderLabel, &[("instance", need(a, "instance")?), ("label", arg(a, "label").unwrap_or_default())])),
+        "order-label" => {
+            let mut v = vec![("instance", need(a, "instance")?), ("label", arg(a, "label").unwrap_or_default())];
+            if let Some(r) = arg(a, "role") {
+                v.push(("role", r));
+            }
+            Action::House(Act::with(Step::OrderLabel, &v))
+        }
         v @ ("book-list" | "book-add" | "book-rename" | "book-readdress" | "book-remove") => {
             let step = Step::of(v).ok_or_else(|| Cf::Arg(format!("不是本机动词:{v}")))?;
             let names: &[&str] = match v {
@@ -122,8 +133,44 @@ pub fn action_of(a: &Asked) -> R<Action> {
             let pairs: Vec<(&str, &str)> = names.iter().filter_map(|k| a.args.iter().find(|(n, _)| n == k).map(|(_, x)| (*k, x.as_str()))).collect();
             Action::House(Act::with(step, &pairs))
         }
+        v if v.starts_with("message-") || v.starts_with("settings-messages") || v.starts_with("settings-inbox-") || v.starts_with("settings-files-") => {
+            let step = match v {
+                "message-lines" => Step::MsgLines,
+                "message-list" => Step::MsgList,
+                "message-inbox" => Step::MsgInbox,
+                "message-status" => Step::MsgStatus,
+                "message-read" => Step::MsgRead,
+                "message-send" => Step::MsgSend,
+                "message-send-file" => Step::MsgSendFile,
+                "message-resend" => Step::MsgResend,
+                "message-fetch" => Step::MsgFetch,
+                "message-mute" => Step::MsgMute,
+                "message-receiving" => Step::MsgReceiving,
+                "message-evidence" => Step::MsgEvidence,
+                "settings-messages" => Step::SetMessages,
+                "settings-inbox-add" => Step::SetInboxAdd,
+                "settings-inbox-remove" => Step::SetInboxRemove,
+                "settings-files-add" => Step::SetFilesAdd,
+                "settings-files-remove" => Step::SetFilesRemove,
+                other => return Err(Cf::Arg(format!("不是本机动词:{other}"))),
+            };
+            let names = ["instance", "line", "text", "file", "message", "messages", "after", "count", "unread", "through", "out", "on", "url", "check", "send", "gas-limit", "max-fee", "priority-fee", "wait"];
+            let pairs: Vec<(&str, &str)> = names.iter().filter_map(|k| a.args.iter().find(|(n, _)| n == k).map(|(_, x)| (*k, x.as_str()))).collect();
+            Action::House(Act::with(step, &pairs))
+        }
         other => return Err(Cf::Arg(format!("不是本机动词:{other}"))),
     })
+}
+
+fn post_out(shell: &Shell, a: &Asked) -> R<Out> {
+    match shell.desk.post.said.clone() {
+        Some(Ok(o)) => Ok(o),
+        Some(Err(e)) => {
+            let (name, detail) = e.split_once(": ").unwrap_or((e.as_str(), ""));
+            Err(Cf::Down { layer: "desk", token: name.to_string(), why: detail.to_string() })
+        }
+        None => Err(lost(bare(&a.verb))),
+    }
 }
 
 fn send_act(a: &Asked) -> Act {
@@ -144,22 +191,41 @@ fn send_act(a: &Asked) -> Act {
     Act { step: Step::WlSend, args: pairs }
 }
 
-fn swap_act(a: &Asked, step: Step) -> Act {
+pub const UNCARRIED: &str = "E_V_ARG";
+
+fn swap_act(a: &Asked, step: Step) -> R<Act> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     for (k, v) in &a.args {
         let name = match k.as_str() {
             "amount" => "units",
             "amount-text" => "amount",
             x @ ("chain" | "from-token" | "to-token" | "slippage-bps" | "deadline-mins" | "via" | "token" | "flow") => x,
+            x @ "gasless" if matches!(step, Step::WlQuote | Step::WlSwap) => x,
             x if crate::house::exec::wallet::SEND_FLAGS.contains(&x) && x != "to" => x,
-            _ => continue,
+            x if CARRIED_ELSEWHERE.contains(&x) => continue,
+            x => return Err(Cf::Down { layer: "desk", token: UNCARRIED.into(), why: format!("--{x} is not taken by {}", bare(&a.verb)) }),
         };
         pairs.push((name.to_string(), v.clone()));
     }
     if step != Step::WlQuote && !pairs.iter().any(|(k, _)| k == "send") {
         pairs.push(("send".to_string(), "false".to_string()));
     }
-    Act { step, args: pairs }
+    Ok(Act { step, args: pairs })
+}
+
+const CARRIED_ELSEWHERE: [&str; 6] = ["address", "endpoint", "proxy", "roots", "table", "registry"];
+
+fn cancel_act(a: &Asked) -> Act {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for k in ["flow", "send"] {
+        if let Some(v) = arg(a, k) {
+            pairs.push((k.to_string(), v.to_string()));
+        }
+    }
+    if !pairs.iter().any(|(k, _)| k == "send") {
+        pairs.push(("send".to_string(), "false".to_string()));
+    }
+    Act { step: Step::WlSwapCancel, args: pairs }
 }
 
 fn bridge_act(a: &Asked) -> Act {
@@ -411,6 +477,8 @@ fn wallet_out(shell: &Shell, a: &Asked) -> R<Out> {
     Ok(Out::O(m))
 }
 
+const NO_COIN_HERE: &str = "E_A1_ABI";
+
 fn unread_chains(cells: &[(&'static str, Out)]) -> Vec<u64> {
     let Some((_, Out::A(chains))) = cells.iter().find(|(k, _)| *k == "chains") else { return Vec::new() };
     let bad = |v: Option<&Out>| v.is_some_and(|x| said_fault(x).is_some());
@@ -423,7 +491,11 @@ fn unread_chains(cells: &[(&'static str, Out)]) -> Vec<u64> {
                 Some(Out::N(n)) => *n,
                 _ => 0,
             };
-            bad(get("native")).then_some(id)
+            let coins = match get("coins") {
+                Some(Out::A(cs)) => cs.iter().any(|c| matches!(c, Out::O(m) if m.iter().find(|(n, _)| *n == "have").and_then(|(_, v)| said_fault(v)).is_some_and(|f| !matches!(&f, Cf::Down { token, .. } if token == NO_COIN_HERE)))),
+                _ => false,
+            };
+            (bad(get("native")) || coins).then_some(id)
         })
         .collect()
 }
@@ -451,8 +523,9 @@ fn notes_out(shell: &Shell, a: &Asked) -> R<Out> {
     };
     let mut m = rows_of(rows.ok_or_else(|| lost(verb))?);
     let notes = taken(&mut m, "notes").ok_or_else(|| lost(verb))?;
+    let messages = crate::house::post::page::count_here(&shell.desk.data, &shell.desk.addr);
     match notes {
-        Out::A(_) => Ok(ok(vec![("notes", notes)])),
+        Out::A(_) => Ok(ok(vec![("messages", Out::N(messages)), ("notes", notes)])),
         other => Err(said_fault(&other).unwrap_or_else(|| lost(verb))),
     }
 }
@@ -471,6 +544,12 @@ fn wrote_out(shell: &Shell, a: &Asked) -> R<Out> {
     Ok(ok(vec![("address", Out::S(address)), ("label", Out::S(label))]))
 }
 
+fn homed_out(shell: &Shell, a: &Asked) -> R<Out> {
+    let h = shell.desk.chain_homed.as_ref().ok_or_else(|| lost(bare(&a.verb)))?;
+    let others = h.others.iter().map(|o| Out::O(vec![("address", Out::S(o.address.clone())), ("moved", Out::B(o.moved)), ("seat", Out::S(o.seat.to_string())), ("skipped", o.skipped.clone().map_or(Out::Null, Out::S))])).collect();
+    Ok(ok(vec![("chainId", Out::N(h.chain)), ("home", Out::B(true)), ("moved", Out::B(h.moved)), ("others", Out::A(others))]))
+}
+
 fn pasted_out(shell: &Shell, a: &Asked) -> R<Out> {
     let o = shell.desk.sh.seller.orders.as_ref();
     match o.and_then(|o| o.pasted.as_ref()) {
@@ -484,6 +563,13 @@ fn pasted_out(shell: &Shell, a: &Asked) -> R<Out> {
 
 fn quoted_out(shell: &Shell, a: &Asked) -> R<Out> {
     let Some(w) = shell.desk.sh.wallet.as_ref() else { return Err(lost("wallet-quote")) };
+    if arg(a, "gasless") == Some("true") {
+        return match &w.gl_quote {
+            Some((_, Ok(o))) => Ok(eravon_cli::answer::ok(vec![("quote", o.out())])),
+            Some((_, Err(e))) => Err(Cf::Down { layer: "desk", token: e.name.clone(), why: e.detail.clone() }),
+            None => Err(lost("wallet-quote")),
+        };
+    }
     let bps = a.args.iter().find(|(k, _)| k == "slippage-bps").and_then(|(_, v)| v.parse::<u32>().ok()).unwrap_or(eravon_literals::constants::SLIPPAGE_DEFAULT_BPS);
     crate::house::swap::quote_out(w, bps).map(|o| eravon_cli::answer::ok(vec![("quote", o)])).map_err(|e| eravon_cli::fault::Fault::Down { layer: "desk", token: e.name, why: e.detail })
 }
@@ -498,18 +584,22 @@ enum Took {
     Book,
     Pasted,
     Wrote,
+    Homed,
+    Post,
 }
 
 fn took(verb: &str) -> Option<Took> {
     Some(match verb {
         "wallet-balance" | "wallet-tx" => Took::Wallet,
         "note-list" => Took::Notes,
-        "wallet-send" | "withdraw-to" | "wallet-bridge" | "wallet-bridge-next" | "wallet-swap" | "wallet-wrap" | "wallet-unwrap" | "wallet-allowance-revoke" => Took::Sent,
+        "wallet-send" | "withdraw-to" | "wallet-bridge" | "wallet-bridge-next" | "wallet-swap" | "wallet-wrap" | "wallet-unwrap" | "wallet-allowance-revoke" | "wallet-swap-cancel" => Took::Sent,
         "wallet-quote" => Took::Quote,
         "wallet-flows" => Took::Flows,
         "book-list" => Took::Book,
         "receipt-paste" => Took::Pasted,
         "book-add" | "book-rename" | "book-readdress" | "book-remove" | "order-label" => Took::Wrote,
+        "chain-home" => Took::Homed,
+        v if v.starts_with("message-") || v == "settings-messages" || v.starts_with("settings-inbox-") || v.starts_with("settings-files-") => Took::Post,
         _ => return None,
     })
 }
@@ -523,7 +613,9 @@ fn house_out(shell: &Shell, a: &Asked) -> R<Out> {
         Some(Took::Flows) => flows_out(shell, a),
         Some(Took::Book) => book_out(shell, a),
         Some(Took::Pasted) => pasted_out(shell, a),
+        Some(Took::Homed) => homed_out(shell, a),
         Some(Took::Wrote) => wrote_out(shell, a),
+        Some(Took::Post) => post_out(shell, a),
         None => Err(lost(bare(&a.verb))),
     }
 }
@@ -534,7 +626,6 @@ fn update_phase(shell: &Shell) -> (&'static str, Option<crate::update::Version>,
     use crate::update::Phase;
     match &shell.update.phase {
         Phase::Unknown => ("unknown", None, None),
-        Phase::Checking => ("checking", None, None),
         Phase::Current => ("current", None, None),
         Phase::Unreached => ("unreached", None, None),
         Phase::NoPackage(v) => ("noPackage", Some(*v), None),
@@ -547,11 +638,16 @@ fn update_phase(shell: &Shell) -> (&'static str, Option<crate::update::Version>,
     }
 }
 
+fn update_checking(shell: &Shell) -> bool {
+    shell.tasks.in_flight(crate::task::Kind::UpdateCheck)
+}
+
 pub fn update_rows(shell: &Shell) -> Vec<(&'static str, Out)> {
     let (phase, version, path) = update_phase(shell);
     vec![
         ("autoCheck", Out::B(shell.machine.update_check)),
         ("autoFetch", Out::B(shell.machine.update_fetch)),
+        ("checking", Out::B(update_checking(shell))),
         ("package", path.map_or(Out::Null, Out::S)),
         ("phase", Out::S(phase.to_string())),
         ("version", version.map_or(Out::Null, |v| Out::S(crate::update::shown(v)))),
@@ -589,6 +685,8 @@ pub fn answer(shell: &Shell, a: &Asked, got: &Applied) -> R<Out> {
         Applied::ChainRemoved { chain } => Ok(ok(vec![("chainId", Out::N(*chain)), ("removed", Out::B(true))])),
         Applied::RestAdded { base } | Applied::RestKeyed { base } => Ok(ok(vec![("base", Out::S(base.clone())), ("chainId", Out::N(chain())), ("added", Out::B(true))])),
         Applied::RestRemoved { left } => Ok(ok(vec![("chainId", Out::N(chain())), ("base", Out::S(arg(a, "base").unwrap_or_default().to_string())), ("left", Out::N(*left as u64))])),
+        Applied::LogIndexAdded { url, added } => Ok(ok(vec![("added", Out::B(*added)), ("chainId", Out::N(chain())), ("url", Out::S(url.clone()))])),
+        Applied::LogIndexRemoved { left } => Ok(ok(vec![("chainId", Out::N(chain())), ("left", Out::N(*left as u64)), ("url", Out::S(arg(a, "url").unwrap_or_default().to_string()))])),
         Applied::RestMode(on) => Ok(ok(vec![("on", Out::B(*on))])),
         Applied::LogAsks(n) => Ok(ok(vec![("asks", Out::N(*n))])),
         Applied::Endpoints(_) => {
@@ -596,13 +694,23 @@ pub fn answer(shell: &Shell, a: &Asked, got: &Applied) -> R<Out> {
             Ok(ok(vec![("address", Out::S(a.who.clone())), ("endpointCount", Out::N(shell.settings.chain(on).map_or(0, |c| c.nodes.len()) as u64))]))
         }
         Applied::Consented { text } => Ok(ok(vec![("consent", Out::S(text.clone())), ("identity", Out::S(arg(a, "identity").unwrap_or_default().trim().to_string())), ("role", Out::S(arg(a, "role").unwrap_or_default().trim().to_string()))])),
-        Applied::Homed { root, mode } => Ok(ok(vec![("home", Out::S(root.clone())), ("mode", Out::S(mode.as_str().to_string()))])),
+        Applied::Homed { root, mode } => Ok(ok(vec![("fresh", Out::B(shell.home_fresh)), ("home", Out::S(root.clone())), ("mode", Out::S(mode.as_str().to_string()))])),
+        Applied::Started(crate::task::Kind::Migrate) => moved_out(shell, a),
         Applied::Started(crate::task::Kind::Archive) => measured(shell),
         Applied::Started(crate::task::Kind::SelfCheck) => checked(shell, a),
         Applied::Started(crate::task::Kind::UpdateCheck | crate::task::Kind::UpdateFetch) => Ok(update_out(shell, None)),
-        Applied::Update(crate::update::Did::Nothing) => Err(Cf::Down { layer: "desk", token: E_UPDATE_NONE.into(), why: update_phase(shell).0.to_string() }),
+        Applied::Update(crate::update::Did::Nothing) => Err(Cf::Down { layer: "desk", token: E_UPDATE_NONE.into(), why: if update_checking(shell) { "checking".to_string() } else { update_phase(shell).0.to_string() } }),
         Applied::Update(did) => Ok(update_out(shell, Some(did))),
-        other => Err(Cf::Down { layer: "desk", token: "E_OUTCOME_LOST".into(), why: format!("{other:?}") }),
+        other => Err(Cf::Down { layer: "desk", token: "E_OUTCOME_LOST".into(), why: crate::house::handset::applied_name(other) }),
+    }
+}
+
+fn moved_out(shell: &Shell, a: &Asked) -> R<Out> {
+    let asked = arg(a, "new-home").map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::PathBuf::from(p)));
+    let now = shell.home.as_ref().map(|h| h.root().to_path_buf());
+    match (asked, now) {
+        (Some(to), Some(at)) if std::fs::canonicalize(&at).unwrap_or(at.clone()) == to => Ok(ok(vec![("home", Out::S(at.display().to_string())), ("moved", Out::B(true))])),
+        _ => Err(shell.faults.last().map(refused).unwrap_or_else(|| Cf::Down { layer: "desk", token: "E_OUTCOME_LOST".into(), why: "migrate".into() })),
     }
 }
 
@@ -627,7 +735,8 @@ mod tests {
 
     const KEY_FILE: &str = "@key";
 
-    const SAME: [(&str, Pairs, Pairs); 32] = [
+    const SAME: [(&str, Pairs, Pairs); 51] = [
+        ("wallet-swap-cancel", &[("flow", "f-1")], &[("flow", "f-1"), ("send", "false")]),
         ("wallet-quote", &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("amount", "5")], &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("units", "5")]),
         ("wallet-swap", &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("amount", "5"), ("slippage-bps", "30"), ("deadline-mins", "10"), ("via", "table")], &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("units", "5"), ("slippage-bps", "30"), ("deadline-mins", "10"), ("via", "table"), ("send", "false")]),
         ("wallet-wrap", &[("chain", "1"), ("amount", "5")], &[("chain", "1"), ("units", "5"), ("send", "false")]),
@@ -639,6 +748,23 @@ mod tests {
         ("wallet-send", &[("to", "0x00000000000000000000000000000000000000b1"), ("to-again", "0x00000000000000000000000000000000000000b1"), ("amount", "5")], &[("to", "0x00000000000000000000000000000000000000b1"), ("again", "0x00000000000000000000000000000000000000b1"), ("units", "5"), ("send", "false")]),
         ("receipt-paste", &[("receipt", "{\"order\":1}"), ("id", "o1")], &[("v", "{\"order\":1}"), ("id", "o1")]),
         ("order-label", &[("instance", "0x00000000000000000000000000000000000000c1"), ("label", "Lin")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("label", "Lin")]),
+        ("message-lines", &[("instance", "0x00000000000000000000000000000000000000c1")], &[("instance", "0x00000000000000000000000000000000000000c1")]),
+        ("message-list", &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "all")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "all")]),
+        ("message-inbox", &[], &[]),
+        ("message-status", &[("check", "true")], &[("check", "true")]),
+        ("message-read", &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "all")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "all")]),
+        ("message-send", &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "all"), ("text", "hi")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "all"), ("text", "hi")]),
+        ("message-send-file", &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "judge"), ("file", "/tmp/a.txt")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("line", "judge"), ("file", "/tmp/a.txt")]),
+        ("message-resend", &[("instance", "0x00000000000000000000000000000000000000c1"), ("message", "ab")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("message", "ab")]),
+        ("message-fetch", &[("instance", "0x00000000000000000000000000000000000000c1"), ("message", "ab")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("message", "ab")]),
+        ("message-mute", &[("instance", "0x00000000000000000000000000000000000000c1"), ("on", "true")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("on", "true")]),
+        ("message-receiving", &[("instance", "0x00000000000000000000000000000000000000c1"), ("on", "false")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("on", "false")]),
+        ("message-evidence", &[("instance", "0x00000000000000000000000000000000000000c1"), ("messages", "ab")], &[("instance", "0x00000000000000000000000000000000000000c1"), ("messages", "ab")]),
+        ("settings-messages", &[("on", "true")], &[("on", "true")]),
+        ("settings-inbox-add", &[("url", "wss://relay.example")], &[("url", "wss://relay.example")]),
+        ("settings-inbox-remove", &[("url", "wss://relay.example")], &[("url", "wss://relay.example")]),
+        ("settings-files-add", &[("url", "https://files.example")], &[("url", "https://files.example")]),
+        ("settings-files-remove", &[("url", "https://files.example")], &[("url", "https://files.example")]),
         ("book-list", &[("q", "Lin")], &[("q", "Lin")]),
         ("book-add", &[("to", "0x00000000000000000000000000000000000000b1"), ("label", "Lin")], &[("to", "0x00000000000000000000000000000000000000b1"), ("label", "Lin")]),
         ("book-rename", &[("to", "0x00000000000000000000000000000000000000b1"), ("label", "Wu")], &[("to", "0x00000000000000000000000000000000000000b1"), ("label", "Wu")]),
@@ -650,6 +776,7 @@ mod tests {
         ("chain-add", &[("chain", "31337"), ("label", "Local"), ("from-block", "5"), ("nodes", "http://127.0.0.1:8545")], &[("chain", "31337"), ("label", "Local"), ("from", "5"), ("nodes", "http://127.0.0.1:8545")]),
         ("chain-check", &[("chain", "31337"), ("label", "Local"), ("from-block", "5"), ("nodes", "http://127.0.0.1:8545")], &[("chain", "31337"), ("label", "Local"), ("from", "5"), ("nodes", "http://127.0.0.1:8545")]),
         ("chain-remove", &[("chain", "31337")], &[("chain", "31337")]),
+        ("chain-home", &[("chain", "10")], &[("chain", "10")]),
         ("settings-endpoints", &[("chain", "31337"), ("nodes", "http://127.0.0.1:8545")], &[("chain", "31337"), ("v", "http://127.0.0.1:8545")]),
         ("wallet-balance", &[], &[]),
         ("wallet-tx", &[("tx", "0xab")], &[]),
@@ -684,8 +811,10 @@ mod tests {
         let fault = Out::O(vec![("detail", Out::S("down".into())), ("name", Out::S("E_CHAIN_TRANSPORT".into())), ("tone", Out::S("bad".into()))]);
         let chain = |id: u64, native: Out, have: Out| Out::O(vec![("chainId", Out::N(id)), ("coins", Out::A(vec![Out::O(vec![("have", have)])])), ("native", native)]);
         let cells = vec![("chains", Out::A(vec![chain(1, Out::S("0".into()), Out::S("5".into())), chain(10, Out::S("0".into()), fault.clone()), chain(8453, fault, Out::S("0".into()))]))];
-        assert_eq!(super::unread_chains(&cells), vec![8453], "victim: a person told a balance was read, exit 0, while a chain answered nothing at all; a coin whose own contract answers nothing is said on its line and the chain still stands read");
+        assert_eq!(super::unread_chains(&cells), vec![10, 8453], "victim: a script told a balance was read, exit 0, while a chain or one coin on it answered nothing");
         assert!(super::unread_chains(&[("chains", Out::A(vec![chain(1, Out::S("0".into()), Out::S("5".into()))]))]).is_empty(), "every chain read: answered as read");
+        let no_contract = Out::O(vec![("detail", Out::S("empty".into())), ("name", Out::S(super::NO_COIN_HERE.into())), ("tone", Out::S("bad".into()))]);
+        assert!(super::unread_chains(&[("chains", Out::A(vec![chain(1, Out::S("0".into()), no_contract)]))]).is_empty(), "a coin with no contract on this chain was answered by the node: said in its cell, not an unread chain");
     }
 
     #[test]
@@ -740,6 +869,11 @@ mod tests {
                     Routed::House(a) => crate::action::Action::House(a),
                     Routed::FamFace => panic!("{}: a face with no state", step.name()),
                 };
+                if let (crate::action::Action::House(x), Cli::Read(_)) = (&by_verb, step.cli()) {
+                    if x.step != step && verbs_of(x.step.cli()).contains(&v) {
+                        continue;
+                    }
+                }
                 assert_eq!(by_verb, by_step, "{} and {v} part ways", step.name());
             }
         }

@@ -43,6 +43,8 @@ pub struct Delivery {
 pub struct Evidence {
     pub by: String,
     pub ours: bool,
+    pub who: &'static str,
+    pub kind: &'static str,
     pub at: u64,
     pub manifest: String,
     pub tx: String,
@@ -162,7 +164,7 @@ pub fn delivery(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) 
     let rec = o.and_then(|o| eravon_deliver::deliver::delivery(data, me, o));
     let done = claimed.is_some() || rec.is_some();
     let tx = claimed.as_ref().map(|e| e.tx.clone()).or(rec.as_ref().map(|d| d.tx.clone())).unwrap_or_default();
-    let hand_over = (o.is_some() && !tx.is_empty() && matches!(r.status.as_ref().map(|s| s.word), Ok(Word::AwaitConfirm | Word::ConfirmHanded)))
+    let hand_over = (o.is_some() && !tx.is_empty() && matches!(r.status.as_ref().map(|s| s.word), Ok(Word::AwaitConfirm | Word::ConfirmHanded | Word::ConfirmPassed)))
         .then(|| eravon_deliver::deliver::hand_over(w, &tx));
     Delivery {
         done,
@@ -172,7 +174,7 @@ pub fn delivery(data: &str, me: &str, w: &Wire<'_>, r: &Row, o: Option<&Order>) 
         held: rec.is_some(),
         tx,
         deadline: match (&r.status, &r.chain) {
-            (Ok(s), Some(v)) if !done && s.word == Word::AwaitDelivery => v.window_end,
+            (Ok(s), Some(v)) if !done && matches!(s.word, Word::AwaitDelivery | Word::DeliveryOverdue) => v.window_end,
             _ => 0,
         },
         hand_over,
@@ -188,17 +190,40 @@ pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Ro
     let d = find(v, "Disputed")?;
     let mine = |by: &str| keys.iter().any(|k| k.eq_ignore_ascii_case(by));
     let ours = o.map(|o| eravon_dispute::evidence::ours(data, me, o)).unwrap_or_default();
-    ahead_stamps(w, std::iter::once(d.block).chain(v.events.iter().filter(|e| e.name == "Committed").map(|e| e.block)));
+    ahead_stamps(w, std::iter::once(d.block).chain(v.events.iter().filter(|e| e.name == "Committed" || e.name == "DeliveryClaimed").map(|e| e.block)));
+    let roll = eravon_dispute::view::post_read(w, &r.instance, &r.case_id).ok().flatten();
+    let is_seller = |by: &str| {
+        roll.as_ref().is_some_and(|p| {
+            p.parties.get(1).is_some_and(|s| s.eq_ignore_ascii_case(by) || p.current.iter().any(|(a, now)| a.eq_ignore_ascii_case(s) && now.eq_ignore_ascii_case(by)))
+        })
+    };
+    let is_judge = |by: &str| by.eq_ignore_ascii_case(&v.judge) || roll.as_ref().is_some_and(|p| p.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by)));
+    let i_buy = keys.iter().any(|k| k.eq_ignore_ascii_case(&r.buyer));
     let evidence = v
         .events
         .iter()
-        .filter(|e| e.name == "Committed")
+        .filter(|e| e.name == "Committed" || e.name == "DeliveryClaimed")
         .map(|e| {
-            let by = e.args.get(1).cloned().unwrap_or_default();
-            let manifest = e.args.get(2).cloned().unwrap_or_default();
+            let delivery = e.name == "DeliveryClaimed";
+            let (by, manifest) = if delivery { (String::new(), e.args.first().cloned().unwrap_or_default()) } else { (e.args.get(1).cloned().unwrap_or_default(), e.args.get(2).cloned().unwrap_or_default()) };
             let own = ours.iter().find(|x| x.manifest.eq_ignore_ascii_case(&manifest) && mine(&by));
+            let who = if delivery {
+                if i_buy { "seller" } else { "self" }
+            } else if mine(&by) {
+                "self"
+            } else if by.eq_ignore_ascii_case(&r.buyer) {
+                "buyer"
+            } else if is_judge(&by) {
+                "judge"
+            } else if is_seller(&by) {
+                "seller"
+            } else {
+                "other"
+            };
             Evidence {
                 ours: mine(&by),
+                who,
+                kind: if delivery { "delivery" } else { "evidence" },
                 by,
                 at: stamp(w, e.block),
                 manifest,
@@ -221,7 +246,7 @@ fn moments(w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Result<Vec<a3::Moment>, 
         return Ok(Vec::new());
     }
     let opened = r.block.or_else(|| o.map(|o| o.opened)).unwrap_or(0);
-    a3::history(w.t, w.table, w.chain_id, r.wire(w).logic, &r.instance, eravon_chain::read::instance_from(opened), eravon_chain::seam::Upto::Latest).map_err(a3w)
+    a3::history(w.t, w.table, w.chain_id, r.wire(w).logic, &r.instance, eravon_chain::read::instance_from(w.table, opened), eravon_chain::seam::Upto::Latest).map_err(a3w)
 }
 
 

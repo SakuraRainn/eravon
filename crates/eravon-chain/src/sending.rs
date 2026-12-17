@@ -65,7 +65,7 @@ fn holds<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> bool {
 enum Handed {
     Took,
     Stop(Fault),
-    Next(Fault),
+    Next(Fault, bool),
 }
 
 fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Handed {
@@ -91,48 +91,81 @@ fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Ha
             let said = ep.echoed().map(|w| w.as_str().map(str::to_string).unwrap_or_else(|| crate::wire::write(&w))).unwrap_or_default();
             return echo_other(format!("echo {endpoint} 答回的交易号是 {said},不是这一笔的 {tx_hash}"));
         }
+        let outright = crate::said::refused_outright(&tr);
         let f = ep.fault(tr);
         let r = crate::fault::refusal(&f);
         let ask = matches!(f, Fault::Transport(_)) || matches!(r, Some(crate::said::Refusal::Pending | crate::said::Refusal::NonceUsed));
         if ask && holds(t, endpoint, tx_hash) {
             return Handed::Took;
         }
-        return Handed::Next(f);
+        return Handed::Next(f, outright);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Unsent {
+    Refused(Vec<(NodeAt, Fault)>),
+    Failed(Fault),
+}
+
+impl Unsent {
+    pub fn fault(self) -> Fault {
+        match self {
+            Unsent::Refused(each) => ask::all_refused(each),
+            Unsent::Failed(f) => f,
+        }
     }
 }
 
 pub fn send_everywhere<T: Transport>(t: &T, table: &Table, raw: &[u8], tx_hash: &str) -> R<Sent> {
+    send_everywhere_said(t, table, raw, tx_hash).map_err(Unsent::fault)
+}
+
+pub fn send_everywhere_said<T: Transport>(t: &T, table: &Table, raw: &[u8], tx_hash: &str) -> Result<Sent, Unsent> {
     mark::mark(mark::FEATURE);
     if table.is_empty() {
-        return Err(Fault::Usage("端点表是空的:发一笔要一个端点".into()));
+        return Err(Unsent::Failed(Fault::Usage("端点表是空的:发一笔要一个端点".into())));
     }
     let mut took: Option<NodeAt> = None;
     let mut refused: Vec<(NodeAt, Fault)> = Vec::new();
+    let mut outright = true;
     for e in &table.nodes() {
         match hand(t, e, raw, tx_hash) {
             Handed::Took => {
                 took.get_or_insert_with(|| e.clone());
             }
-            Handed::Stop(f) if took.is_none() => return Err(f),
+            Handed::Stop(f) if took.is_none() => return Err(Unsent::Failed(f)),
             Handed::Stop(_) => break,
-            Handed::Next(f) => refused.push((e.clone(), f)),
+            Handed::Next(f, said) => {
+                outright &= said;
+                refused.push((e.clone(), f));
+            }
         }
     }
     match took {
         Some(endpoint) => Ok(Sent { tx_hash: tx_hash.to_string(), endpoint }),
         None => match refused.iter().find(|(_, f)| matches!(f, Fault::Echo(_))) {
-            Some((_, f)) => Err(f.clone()),
-            None => Err(crate::ask::none_answered(refused)),
+            Some((_, f)) => Err(Unsent::Failed(f.clone())),
+            None if !refused.is_empty() && outright => Err(Unsent::Refused(refused)),
+            None => Err(Unsent::Failed(crate::ask::none_answered(refused))),
         },
     }
 }
 
 
 pub fn send_to_one<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> R<Sent> {
+    send_to_one_said(t, endpoint, raw, tx_hash).map_err(|u| match u {
+        Unsent::Refused(mut each) => each.pop().map(|(_, f)| f).unwrap_or_else(|| Fault::Usage(String::new())),
+        Unsent::Failed(f) => f,
+    })
+}
+
+pub fn send_to_one_said<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Result<Sent, Unsent> {
     mark::mark(mark::FEATURE);
     match hand(t, endpoint, raw, tx_hash) {
         Handed::Took => Ok(Sent { tx_hash: tx_hash.to_string(), endpoint: endpoint.clone() }),
-        Handed::Stop(f) | Handed::Next(f) => Err(f),
+        Handed::Next(f, true) => Err(Unsent::Refused(vec![(endpoint.clone(), f)])),
+        Handed::Stop(f) | Handed::Next(f, false) => Err(Unsent::Failed(f)),
     }
 }
 
@@ -319,6 +352,24 @@ pub fn watch_receipt<T: Transport + Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_node_refusing_the_call_itself_is_an_outright_refusal() {
+        use crate::rpc::{Broke, Trouble};
+        let node = |m: &str, code: i64| Trouble::Node(format!("{{\"code\":{code},\"message\":\"{m}\"}}"));
+        for (tr, outright) in [
+            (node("insufficient funds for gas * price + value", -32000), true),
+            (node("transaction underpriced", -32000), true),
+            (node("intrinsic gas too low", -32000), true),
+            (node("already known", -32000), false),
+            (node("nonce too low", -32000), false),
+            (node("internal error", -32603), false),
+            (Trouble::Transport(Broke::Status { node: "n".into(), code: 503 }), false),
+            (Trouble::Transport(Broke::Status { node: "n".into(), code: 429 }), false),
+        ] {
+            assert_eq!(crate::said::refused_outright(&tr), outright, "victim: a seller whose pending open is dropped on a node's passing trouble, or kept when every node refused it: {tr:?}");
+        }
+    }
 
     #[test]
     fn the_one_node_is_found_by_its_host_and_handed_the_row_the_user_wrote() {
@@ -519,6 +570,6 @@ mod tests {
 }
 
 fn echo_other(said: String) -> Handed {
-    Handed::Next(Fault::Echo(said))
+    Handed::Next(Fault::Echo(said), false)
 }
 

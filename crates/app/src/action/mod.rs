@@ -81,6 +81,7 @@ pub enum Action {
     RestoreBackup { path: String, password: crate::secret::Secret, how: RestoreHow },
     OpenHome { root: String },
     ChangeHome { root: String },
+    MigrateHome { to: String },
     SetEndpoints { specs: String },
     SetLogAsks { n: u64 },
     SetLang { lang: crate::lang::Lang },
@@ -105,6 +106,7 @@ pub enum Action {
     SetUpdateCheck { on: bool },
     SetUpdateFetch { on: bool },
     CheckPhoneUpdate { code: u64, auto: bool },
+    PhoneUpdate { what: crate::update_phone::Do },
     SetCliAlone { lasts: crate::machine::Lasts, pin: crate::secret::Secret },
     CliAloneOff,
     FaceConsent { identity: String, role: String, pin: crate::secret::Secret },
@@ -114,6 +116,8 @@ pub enum Action {
     SetRestMode { on: bool },
     AddRest { chain: String, base: String, key: crate::secret::Secret },
     RemoveRest { chain: String, base: String },
+    AddLogIndex { chain: String, url: String },
+    RemoveLogIndex { chain: String, url: String },
     House(crate::house::act::Act),
 }
 
@@ -226,7 +230,7 @@ impl Action {
             | Action::CliPassDrop { .. }
             | Action::FaceConsent { .. }
             | Action::AddRest { .. } => true,
-            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::CheckPhoneUpdate { .. } => false,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::CheckPhoneUpdate { .. } | Action::PhoneUpdate { .. } => false,
             Action::RevealWords { .. } => false,
             Action::NameIdentity { .. } => false,
             Action::Show(_)
@@ -253,6 +257,7 @@ impl Action {
             | Action::HideWords
             | Action::OpenHome { .. }
             | Action::ChangeHome { .. }
+            | Action::MigrateHome { .. }
             | Action::TakeWriter
             | Action::SetLang { .. }
             | Action::SetZone { .. }
@@ -261,6 +266,8 @@ impl Action {
             | Action::SetLogAsks { .. }
             | Action::SetRestMode { .. }
             | Action::RemoveRest { .. }
+            | Action::AddLogIndex { .. }
+            | Action::RemoveLogIndex { .. }
             | Action::AddChain { .. }
             | Action::CheckChain { .. }
             | Action::ChooseChain { .. }
@@ -304,16 +311,16 @@ impl Action {
             | Action::BackupKey { .. }
             | Action::FaceConsent { .. } => Feature::H2,
             Action::ExportBackup { .. } | Action::PeekBackup { .. } | Action::RestoreBackup { .. } => Feature::H2,
-            Action::OpenHome { .. } | Action::ChangeHome { .. } | Action::TakeWriter => Feature::H3,
+            Action::OpenHome { .. } | Action::ChangeHome { .. } | Action::TakeWriter | Action::MigrateHome { .. } => Feature::H3,
             Action::Measure => Feature::H3,
-            Action::SetEndpoints { .. } | Action::SetLogAsks { .. } | Action::SetRestMode { .. } | Action::AddRest { .. } | Action::RemoveRest { .. } | Action::SetProxy { .. } => Feature::H2,
+            Action::SetEndpoints { .. } | Action::SetLogAsks { .. } | Action::SetRestMode { .. } | Action::AddRest { .. } | Action::RemoveRest { .. } | Action::AddLogIndex { .. } | Action::RemoveLogIndex { .. } | Action::SetProxy { .. } => Feature::H2,
             Action::AddChain { .. } | Action::CheckChain { .. } | Action::ChooseChain { .. } | Action::RemoveChain { .. } | Action::ListChains | Action::ReadChainGas => Feature::S9,
             Action::SetRefreshEvery { .. } => Feature::S9,
             Action::SetLang { .. } | Action::SetZone { .. } => Feature::H5,
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H5,
             Action::SetCliAnchor { .. } => Feature::S4,
             Action::SetAppearance { .. } => Feature::H0,
-            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::CheckPhoneUpdate { .. } => Feature::H1,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::CheckPhoneUpdate { .. } | Action::PhoneUpdate { .. } => Feature::H1,
             Action::House(_) => Feature::H1,
         }
     }
@@ -361,12 +368,15 @@ pub enum Applied {
     WordsHidden,
     KeyBackedUp { path: String, address: Address },
     Homed { root: String, mode: crate::lock::Mode },
+    Migrated { root: String },
     Endpoints(usize),
     LogAsks(u64),
     RestMode(bool),
     RestAdded { base: String },
     RestKeyed { base: String },
     RestRemoved { left: usize },
+    LogIndexAdded { url: String, added: bool },
+    LogIndexRemoved { left: usize },
     ChainsListed(usize),
     ChainRemoved { chain: u64 },
     Spoken(crate::lang::Lang),
@@ -398,6 +408,9 @@ pub fn held_back(shell: &Shell, a: &Action) -> Option<crate::fault::Known> {
     if shell.rekeying && !matches!(a, Action::Show(_) | Action::Quit | Action::SelfCheck) {
         return Some(crate::fault::Known::Rekeying);
     }
+    if shell.swapping && !a.reads_only() {
+        return Some(crate::fault::Known::Rekeying);
+    }
     if a.needs_key() && !shell.unlocked() {
         return Some(crate::fault::Known::Locked);
     }
@@ -408,6 +421,9 @@ pub fn apply(shell: &mut Shell, a: Action) -> Applied {
     trace::mark(a.feature());
     if let Some(k) = held_back(shell, &a) {
         return shell.trouble(crate::fault::Fault::known(k, String::new()));
+    }
+    if crate::house::post::listen::leaves_the_home(&a) {
+        shell.post_unlisten();
     }
     if matches!(&a, Action::FaceConsent { pin, .. } if pin.is_empty()) && eravon_cli::home::anchor_now(&shell.machine) != eravon_seal::machine::CliAnchor::Send {
         return shell.trouble(crate::fault::Fault::known(crate::fault::Known::CliQueueOnly, String::new()));
@@ -576,26 +592,21 @@ fn update_check(shell: &mut Shell) -> Applied {
     if !crate::update::may_go(shell.update.auto) {
         return Applied::Update(crate::update::Did::Nothing);
     }
-    if shell.tasks.in_flight(Kind::UpdateFetch) {
+    if shell.tasks.in_flight(Kind::UpdateFetch) || shell.tasks.in_flight(Kind::UpdateCheck) {
         return Applied::Refused(Kind::UpdateCheck);
     }
     let dir = match update_dir() {
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.stop.clone());
+    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.fresh_stop());
     match shell.tasks.spawn(Kind::UpdateCheck, move || {
         let got = crate::update::check(&src, here, &stop, &crate::update::name_here);
         let at = crate::when::wall_secs();
         crate::update::note_checked(&dir, at);
         Ok(Done::Updated(Box::new(crate::update::Landed::Checked { at, got })))
     }) {
-        Spawned::Started => {
-            if !matches!(shell.update.phase, crate::update::Phase::Ready(_)) {
-                shell.update.phase = crate::update::Phase::Checking;
-            }
-            Applied::Started(Kind::UpdateCheck)
-        }
+        Spawned::Started => Applied::Started(Kind::UpdateCheck),
         Spawned::InFlight => Applied::Refused(Kind::UpdateCheck),
     }
 }
@@ -608,8 +619,10 @@ pub fn update_fetch_of(shell: &mut Shell, release: crate::update::Release) -> Ap
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    shell.update.stop.store(false, std::sync::atomic::Ordering::SeqCst);
-    let (src, stop, rel) = (crate::update::source(), shell.update.stop.clone(), release.clone());
+    if shell.tasks.in_flight(Kind::UpdateFetch) {
+        return Applied::Refused(Kind::UpdateFetch);
+    }
+    let (src, stop, rel) = (crate::update::source(), shell.update.fresh_stop(), release.clone());
     match shell.tasks.spawn(Kind::UpdateFetch, move || {
         let count = |done: u64, total: u64| crate::task::count(Kind::UpdateFetch, done >> 10, total >> 10);
         let stage = |at: u8| crate::task::stage_at(Kind::UpdateFetch, at);
@@ -887,6 +900,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(mode) => Applied::Homed { root, mode },
             Err(f) => shell.trouble(f),
         },
+        Action::MigrateHome { to } => migrate_begin(shell, &to),
         Action::TakeWriter => match take_writer(shell) {
             Ok((root, mode)) => Applied::Homed { root, mode },
             Err(f) => shell.trouble(f),
@@ -910,6 +924,14 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         },
         Action::RemoveRest { chain, base } => match remove_rest(shell, &chain, &base) {
             Ok(left) => Applied::RestRemoved { left },
+            Err(f) => shell.trouble(f),
+        },
+        Action::AddLogIndex { chain, url } => match archive::add_log_index(shell, &chain, &url) {
+            Ok((url, added)) => Applied::LogIndexAdded { url, added },
+            Err(f) => shell.trouble(f),
+        },
+        Action::RemoveLogIndex { chain, url } => match archive::remove_log_index(shell, &chain, &url) {
+            Ok(left) => Applied::LogIndexRemoved { left },
             Err(f) => shell.trouble(f),
         },
 
@@ -965,14 +987,25 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         }
         Action::OpenUpdate => update_open(shell),
         Action::CheckPhoneUpdate { code, auto } => {
-            if crate::update_phone::wanted(shell, auto) {
-                let (src, stop) = (crate::update::source(), shell.update.stop.clone());
+            crate::update_phone::restored(shell, code);
+            if shell.tasks.in_flight(Kind::UpdateFetch) {
+                Applied::Refused(Kind::UpdateCheck)
+            } else if crate::update_phone::wanted(shell, auto) {
+                let (src, stop) = (crate::update::source(), shell.update.fresh_stop());
                 let got = shell.tasks.spawn(Kind::UpdateCheck, move || Ok(Done::PhoneUpdate(crate::update_phone::check(&src, code, &stop), crate::when::wall_secs())));
                 crate::update_phone::began(shell, got, auto)
             } else {
                 Applied::Update(crate::update::Did::Nothing)
             }
         }
+        Action::PhoneUpdate { what: crate::update_phone::Do::Fetch } => match crate::update_phone::plan(shell) {
+            Some(plan) if !shell.tasks.in_flight(Kind::UpdateCheck) => {
+                let got = shell.tasks.spawn(Kind::UpdateFetch, move || Ok(Done::PhoneFetched(Box::new(plan.run()))));
+                crate::update_phone::fetch_began(shell, got)
+            }
+            _ => Applied::Update(crate::update::Did::Nothing),
+        },
+        Action::PhoneUpdate { what } => crate::update_phone::act(shell, what),
         Action::SetUpdateCheck { on } => match crate::machine::update(|m| m.update_check = on) {
             Ok(m) => {
                 shell.machine = m;
@@ -1116,6 +1149,7 @@ pub use self::home::*;
 pub use self::identity::*;
 pub use self::keys::switch_to;
 use self::archive::*;
+pub use self::archive::log_index_refused;
 use self::rest::*;
 pub use self::rest::{add_refused, key_read_in};
 use self::office::*;

@@ -85,6 +85,10 @@ pub fn sheet(
 
 pub type Items = (Vec<k6::sheet::FileItem>, String);
 
+pub fn packable(name: &str) -> bool {
+    k6::listing::name_packable(name).is_ok()
+}
+
 pub fn items(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option<&str>) -> Result<Items, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let mut kit_root = String::new();

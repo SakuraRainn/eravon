@@ -19,7 +19,7 @@ use crate::task::Kind;
 
 pub const WAKE_BUSY_MS: u64 = 100;
 
-pub const PAGES: [&str; 12] = ["home", "alerts", "orders", "paylink", "wallet", "export", "queue", "addrbook", "settings", "shell", "vault", "wizard"];
+pub const PAGES: [&str; 13] = ["home", "alerts", "orders", "paylink", "wallet", "export", "queue", "addrbook", "settings", "shell", "vault", "wizard", "post"];
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -249,7 +249,7 @@ impl Hand {
         let said = match crate::action::apply(&mut self.shell, Fam::House(a)) {
             Applied::House(said) => said,
             Applied::Trouble(f) => Err(format!("{} · {}", f.said(), f.tail())),
-            other => Ok(format!("{other:?}")),
+            other => Ok(applied_name(&other)),
         };
         if let Err(e) = &said
             && let Some(t) = crate::house::notice::step_fallback(&before, &self.shell.desk.sh.toasts, e)
@@ -279,7 +279,7 @@ impl Hand {
                 let got = self.family(f);
                 match &got {
                     Applied::Trouble(f) => Err(format!("{} · {}", f.said(), f.tail())),
-                    other => Ok(format!("{other:?}")),
+                    other => Ok(applied_name(other)),
                 }
             }
             crate::house::drive::Routed::FamFace => Ok(String::new()),
@@ -499,11 +499,7 @@ impl Hand {
     }
 
     pub fn watch(&mut self, path: &str, key: Option<&[u8]>) -> Result<(), String> {
-        let key = match key {
-            Some(k) => Some(<[u8; 32]>::try_from(k).map_err(|_| format!("the watch key is 32 bytes, not {}", k.len()))?),
-            None => None,
-        };
-        self.shell.watch_set(std::path::Path::new(path), key)
+        crate::house::lookout::set(&mut self.shell, path, key)
     }
 
     pub fn check_pin(&mut self, pin: crate::secret::Secret) -> Result<(), String> {
@@ -779,7 +775,7 @@ fn vault_out(sh: &Shell) -> Out {
             crate::shell::Vault::Damaged(f) => fault_out(f),
             _ => Out::Null,
         }),
-        ("firstOpen", progress.first_open().map_or(Out::Null, |s| Out::S(format!("{s:?}")))),
+        ("firstOpen", progress.first_open().map_or(Out::Null, |s| Out::S(s.name().to_string()))),
         ("fresh", sh.new_words.as_ref().map_or(Out::Null, |f| Out::O(vec![("picks", Out::A(f.picks.iter().map(|i| Out::N(*i as u64)).collect()))]))),
         ("identities", Out::A(ids)),
         ("importWays", Out::A(crate::house::seam::IMPORT_WAYS.iter().map(|w| Out::S(w.name().to_string())).collect())),
@@ -837,6 +833,36 @@ fn wizard_out(sh: &Shell) -> Out {
     ])
 }
 
+fn titled(sh: &Shell, o: Out) -> Out {
+    let Out::O(mut top) = o else { return o };
+    for (k, v) in top.iter_mut() {
+        if *k != "conversations" {
+            continue;
+        }
+        if let Out::A(rows) = v {
+            for r in rows.iter_mut() {
+                if let Out::O(f) = r {
+                    let inst = f.iter().find(|(k, _)| *k == "instance").and_then(|(_, v)| if let Out::S(s) = v { Some(s.clone()) } else { None }).unwrap_or_default();
+                    if let Some(g) = crate::house::post::page::goods_of(sh, &inst) {
+                        for (k, v) in f.iter_mut() {
+                            if *k == "title" {
+                                *v = Out::S(g.clone());
+                            }
+                        }
+                    }
+                    let ended = crate::house::post::page::ended_here(sh, &inst);
+                    for (k, v) in f.iter_mut() {
+                        if *k == "active" {
+                            *v = Out::B(!ended);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Out::O(top)
+}
+
 pub fn face_of(sh: &Shell) -> (&'static str, bool) {
     use crate::nav::{Detail, Place, Route, View};
     let route = match crate::house::routing::now(sh) {
@@ -845,6 +871,8 @@ pub fn face_of(sh: &Shell) -> (&'static str, bool) {
     };
     match route {
         Route::Root(Place::View(View::Alerts, _)) => ("alerts", true),
+        Route::House(Detail::BuyerOrder(_)) if sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).is_some_and(|o| o.tab == crate::house::buyer_orders::Tab::Messages) => ("chat", true),
+        Route::Root(Place::Home) | Route::Root(Place::Page(_)) if sh.desk.post.inbox_open => ("messages", true),
         Route::Root(Place::View(View::Orders, _)) if sh.desk.bo_opening.is_some() => ("order", true),
         Route::Root(Place::View(View::Orders, _)) => ("orders", false),
         Route::House(Detail::BuyerOrder(_)) => ("order", true),
@@ -858,24 +886,79 @@ pub fn face_of(sh: &Shell) -> (&'static str, bool) {
     }
 }
 
-fn shown_out(sh: &Shell, page: &str) -> Out {
+pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
     let lang = crate::lang::lang();
     let mut m: Vec<(&'static str, Out)> = vec![("title", Out::S(crate::house::shown::order::title(&sh.desk.sh, &crate::house::routing::now(sh), lang)))];
     match page {
         "home" | "alerts" => m.extend(crate::house::shown::home::shown(sh)),
-        "orders" => m.extend(crate::house::shown::bo::shown(sh)),
+        "orders" => {
+            m.extend(crate::house::shown::bo::shown(sh));
+            let open = crate::house::post::page::open_order(sh);
+            let case = !open.is_empty() && crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, sh.desk.seat().store(), &open).is_ok();
+            m.push(("chat", Out::O(vec![("case", Out::B(case)), ("muted", Out::B(crate::house::post::page::muted_here(&sh.desk.post, &open))), ("unread", Out::N(crate::house::post::page::unread_here(&sh.desk.post, &open) as u64))])));
+        }
         "paylink" => m.extend(crate::house::shown::pay::shown(sh)),
         "wallet" => m.extend(crate::house::shown::wallet::shown(sh)),
         "queue" => m.extend(crate::house::shown::queue::shown(sh)),
         "addrbook" => m.extend(crate::house::shown::addrbook::shown(sh)),
         "export" => m.extend(crate::house::shown::export::shown(sh)),
-        "settings" => m.extend(crate::house::shown::settings::shown(sh)),
+        "settings" => {
+            m.extend(crate::house::shown::settings::shown(sh));
+            m.push(("postSaid", match &sh.desk.post.said {
+                Some(Err(e)) => {
+                    let (name, detail) = e.split_once(": ").unwrap_or((e.as_str(), ""));
+                    Out::S(crate::house::refusal::line(lang, name, detail))
+                }
+                _ => Out::S(String::new()),
+            }));
+            m.push(("post", match &sh.desk.post.status {
+                Some(Ok(o)) => o.clone(),
+                Some(Err(e)) => {
+                    let (name, detail) = e.split_once(": ").unwrap_or((e.as_str(), ""));
+                    Out::O(vec![("refused", Out::S(e.clone())), ("said", Out::S(crate::house::refusal::line(lang, name, detail)))])
+                }
+                None => Out::Null,
+            }));
+        }
+        "post" => {
+            let p = &sh.desk.post;
+            let ans = |x: &Option<Result<Out, String>>| match x {
+                Some(Ok(o)) => o.clone(),
+                Some(Err(e)) => {
+                    let (name, detail) = e.split_once(": ").unwrap_or((e.as_str(), ""));
+                    Out::O(vec![("refused", Out::S(e.clone())), ("said", Out::S(crate::house::refusal::line(lang, name, detail)))])
+                }
+                None => Out::Null,
+            };
+            m.push(("instance", Out::S(p.instance.clone())));
+            m.push(("open", Out::S(crate::house::post::page::open_order(sh))));
+            m.push(("line", Out::S(if p.line.is_empty() { "all".into() } else { p.line.clone() })));
+            m.push(("lines", ans(&p.lines)));
+            m.push(("list", ans(&p.list)));
+            m.push(("status", ans(&p.status)));
+            let inbox = p.inbox.clone().map(|r| r.map(|(_, o)| titled(sh, o)));
+            m.push(("inbox", ans(&inbox)));
+            m.push(("outgoing", Out::A(p.outgoing.iter().map(|o| Out::O(vec![("at", Out::N(o.at)), ("file", Out::S(o.file.clone())), ("instance", Out::S(o.instance.clone())), ("line", Out::S(o.line.clone())), ("seq", Out::N(o.seq)), ("text", Out::S(o.text.clone()))])).collect())));
+            m.push(("unsent", p.unsent.as_ref().map_or(Out::Null, |u| Out::S(u.text.clone()))));
+            m.push(("unsentSaid", Out::S(p.unsent_said.clone())));
+            m.push(("fetching", p.fetching.as_ref().map_or(Out::Null, |f| Out::S(f.clone()))));
+            let keys = p.outgoing.iter().filter(|o| !o.file.is_empty()).map(|o| format!("outgoing-{}", o.seq)).chain(p.fetching.clone());
+            m.push(("moving", Out::A(keys.filter_map(|k| eravon_casepost::moving::of(&k).map(|v| (k, v))).map(|(k, v)| Out::O(vec![("done", Out::N(v.done)), ("id", Out::S(k)), ("percent", v.percent().map_or(Out::Null, |n| Out::N(u64::from(n)))), ("total", v.total.map_or(Out::Null, Out::N))])).collect())));
+            m.push(("quote", ans(&p.quote)));
+            m.push(("resending", p.resending.as_ref().map_or(Out::Null, |(id, to)| Out::O(vec![("message", Out::S(id.clone())), ("to", Out::S(to.clone()))]))));
+            m.push(("settingUp", Out::B(p.setting_up)));
+            m.push(("lock", p.lock.map_or(Out::Null, |(a, b)| Out::A(vec![Out::N(a), Out::N(b)]))));
+            m.push(("busy", Out::B(sh.house_in_flight(crate::task::Kind::Post))));
+            m.push(("picking", Out::B(p.picking)));
+            m.push(("picked", Out::A(p.picked.iter().map(|x| Out::S(x.clone())).collect())));
+        }
         "shell" => {
             let (face, back) = face_of(sh);
             m.push(("back", Out::B(back)));
             m.push(("face", Out::S(face.to_string())));
             m.push(("badge", Out::N(crate::house::shown::home::fresh(sh).filter(|h| !h.stopped).map_or(0, |h| h.badge))));
             m.push(("doing", Out::S(sh.doing_line(lang))));
+            m.push(("messages", Out::N(crate::house::post::page::new_count(&sh.desk.post))));
         }
         _ => {}
     }
@@ -892,5 +975,16 @@ mod face_tests {
         assert_eq!(super::face_of(&sh), ("orders", false));
         sh.desk.bo_opening = Some("0x00000000000000000000000000000000000000ab".into());
         assert_eq!(super::face_of(&sh), ("order", true), "victim: a buyer who just paid sees the order list spin before the order they paid");
+    }
+
+    #[test]
+    fn the_conversation_list_never_covers_another_page_the_person_went_to() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.post.inbox_open = true;
+        assert_eq!(super::face_of(&sh).0, "messages", "the list opened from home is shown on home");
+        assert!(sh.desk.sh.go(crate::house::seller::Leave::Page(Some(crate::house::seller::Page::Settings))));
+        assert_eq!(super::face_of(&sh).0, "settings", "victim: one who presses 前往设置 from a conversation and lands back on the conversation list");
+        assert!(sh.desk.sh.go(crate::house::seller::Leave::Page(Some(crate::house::seller::Page::Alerts))));
+        assert_eq!(super::face_of(&sh).0, "alerts");
     }
 }

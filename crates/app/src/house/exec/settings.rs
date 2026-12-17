@@ -26,6 +26,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::SetGas
             | Step::SetZikaron
             | Step::SetResetup
+            | Step::SetChainHome
     ) {
         return None;
     }
@@ -34,8 +35,72 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     }
     Some(match s {
         Step::SetResetup => wizard(sh, s),
+        Step::SetChainHome => chain_home(sh, a),
         _ => act(sh, a),
     })
+}
+
+fn chain_home(sh: &mut Shell, a: &Act) -> Said {
+    sh.desk.chain_homed = None;
+    use eravon_cli::deskops::chain as dc;
+    use eravon_vault::chains as cs;
+    let refuse = |n: eravon_cli::deskops::No| format!("{}: {}", n.name, n.detail());
+    let typed = a.arg("chain")?;
+    let chain = typed.trim().parse::<u64>().map_err(|_| format!("{}: {typed}", dc::E_CHAIN_NOT_ADDED))?;
+    let mut probe = sh.settings.clone();
+    let moved = cs::set_home(&mut probe, chain).map_err(|u| refuse(dc::unhomed_no(u)))?;
+    let (data, me) = (sh.desk.data.clone(), sh.desk.addr.clone());
+    if moved && cs::trade_chains(&sh.settings).iter().any(|c| cs::rotating_on(&data, &me, *c)) {
+        return Err(refuse(dc::kept_no(chain, cs::Kept::Rotating)));
+    }
+    if moved {
+        sh.commit_settings(|s| {
+            let _ = cs::set_home(s, chain);
+        })
+        .map_err(|f| {
+            let s = crate::house::said_fault(&f);
+            format!("{}: {}", s.name, s.detail)
+        })?;
+    }
+    let others = others_homed(&data, &me, chain);
+    if moved || others.iter().any(|o| o.moved) {
+        sh.settings_written();
+        sh.moved();
+        sh.chains_moved();
+        crate::chainx::forget_serving();
+        sh.endpoints_landed();
+    }
+    let head = crate::fill!(crate::house::i18n::Key::ChainHomeSet; crate::house::coin::chain_name_in(crate::lang::lang(), chain, None));
+    sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head: head.clone(), next: String::new(), detail: None });
+    sh.desk.chain_homed = Some(crate::house::desk::Homed { chain, moved, others });
+    sh.desk.tr.push(a.step, eravon_literals::trace::Feature::S9, head.clone());
+    sh.desk.flush();
+    Ok(head)
+}
+
+fn others_homed(data: &str, me: &str, chain: u64) -> Vec<crate::house::desk::HomedOther> {
+    use eravon_vault::chains as cs;
+    let Ok((row, here)) = eravon_vault::records::seat_of(me) else { return Vec::new() };
+    row.seats()
+        .into_iter()
+        .filter(|r| *r != here)
+        .filter_map(|r| {
+            let address = row.current(r)?.hex();
+            let seat = eravon_vault::vault::seat_of(r).word();
+            let mut probe = eravon_vault::store::home_settings(data, &address).ok().flatten()?;
+            let (moved, skipped) = match cs::set_home(&mut probe, chain) {
+                Err(u) => (false, Some(eravon_cli::deskops::chain::unhomed_no(u).name)),
+                Ok(false) => (false, None),
+                Ok(true) => match eravon_vault::store::change_home(data, &address, |s| {
+                    let _ = cs::set_home(s, chain);
+                }) {
+                    Ok(()) => (true, None),
+                    Err(e) => (false, Some(e.name().to_string())),
+                },
+            };
+            Some(crate::house::desk::HomedOther { seat, address, moved, skipped })
+        })
+        .collect()
 }
 
 fn wizard(sh: &mut Shell, s: Step) -> Said {
@@ -147,7 +212,11 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         let x = sh.desk.sh.seller.settings.as_mut().ok_or_else(|| "先打开设置那一页".to_string())?;
         x.set_notify_others(&data, &env, on, &w(crate::house::i18n::Key::SettingSaved));
         let said = x.said.as_ref().map_or(String::new(), |s| format!("{} · {}", s.name, s.detail));
-        sh.reread_home_after_setting();
+        if on {
+            sh.refresh_for(crate::house::refresh::Cause::Page, None);
+        } else {
+            sh.reread_home_after_setting();
+        }
         return Ok(format!("{} · {said}", step.name()));
     }
     if step == Step::SetNotifyAll {

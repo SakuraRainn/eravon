@@ -15,7 +15,6 @@ pub const E_FLOW_NOT_YET: &str = "E_FLOW_NOT_YET";
 pub const E_FLOW_NO_FLOW: &str = "E_FLOW_NO_FLOW";
 pub const E_FLOW_NOTHING_NEXT: &str = "E_FLOW_NOTHING_NEXT";
 pub const E_FLOW_NOT_HELD: &str = "E_FLOW_NOT_HELD";
-pub const LATER_SAY: &str = "暂不支持 USDT 跨回主网,可先兑换为 USDC 再跨链";
 pub const NO_LANE_SAY: &str = "该代币暂不支持跨链,可先兑换为 USDC 再跨链";
 const SENT_UNASKED: &str = "没给 --send true,故只把这一笔的字节交出来";
 const SETTLE_SECS: u64 = 60;
@@ -36,7 +35,7 @@ pub fn route_of(coin: Option<&str>, from: u64, to: u64) -> CR<Route> {
     let Some(l) = k7::lane(coin, from, to) else { return Err(p9(E_FLOW_NO_LANE, NO_LANE_SAY)) };
     let gone = || p9(E_FLOW_NO_LANE, format!("链 {from} 上没有这条通道的合约"));
     match l.way {
-        k7::Way::Later => Err(p9(E_FLOW_NO_LANE, LATER_SAY)),
+        k7::Way::Withdraw => Err(p9(E_FLOW_NO_LANE, NO_LANE_SAY)),
         k7::Way::Cctp => Ok(Route { lane: l, kind: k7::FLOW_CCTP, spender: k7::protocol(from, k7::Protocol::CctpMessenger).ok_or_else(gone)?, last: fl::STEP_BURN }),
         k7::Way::Bridge(b) => Ok(Route { lane: l, kind: if coin.is_some() { k7::FLOW_TOKEN_DEPOSIT } else { k7::FLOW_ETH_DEPOSIT }, spender: b.send, last: fl::STEP_DEPOSIT }),
     }
@@ -112,14 +111,14 @@ fn amount_in(k: &Keep<'_>, w: &Wire, a: &BridgeAsk<'_>) -> CR<U256> {
     Ok(v)
 }
 
-fn post(k: &Keep<'_>, w: &Wire, me: &str, key: &dyn Fn() -> CR<[u8; 32]>, o: &Opts, call: &a1::call::Call, tag: &Tag, note: &dyn Fn(&str) -> CR<()>) -> CR<eravon_cli::send::Delivered> {
+pub(crate) fn post(k: &Keep<'_>, w: &Wire, me: &str, key: &dyn Fn() -> CR<[u8; 32]>, o: &Opts, call: &a1::call::Call, tag: &Tag, note: &dyn Fn(&str) -> CR<()>) -> CR<eravon_cli::send::Delivered> {
     eravon_store::mirror::need_writable(k.data)?;
     let d = eravon_cli::send::direct_noted(key, o, w, me, call, "0", note)?;
     let _ = tx::keep(k, w, me, &call.to, &d.tx_hash, tag);
     Ok(d)
 }
 
-fn key_of<'a>(s: &'a eravon_vault::session::Session, signer: &'a str) -> impl Fn() -> CR<[u8; 32]> + 'a {
+pub(crate) fn key_of<'a>(s: &'a eravon_vault::session::Session, signer: &'a str) -> impl Fn() -> CR<[u8; 32]> + 'a {
     move || s.own_key(signer, signer).map_err(|e| Cf::Arg(format!("{}:{}", e.name(), e.detail())))
 }
 
@@ -205,7 +204,7 @@ pub fn bridge_out(k: &Keep<'_>, w: &Wire, wires: Wires<'_>, proofs: Proofs<'_>, 
             calls.push((fl::STEP_APPROVE0, a1::call::erc20_approve(&coin, r.spender, &[0u8; 32])?));
             caps.push(k7::SWAP_APPROVE_GAS);
         }
-        calls.push((fl::STEP_APPROVE, a1::call::erc20_approve(&coin, r.spender, &amount.to_be())?));
+        calls.push((fl::STEP_APPROVE, a1::call::erc20_approve(&coin, r.spender, &fl::approve_amount(&amount).to_be())?));
         caps.push(k7::SWAP_APPROVE_GAS);
     }
     calls.push((r.last, last_call(&r, me, &amount)?));
@@ -264,6 +263,7 @@ pub fn bridge_out(k: &Keep<'_>, w: &Wire, wires: Wires<'_>, proofs: Proofs<'_>, 
     let id = fl::id_of(me, now, &amount.to_dec());
     let names: Vec<&str> = calls.iter().take(calls.len() - 1).map(|(n, _)| *n).collect();
     fl::begin(k.data, me, fl::cross_flow(&id, r.kind, w.chain_id, a.to, me, &coin, &amount.to_dec(), r.spender, eravon_cli::shared::decimals_for(k.data, w.chain_id, Some(w), &coin), &names, now)).map_err(|(n, d)| p9(&n, d))?;
+    let _signing = fl::signing_until_return(&id);
     let tag_of = |step: &str| if step == r.last { Tag::moving(Kind::Deposit, "", &coin, &amount.to_dec()) } else { Tag::moving(Kind::Approve, "", &coin, if step == fl::STEP_APPROVE0 { "0" } else { "" }) };
     let txs = match legs_out(k, w, s, me, &id, &calls, &caps, &base, &tag_of) {
         Ok(t) => t,
@@ -285,11 +285,11 @@ pub fn bridge_out(k: &Keep<'_>, w: &Wire, wires: Wires<'_>, proofs: Proofs<'_>, 
     Ok(Done { rows, sent: Some(Sent { tx: last, amount: amount.to_dec() }), unkept: None })
 }
 
-fn row_rows(r: &fl::Row) -> Vec<(&'static str, Out)> {
+pub(crate) fn row_rows(r: &fl::Row) -> Vec<(&'static str, Out)> {
     vec![("flow", Out::S(r.flow.id.clone())), ("nextAt", r.flow.next_at.map_or(Out::Null, Out::N)), ("state", Out::S(r.state.word().to_string()))]
 }
 
-fn waits(token: &str, why: String, r: &fl::Row) -> Cf {
+pub(crate) fn waits(token: &str, why: String, r: &fl::Row) -> Cf {
     Cf::Waits { stop: Box::new(p9(token, why)), flow: r.flow.id.clone(), state: r.state.word().to_string(), at: r.flow.next_at }
 }
 
@@ -300,6 +300,12 @@ pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, proofs: Proofs<'_>, s: &eravon_v
         return Err(if gone { p9(E_FLOW_NO_FLOW, format!("没有这一条在途记录 {id}(已到账或已结掉)")) } else { p9(E_FLOW_NOTHING_NEXT, "这一条已了结") });
     };
     let signer = if row.flow.key.is_empty() { me.to_string() } else { row.flow.key.clone() };
+    match k7::FlowKind::of(&row.flow.kind) {
+        Some(k7::FlowKind::Swap | k7::FlowKind::Cctp | k7::FlowKind::EthDeposit | k7::FlowKind::TokenDeposit) => {}
+        Some(k7::FlowKind::Gasless) => return crate::gasless::next_out(k, wires, s, me, &signer, &row, f, now, still),
+        Some(k7::FlowKind::EthWithdraw | k7::FlowKind::TokenWithdraw) => return crate::withdraw::next_out(k, wires, s, me, &signer, &row, f, now, still),
+        None => return Err(waits(fl::E_FLOW_UNKNOWN, row.unread.as_ref().map(|(_, d)| d.clone()).unwrap_or_default(), &row)),
+    }
     match row.state {
         fl::State::Claimable | fl::State::ClaimFailed => claim_out(k, wires, s, me, &signer, &row, f, now, still),
         fl::State::Approved if row.resume => last_out(k, wires, proofs, s, me, &signer, &row, f, now, still),
@@ -314,7 +320,7 @@ pub fn next_out(k: &Keep<'_>, wires: Wires<'_>, proofs: Proofs<'_>, s: &eravon_v
     }
 }
 
-fn need_held(data: &str, signer: &str) -> CR<()> {
+pub(crate) fn need_held(data: &str, signer: &str) -> CR<()> {
     if held(data, signer) { Ok(()) } else { Err(p9(E_FLOW_NOT_HELD, format!("这一条要由钥 {signer} 签,本机没有这把钥"))) }
 }
 
@@ -482,8 +488,8 @@ mod tests {
         assert_eq!(route_of(None, 1, 10).map(|r| r.kind), Ok(k7::FLOW_ETH_DEPOSIT));
         let usdt = route_of(Some("0xdac17f958d2ee523a2206206994597c13d831ec7"), 1, 10).expect("a lane");
         assert_eq!((usdt.kind, usdt.spender), (k7::FLOW_TOKEN_DEPOSIT, "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1"));
-        let back = route_of(Some("0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"), 10, 1).map(|_| ()).map_err(|e| e.detail());
-        assert!(back.as_ref().is_err_and(|d| d.contains(LATER_SAY)), "the later row says its own words: {back:?}");
+        let back = route_of(Some("0x94b008aa00579c1307b0ef2c499ad98a8ce58e58"), 10, 1).map(|_| ());
+        assert!(back.is_err(), "the old USDT back to mainnet is a withdrawal, never a deposit route");
         let none = route_of(Some("0x6b175474e89094c44da98b954eedeac495271d0f"), 1, 10).map(|_| ()).map_err(|e| e.detail());
         assert!(none.as_ref().is_err_and(|d| d.contains(NO_LANE_SAY)));
     }

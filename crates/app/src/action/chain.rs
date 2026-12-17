@@ -58,6 +58,16 @@ pub fn fault_of(r: &Refused) -> Fault {
         Refused::Rest(b) => Fault::known(Known::SettingsShape, b.clone()),
         Refused::TestMode => Fault::known(Known::TestModeFixed, String::new()),
         Refused::Listed(c) => Fault::known(Known::NetworkListed, c.to_string()),
+        Refused::Preset(c) => Fault::known(Known::SettingsShape, crate::lang::both_of(|| preset_words(*c))),
+    }
+}
+
+pub fn preset_words(chain: u64) -> String {
+    let name = crate::house::coin::chain_name(chain, None);
+    if eravon_literals::constants::network_of(chain).is_some_and(|n| n.kind.trades()) {
+        crate::lang::filln(crate::lang::Key::ChainPresetTrade, &[&name])
+    } else {
+        crate::lang::filln(crate::lang::Key::ChainPresetWallet, &[&name])
     }
 }
 
@@ -67,7 +77,7 @@ pub fn cell_of(r: &Refused) -> Option<usize> {
         Refused::Whole(i) | Refused::Address(i) | Refused::Fixed(i) => Some(*i),
         Refused::Node(_) => Some(cs::CELL_NODES),
         Refused::Rest(_) => Some(cs::CELL_REST),
-        Refused::Listed(_) => Some(cs::CELL_CHAIN),
+        Refused::Listed(_) | Refused::Preset(_) => Some(cs::CELL_CHAIN),
         Refused::TestMode => None,
     }
 }
@@ -115,6 +125,16 @@ pub(super) fn check_chain(shell: &mut Shell, cells: &[String], then: Then) -> Re
         crate::house::landed::Landed::ChainChecked(Box::new(Checked { cells, asked, presence, then, former_on, wallet: None }))
     });
     Ok(if started { Spawned::Started } else { Spawned::InFlight })
+}
+
+pub(super) fn fill_log_indexes(shell: &mut Shell) {
+    if !shell.settings_writable() {
+        return;
+    }
+    let mut next = shell.settings.clone();
+    if eravon_vault::chains::fill_log_indexes(&mut next) {
+        let _ = shell.commit_settings(|s| *s = next);
+    }
 }
 
 pub fn may_home(shell: &Shell) -> Result<(), Fault> {
@@ -314,6 +334,7 @@ pub fn kept_word(k: Kept) -> Option<String> {
         Kept::Flowing => Some(t(Key::ChainKeptFlowing).to_string()),
         Kept::Approved => Some(t(Key::ChainKeptApproved).to_string()),
         Kept::Only => Some(t(Key::ChainKeptOnly).to_string()),
+        Kept::TestMode => Some(t(Key::FaultWhatTestModeFixed).to_string()),
         Kept::NotAdded => None,
     }
 }
@@ -328,6 +349,7 @@ pub(super) fn remove_chain(shell: &mut Shell, chain: &str) -> Result<u64, Fault>
     if let Err(k) = cs::removable(&shell.settings, c, cs::here_on(&shell.desk.data, &shell.desk.addr, c), shell.desk.sh.left_on(c)) {
         return Err(match k {
             Kept::NotAdded => Fault::known(Known::ChainNotAdded, c.to_string()),
+            Kept::TestMode => Fault::known(Known::TestModeFixed, c.to_string()),
             k => Fault::known(Known::ChainKept, crate::lang::both_of(|| format!("{} {}", k.word(), kept_word(k).unwrap_or_default()).trim().to_string())),
         });
     }

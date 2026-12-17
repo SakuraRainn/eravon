@@ -6,6 +6,10 @@ use crate::house::routing::{depth, follow, Follow};
 use crate::house::shell::Seat;
 
 mod widgets;
+mod chat;
+pub(super) mod chatcard;
+#[cfg(test)]
+mod chat_live;
 use widgets::*;
 mod home;
 use home::*;
@@ -98,6 +102,13 @@ impl Win {
 
     pub(super) fn step(&mut self, step: Step, args: &[(&str, &str)]) {
         self.run(Act::with(step, args));
+    }
+
+    pub(super) fn way_step(&mut self, way: Option<crate::house::flows::KeyView>) {
+        if let Some(k) = way {
+            let refs: Vec<(&str, &str)> = k.args.iter().map(|(n, x)| (*n, x.as_str())).collect();
+            self.step(k.step, &refs);
+        }
     }
 
     pub(super) fn stepped(&mut self, step: Step, args: &[(&str, &str)]) -> bool {
@@ -599,9 +610,32 @@ impl Win {
             return;
         }
         let flags = q.args.iter().map(|(k, v)| format!("--{k} {v}")).collect::<Vec<_>>().join("\n");
+        let message = q.verb.contains("-message-");
+        let judge_named = {
+            let arg = |k: &str| q.args.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let inst = arg("instance").unwrap_or_default();
+            let p = &self.shell.desk.post;
+            p.lines.as_ref().and_then(|r| r.as_ref().ok()).filter(|_| p.instance.eq_ignore_ascii_case(&inst)).and_then(|l| crate::house::post::rows::list(l, "members").iter().filter(|m| crate::house::post::rows::text(m, "seat") == "judge").last().map(|m| {
+                let label = crate::house::post::rows::text(m, "label");
+                if label.is_empty() { eravon_orders::table::short(&crate::house::post::rows::text(m, "address")) } else { label }
+            }))
+        };
+        let goods = q.args.iter().find(|(n, _)| n == "instance").and_then(|(_, i)| crate::house::post::page::goods_of(&self.shell, i));
         let (_, go, back) = Self::sheet_with(ctx, "door-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {
-            Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), "");
-            details_list(ui, "door-ask-details", &[(t(crate::house::i18n::Key::DoorAskVerb).as_str(), Val::mono(q.verb.clone())), (t(crate::house::i18n::Key::DoorAskFlags).as_str(), Val::mono(flags.clone()))]);
+            Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), &if message { t(crate::house::i18n::Key::MsgAgentSub) } else { String::new() });
+            let mut rows: Vec<(String, Val)> = vec![(t(crate::house::i18n::Key::DoorAskVerb), if message { Val::text(t(crate::house::i18n::Key::MsgAgentVerb)) } else { Val::mono(q.verb.clone()) })];
+            if message {
+                rows = crate::house::post::words::agent_rows(&q.args, goods.as_deref(), judge_named.as_deref()).into_iter().map(|(k, v, mono)| (k, if mono { Val::mono(v) } else { Val::text(v) })).collect();
+            } else {
+                let card = crate::house::shown::swap::card_rows(&self.shell, crate::lang::lang(), &q.verb, &q.args);
+                let none = card.is_empty();
+                rows.extend(card.into_iter().map(|(k, v)| (k, Val::text(v))));
+                if none {
+                    rows.push((t(crate::house::i18n::Key::DoorAskFlags), Val::mono(flags.clone())));
+                }
+            }
+            let rows: Vec<(&str, Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            details_list(ui, "door-ask-details", &rows);
             Self::sheet_keys(keys, &t(crate::house::i18n::Key::DoorAskDecline), Some((&t(crate::house::i18n::Key::DoorAskApprove), Role::Commit, true)));
         });
         if go {

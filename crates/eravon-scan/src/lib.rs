@@ -13,6 +13,7 @@ pub mod log;
 pub mod records;
 pub mod scan;
 pub mod succession;
+pub mod terms;
 pub mod times;
 
 pub mod mark {

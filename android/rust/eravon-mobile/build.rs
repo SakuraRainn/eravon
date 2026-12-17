@@ -15,7 +15,7 @@ fn main() {
     let patched = out.join("rquickjs-sys.txt");
     std::fs::write(&patched, format!("rquickjs-sys {} \u{b7} {} \u{b7} built from the patched copy in android/rust/rquickjs-sys\n", field("version"), field("license"))).unwrap_or_else(|e| panic!("third-party notices: {e}"));
     let fonts = workspace.join("../../crates/eravon-ui/fonts");
-    let mut extra = vec![patched, licence, fonts.join("OFL-Inter.txt"), fonts.join("OFL-JetBrainsMono.txt"), fonts.join("OFL-NotoSansSC.txt")];
+    let mut extra = vec![patched, licence, workspace.join("../../packaging/licences/BIP39-english-wordlist.txt"), fonts.join("OFL-Inter.txt"), fonts.join("OFL-JetBrainsMono.txt"), fonts.join("OFL-NotoSansSC.txt")];
     if let Some(g) = std::env::var_os("ERAVON_GRADLE_NOTICES").map(PathBuf::from).filter(|p| p.is_file()) {
         println!("cargo:rerun-if-changed={}", g.display());
         extra.push(g);

@@ -236,3 +236,4 @@ fn a_record_is_named_by_its_note_then_its_short_digest() {
     assert_eq!(recordanchor::line_of(&long, recordanchor::NAME_CAP).chars().count(), recordanchor::NAME_CAP + 1);
     assert_eq!(recordanchor::line_of("one\ntwo", recordanchor::NAME_CAP), "one");
 }
+

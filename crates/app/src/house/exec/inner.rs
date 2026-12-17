@@ -156,7 +156,7 @@ fn url_of(sh: &Shell, k: &str, member: Option<&str>) -> Result<String, String> {
     }
     if k == crate::house::opens::UPDATE_PAGE {
         return match &sh.update_phone.seen {
-            crate::update_phone::Seen::Newer { url, .. } => Ok(url.clone()),
+            crate::update_phone::Seen::Newer(n) => Ok(n.url.clone()),
             _ => Err(none()),
         };
     }

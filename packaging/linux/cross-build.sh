@@ -49,8 +49,9 @@ rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"
 # The notices for everything the packages install, with the licences of the three fonts this build embeds.
 "$PACK" notices --target "$NOTICE_TARGET" --root app --root eravon-cli \
-  --with crates/eravon-ui/fonts/OFL-Inter.txt --with crates/eravon-ui/fonts/OFL-JetBrainsMono.txt \
+  --with packaging/licences/BIP39-english-wordlist.txt --with crates/eravon-ui/fonts/OFL-Inter.txt --with crates/eravon-ui/fonts/OFL-JetBrainsMono.txt \
   --with crates/eravon-ui/fonts/OFL-NotoSansSC.txt --out "$WORK/THIRD-PARTY-LICENSES.txt"
+"$PACK" own-licences --page "$WORK/copyright"
 
 stage() {
   local root="$1"
@@ -67,7 +68,8 @@ stage() {
     install -m644 "packaging/icon/hicolor/$s.png" "$root/usr/share/icons/hicolor/${s}x${s}/apps/eravon-app.png"
   done
   install -m644 packaging/icon/eravon.svg "$root/usr/share/icons/hicolor/scalable/apps/eravon-app.svg"
-  install -m644 LICENSE "$root/usr/share/doc/eravon-app/copyright"
+  install -m644 "$WORK/copyright" "$root/usr/share/doc/eravon-app/copyright"
+  "$PACK" own-licences --into "$root/usr/share/doc/eravon-app"
   install -m644 "$WORK/THIRD-PARTY-LICENSES.txt" "$root/usr/share/doc/eravon-app/THIRD-PARTY-LICENSES.txt"
 }
 

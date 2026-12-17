@@ -526,6 +526,16 @@ pub fn none_answered(failed: Vec<(NodeAt, Fault)>) -> Fault {
     }
 }
 
+pub fn all_refused(refused: Vec<(NodeAt, Fault)>) -> Fault {
+    let Some(lead) = refused.first().map(|(_, f)| f.clone()) else { return Fault::Usage("端点表是空的".into()) };
+    let each: Vec<String> = refused.iter().map(|(n, f)| format!("{n} {}:{}", f.name(), f.detail())).collect();
+    let detail = format!("{} · 每一家都拒了这一笔,没有一家收下:{}", lead.detail(), each.join(";"));
+    match lead {
+        Fault::Execution(_) => Fault::Execution(detail),
+        _ => Fault::Endpoint(detail),
+    }
+}
+
 pub fn agree(a: &In, b: &In) -> bool {
     match (a, b) {
         (In::Obj(x), In::Obj(y)) => x.iter().all(|(k, v)| y.iter().find(|(k2, _)| k2 == k).map_or(true, |(_, w)| agree(v, w))),

@@ -6,6 +6,9 @@ use super::said::Said;
 
 pub const CHAIN_ID: &str = "chainId";
 pub const TX_INDEX: &str = "txIndex";
+pub const L1_FEE: &str = "l1Fee";
+pub const FEE_WHOLE: &str = "feeWhole";
+pub const SERVICE_FEE: &str = "serviceFee";
 
 pub const LOST: &str = "lost";
 
@@ -27,6 +30,10 @@ pub struct Tx {
     pub at: u64,
     pub chain: u64,
     pub tx_index: Option<u64>,
+    pub l1_fee: String,
+    pub fee_whole: Option<bool>,
+    pub service_fee: String,
+    pub bought: String,
 }
 
 impl Tx {
@@ -80,6 +87,10 @@ pub fn list_on(data: &str, owner: &str, on: Option<u64>) -> Result<Vec<Tx>, Said
                 at: r.field("at").and_then(|x| x.parse().ok()).unwrap_or(r.created),
                 chain,
                 tx_index: r.field(TX_INDEX).and_then(|x| x.parse().ok()),
+                l1_fee: g(L1_FEE),
+                fee_whole: r.field(FEE_WHOLE).and_then(|x| x.parse().ok()),
+                service_fee: g(SERVICE_FEE),
+                bought: g("bought"),
             }
         })
         .collect();

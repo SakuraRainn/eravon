@@ -40,17 +40,18 @@ pub fn step(a: Step) -> Side {
         Step::QueueDirectOpen | Step::SetWay | Step::SetLook | Step::SetResetup | Step::SetSection | Step::SetTokenAdd | Step::SetToken |
         Step::SetTokenClose | Step::SetTokenRemove | Step::SetTokenDecimals | Step::SetKey | Step::SetSwitchOpen | Step::SetRename |
         Step::SetKeyClose | Step::SetPastCases | Step::SetNotifyAll | Step::SetNotifyOthers | Step::SetRotate | Step::SetRotateGo | Step::SetAutolock | Step::SetBackup | Step::SetBackupRestore
-        | Step::SetRestMode | Step::SetRestAdd | Step::SetChainAdd | Step::SetChainCheck | Step::SetChainRemove | Step::SetRestRemove | Step::Input
+        | Step::SetRestMode | Step::SetRestAdd | Step::SetChainAdd | Step::SetChainCheck | Step::SetChainRemove | Step::SetChainHome | Step::SetRestRemove | Step::Input
         | Step::Tick | Step::HomeOrder | Step::Page | Step::PageMarked | Step::Seat | Step::IdOpen | Step::IdClose | Step::IdMove | Step::IdHover |
         Step::IdEnter | Step::IdItem | Step::Mode | Step::Close | Step::Url | Step::Refresh | Step::NoteHandle | Step::NoteCopy | Step::HomeRefresh | Step::HomeActs
         | Step::TimeAsk | Step::BoListTab | Step::BoOpen | Step::BoTab | Step::BoReload | Step::BoConfirmOpen | Step::BoConfirm |
         Step::BoConfirmHand | Step::BoRefundOpen | Step::BoDispute | Step::BoCommit | Step::BoOffer | Step::BoOffersScan | Step::BoSettle |
         Step::BoAdvance | Step::BoExpire | Step::BoCancel | Step::BoOpenCase | Step::BoPay | Step::BoOwed | Step::BoSweep | Step::BoEvidenceOpen | Step::BoSearch
         | Step::BoSheet | Step::BoSheetClose | Step::WlReload | Step::WlSend | Step::WlFormerMove | Step::WlAll | Step::WlSheet | Step::WlTx | Step::WlTxs |
-        Step::WlCopy | Step::FlowList | Step::FlowDeposit | Step::FlowNext | Step::WlSwapForm | Step::WlQuote | Step::WlSwap | Step::WlWrap | Step::WlUnwrap | Step::WlRevoke | Step::ExTab | Step::ExPicker | Step::ExSearch | Step::ExPick | Step::ExDir | Step::ExRun | Step::ExReload | Step::BoExport |
+        Step::WlCopy | Step::FlowList | Step::FlowDeposit | Step::FlowNext | Step::WlSwapForm | Step::WlQuote | Step::WlSwap | Step::WlWrap | Step::WlUnwrap | Step::WlRevoke | Step::WlSwapCancel | Step::ExTab | Step::ExPicker | Step::ExSearch | Step::ExPick | Step::ExDir | Step::ExRun | Step::ExReload | Step::BoExport |
         Step::PlTab | Step::PlOpen | Step::PlPick | Step::PlFile | Step::PlImport | Step::PlHistory | Step::PlPayout | Step::PlAttach | Step::PlPay
         | Step::PlBack | Step::PlFresh | Step::PlForm | Step::PlCompanyOpen | Step::RecoverCancel | Step::UrlOpen | Step::OrderBack
         | Step::BookList | Step::BookAdd | Step::BookRename | Step::BookReaddress | Step::BookRemove | Step::OrderLabel
+        | Step::MsgLines | Step::MsgList | Step::MsgInbox | Step::MsgStatus | Step::MsgLine | Step::MsgPick | Step::HomeInbox | Step::MsgRead | Step::MsgSend | Step::MsgSendFile | Step::MsgResend | Step::MsgFetch | Step::MsgMute | Step::MsgReceiving | Step::MsgEvidence | Step::SetMessages | Step::SetInboxAdd | Step::SetInboxRemove | Step::SetFilesAdd | Step::SetFilesRemove
         => Side::Buyer,
         Step::Payout | Step::Fund | Step::OpenWindow | Step::OpenAuto | Step::OpenBuyer | Step::OpeningSave | Step::CandsTab | Step::CandAdd |
         Step::CandOpen | Step::CandTab | Step::CandRename | Step::CandRemove | Step::CandBack | Step::PeNew | Step::PeOpen | Step::PeSet |
@@ -74,7 +75,7 @@ pub fn step(a: Step) -> Side {
         Step::SetCliPassRead | Step::Word | Step::DoorApprove | Step::DoorDecline | Step::Win | Step::WinPage | Step::WinRail | Step::WinLock |
         Step::WinUnlock | Step::WinKey | Step::WinEndpoints | Step::WinSync | Step::WinGas | Step::WinWalletForm | Step::WinWalletSend |
         Step::WinAwait | Step::WinRelease | Step::WinPick | Step::WinJoin | Step::WinFrame | Step::WinSettle | Step::WinVault | Step::I18nMiss |
-        Step::Start | Step::DoorSend
+        Step::Start | Step::DoorSend | Step::TermsExport
         => Side::Desk,
         Step::TakeOver | Step::SetZikaron | Step::SetZkLink | Step::SetCompany | Step::SetTimeCheck | Step::SetCompanyCheck | Step::PlBump
         => Side::Held,
@@ -125,7 +126,9 @@ pub fn fam(a: &Fam) -> Side {
         | Fam::SetProxy { .. }
         | Fam::SetRestMode { .. }
         | Fam::AddRest { .. }
-        | Fam::RemoveRest { .. } => Side::Buyer,
+        | Fam::RemoveRest { .. }
+        | Fam::AddLogIndex { .. }
+        | Fam::RemoveLogIndex { .. } => Side::Buyer,
         Fam::SwitchRole { to: Role::Grantee } => Side::Buyer,
         Fam::SwitchRole { to: Role::Author } => Side::Seller,
         Fam::House(act) => step(act.step),
@@ -145,8 +148,8 @@ pub fn fam(a: &Fam) -> Side {
         | Fam::CancelUpdate
         | Fam::OpenUpdate
         | Fam::SetUpdateFetch { .. } => Side::Desk,
-        Fam::SetUpdateCheck { .. } | Fam::CheckPhoneUpdate { .. } => Side::Buyer,
-        Fam::OpenHome { .. } | Fam::ChangeHome { .. } | Fam::TakeWriter => Side::Held,
+        Fam::SetUpdateCheck { .. } | Fam::CheckPhoneUpdate { .. } | Fam::PhoneUpdate { .. } => Side::Buyer,
+        Fam::OpenHome { .. } | Fam::ChangeHome { .. } | Fam::MigrateHome { .. } | Fam::TakeWriter => Side::Held,
     }
 }
 
@@ -158,8 +161,8 @@ mod tests {
     #[test]
     fn every_step_has_one_side_and_the_buyer_side_is_the_closed_list() {
         let n = |s: Side| Step::ALL.iter().filter(|a| step(**a) == s).count();
-        assert_eq!(Step::ALL.len(), 344);
-        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (182, 109, 46, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
+        assert_eq!(Step::ALL.len(), 367);
+        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (204, 109, 47, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
         for (s, want) in [(Step::PePublish, Side::Seller), (Step::PePublishNow, Side::Seller), (Step::BoSheet, Side::Buyer), (Step::BoSheetClose, Side::Buyer), (Step::QueueDirectOpen, Side::Buyer), (Step::PlBack, Side::Buyer), (Step::UrlOpen, Side::Buyer), (Step::OrderBack, Side::Buyer), (Step::BookAdd, Side::Buyer), (Step::OrderLabel, Side::Buyer), (Step::WlTxs, Side::Buyer), (Step::PlBump, Side::Held), (Step::TakeOver, Side::Held), (Step::Word, Side::Desk)] {
             assert_eq!(step(s), want, "{}", s.name());
         }
@@ -170,7 +173,7 @@ mod tests {
         for name in Fam::NAMES {
             let got = super::super::fam::of(&In::Obj(vec![(super::super::fam::NAME.to_string(), In::Str(name.to_string()))]));
             let by_name = matches!(&got, Err(e) if *e == refused(name));
-            let off = ["Show", "Quit", "ReadCliPath", "SetCliPath", "SetCliAnchor", "SetCliDesktop", "SetCliAlone", "CliAloneOff", "FaceConsent", "CliPassAdd", "CliPassDrop", "OpenHome", "ChangeHome", "TakeWriter", "CheckUpdate", "FetchUpdate", "CancelUpdate", "OpenUpdate", "SetUpdateFetch"].contains(name);
+            let off = ["Show", "Quit", "ReadCliPath", "SetCliPath", "SetCliAnchor", "SetCliDesktop", "SetCliAlone", "CliAloneOff", "FaceConsent", "CliPassAdd", "CliPassDrop", "OpenHome", "ChangeHome", "MigrateHome", "TakeWriter", "CheckUpdate", "FetchUpdate", "CancelUpdate", "OpenUpdate", "SetUpdateFetch"].contains(name);
             assert_eq!(by_name, off, "{name}: {got:?}");
             if let Ok(f) = &got {
                 assert_eq!(fam(f), Side::Buyer, "{name}");

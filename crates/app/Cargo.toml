@@ -13,7 +13,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "eravon"
 path = "src/bin/eravon.rs"
-required-features = ["desktop"]
 
 [dependencies]
 eravon = { path = "../eravon" }
@@ -33,6 +32,7 @@ eravon-cli = { path = "../eravon-cli" }
 eravon-watch = { path = "../eravon-watch" }
 eravon-deliver = { path = "../eravon-deliver" }
 eravon-dispute = { path = "../eravon-dispute" }
+eravon-casepost = { path = "../eravon-casepost" }
 eravon-orders = { path = "../eravon-orders" }
 eravon-addrbook = { path = "../eravon-addrbook" }
 eravon-home = { path = "../eravon-home" }
@@ -86,6 +86,9 @@ real-notify = []
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }
+eravon-evidence = { path = "../eravon-evidence" }
+galeed = { path = "../../vendor/galeed-crates/crates/galeed" }
+galeed-evidence = { path = "../../vendor/galeed-crates/crates/galeed-evidence" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [build-dependencies]

@@ -139,7 +139,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
             Reply::Refused { en, .. } | Reply::Partial { en, .. } => assert_eq!(&line, en),
             Reply::OnDesktop => assert_eq!(line, "This action must be done on the desktop"),
             Reply::Queued { .. } => assert_eq!(line, "Queued; waiting for the user to send it from the desktop"),
-            Reply::Closed => assert_eq!(line, "The desktop locked, closed this data folder or quit before it answered"),
+            Reply::Closed => assert_eq!(line, "The desktop locked, closed this data folder or quit before it responded"),
             _ => assert!(err.is_empty(), "{reply:?}: {err}"),
         }
     }
@@ -220,7 +220,7 @@ fn a_door_that_breaks_or_cannot_be_reached_is_named() {
         closer.close();
         let v = json(&out);
         assert_eq!((code, text(&v, "reason"), text(&v, "detail")), (4, "E_DESKTOP".into(), "BROKEN".into()), "{err}");
-        assert_eq!(err.lines().next(), Some("The desktop broke off, or answered in a form this version cannot read"));
+        assert_eq!(err.lines().next(), Some("The desktop broke off, or responded in a form this version cannot read"));
     }
     let ptr = eravon_os::machine::pointer_dir(&b.user).join(eravon_os::machine::POINTER);
     let deep = b.root.join("d".repeat(120));
@@ -231,5 +231,5 @@ fn a_door_that_breaks_or_cannot_be_reached_is_named() {
     std::fs::write(&ptr, b"../relative\n").expect("pointer");
     let (code, out, err) = b.run(&[verb(), "--desktop", b.data_s(), "--now", "1"], ZH);
     assert_eq!((code, text(&json(&out), "detail")), (4, "NO_MACHINE".into()));
-    assert_eq!(err.lines().next(), Some("找不到本机数据所在的文件夹"));
+    assert_eq!(err.lines().next(), Some("未找到本机数据所在的文件夹"));
 }

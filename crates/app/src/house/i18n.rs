@@ -39,6 +39,7 @@ pub fn words() -> &'static [Word] {
 }
 
 mod alias;
+pub mod contract;
 mod meta;
 mod shown;
 pub use shown::{absent_detail, judge_state, library, order_word, seat_key, CONSTS};
@@ -191,7 +192,7 @@ pub fn joined(head: &str, tail: &str) -> String {
     if is_phone() || tail.is_empty() { head.to_string() } else { format!("{head} · {tail}") }
 }
 
-pub const PHONE_WORDS: [(Key, Key); 102] = [
+pub const PHONE_WORDS: [(Key, Key); 107] = [
     (Key::BoNoWallet, Key::PhoneBoNoWallet),
     (Key::FaultNextHandedOver, Key::PhoneFaultNextHandedOver),
     (Key::FaultNextKeyboxShape, Key::PhoneFaultNextKeyboxShape),
@@ -294,6 +295,11 @@ pub const PHONE_WORDS: [(Key, Key); 102] = [
     (Key::PinEmptySay, Key::PhonePinEmptySay),
     (Key::BioVoided, Key::PhoneBioVoided),
     (Key::PlOverCap, Key::PhonePlOverCap),
+    (Key::BhNoteDeliveryOverdue, Key::PhoneBhNoteDeliveryOverdue),
+    (Key::BhNoteAcceptOverdue, Key::PhoneBhNoteAcceptOverdue),
+    (Key::BhNoteAcceptOverdueGuild, Key::PhoneBhNoteAcceptOverdue),
+    (Key::BhNoteConfirmPassed, Key::PhoneBhNoteConfirmPassed),
+    (Key::NoteJudgeOverdue, Key::PhoneNoteJudgeOverdue),
 ];
 
 fn phone_named(lang: Lang, key: &str) -> Option<(String, bool)> {

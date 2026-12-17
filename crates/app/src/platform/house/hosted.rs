@@ -23,7 +23,10 @@ pub fn system_home() -> String {
 }
 
 pub fn downloads_dir(_home: &str) -> String {
-    OUTBOX.get().cloned().unwrap_or_default()
+    let Some(o) = OUTBOX.get() else { return String::new() };
+    let kept = std::path::Path::new(o).parent().map(|p| p.join("kept")).unwrap_or_else(|| std::path::PathBuf::from(o));
+    let _ = std::fs::create_dir_all(&kept);
+    kept.display().to_string()
 }
 
 pub fn open_url(url: &str) -> Result<(), String> {
@@ -70,7 +73,8 @@ mod tests {
         let other = std::env::temp_dir().join("eravon-outbox-other").to_string_lossy().into_owned();
         let e = super::set_outbox(&other).expect_err("a different one");
         assert!(e.contains("already") && e.contains(&format!("{other:?}")), "{e}");
-        assert_eq!(super::downloads_dir("/home/x"), out, "the first stands");
+        let kept = std::path::Path::new(&out).parent().map(|p| p.join("kept")).expect("a parent").display().to_string();
+        assert_eq!(super::downloads_dir("/home/x"), kept, "the first stands, and fetched files are kept beside it where a start does not clear them");
     }
 
     #[test]

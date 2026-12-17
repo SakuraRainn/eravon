@@ -289,6 +289,52 @@ pub fn seat_exit(accepted: bool, window_end: u64, now: u64) -> SeatExit {
 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clock {
+    Offer,
+    Delivery,
+    Confirm,
+    Ruling,
+    Draw,
+}
+
+impl Clock {
+    pub const ALL: [Clock; 5] = [Clock::Offer, Clock::Delivery, Clock::Confirm, Clock::Ruling, Clock::Draw];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Clock::Offer => "offer",
+            Clock::Delivery => "delivery",
+            Clock::Confirm => "confirm",
+            Clock::Ruling => "ruling",
+            Clock::Draw => "draw",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Live {
+    pub phase: u64,
+    pub pending_redraw: bool,
+    pub redraw_deadline: u64,
+    pub seat: Option<Seat>,
+}
+
+pub fn clock_of(l: &Live) -> Option<(Clock, u64)> {
+    match (l.phase, l.seat) {
+        (1, _) if l.pending_redraw => Some((Clock::Draw, l.redraw_deadline)),
+        (1, Some(s)) if s.state == 0 && !s.accepted => Some((Clock::Offer, s.window_end)),
+        (1, Some(s)) if s.state == 0 => Some((Clock::Delivery, s.window_end)),
+        (PHASE_CLAIMED, Some(s)) if s.state == 0 || s.state == 3 => Some((Clock::Confirm, s.window_end)),
+        (PHASE_DISPUTED, Some(s)) if s.state == 1 => Some((Clock::Ruling, s.window_end)),
+        _ => None,
+    }
+}
+
+pub fn ran_out(l: &Live, now: u64) -> Option<Clock> {
+    clock_of(l).filter(|(_, end)| !a2::clock::window(*end, now).action).map(|(c, _)| c)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Close {
     Confirm,
     Refund,
@@ -370,6 +416,33 @@ mod tests {
         assert!(premium_to_judge(Close::Settle, PHASE_CLAIMED, s(0, true), 101), "已申报交付而席在:过窗也照得");
         assert!(!premium_to_judge(Close::Settle, PHASE_CLAIMED, s(0, false), 50), "未接单不得");
         assert!(!premium_to_judge(Close::Confirm, PHASE_CLAIMED, None, 50), "未抽签不得");
+    }
+
+    #[test]
+    fn each_clock_is_read_off_the_phase_and_the_last_seat_and_runs_out_past_its_last_second() {
+        let live = |phase, pending_redraw, seat: Option<(u64, bool)>| Live { phase, pending_redraw, redraw_deadline: 200, seat: seat.map(|(state, accepted)| Seat { state, accepted, window_end: 100 }) };
+        let cases = [
+            (live(1, false, Some((0, false))), Some((Clock::Offer, 100)), "victim: a buyer whose judge never took the case, told to wait"),
+            (live(1, false, Some((0, true))), Some((Clock::Delivery, 100)), "victim: a seller sent to deliver past T1"),
+            (live(PHASE_CLAIMED, false, Some((0, true))), Some((Clock::Confirm, 100)), "victim: a buyer offered a dispute past T2"),
+            (live(PHASE_CLAIMED, false, Some((3, true))), Some((Clock::Confirm, 100)), "a resigned seat keeps T2"),
+            (live(PHASE_DISPUTED, false, Some((1, true))), Some((Clock::Ruling, 100)), "victim: both parties waiting on a judge past T3"),
+            (live(1, true, None), Some((Clock::Draw, 200)), "victim: a buyer waiting on a draw past its deadline"),
+            (live(1, true, Some((5, false))), Some((Clock::Draw, 200)), "an armed draw after a seat ended"),
+            (live(1, false, None), None, "a guild case before its first seat runs on the draw, not a seat"),
+            (live(1, false, Some((5, false))), None, "a closed seat runs no clock"),
+            (live(4, false, Some((5, true))), None, "a terminal runs no clock"),
+            (live(0, false, None), None, "no case"),
+        ];
+        for (l, want, why) in cases {
+            assert_eq!(clock_of(&l), want, "{why}");
+            if let Some((c, end)) = want {
+                assert_eq!(ran_out(&l, end), None, "the last second belongs to the action: {why}");
+                assert_eq!(ran_out(&l, end + 1), Some(c), "{why}");
+                assert_eq!(ran_out(&l, u64::MAX), Some(c), "{why}");
+            }
+        }
+        assert_eq!(ran_out(&live(1, false, Some((0, true))), 0), None, "a zero clock is not read as past");
     }
 
     #[test]

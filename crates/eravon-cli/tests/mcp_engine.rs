@@ -66,7 +66,7 @@ fn the_tools_are_read_off_the_verb_table_and_the_table_handed_in() {
     assert_eq!(names, ["seller-note-handle", "seller-order-label", "seller-terms-hash", "seller-zikaron-status", "seller-export"]);
 
     let handle = tool(&list, "seller-note-handle");
-    assert_eq!(params(handle), ["desktop", "now", "writer", "endpoint", "table", "roots", "proxy", "chain", "logic", "address", "reminder"]);
+    assert_eq!(params(handle), ["desktop", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "chain", "logic", "address", "reminder"]);
     assert_eq!(required_names(handle), ["desktop"], "a write needs its home, and nothing more: the desktop gives its own now");
     assert_eq!((hint(handle, "readOnlyHint"), hint(handle, "destructiveHint"), hint(handle, "openWorldHint")), (Some(false), Some(true), Some(true)));
     assert_eq!(handle.member("description").and_then(Value::as_str), Some("one"));
@@ -77,7 +77,7 @@ fn the_tools_are_read_off_the_verb_table_and_the_table_handed_in() {
     assert_eq!(endpoint.and_then(|e| e.member("type")).and_then(Value::as_str), Some("array"), "a repeated flag is a list");
 
     let hash = tool(&list, "seller-terms-hash");
-    assert_eq!(params(hash), ["data", "now", "writer", "endpoint", "table", "roots", "proxy", "chain", "logic", "file"], "a withheld flag is no parameter");
+    assert_eq!(params(hash), ["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "chain", "logic", "file"], "a withheld flag is no parameter");
     assert_eq!(hint(hash, "readOnlyHint"), Some(true));
     assert_eq!(required_names(hash), ["data", "now"]);
 

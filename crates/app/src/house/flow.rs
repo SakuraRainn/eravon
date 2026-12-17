@@ -136,7 +136,7 @@ impl Shell {
 
     pub(crate) fn seen_now(&self, mut r: eravon_orders::table::Row) -> eravon_orders::table::Row {
         if self.opening_now(&r) {
-            r.status = Ok(eravon_orders::status::Status { word: eravon_orders::status::Word::Opening, reason: String::new() });
+            r.status = Ok(eravon_orders::status::Status::of(eravon_orders::status::Word::Opening));
         }
         r
     }
@@ -356,7 +356,7 @@ impl Shell {
     pub(crate) fn reread_after(&mut self, kind: Kind) {
         let (chains, flows): (Vec<u64>, bool) = match kind {
             Kind::WalletDeposit => (self.settings.chains.iter().map(|c| c.chain_id).collect(), true),
-            Kind::WalletSwap | Kind::WalletRevoke => (self.settings.chains.iter().map(|c| c.chain_id).collect(), true),
+            Kind::WalletSwap | Kind::WalletRevoke | Kind::WalletSwapCancel => (self.settings.chains.iter().map(|c| c.chain_id).collect(), true),
             Kind::WalletWrap => (self.settings.chains.iter().map(|c| c.chain_id).collect(), false),
             _ => return,
         };
@@ -448,8 +448,21 @@ impl Shell {
     }
 
 
+    pub(crate) fn home_landed(&mut self) {
+        self.reread_ready();
+        if self.unlocked() && !self.desk.addr.is_empty() && self.desk.ready.seat && !self.desk.ready.chained {
+            self.desk.net_due = true;
+        }
+        if self.unlocked() && (self.seat_unready() || self.desk.net_due) {
+            self.desk.wizard_due = true;
+        }
+    }
+
     pub(crate) fn reread_ready(&mut self) {
         self.desk.ready = if self.unlocked() { crate::house::first::Ready::read(&self.desk.data, self.desk.seat().store(), &self.desk.addr) } else { crate::house::first::Ready::default() };
+        if self.desk.ready.chained {
+            self.desk.net_due = false;
+        }
     }
 
     pub(crate) fn sync_forget(&mut self) {
@@ -611,7 +624,7 @@ impl Shell {
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
         let chains = crate::house::sync::chains_of(&data, &addr, crate::house::sync::ALL);
         self.desk.sh.chains_are(&chains);
-        for chain in crate::house::sync::chains_of(&data, &addr, crate::house::sync::TRADE) {
+        for chain in chains {
             self.desk.sh.on_mut(chain).book = if self.unlocked() { crate::house::book::load(&data, &addr, chain) } else { None };
         }
     }
@@ -831,10 +844,6 @@ impl Shell {
                 self.load_bo();
                 self.desk.tr.push(Step::Page, crate::house::mark::FEATURE_P5, crate::house::seam::PAGE_ORDERS.into());
             }
-            Some(Page::Payways) => {
-                self.open_pay();
-                self.desk.tr.push(Step::Page, eravon_payways::mark::FEATURE, crate::house::seam::PAGE_PAYWAYS.into());
-            }
             Some(Page::Cands) => {
                 let tab = self.desk.sh.seller.cands.as_ref().map_or(eravon_cands::table::Side::Judge, |c| c.tab);
                 let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
@@ -878,6 +887,9 @@ impl Shell {
                 self.desk.tr.push(Step::Page, eravon_watch::mark::FEATURE, crate::house::seam::PAGE_ORDERS.into());
             }
             Some(Page::Wallet) => {
+                if seat == Seat::Seller {
+                    self.open_pay();
+                }
                 self.load_wallet();
                 self.desk.tr.push(Step::Page, eravon_wallet::mark::FEATURE, crate::house::seam::PAGE_WALLET.into());
             }
@@ -914,6 +926,21 @@ impl Shell {
         true
     }
 
+    fn born_unplaced(&self) -> bool {
+        self.desk.wizard_up.is_some() && !self.desk.wiz_chain_done
+    }
+
+
+    pub(crate) fn landing_now(&self) -> Result<eravon_vault::onboard::Landing, (&'static str, String)> {
+        let data = if self.desk.data.is_empty() { crate::house::data().unwrap_or_default() } else { self.desk.data.clone() };
+        let was = Some(self.desk.addr.as_str()).filter(|a| !a.is_empty());
+        eravon_cli::home::landing_of(&data, was, self.desk.new_chain, self.desk.new_test)
+    }
+
+    pub(crate) fn land_before_birth(&mut self) {
+        self.desk.new_landing = self.landing_now().ok();
+    }
+
     pub(crate) fn key_born(&mut self, row: &crate::identity::Row) {
         use crate::house::action::Action as Step;
         let data = if self.desk.data.is_empty() { crate::house::data().unwrap_or_default() } else { self.desk.data.clone() };
@@ -922,10 +949,21 @@ impl Shell {
         }
         let here = eravon_vault::vault::role_of(self.desk.seat().store());
         let Some(me) = row.address(here).or_else(|| row.seats().into_iter().find_map(|r| row.address(r))).map(|a| a.hex()) else { return };
-        let test = std::mem::take(&mut self.desk.new_test);
-        let asked = self.desk.new_chain.take();
-        let custom = asked.and_then(|c| self.settings.chain(c).filter(|_| eravon_literals::constants::network_of(c).is_none()).cloned()).map(|c| (c.clone(), eravon_vault::chains::record(&self.settings, c.chain_id).map(|r| r.measured).unwrap_or_default()));
-        let landing = eravon_vault::onboard::Landing { ground: eravon_vault::chains::Ground::of(asked.filter(|_| custom.is_none())), testing: test, custom, defaults: self.desk.wizard_up.is_none() };
+        if self.born_unplaced() {
+            self.desk.new_landing = None;
+            match crate::house::first::land_unplaced(&data, &me, self.desk.now()) {
+                Ok(()) => self.desk.tr.push(Step::Seat, eravon_vault::mark::FEATURE, "添钥出生 · 网络未选,不落链".into()),
+                Err(s) => {
+                    self.desk.tr.push(Step::Seat, eravon_vault::mark::FEATURE, format!("添钥出生没成 · {}", s.name));
+                    self.desk.sh.toast(Toast { tone: Tone::Bad, head: s.detail.clone(), next: String::new(), detail: Some(s.name.clone()) });
+                }
+            }
+            return;
+        }
+        let landing = self.desk.new_landing.take().unwrap_or(eravon_vault::onboard::Landing { ground: eravon_vault::chains::Ground::Factory, testing: false, custom: None, defaults: true });
+        let landing = eravon_vault::onboard::Landing { defaults: self.desk.wizard_up.is_none(), ..landing };
+        self.desk.new_chain = None;
+        self.desk.new_test = None;
         let born = crate::house::first::land_key(&data, &me, landing, self.desk.now());
         match born {
             Ok(n) => {
@@ -983,14 +1021,13 @@ impl Shell {
         }
         let _ = self.desk.session.opened();
         let data = self.desk.data.clone();
+        crate::notifier::clear_stale(std::path::Path::new(&data));
         self.desk.sh.adopt(&data);
         self.moved();
         self.take_addr();
         self.desk.sh.last_input = wall_now();
         let seat = self.desk.seat();
-        if self.seat_unready() {
-            self.desk.wizard_due = true;
-        }
+        self.home_landed();
         self.load_books();
         self.refresh_for(crate::house::refresh::Cause::Unlock, None);
         self.reshow();
@@ -1025,11 +1062,45 @@ impl Shell {
         if stash.cands.is_some() && self.desk.sh.seller.page() == Some(Page::Cands) {
             self.go_page_now(Some(Page::Cands));
         }
+        self.post_listen();
+        if let Some(at) = crate::house::post::page::unlocked() {
+            self.desk.post.lock = Some((at, crate::house::post::clock(self.desk.clock)));
+        }
         self.desk.flush();
+    }
+
+    pub(crate) fn post_listen(&mut self) {
+        if self.desk.one_act || self.desk.post_listener.is_some() || crate::house::post::ops::set_of(&self.desk.data).is_none() {
+            return;
+        }
+        let Ok(fork) = self.desk.session.fork() else { return };
+        let fixed = self.desk.clock;
+        self.desk.post_listener = crate::house::post::listen::Listener::start(fork, self.desk.data.clone(), std::sync::Arc::new(move || crate::house::post::clock(fixed)));
+    }
+
+    pub(crate) fn post_tick(&mut self, open: bool) {
+        let g = crate::house::post::listen::generation();
+        if !open || self.desk.one_act || self.desk.post_listener.is_none() || self.desk.post.inbox_gen == Some(g) || self.house_in_flight(Kind::Post) {
+            return;
+        }
+        let before = self.desk.post.inbox.as_ref().and_then(|r| r.as_ref().ok()).map(|(n, _)| *n);
+        self.desk.post.inbox_gen = Some(g);
+        self.desk.post.inbox_before = before;
+        let _ = crate::house::exec::run(self, &crate::house::act::Act::of(crate::house::action::Action::MsgInbox));
+        crate::house::post::page::after_write(self);
+    }
+
+    pub(crate) fn post_unlisten(&mut self) {
+        if let Some(mut l) = self.desk.post_listener.take() {
+            l.stop();
+        }
     }
 
     pub(crate) fn lock_house(&mut self) {
         use crate::house::action::Action as Step;
+        self.post_unlisten();
+        crate::house::post::page::locked(crate::house::post::clock(self.desk.clock));
+        self.desk.post = crate::house::post::page::Page::default();
         self.desk.session.lock();
         self.moved();
         self.desk.sh.lock_reads();
@@ -1192,7 +1263,7 @@ impl Shell {
     }
 
     pub fn house_tick(&mut self) {
-        if self.desk.data.is_empty() {
+        if self.desk.data.is_empty() || self.swapping {
             return;
         }
         let now = self.desk.pace_now();
@@ -1202,6 +1273,7 @@ impl Shell {
             self.take_url(&u);
         }
         let open = self.unlocked();
+        self.post_tick(open);
         if open && !self.covered() && !self.house_in_flight(Kind::Sync) && crate::house::refresh::due(self.desk.sh.refresh_at, self.desk.pace_now(), self.desk.sh.refresh_every) {
             self.refresh_for(crate::house::refresh::Cause::Period, None);
         }

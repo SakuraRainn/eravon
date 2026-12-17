@@ -26,6 +26,7 @@ pub enum Feature {
     K5,
     K6,
     K7,
+    M1,
     P1,
     P2,
     P3,
@@ -62,7 +63,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 53] = [Feature::A1, Feature::A2, Feature::A3, Feature::A4, Feature::A5, Feature::F2, Feature::H0, Feature::H1, Feature::H2, Feature::H3, Feature::H4, Feature::H5, Feature::H6, Feature::K1, Feature::K2, Feature::K3, Feature::K4, Feature::K5, Feature::K6, Feature::K7, Feature::P1, Feature::P2, Feature::P3, Feature::P4, Feature::P5, Feature::P6, Feature::P7, Feature::P8, Feature::P9, Feature::R1, Feature::R2, Feature::S1, Feature::S10, Feature::S2, Feature::S3, Feature::S4, Feature::S5, Feature::S6, Feature::S7, Feature::S8, Feature::S9, Feature::V1, Feature::V2, Feature::V3, Feature::W1, Feature::W2, Feature::W3, Feature::W4, Feature::W5, Feature::W6, Feature::W7, Feature::W8, Feature::W9];
+    pub const ALL: [Feature; 54] = [Feature::A1, Feature::A2, Feature::A3, Feature::A4, Feature::A5, Feature::F2, Feature::H0, Feature::H1, Feature::H2, Feature::H3, Feature::H4, Feature::H5, Feature::H6, Feature::K1, Feature::K2, Feature::K3, Feature::K4, Feature::K5, Feature::K6, Feature::K7, Feature::M1, Feature::P1, Feature::P2, Feature::P3, Feature::P4, Feature::P5, Feature::P6, Feature::P7, Feature::P8, Feature::P9, Feature::R1, Feature::R2, Feature::S1, Feature::S10, Feature::S2, Feature::S3, Feature::S4, Feature::S5, Feature::S6, Feature::S7, Feature::S8, Feature::S9, Feature::V1, Feature::V2, Feature::V3, Feature::W1, Feature::W2, Feature::W3, Feature::W4, Feature::W5, Feature::W6, Feature::W7, Feature::W8, Feature::W9];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -79,6 +80,7 @@ impl Feature {
             Feature::H4 => "H4",
             Feature::H5 => "H5",
             Feature::H6 => "H6",
+            Feature::M1 => "M1",
             Feature::K1 => "K1",
             Feature::K2 => "K2",
             Feature::K3 => "K3",

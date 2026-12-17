@@ -39,7 +39,7 @@ pub fn check(
     let (rows, _) = eravon_chain::read::logs_asked(
         w.t,
         w.table,
-        &eravon_chain::read::LogAsk::instance(&o.instance, from.max(eravon_chain::read::instance_from(o.opened)), eravon_chain::seam::Upto::Latest),
+        &eravon_chain::read::LogAsk::instance(&o.instance, from.max(eravon_chain::read::instance_from(w.table, o.opened)), eravon_chain::seam::Upto::Latest),
     )
     .map_err(|e| why(e.name(), e.detail()))?;
     let mut closed: Option<(String, U256)> = None;

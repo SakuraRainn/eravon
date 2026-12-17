@@ -402,7 +402,7 @@ pub fn wire_on(r: &Reach, data: &str, addr: &str, chain: u64) -> R<Option<Wire>>
             if nodes.is_empty() {
                 return Ok(None);
             }
-            (eravon_chain::endpoints::Table::new(chain, nodes)?.with_facts(facts), crate::home::Source::Identity)
+            (eravon_chain::endpoints::Table::new(chain, nodes)?.with_facts(facts).with_indexes(eravon_vault::store::indexes(data, addr)), crate::home::Source::Identity)
         }
     };
     let t = crate::home::transport(r.roots.as_deref(), r.proxy.as_deref(), source == crate::home::Source::Identity)?;
@@ -815,11 +815,6 @@ fn add_new(i: &In<'_>, writer: &str) -> R<(String, String, Vec<Left>)> {
             Ok(()) => {}
         }
     }
-    let home = eravon_vault::store::home_settings(i.data, i.old).map_err(|e| Fault::State(e.detail()))?;
-    if home.as_ref().is_some_and(|h| h.testing) {
-        let chain = home.as_ref().map(eravon_vault::store::chain_of).unwrap_or(k7::NETWORK_SEPOLIA.chain_id);
-        eravon_vault::onboard::found_row(i.data, &new, eravon_vault::chains::Ground::On(chain), true, None).map_err(|e| Fault::State(e.detail()))?;
-    }
     eravon_vault::onboard::new_defaults(i.data, &new).map_err(|e| Fault::State(e.detail()))?;
     Ok((new, phrase, left))
 }
@@ -834,6 +829,7 @@ fn carry_nodes(data: &str, old: &str, new: &str, own: bool) -> R<()> {
     eravon_vault::store::change_home(data, new, |h| {
         eravon_vault::chains::copy_from(h, &from);
         h.rest_on = from.rest_on;
+        h.testing = from.testing;
     })
     .map_err(|e| Fault::State(e.detail()))
 }

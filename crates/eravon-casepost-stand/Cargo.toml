@@ -1,0 +1,17 @@
+[package]
+name = "eravon-casepost-stand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A local relay and file server for case post, and a judge actor that sets up, pulls, fetches and answers receipts, for tests on this machine"
+
+[dependencies]
+eravon = { path = "../eravon" }
+eravon-casepost = { path = "../eravon-casepost" }
+eravon-net = { path = "../eravon-net" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[[bin]]
+name = "casepost-stand"
+path = "src/main.rs"

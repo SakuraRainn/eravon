@@ -39,7 +39,7 @@ impl Wire {
         if nodes.is_empty() {
             return Err(Absent::Unreachable("尚未配置节点".into()));
         }
-        let table = Table::new(chain, nodes).map_err(|e| Absent::Unreachable(e.name().to_string()))?.with_facts(facts).with_kin(eravon_vault::store::kin(data, addr));
+        let table = Table::new(chain, nodes).map_err(|e| Absent::Unreachable(e.name().to_string()))?.with_facts(facts).with_kin(eravon_vault::store::kin(data, addr)).with_indexes(eravon_vault::store::indexes(data, addr));
         let t = Auto::web_roots().map_err(|e| Absent::Unreachable(e.name().to_string()))?;
         Ok(Wire { t, table, registries, now })
     }

@@ -69,7 +69,7 @@ pub fn order<C>(mut chains: Vec<C>, rank: impl Fn(&C) -> u8) -> Vec<C> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gas {
     Held(u128),
-    Failed(String),
+    Failed(crate::lang::Words),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -139,7 +139,7 @@ pub fn read_gas(chains: Vec<(u64, Vec<String>)>, who: crate::key::Address, turn:
         .into_iter()
         .map(|(c, nodes)| eravon_chain::endpoints::Each::new(c, nodes.iter().filter_map(|u| crate::chainx::typed(&format!("{c}={u}")).ok()).collect(), Some(eravon_chain::patience::within(6))))
         .collect();
-    let got = eravon_chain::endpoints::each_chain(each, move |chain, eps: Vec<crate::chainx::Endpoint>| crate::chainx::balance(&eps, chain, &who).map(|(wei, _)| wei).map_err(|f| f.human().to_string()), |chain, got| {
+    let got = eravon_chain::endpoints::each_chain(each, move |chain, eps: Vec<crate::chainx::Endpoint>| crate::chainx::balance(&eps, chain, &who).map(|(wei, _)| wei).map_err(|f| crate::lang::both_of(|| f.human().to_string())), |chain, got| {
         done += 1;
         crate::task::count(Kind::ChainGas, done, total);
         crate::task::land_part(Done::ChainGas { who, chain, gas: gas_of(got), turn });
@@ -147,10 +147,10 @@ pub fn read_gas(chains: Vec<(u64, Vec<String>)>, who: crate::key::Address, turn:
     Done::ChainsGas { who, each: got.iter().map(|(c, g)| (*c, gas_of(g))).collect(), turn }
 }
 
-fn gas_of(got: &eravon_chain::endpoints::Got<u128, String>) -> Gas {
+fn gas_of(got: &eravon_chain::endpoints::Got<u128, crate::lang::Words>) -> Gas {
     match got {
         eravon_chain::endpoints::Got::Read(w) => Gas::Held(*w),
         eravon_chain::endpoints::Got::Failed(why) => Gas::Failed(why.clone()),
-        eravon_chain::endpoints::Got::Late | eravon_chain::endpoints::Got::Lost => Gas::Failed(crate::lang::t(crate::lang::Key::TokScanUnanswered).to_string()),
+        eravon_chain::endpoints::Got::Late | eravon_chain::endpoints::Got::Lost => Gas::Failed(crate::lang::both_of(|| crate::lang::t(crate::lang::Key::TokScanUnanswered))),
     }
 }

@@ -8,6 +8,7 @@ class EravonApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        DebugStations.apply(this)
         host = Host(this)
     }
 }

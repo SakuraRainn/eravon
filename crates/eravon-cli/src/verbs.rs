@@ -74,7 +74,7 @@ pub fn run(a: &Args) -> Answer {
     if unkept.is_empty() {
         return answer;
     }
-    let line = out::pick(format!("这台机器没留下这一趟读到的:{}", unkept.join(";")), format!("This machine kept none of: {}", unkept.join("; ")));
+    let line = out::pick(format!("本机未保存本次读取的内容:{}", unkept.join(";")), format!("This machine kept none of: {}", unkept.join("; ")));
     let told = match &answer.told {
         Some(t) => format!("{t}\n{line}"),
         None => line,

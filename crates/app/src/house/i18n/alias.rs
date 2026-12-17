@@ -1,6 +1,6 @@
 use crate::lang::Key;
 
-pub const ALIAS: [(&str, Key); 510] = [
+pub const ALIAS: [(&str, Key); 511] = [
     ("err.E_ACT_JUDGE_PARTY", Key::PlParty),
     ("err.E_ACT_JUDGE_PARTY.next", Key::ErrEACTJUDGEPAUSEDNext),
     ("cands.add", Key::ReadNetAdd),
@@ -39,7 +39,7 @@ pub const ALIAS: [(&str, Key); 510] = [
     ("set.back", Key::ModeBack),
     ("set.zkOffNote", Key::SetZkNotLinked),
     ("set.restore", Key::GateFromKeyFile),
-    ("set.payways", Key::NavPayways),
+    ("set.payways", Key::WlDepositReceive),
     ("set.zkAbsent.E_ZK_NOT_CONNECTED", Key::SetZkNotLinked),
     ("set.version", Key::Version),
     ("set.filePasscode", Key::GateFilePass),
@@ -49,7 +49,7 @@ pub const ALIAS: [(&str, Key); 510] = [
     ("set.grpDataDir", Key::SetHomeOfSeat),
     ("gate.backupPass", Key::BackupPasswordPlain),
     ("set.sec.network", Key::SetNetwork),
-    ("set.sec.notify", Key::NavAlerts),
+    ("set.sec.notify", Key::SetSecMessages),
     ("set.sec.company", Key::SetCompanyMode),
     ("set.coMode", Key::SetCompanyMode),
     ("set.coNone", Key::SetNone),
@@ -180,6 +180,7 @@ pub const ALIAS: [(&str, Key); 510] = [
     ("orders.tabDispute", Key::BoTabDispute),
     ("orders.tabRecord", Key::CandsTabRecords),
     ("orders.tabFee", Key::BoTabFee),
+    ("orders.tabMessages", Key::BoTabMessages),
     ("orders.kvState", Key::SetZkState),
     ("orders.kvDeadline", Key::OrdersColDeadline),
     ("orders.kvGoods", Key::PlTitle),

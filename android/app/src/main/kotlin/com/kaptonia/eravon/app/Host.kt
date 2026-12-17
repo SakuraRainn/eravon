@@ -45,6 +45,7 @@ fun snapOf(face: String): String? = when (face) {
     "home", "alerts" -> "home"
     "orders", "order" -> "orders"
     "paylink", "wallet", "queue", "export", "addrbook", "settings" -> face
+    "chat", "messages" -> "post"
     else -> null
 }
 
@@ -234,6 +235,7 @@ class Host(private val app: Context) : Listener {
                 "queue" -> ui.queue = page
                 "export" -> ui.exports = page
                 "addrbook" -> ui.addrbook = page
+                "post" -> ui.post = page
                 "settings" -> ui.settings = page
             }
             val said = ui.settings?.optJSONObject("shown")?.optJSONObject("said")
@@ -386,6 +388,8 @@ class Host(private val app: Context) : Listener {
     }
 
     override fun notify(id: String, title: String, body: String): String? = Watch.post(app, id, title, body)
+
+    override fun installPackage(path: String): String? = Install.hand(app, path)
 
     override fun openExternal(url: String): String? {
         return try {

@@ -93,7 +93,7 @@ fn by_house(a: &Asked, step: crate::house::act::Act) -> R<Out> {
         eravon_chain::transport::set_way(eravon_chain::transport::choice_of(p)?);
     }
     if crate::house::shell::Seat::of_store(a.seat) != sh.desk.seat() {
-        sh.settings.role = eravon_vault::vault::role_of(a.seat);
+        seat_here(&mut sh, a)?;
         sh.take_addr();
         crate::house::drive::settle(&mut sh, HEADLESS_MS);
     }
@@ -103,16 +103,41 @@ fn by_house(a: &Asked, step: crate::house::act::Act) -> R<Out> {
     if !a.who.eq_ignore_ascii_case(&sh.desk.addr) {
         return Err(Cf::Down { layer: "desk", token: "E_DOOR_OTHER_KEY".into(), why: a.who.clone() });
     }
-    let kinds = wait_kinds(&sh, &step);
+    let reads = reads_the_chain(step.step);
+    let mut kinds = wait_kinds(&sh, &step);
+    if reads {
+        landed(&mut sh, &[crate::task::Kind::Sync]);
+    }
     if let Some(page) = step.step.opens() {
         if let Err(why) = crate::house::drive::house_said(&mut sh, page_said(page)) {
             return Err(crate::cli_local::step_refused(&why));
         }
         landed(&mut sh, &kinds);
     }
+    let page = kinds.first().copied();
     let got = Applied::House(crate::house::drive::house_said(&mut sh, step));
+    if reads {
+        kinds.push(crate::task::Kind::Sync);
+    }
+    let read_after = reads && sh.house_in_flight(crate::task::Kind::Sync);
     landed(&mut sh, &kinds);
+    if let (true, Some(k)) = (read_after, page) {
+        sh.reenter_read(k);
+        landed(&mut sh, &kinds);
+    }
     crate::cli_local::answer(&sh, a, &got)
+}
+
+fn seat_here(sh: &mut Shell, a: &Asked) -> R<()> {
+    let dir = eravon_vault::store::home_at(&a.data, &a.who).map_err(crate::house::store_fault).map_err(down)?.ok_or_else(|| down(crate::fault::Fault::known(crate::fault::Known::NoHome, a.who.clone())))?;
+    crate::action::chain::open_here(sh, &dir.display().to_string()).map_err(down)?;
+    sh.settings.role = eravon_vault::vault::role_of(a.seat);
+    Ok(())
+}
+
+fn reads_the_chain(step: crate::house::action::Action) -> bool {
+    use crate::house::action::Action as S;
+    matches!(step, S::WlReload | S::HomeRefresh | S::FlowList)
 }
 
 fn by_data(a: &Asked) -> R<Out> {
@@ -220,17 +245,25 @@ fn unopened(shell: &Shell, step: &crate::house::act::Act) -> Option<&'static str
     })
 }
 
+fn first_read_owed(shell: &Shell) -> bool {
+    shell.house_in_flight(crate::task::Kind::Sync) && shell.desk.sh.on.iter().any(|o| shell.desk.sh.table_on(o.chain) == crate::house::shell::Table::Unread)
+}
+
 fn house_at_desk(shell: &mut Shell, answer: &std::sync::mpsc::Sender<eravon_cli::door::Reply>, a: Asked, step: crate::house::act::Act) {
     if let Some(f) = other_seat(shell, &a) {
         shell.door_send(answer, body(Err(f)));
         return;
     }
-    let mut kinds = wait_kinds(shell, &step).into_iter();
-    let kind = kinds.next();
-    let also: Vec<crate::task::Kind> = kinds.collect();
-    let (now, then) = match unopened(shell, &step) {
-        Some(page) => (page_said(page), Some(step)),
-        None => (step, None),
+    let (kind, also, plan) = door_plan(wait_kinds(shell, &step), unopened(shell, &step), first_read_owed(shell));
+    let (now, then) = match plan {
+        Plan::Hold => {
+            if let Some(k) = kind {
+                shell.desk.door_local = Some(crate::house::desk::DoorLocal { answer: answer.clone(), asked: a, kind: k, also, then: Some(step), until: std::time::Instant::now() + PAGE_WITHIN });
+            }
+            return;
+        }
+        Plan::PageFirst(page) => (page_said(page), Some(step)),
+        Plan::Now => (step, None),
     };
     let said = crate::house::drive::house_said(shell, now);
     match (kind, said) {
@@ -243,9 +276,35 @@ fn house_at_desk(shell: &mut Shell, answer: &std::sync::mpsc::Sender<eravon_cli:
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plan {
+    Hold,
+    PageFirst(&'static str),
+    Now,
+}
+
+fn door_plan(kinds: Vec<crate::task::Kind>, unopened: Option<&'static str>, first_owed: bool) -> (Option<crate::task::Kind>, Vec<crate::task::Kind>, Plan) {
+    let mut kinds = kinds.into_iter();
+    let kind = kinds.next();
+    let mut also: Vec<crate::task::Kind> = kinds.collect();
+    if first_owed {
+        also.push(crate::task::Kind::Sync);
+    }
+    let plan = match (unopened, kind) {
+        (Some(page), _) => Plan::PageFirst(page),
+        (None, Some(_)) if first_owed => Plan::Hold,
+        (None, _) => Plan::Now,
+    };
+    (kind, also, plan)
+}
+
+fn door_held(kind: crate::task::Kind, also: &[crate::task::Kind], flying: impl Fn(crate::task::Kind) -> bool) -> bool {
+    flying(kind) || also.iter().any(|k| flying(*k))
+}
+
 pub fn door_turn(shell: &mut Shell) {
     let Some(mut d) = shell.desk.door_local.take() else { return };
-    if shell.house_in_flight(d.kind) || d.also.iter().any(|k| shell.house_in_flight(*k)) {
+    if door_held(d.kind, &d.also, |k| shell.house_in_flight(k)) {
         shell.desk.door_local = Some(d);
         return;
     }
@@ -290,5 +349,45 @@ pub(crate) fn run(shell: &mut Shell, req: eravon_cli::door::Request, answer: std
             None => shell.door_send(&answer, refused(&Fault::known(Known::OutcomeLost, Kind::Door.as_str().to_string()))),
         },
         crate::task::Spawned::InFlight => shell.door_send(&answer, refused(&Fault::known(Known::InFlight, Kind::Door.as_str().to_string()))),
+    }
+}
+
+#[cfg(test)]
+mod door_first_read_tests {
+    use super::{door_held, door_plan, Plan};
+    use crate::task::Kind;
+
+    #[test]
+    fn a_request_asked_through_the_door_before_the_first_read_lands_waits_for_it_on_both_ways() {
+        let (kind, also, plan) = door_plan(vec![Kind::Wallet], None, true);
+        assert_eq!((kind, plan), (Some(Kind::Wallet), Plan::Hold), "done at once: victim: an agent asking through a desktop just opened that is told the chain is not read yet and has nothing to refresh");
+        assert!(also.contains(&Kind::Sync));
+        assert!(door_held(Kind::Wallet, &also, |k| k == Kind::Sync), "held while the first read flies");
+        assert!(!door_held(Kind::Wallet, &also, |_| false), "done once it lands");
+
+        let (kind, also, plan) = door_plan(vec![Kind::Wallet], Some("wallet"), true);
+        assert_eq!((kind, plan), (Some(Kind::Wallet), Plan::PageFirst("wallet")), "a page to open first is opened first");
+        assert!(also.contains(&Kind::Sync), "the step after the page also waits for the first read");
+        assert!(door_held(Kind::Wallet, &also, |k| k == Kind::Sync));
+
+        let (_, also, plan) = door_plan(vec![Kind::Wallet], None, false);
+        assert_eq!(plan, Plan::Now, "with the first read landed the step runs at once");
+        assert!(!also.contains(&Kind::Sync));
+        assert_eq!(door_plan(Vec::new(), None, true).2, Plan::Now, "a step that waits on no read answers at once");
+    }
+}
+
+#[cfg(test)]
+mod door_contract_tests {
+    #[test]
+    fn a_named_revert_crosses_the_door_with_the_same_contract_error_member() {
+        let h = eravon::cryptox::keccak256(b"WindowClosed()");
+        let node = eravon_chain::fault::node_refusal(&format!("{{\"code\":3,\"message\":\"execution reverted\",\"data\":\"{}\"}}", eravon::hexfmt::encode(&h[..4])));
+        let f = crate::fault::Fault::known(crate::fault::Known::ChainExecution, node.detail());
+        let direct = eravon_cli::answer::refuse(&crate::cli_local::refused(&f));
+        let eravon_cli::door::Reply::Answered { body } = super::body(Err(crate::cli_local::refused(&f))) else { panic!("a verb's refusal crosses the door as its answer") };
+        let through = eravon_cli::deskwire::answered(body);
+        assert_eq!(through.value.member("contractError").and_then(|v| v.as_str()), Some("WindowClosed"), "victim: an agent working through the desktop that is told less than one run directly");
+        assert!(String::from_utf8_lossy(&eravon_literals::json::write(&direct)).contains("\"contractError\":\"WindowClosed\""), "run directly the member is the same");
     }
 }

@@ -13,7 +13,8 @@ pub fn gas_on(data: &str, me: &str, chain: u64) -> Result<(String, String, usize
 impl Settings {
     pub fn read_gas(&mut self, data: &str) {
         self.gas_chains = self.chains.iter().map(|c| (*c, gas_on(data, &self.me, *c))).collect();
-        self.gas = self.gas_chains.first().map(|(_, g)| g.clone()).or_else(|| Some(gas_of(data, &self.me)));
+        let home = eravon_vault::store::home_settings(data, &self.me).ok().flatten().map(|h| eravon_vault::chains::home_chain(&h));
+        self.gas = self.gas_chains.iter().find(|(c, _)| Some(*c) == home).map(|(_, g)| g.clone()).or_else(|| Some(gas_of(data, &self.me)));
     }
 
     pub fn drop_reads(&mut self) {

@@ -6,6 +6,7 @@ pub mod cctp;
 pub mod chain;
 pub mod company;
 pub mod consent;
+pub mod cow;
 pub mod event;
 pub mod fault;
 pub mod gate;

@@ -26,6 +26,7 @@ pub enum Kind {
     Unread,
     Identity,
     Claim,
+    Overdue,
 }
 
 impl Kind {
@@ -48,6 +49,7 @@ impl Kind {
             Kind::Unread => "unread",
             Kind::Identity => "identity",
             Kind::Claim => "claim",
+            Kind::Overdue => "overdue",
         }
     }
 
@@ -127,17 +129,25 @@ pub fn note_on(chain: u64, kind: Kind, subject: &str, instance: &str, say: Strin
     Note { kind, chain, key: key(kind, if instance.is_empty() { subject } else { instance }, deadline, chain), subject: subject.to_string(), instance: instance.to_string(), say, deadline, items: Vec::new(), act: true, ring_at, flow: String::new() }
 }
 
-pub fn claim_key(flow: &str) -> String {
-    key(Kind::Claim, flow, 0, 0)
+pub fn claim_key(flow: &str, step: &str) -> String {
+    if step == eravon_literals::constants::FLOW_STEP_CLAIM {
+        key(Kind::Claim, flow, 0, 0)
+    } else {
+        format!("{}-{}-{}-0", Kind::Claim.word(), flow.to_ascii_lowercase(), step.to_ascii_lowercase())
+    }
 }
 
-pub fn claims(flows: &[eravon_store::settings::Flow], head: impl Fn(&eravon_store::settings::Flow) -> String) -> Vec<Note> {
-    flows
-        .iter()
-        .filter(|f| eravon_store::settings::FlowClaim::claim_due(*f))
-        .map(|f| {
-            let h = head(f);
-            Note { ring_at: Some(0), flow: f.id.clone(), ..note_on(0, Kind::Claim, &f.id, "", fill1(Key::NoteClaim, &h), 0) }
+pub struct Due {
+    pub flow: String,
+    pub step: String,
+    pub say: String,
+}
+
+pub fn claims(due: Vec<Due>) -> Vec<Note> {
+    due.into_iter()
+        .map(|d| {
+            let k = claim_key(&d.flow, &d.step);
+            Note { ring_at: Some(0), flow: d.flow.clone(), key: k, ..note_on(0, Kind::Claim, &d.flow, "", d.say, 0) }
         })
         .collect()
 }
@@ -153,6 +163,7 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
             Some(Word::AwaitDelivery) => out.push(note(Kind::Deliver, &name, &r.instance, fill2(Key::HomeNoteDeliver, &name, &day(r.deadline)), r.deadline)),
             Some(Word::Disputed) => disputed(&mut out, &name, r),
             Some(Word::AwaitRedraw) => out.push(note(Kind::Redraw, &name, &r.instance, fill2(Key::HomeNoteRedraw, &name, &day(r.deadline)), r.deadline).waiting()),
+            Some(w @ (Word::DeliveryOverdue | Word::ConfirmPassed | Word::JudgeOverdue)) => out.push(overdue(r.chain_id, w, &name, &r.instance, r.deadline)),
             _ => {}
         }
         if let Some(o) = eravon_orders::detail::order_of(data, me, r) {
@@ -180,6 +191,15 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
         out.push(note_on(0, Kind::Link, &g.id, "", say, g.expiry));
     }
     Ok(out)
+}
+
+pub fn overdue(chain: u64, w: Word, name: &str, instance: &str, deadline: u64) -> Note {
+    let key = match w {
+        Word::DeliveryOverdue => Key::HomeNoteDeliveryOverdue,
+        Word::ConfirmPassed => Key::HomeNoteConfirmPassed,
+        _ => Key::NoteJudgeOverdue,
+    };
+    Note { ring_at: None, ..note_on(chain, Kind::Overdue, name, instance, fill1(key, name), deadline) }
 }
 
 fn disputed(out: &mut Vec<Note>, name: &str, r: &table::Row) {
@@ -320,6 +340,18 @@ mod tests {
         let shown = listed(all);
         assert_eq!(shown.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Deliver, Kind::Unread], "victim: a seat shown notices for what the other side or the judge must do");
         assert_eq!(badge(&shown, &[]), 2, "the count is what is listed");
+    }
+
+    #[test]
+    fn an_overdue_note_is_its_own_kind_and_rings_nothing() {
+        let i = format!("0x{}", "aa".repeat(20));
+        let late = overdue(1, Word::DeliveryOverdue, "1", &i, 10);
+        let deliver = note_on(1, Kind::Deliver, "1", &i, String::new(), 10);
+        assert_ne!(late.key, deliver.key, "victim: a seller who once marked the delivery note handled and never sees the overdue one");
+        assert!(late.act && late.ring_at.is_none() && !rings(&late, 11), "the list says it; no system reminder past the deadline");
+        for w in [Word::DeliveryOverdue, Word::ConfirmPassed, Word::JudgeOverdue] {
+            assert!(overdue(1, w, "lamp", &i, 10).say.contains("lamp"), "{w:?}");
+        }
     }
 
     #[test]

@@ -74,6 +74,8 @@ kinds!(
         Flows,
         UpdateCheck,
         UpdateFetch,
+        Post,
+        Migrate,
     ]
     [
         GoodsSave = Goods: PeSave | PeAsk => "goods-save",
@@ -149,6 +151,7 @@ kinds!(
         WalletSwap = Wallet: WlSwap => "wallet-swap",
         WalletWrap = Wallet: WlWrap | WlUnwrap => "wallet-wrap",
         WalletRevoke = Wallet: WlRevoke => "wallet-revoke",
+        WalletSwapCancel = Wallet: WlSwapCancel => "wallet-swap-cancel",
         SettingsGas = Settings: SetGas => "settings-gas",
         SettingsCompanyCheck = Settings: SetCompanyCheck => "settings-company-check",
         SettingsCompany = Settings: SetCompany => "settings-company",
@@ -182,7 +185,8 @@ impl Kind {
             | Kind::ChainGas
             | Kind::Flows
             | Kind::UpdateCheck
-            | Kind::UpdateFetch => false,
+            | Kind::UpdateFetch | Kind::Post => false,
+            Kind::Migrate => true,
             k => k.page_of().waited_at_quit(),
         }
     }
@@ -192,14 +196,18 @@ impl Kind {
             Kind::Keystore | Kind::Goods | Kind::Cands | Kind::Orders | Kind::PayLink | Kind::Bo | Kind::Wallet | Kind::Settings | Kind::Door | Kind::Seat | Kind::Keep | Kind::ChainCheck => true,
             Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead => true,
             Kind::SelfCheck | Kind::Archive | Kind::Vault | Kind::Backup | Kind::Sync | Kind::Home | Kind::Remind | Kind::History | Kind::BHome | Kind::Export | Kind::First | Kind::Path | Kind::CliPath => false,
-            Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal | Kind::Addrbook | Kind::ChainGas | Kind::Flows | Kind::UpdateCheck | Kind::UpdateFetch => false,
+            Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal | Kind::Addrbook | Kind::ChainGas | Kind::Flows | Kind::UpdateCheck | Kind::UpdateFetch | Kind::Post | Kind::Migrate => false,
             k => k.page_of().writes_local(),
         }
     }
 
+    pub fn reads_logs_by_index(self) -> bool {
+        !matches!(self, Kind::UpdateCheck | Kind::UpdateFetch)
+    }
+
     pub fn follows_source(self) -> bool {
         match self {
-            Kind::SelfCheck | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::First | Kind::Door | Kind::Seat | Kind::Keep | Kind::ChainCheck | Kind::ChainGas | Kind::Flows | Kind::UpdateCheck | Kind::UpdateFetch => false,
+            Kind::SelfCheck | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::First | Kind::Door | Kind::Seat | Kind::Keep | Kind::ChainCheck | Kind::ChainGas | Kind::Flows | Kind::UpdateCheck | Kind::UpdateFetch | Kind::Post | Kind::Migrate => false,
             Kind::Archive | Kind::Sync | Kind::Orders | Kind::Goods | Kind::Cands | Kind::Home | Kind::Remind | Kind::PayLink | Kind::Bo | Kind::History | Kind::BHome | Kind::Wallet | Kind::Settings | Kind::Export => true,
             Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal | Kind::Addrbook => true,
             k => k.page_of().follows_source(),
@@ -246,6 +254,8 @@ impl Kind {
             Kind::Flows => "flows",
             Kind::UpdateCheck => "update-check",
             Kind::UpdateFetch => "update-fetch",
+            Kind::Post => "post",
+            Kind::Migrate => "migrate",
             k => k.act_name().unwrap_or("act"),
         }
     }
@@ -256,7 +266,7 @@ impl Kind {
         match self {
             Kind::Orders | Kind::Goods | Kind::Cands | Kind::Home | Kind::PayLink | Kind::Bo | Kind::History | Kind::BHome | Kind::Wallet | Kind::Settings | Kind::Export | Kind::First | Kind::Door => true,
             Kind::OrdersRead | Kind::CandsRead | Kind::BoRead | Kind::WalletRead | Kind::SettingsRead | Kind::ExportRead | Kind::GoodsRead | Kind::CandsLocal | Kind::Addrbook => true,
-            Kind::Sync | Kind::SelfCheck | Kind::Archive | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Remind | Kind::Seat | Kind::Keep | Kind::ChainCheck | Kind::ChainGas | Kind::Flows | Kind::UpdateCheck | Kind::UpdateFetch => false,
+            Kind::Sync | Kind::SelfCheck | Kind::Archive | Kind::Keystore | Kind::Vault | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Remind | Kind::Seat | Kind::Keep | Kind::ChainCheck | Kind::ChainGas | Kind::Flows | Kind::UpdateCheck | Kind::UpdateFetch | Kind::Post | Kind::Migrate => false,
             k => k.page_of().keeps_reads(),
         }
     }
@@ -347,6 +357,8 @@ impl Kind {
             Kind::Flows => K::DoingFlows,
             Kind::UpdateCheck => K::DoingUpdateCheck,
             Kind::UpdateFetch => K::DoingUpdateFetch,
+            Kind::Post => K::DoingReadHome,
+            Kind::Migrate => K::DoingMigrate,
             Kind::GoodsSave => K::DoingSaveDraft,
             Kind::GoodsPublish | Kind::GoodsPost => K::DoingPublish,
             Kind::GoodsFees => K::DoingResign,
@@ -399,6 +411,7 @@ impl Kind {
             Kind::WalletSwap => K::DoingSwap,
             Kind::WalletWrap => K::DoingWrap,
             Kind::WalletRevoke => K::DoingUnapprove,
+            Kind::WalletSwapCancel => K::DoingUnapprove,
             Kind::SettingsGas => K::DoingReadGas,
             Kind::SettingsCompanyCheck => K::DoingCompanyCheck,
             Kind::SettingsCompany => K::DoingCompany,

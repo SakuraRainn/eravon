@@ -193,7 +193,7 @@ impl Shell {
 
     pub fn here_on(&self, me: &str, chain: u64) -> eravon_vault::chains::Here {
         let Some(f) = &self.flows else { return eravon_vault::chains::Here::default() };
-        let on = |swap: bool| f.mine(me).iter().any(|r| (r.flow.from == chain || r.flow.to == chain) && (r.flow.kind == eravon_literals::constants::FLOW_SWAP) == swap);
+        let on = |swap: bool| f.mine(me).iter().any(|r| (r.flow.from == chain || r.flow.to == chain) && (eravon_literals::constants::FlowKind::of(&r.flow.kind) == Some(eravon_literals::constants::FlowKind::Swap)) == swap);
         eravon_vault::chains::Here {
             flowing: on(false),
             unread: matches!(&f.rows, Some(Err(s)) if s.name == eravon_wallet::flows::E_FLOW_UNREAD),

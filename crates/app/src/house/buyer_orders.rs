@@ -20,6 +20,7 @@ pub enum Tab {
     Dispute,
     Record,
     Fee,
+    Messages,
 }
 
 impl Tab {
@@ -30,11 +31,12 @@ impl Tab {
             Tab::Dispute => "dispute",
             Tab::Record => "record",
             Tab::Fee => "fee",
+            Tab::Messages => "messages",
         }
     }
 
     pub fn of(s: &str) -> Option<Tab> {
-        [Tab::Overview, Tab::Delivery, Tab::Dispute, Tab::Record, Tab::Fee].into_iter().find(|t| t.word() == s)
+        [Tab::Overview, Tab::Delivery, Tab::Dispute, Tab::Record, Tab::Fee, Tab::Messages].into_iter().find(|t| t.word() == s)
     }
 }
 

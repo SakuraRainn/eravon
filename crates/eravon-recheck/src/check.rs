@@ -35,7 +35,7 @@ const L_COMPLETE: &str = "dossier/1 §6 完整性";
 #[derive(Clone, Debug, Default)]
 pub struct Opts {
     pub registries: Vec<String>,
-    pub events_from: u64,
+    pub events_from: Option<u64>,
 }
 
 struct Seen {
@@ -157,7 +157,12 @@ pub fn run<T: Transport>(t: &T, table: &Table, c: &Case, o: &Opts) -> R<Vec<Item
     Ok(items)
 }
 
-fn seen<T: Transport>(t: &T, table: &Table, c: &Case, from: u64) -> R<(Seen, Item)> {
+fn seen<T: Transport>(t: &T, table: &Table, c: &Case, from: Option<u64>) -> R<(Seen, Item)> {
+    let (posted, post) = posted(t, table, c)?;
+    let from = match from {
+        Some(b) => b,
+        None => events_start(t, table, c, post.as_ref().map(|p| p.block)),
+    };
     let evs = read::instance_events(t, table, &c.instance, from)?;
     let opened = evs.iter().find(|e| e.ev.name == "Opened").cloned();
     let generation = generation_of(t, table, c)?;
@@ -167,9 +172,73 @@ fn seen<T: Transport>(t: &T, table: &Table, c: &Case, from: u64) -> R<(Seen, Ite
         s.init = Some(call_of(t, table, c, &e.log.tx, &s.fun(a1::sol::INIT), (e.log.block, e.log.log_index))?);
     }
     s.settle = settle_call(t, table, c, &s.evs)?;
-    let (posted, post) = posted(t, table, c)?;
     s.post = post;
     Ok((s, posted))
+}
+
+pub fn deploy_floor(chain: u64) -> u64 {
+    a3::terms::floor(chain).max(1)
+}
+
+fn floor_under(chain: u64, f: u64) -> u64 {
+    let floor = deploy_floor(chain);
+    if floor <= f { floor } else { 1 }
+}
+
+fn floor_on<T: Transport>(t: &T, table: &Table, chain: u64) -> u64 {
+    let floor = deploy_floor(chain);
+    match a2::read::height(t, table) {
+        Ok((head, _)) if head >= floor => floor,
+        _ => 1,
+    }
+}
+
+pub fn events_start<T: Transport>(t: &T, table: &Table, c: &Case, post: Option<u64>) -> u64 {
+    instance_start(t, table, c.chain_id, &c.instance, post)
+}
+
+pub fn instance_start<T: Transport>(t: &T, table: &Table, chain: u64, instance: &str, post: Option<u64>) -> u64 {
+    match post.and_then(|f| f.checked_sub(1).map(|b| (f, b))) {
+        Some((f, before)) if read::code_at(t, table, instance, Some(before)).is_ok_and(|code| code.is_empty()) => f,
+        Some((f, _)) => floor_under(chain, f),
+        None => floor_on(t, table, chain),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub block: u64,
+    pub said: String,
+}
+
+fn zero_at<T: Transport>(t: &T, table: &Table, token: &str, who: &str, block: u64) -> R<bool> {
+    let data = hex(&a1::call::erc20_balance_of(&a1::order::addr_of("实例", who)?)?);
+    let (out, _) = a2::read::call(t, table, token, &data, &a2::seam::quantity(block))?;
+    let word = a1::order::bytes_of("余额", &out)?;
+    Ok(word.iter().all(|b| *b == 0))
+}
+
+pub fn transfer_start<T: Transport>(t: &T, table: &Table, c: &Case, post: Option<u64>) -> Start {
+    let Some((f, before)) = post.and_then(|f| f.checked_sub(1).map(|b| (f, b))) else {
+        let floor = floor_on(t, table, c.chain_id);
+        let said = if floor > 1 { format!("没有读到发布那一块,自本产品在这条链上最早的部署块 {floor} 读") } else { format!("没有读到发布那一块,自第 {floor} 块读") };
+        return Start { block: floor, said };
+    };
+    let code = read::code_at(t, table, &c.instance, Some(before));
+    let zero = zero_at(t, table, &c.listing.token, &c.instance, before);
+    let block = floor_under(c.chain_id, f);
+    match (code, zero) {
+        (Ok(code), Ok(true)) if code.is_empty() => Start { block: f, said: format!("第 {before} 块实例无代码、清单代币上余额为 0,其前没有带数额的转入") },
+        (Ok(code), Ok(zero)) => {
+            let what = match (code.is_empty(), zero) {
+                (false, true) => "实例已有代码",
+                (true, false) => "实例在清单代币上已有余额",
+                _ => "实例已有代码且在清单代币上已有余额",
+            };
+            Start { block, said: format!("第 {before} 块{what},发布之前可能已有转入,自本产品在这条链上最早的部署块 {block} 读") }
+        }
+        (Err(e), _) | (_, Err(e)) => Start { block, said: format!("第 {before} 块的实例代码与余额未读成({}:{}),自本产品在这条链上最早的部署块 {block} 读", e.name(), e.detail()) },
+    }
 }
 
 fn book_keys(c: &Case, evs: &[Event]) -> Vec<String> {
@@ -187,10 +256,14 @@ fn generation_of<T: Transport>(t: &T, table: &Table, c: &Case) -> R<eravon_liter
     }
 }
 
-pub fn rows_of<T: Transport>(t: &T, table: &Table, c: &Case, more: &[String], from: u64) -> R<Vec<Row>> {
+pub fn rows_of<T: Transport>(t: &T, table: &Table, c: &Case, more: &[String], from: Option<u64>) -> R<Vec<Row>> {
     crate::mark::mark(crate::mark::FEATURE);
     let (s, _) = seen(t, table, c, from)?;
-    let mut txs: Vec<String> = owed(t, table, c, &s)?.into_iter().collect();
+    let o = owed(t, table, c, &s)?;
+    if let Some(e) = o.unread {
+        return Err(e);
+    }
+    let mut txs: Vec<String> = o.txs.into_iter().collect();
     for m in more {
         let m = m.to_ascii_lowercase();
         if !txs.contains(&m) {
@@ -1135,22 +1208,49 @@ fn decision(c: &Case, entry: &crate::dossier::Entry, evs: &[Event]) -> R<Vec<Ite
 }
 
 fn complete<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Item> {
-    let owed = owed(t, table, c, s)?;
+    let o = owed(t, table, c, s)?;
+    let owed = &o.txs;
+    let from = match &o.unread {
+        None => format!("代币 Transfer 自第 {} 块读:{}", o.start.block, o.start.said),
+        Some(e) => format!("代币 Transfer 自第 {} 块读至链头未读完({}:{}),未计;{}", o.start.block, e.name(), e.detail(), o.start.said),
+    };
     let rows: BTreeSet<String> = c.rows.iter().map(|r| r.tx.to_ascii_lowercase()).collect();
     let missing: Vec<&str> = owed.iter().filter(|x| !rows.contains(*x)).map(String::as_str).collect();
     if !missing.is_empty() {
-        return Ok(Item::mismatch(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔里,这 {} 笔不是任何一行的 tx:[{}]", owed.len(), missing.len(), missing.join(", "))));
+        return Ok(Item::mismatch(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔里,这 {} 笔不是任何一行的 tx:[{}];{from}", owed.len(), missing.len(), missing.join(", "))));
+    }
+    if let Some(e) = &o.unread {
+        return Ok(Item::unread(Name::Complete, L_COMPLETE, format!("除代币 Transfer 外链上该成行的 {} 笔都在卷宗行里", owed.len()), format!("代币 Transfer 自第 {} 块读至链头未读完({}:{});{}", o.start.block, e.name(), e.detail(), o.start.said)));
     }
     if matches!(&s.settle, Some(Settle { args: None, .. })) {
-        return Ok(Item::unread(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔都在卷宗行里", owed.len()), "settle 调用未读:两把钥下其余摘要的 Consented 未计".into()));
+        return Ok(Item::unread(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔都在卷宗行里;{from}", owed.len()), "settle 调用未读:两把钥下其余摘要的 Consented 未计".into()));
     }
-    Ok(Item::pass(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔都是卷宗某一行的 tx", owed.len())))
+    Ok(Item::pass(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔都是卷宗某一行的 tx;{from}", owed.len())))
 }
 
-fn owed<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<BTreeSet<String>> {
-    let mut owed: BTreeSet<String> = s.evs.iter().map(|e| e.log.tx.to_ascii_lowercase()).collect();
+pub fn transfers<T: Transport>(t: &T, table: &Table, c: &Case, post: Option<u64>) -> R<(Start, R<Vec<String>>)> {
     let transfer = [Some(hex(&a1::sol::ERC20_TRANSFER_EV.topic0())), None, Some(topic(&c.instance)?)];
-    owed.extend(read::logs_of(t, table, &c.listing.token, &transfer, 2, 0)?.into_iter().map(|l| l.tx.to_ascii_lowercase()));
+    let start = transfer_start(t, table, c, post);
+    let got = read::logs_of(t, table, &c.listing.token, &transfer, 2, start.block).map(|l| l.into_iter().map(|l| l.tx.to_ascii_lowercase()).collect());
+    Ok((start, got))
+}
+
+struct Owed {
+    txs: BTreeSet<String>,
+    start: Start,
+    unread: Option<Fault>,
+}
+
+fn owed<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Owed> {
+    let mut owed: BTreeSet<String> = s.evs.iter().map(|e| e.log.tx.to_ascii_lowercase()).collect();
+    let (start, got) = transfers(t, table, c, s.post.as_ref().map(|p| p.block))?;
+    let unread = match got {
+        Ok(l) => {
+            owed.extend(l);
+            None
+        }
+        Err(e) => Some(e),
+    };
     owed.insert(c.posted.tx.to_ascii_lowercase());
     let buyer = c.receipt.buyer_key.as_str();
     let seller = c.listing.order.seller_key.as_str();
@@ -1181,5 +1281,5 @@ fn owed<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<BTreeSet<St
         let topics = [Some(topic(seller)?), Some(c.listing.terms_hash.to_ascii_lowercase())];
         owed.extend(read::logic_logs(t, table, &c.logic, &keys_of(c), &a1::sol::REVOKED_EV.topic0(), &topics)?.into_iter().filter(|l| l.block <= b).map(|l| l.tx.to_ascii_lowercase()));
     }
-    Ok(owed)
+    Ok(Owed { txs: owed, start, unread })
 }

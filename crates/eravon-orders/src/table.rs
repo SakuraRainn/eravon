@@ -163,6 +163,49 @@ pub fn parties(data: &str, owners: &[String], side: Side) -> Result<Vec<Party>, 
     Ok(out)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalCase {
+    pub chain: u64,
+    pub instance: String,
+    pub case_id: String,
+    pub created: u64,
+    pub party: String,
+}
+
+pub fn local_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<LocalCase>, Why> {
+    let mut out: Vec<LocalCase> = Vec::new();
+    for o in owners {
+        out.extend(locals_on(data, o, side, None)?.into_iter().filter(|l| !l.instance.is_empty() && !l.case_id.is_empty()).map(|l| LocalCase { chain: l.chain, instance: l.instance.to_ascii_lowercase(), case_id: l.case_id, created: l.created, party: l.party }));
+    }
+    for c in scanned_for(data, owners, side) {
+        match out.iter_mut().find(|l| l.chain == c.chain && l.instance.eq_ignore_ascii_case(&c.instance)) {
+            Some(l) if l.party.is_empty() => l.party = c.party,
+            Some(_) => {}
+            None => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
+fn scanned_for(data: &str, owners: &[String], side: Side) -> Vec<LocalCase> {
+    scanned().iter().filter(|(d, o, s, _)| d == data && *s == side && owners.iter().any(|x| x.eq_ignore_ascii_case(o))).map(|(_, _, _, c)| c.clone()).collect()
+}
+
+type Scanned = Vec<(String, String, Side, LocalCase)>;
+
+fn scanned() -> std::sync::MutexGuard<'static, Scanned> {
+    static SEEN: std::sync::Mutex<Scanned> = std::sync::Mutex::new(Vec::new());
+    SEEN.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn keep_scanned(data: &str, me: &str, side: Side, rows: &[Row]) {
+    let mut seen = scanned();
+    for r in rows.iter().filter(|r| r.block.is_some() && !r.instance.is_empty() && !r.case_id.is_empty()) {
+        seen.retain(|(d, o, s, c)| !(d == data && o.eq_ignore_ascii_case(me) && *s == side && c.chain == r.chain_id && c.instance.eq_ignore_ascii_case(&r.instance)));
+        seen.push((data.to_string(), me.to_ascii_lowercase(), side, LocalCase { chain: r.chain_id, instance: r.instance.to_ascii_lowercase(), case_id: r.case_id.clone(), created: r.placed, party: r.party.clone() }));
+    }
+}
+
 fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<Local>, Why> {
     let s = eravon_vault::store::open_read(data).map_err(a5w)?;
     let (b, kind) = match side {
@@ -257,11 +300,23 @@ fn union(locals: Vec<Local>, cases: &[a3::Case], chain: u64) -> Vec<(Option<Loca
 
 
 pub fn table(data: &str, me: &str, side: Side, w: &Wire<'_>) -> Result<Table, Why> {
+    table_with(data, me, side, w, None)
+}
+
+pub fn table_at(data: &str, me: &str, side: Side, w: &Wire<'_>, now: u64) -> Result<Table, Why> {
+    table_with(data, me, side, w, Some(now))
+}
+
+fn table_with(data: &str, me: &str, side: Side, w: &Wire<'_>, now: Option<u64>) -> Result<Table, Why> {
     let owners = match side {
         Side::Seller => eravon_vault::store::archive_of(data, me).map_err(|e| (e.name().to_string(), e.detail()))?,
         Side::Buyer => vec![me.to_string()],
     };
-    table_of(data, &owners, &keys_of(data, me, side)?, side, w)
+    rows_on(data, &owners, &keys_of(data, me, side)?, side, &Reach::Wire(w), None, now)
+}
+
+pub fn chain_time(w: &Wire<'_>) -> Result<u64, Why> {
+    eravon_chain::clock::now(w.t, w.table).map(|(n, _)| n.timestamp).map_err(|e| (e.name().to_string(), e.detail()))
 }
 
 pub fn keys_of(data: &str, me: &str, side: Side) -> Result<Vec<String>, Why> {
@@ -293,7 +348,7 @@ pub fn table_one(data: &str, me: &str, side: Side, w: &Wire<'_>, instance: &str)
 }
 
 pub fn table_for(data: &str, owners: &[String], keys: &[String], side: Side, w: &Wire<'_>, only: Option<&str>) -> Result<Table, Why> {
-    rows_on(data, owners, keys, side, &Reach::Wire(w), only)
+    rows_on(data, owners, keys, side, &Reach::Wire(w), only, None)
 }
 
 pub fn table_unread(data: &str, me: &str, side: Side, chain: u64, why: Why) -> Result<Table, Why> {
@@ -305,7 +360,7 @@ pub fn table_unread(data: &str, me: &str, side: Side, chain: u64, why: Why) -> R
 }
 
 pub fn rows_unread(data: &str, owners: &[String], keys: &[String], side: Side, chain: u64, why: Why) -> Result<Table, Why> {
-    rows_on(data, owners, keys, side, &Reach::Unread { chain, why }, None)
+    rows_on(data, owners, keys, side, &Reach::Unread { chain, why }, None, None)
 }
 
 pub enum Reach<'a, 'b> {
@@ -343,7 +398,7 @@ impl Reach<'_, '_> {
     }
 }
 
-fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &Reach<'_, '_>, only: Option<&str>) -> Result<Table, Why> {
+fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &Reach<'_, '_>, only: Option<&str>, now: Option<u64>) -> Result<Table, Why> {
     crate::mark::mark(crate::mark::FEATURE);
     let me = owners.first().map(String::as_str).unwrap_or_default();
     let mut cases: Vec<a3::Case> = Vec::new();
@@ -406,6 +461,12 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
     let instance_of = |l: &Option<Local>, c: &Option<a3::Case>| c.as_ref().map(|c| c.instance.to_ascii_lowercase()).or_else(|| l.as_ref().map(|l| l.instance.clone())).unwrap_or_default();
     let case_id_of = |l: &Option<Local>, c: &Option<a3::Case>| c.as_ref().map(|c| c.case_id.clone()).or_else(|| l.as_ref().map(|l| l.case_id.clone())).unwrap_or_default();
     let wanted: Vec<(String, u64)> = pairs.iter().zip(&inputs).filter(|((l, c), i)| reads_chain(l, c, i.0)).map(|((l, c), _)| (instance_of(l, c), opened_of(l, c))).filter(|(i, _)| !i.is_empty()).collect();
+    let clock: Result<u64, Why> = match (now, reach) {
+        (Some(t), _) => Ok(t),
+        (None, Reach::Wire(w)) if !wanted.is_empty() => chain_time(w),
+        (None, Reach::Wire(_)) => Ok(0),
+        (None, Reach::Unread { why, .. }) => Err(why.clone()),
+    };
     let mut events: Vec<(String, Vec<view::Ev>)> = match reach.wire().filter(|_| eravon_chain::recall::current().is_none()).map(|w| view::events_of_many(w, &wanted)) {
         Some(Ok(evs)) => wanted.iter().map(|(i, _)| i.clone()).zip(evs).collect(),
         _ => Vec::new(),
@@ -455,9 +516,9 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
         let amount = chain.as_ref().filter(|v| v.seats > 0).map(|v| v.amount.to_dec()).unwrap_or(terms_amount);
         let token = chain.as_ref().filter(|v| !v.token.is_empty()).map(|v| v.token.clone()).or_else(|| l.as_ref().and_then(|l| l.order.as_ref().map(|o| o.token.clone()))).unwrap_or_default();
         let status = match &read {
-            Err(e) if e.0 == eravon_chain::fault::Fault::Unread(String::new()).name() && matches!(local, Some(State::Cancelled | State::Expired)) => status::judge_seen(local, None, handed, &note, seen.clone()),
+            Err(e) if e.0 == eravon_chain::fault::Fault::Unread(String::new()).name() && matches!(local, Some(State::Cancelled | State::Expired)) => status::judge_seen(local, None, handed, &note, seen.clone(), &clock),
             Err(e) => Err(e.clone()),
-            Ok(_) => status::judge_seen(local, chain.as_ref(), handed, &note, seen.clone()),
+            Ok(_) => status::judge_seen(local, chain.as_ref(), handed, &note, seen.clone(), &clock),
         };
         let deadline = deadline_of(status.as_ref().ok(), chain.as_ref(), l.as_ref().and_then(|l| l.order.as_ref())).max(l.as_ref().filter(|_| matches!(status.as_ref().map(|s| s.word), Ok(w) if w.unopened())).map_or(0, |l| l.until));
         let past = chain.as_ref().is_some_and(|v| v.past) || l.as_ref().is_some_and(|l| l.past);
@@ -506,6 +567,7 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
         });
     }
     crate::ended::add(ended);
+    keep_scanned(data, me, side, &rows);
     rows.retain(|r| shown(r.past, eravon_literals::constants::past_switch()));
     rows.sort_by(|a, b| b.placed.cmp(&a.placed).then(b.case_id.cmp(&a.case_id)));
     let rows = group(rows);
@@ -524,7 +586,7 @@ fn local_inputs(l: Option<&Local>, side: Side, w: Option<&Wire<'_>>) -> (Option<
 }
 
 pub fn reread(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row) -> Result<(), Why> {
-    reread_with(data, owner, side, w, row, None)
+    reread_with(data, owner, side, w, row, None, &chain_time(w))
 }
 
 pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &mut Row)]) -> Vec<Result<(), Why>> {
@@ -534,10 +596,11 @@ pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &m
         _ => vec![None; rows.len()],
     };
     view::ahead_cases(w, &rows.iter().map(|(_, r)| (r.instance.clone(), r.case_id.clone())).collect::<Vec<_>>());
-    rows.iter_mut().zip(events.iter_mut()).map(|((owner, row), evs)| reread_with(data, owner, side, w, row, evs.take())).collect()
+    let clock = if rows.is_empty() { Ok(0) } else { chain_time(w) };
+    rows.iter_mut().zip(events.iter_mut()).map(|((owner, row), evs)| reread_with(data, owner, side, w, row, evs.take(), &clock)).collect()
 }
 
-fn reread_with(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row, events: Option<Vec<view::Ev>>) -> Result<(), Why> {
+fn reread_with(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row, events: Option<Vec<view::Ev>>, clock: &Result<u64, Why>) -> Result<(), Why> {
     let locals = locals(data, owner, side, row.chain_id)?;
     let l = locals.iter().find(|l| l.instance.eq_ignore_ascii_case(&row.instance));
     let chain = view::case_if_deployed_with(w, &row.instance, &row.case_id, row.block.unwrap_or(0), events)?;
@@ -547,7 +610,7 @@ fn reread_with(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row,
         row.logic = v.logic.clone();
     }
     row.chain = chain;
-    row.status = status_of(row, row.chain.as_ref());
+    row.status = status::judge_seen(row.local, row.chain.as_ref(), row.handed, &row.note, row.seen.clone(), clock);
     Ok(())
 }
 
@@ -579,10 +642,6 @@ pub fn keep_ended(data: &str, writer: &str, owner: &str, record: &str, state: St
     st.put(owner, Kind::OrderFile, record, &fields, &[], now).map(|_| ())
 }
 
-pub fn status_of(r: &Row, chain: Option<&CaseView>) -> Result<Status, Why> {
-    status::judge_seen(r.local, chain, r.handed, &r.note, r.seen.clone())
-}
-
 pub const PART_GOODS_TEXT: &str = eravon_goods::goods::PART_GOODS_TEXT;
 
 fn product_named(data: &str, me: &str, product: String, terms_hash: &str, chain: Option<&CaseView>) -> String {
@@ -609,7 +668,7 @@ fn deadline_of(s: Option<&Status>, v: Option<&CaseView>, o: Option<&Order>) -> u
     use crate::status::Word;
     match (s.map(|s| s.word), v) {
         (Some(Word::AwaitRedraw), Some(v)) => v.redraw_deadline,
-        (Some(Word::AwaitAccept | Word::AwaitDelivery | Word::AwaitConfirm | Word::ConfirmHanded | Word::Disputed), Some(v)) => v.window_end,
+        (Some(Word::AwaitAccept | Word::AwaitDelivery | Word::AwaitConfirm | Word::ConfirmHanded | Word::Disputed | Word::AcceptOverdue | Word::DeliveryOverdue | Word::ConfirmPassed | Word::JudgeOverdue), Some(v)) => v.window_end,
         (Some(w), _) if w.unopened() => o.map(|o| if o.open_by == 0 { o.expiry } else { o.expiry.min(o.open_by) }).unwrap_or(0),
         _ => 0,
     }
@@ -792,6 +851,20 @@ mod tests {
     }
 
     #[test]
+    fn a_case_found_on_chain_and_not_on_disk_is_a_case_messages_can_open() {
+        let mut r = row("A", "0x07", 5);
+        r.instance = "0x00000000000000000000000000000000000000C9".into();
+        r.block = Some(3);
+        let unscanned = Row { instance: "0x00000000000000000000000000000000000000ca".into(), ..row("B", "0x08", 6) };
+        keep_scanned("/data/one", "0xAB", Side::Buyer, &[r, unscanned]);
+        let mine = scanned_for("/data/one", &["0xab".to_string()], Side::Buyer);
+        assert_eq!(mine.len(), 1, "victim: a buyer who restored the key on a phone and cannot open the messages of an order the order list shows");
+        assert_eq!((mine[0].instance.as_str(), mine[0].case_id.as_str()), ("0x00000000000000000000000000000000000000c9", "0x07"));
+        assert!(scanned_for("/data/two", &["0xab".to_string()], Side::Buyer).is_empty(), "another home does not see it");
+        assert!(scanned_for("/data/one", &["0xab".to_string()], Side::Seller).is_empty(), "the other seat does not see it");
+    }
+
+    #[test]
     fn a_past_case_is_listed_only_with_the_switch_on() {
         assert!(!shown(true, false));
         assert!(shown(true, true));
@@ -842,7 +915,7 @@ mod tests {
         let got: Vec<String> = group(vec![a.clone(), s3.clone(), b.clone(), s2.clone(), s1.clone()]).into_iter().map(|r| r.number).collect();
         assert_eq!(got, ["A", "S1", "S2", "S3", "B"]);
         let fin = |mut r: Row| {
-            r.status = Ok(crate::status::Status { word: crate::status::Word::Completed, reason: String::new() });
+            r.status = Ok(crate::status::Status::of(crate::status::Word::Completed));
             r
         };
         a = fin(a);

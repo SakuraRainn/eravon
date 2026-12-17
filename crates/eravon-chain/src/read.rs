@@ -172,6 +172,21 @@ fn missing_of(node: &NodeAt, m: Missing, faults: &[(NodeAt, Option<Fault>)]) -> 
     }
 }
 
+fn kept_maybe(method: &str, r: &mut Reading, answers: &[(String, Result<W, Trouble>)]) {
+    let In::Obj(members) = &mut r.value else { return };
+    let given: Vec<&W> = answers.iter().filter_map(|(_, a)| a.as_ref().ok()).collect();
+    for name in crate::judge::maybe_of(method) {
+        if members.iter().any(|(k, _)| k == name) {
+            continue;
+        }
+        let said: Vec<In> = given.iter().filter_map(|w| w.member(name).and_then(crate::wire::to_core)).map(|v| in_of(&v)).collect();
+        if let Some(first) = said.first().filter(|f| said.len() == given.len() && said.iter().all(|x| x == *f)) {
+            members.push((name.to_string(), first.clone()));
+            members.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+    }
+}
+
 fn reading_of(j: Judged, faults: &[(NodeAt, Option<Fault>)]) -> Reading {
     let n = crate::endpoints::distinct_places(j.sources.iter().map(String::as_str));
     let left = j.missing.into_iter().map(|(name, m)| {
@@ -259,6 +274,7 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
                 let rows = j.sources.clone();
                 let single = j.single_source;
                 let mut r = reading_of(j, &faults);
+                kept_maybe(method, &mut r, &answers);
                 if single {
                     r.left.extend(unwaited.iter().map(|n| (n.clone(), not_waited(n))));
                 }
@@ -597,6 +613,18 @@ pub fn account_proof<T: Transport>(t: &T, table: &Table, addr: &str, block: u64)
     Ok((p, r))
 }
 
+pub fn storage_proof<T: Transport>(t: &T, table: &Table, addr: &str, slot: &str, block: u64) -> R<(In, Reading)> {
+    seam::need_address(addr)?;
+    if table.is_empty() {
+        return Err(Fault::Usage("端点表是空的".into()));
+    }
+    let params = crate::ask::params_text(&format!("[\"{}\",[\"{}\"],\"{}\"]", addr.to_ascii_lowercase(), slot.to_ascii_lowercase(), seam::quantity(block)))?;
+    let cut = pinned(t, table, seam::M_GET_PROOF)?;
+    let r = agreed(t, cut.as_ref().unwrap_or(table), seam::M_GET_PROOF, &params)?;
+    let r = said_unchecked(table, cut.as_ref(), r)?;
+    Ok((r.value.clone(), r))
+}
+
 pub fn as_str(r: &Reading) -> R<String> {
     r.value
         .as_str()
@@ -663,7 +691,7 @@ fn narrowed(table: &Table) -> Option<Table> {
     if rows.len() == table.list.len() {
         return None;
     }
-    let cut = Table { list: rows.clone(), trace: table.trace.iter().filter(|(e, _)| rows.contains(e)).cloned().collect(), chain: std::sync::OnceLock::new(), on: table.on, facts: table.facts, kin: table.kin.clone() };
+    let cut = Table { list: rows.clone(), trace: table.trace.iter().filter(|(e, _)| rows.contains(e)).cloned().collect(), chain: std::sync::OnceLock::new(), on: table.on, facts: table.facts, kin: table.kin.clone(), indexes: table.indexes.clone() };
     let _ = cut.chain.set(id);
     Some(cut)
 }
@@ -1168,8 +1196,8 @@ pub fn block_receipts_proven<T: Transport>(t: &T, table: &Table, block_hash: &st
     )
 }
 
-pub fn instance_from(opened: u64) -> u64 {
-    opened.saturating_sub(eravon_literals::constants::SCAN_BACKOFF_BLOCKS)
+pub fn instance_from(table: &Table, opened: u64) -> u64 {
+    opened.saturating_sub(eravon_literals::constants::scan_backoff(table.chain.get().copied().unwrap_or(0)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1248,6 +1276,7 @@ fn rests_ahead<T: Transport>(t: &T, table: &Table, reads: &[(String, u64, seam::
     if reads.len() < 2 || crate::action::current().is_none() || crate::recall::current().is_some() || table.is_empty() {
         return;
     }
+    index_reads(t, table);
     let latest = if reads.iter().any(|r| matches!(r.2, seam::Upto::Latest)) {
         match common_height(t, table) {
             Ok(h) => Some(h),
@@ -1414,22 +1443,23 @@ fn agreed_logs<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogF
         (n, why, f)
     }).collect();
     let malformed = || Fault::Endpoint("malformed 取日志答的日志读不进值域".into());
+    let missed = index_left(chain);
     match got.answered {
         0 => {
             let failed: Vec<(NodeAt, Fault)> = left.iter().filter_map(|(n, _, f)| f.clone().map(|f| (n.clone(), f))).collect();
             if failed.len() == left.len() {
-                return Err(crate::ask::none_answered(failed));
+                return Err(crate::ask::none_answered(failed.into_iter().chain(missed.into_iter().map(|(n, w)| (n, Fault::Endpoint(w)))).collect()));
             }
-            let why: Vec<String> = left.iter().map(|(e, w, _)| format!("{e}:{w}")).collect();
+            let why: Vec<String> = left.iter().map(|(e, w, _)| format!("{e}:{w}")).chain(missed.iter().map(|(e, w)| format!("{e}:{w}"))).collect();
             Err(Fault::Endpoint(format!("left 取日志每一家都出列了:{}", why.join(";"))))
         }
         n if got.agreed => {
             let list = logs_in(&got.logs).ok_or_else(malformed)?;
-            Ok((list.clone(), Reading { value: In::Arr(list), agreement: agreement_of(n), endpoints: n, left: Vec::new() }))
+            Ok((list.clone(), Reading { value: In::Arr(list), agreement: agreement_of(n), endpoints: n, left: missed }))
         }
         1 => {
             let list = logs_in(&got.logs).ok_or_else(malformed)?;
-            Ok((list.clone(), Reading { value: In::Arr(list), agreement: agreement_of(1), endpoints: 1, left: left.into_iter().map(|(n, w, _)| (n, w)).collect() }))
+            Ok((list.clone(), Reading { value: In::Arr(list), agreement: agreement_of(1), endpoints: 1, left: left.into_iter().map(|(n, w, _)| (n, w)).chain(missed).collect() }))
         }
         _ => apart(t, nodes, filter, chain, lo, hi),
     }
@@ -1497,6 +1527,7 @@ fn apart<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogFilter,
             } else {
                 left.clear();
             }
+            left.extend(index_left(chain));
             Ok((value.clone(), Reading { value: In::Arr(value), agreement: agreement_of(n), endpoints: n, left }))
         }
         Err(NoReading::Differ(d)) => {
@@ -1504,10 +1535,11 @@ fn apart<T: Transport>(t: &T, nodes: &[NodeAt], filter: &crate::scan::LogFilter,
             Err(Fault::Disagree(crate::ask::split(seam::M_GET_LOGS, &ins).unwrap_or_else(|| differ(seam::M_GET_LOGS, &d))))
         }
         Err(_) => {
+            let missed = index_left(chain);
             if none_heard(left.len(), unwaited, failed.len()) {
-                return Err(crate::ask::none_answered(failed));
+                return Err(crate::ask::none_answered(failed.into_iter().chain(missed.into_iter().map(|(n, w)| (n, Fault::Endpoint(w)))).collect()));
             }
-            let why: Vec<String> = left.iter().map(|(e, w)| format!("{e}:{w}")).collect();
+            let why: Vec<String> = left.iter().chain(missed.iter()).map(|(e, w)| format!("{e}:{w}")).collect();
             Err(Fault::Endpoint(format!("left 取日志每一家都出列了:{}", why.join(";"))))
         }
     }
@@ -1561,7 +1593,24 @@ fn logs_rest_at<T: Transport>(t: &T, table: &Table, rest: &str, from: u64, to: s
     let asked: &[NodeAt] = &nodes;
     let filter = log_filter(rest)?;
     let chain = table_chain(table);
+    index_reads(t, table);
     agreed_logs(t, asked, &filter, chain, lo, hi)
+}
+
+fn index_reads<T: Transport>(t: &T, table: &Table) {
+    if table.indexes.nodes.is_empty() {
+        return;
+    }
+    let tt = t.clone();
+    crate::action::read_logs_at(crate::action::LogIndexes {
+        nodes: table.indexes.nodes.clone(),
+        seeded: table.indexes.seeded.clone(),
+        open: std::sync::Arc::new(move |url: &str| crate::rest::of_lane(url).is_none().then(|| Box::new(Node::new(&tt, NodeAt::new(url))) as Box<dyn crate::rpc::Endpoint + Send>)),
+    });
+}
+
+fn index_left(chain: u64) -> Vec<(NodeAt, String)> {
+    crate::action::index_misses(chain).iter().map(|m| (NodeAt::new(m.node.clone()), m.evidence())).collect()
 }
 
 fn common_height<T: Transport>(t: &T, table: &Table) -> R<u64> {
@@ -2554,6 +2603,22 @@ mod tests {
         assert_eq!(f.name(), "E_CHAIN_DISAGREE", "{f:?}");
     }
 
+    #[test]
+    fn a_receipt_member_one_node_gives_is_kept_as_two_nodes_agreeing_keep_it() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let s = Scene { down: vec![], rule: |_, _| r#"{"blockNumber":"0x5","effectiveGasPrice":"0x7","gasUsed":"0x5208","l1Fee":"0x2a","logs":[],"status":"0x1"}"#.into(), threads: Default::default() };
+        let one = read_agreed(&s, &table(&[31051]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("one node");
+        let two = read_agreed(&s, &table(&[31052, 31053]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("two nodes");
+        assert_eq!(one.value.get("l1Fee"), Some(&In::Str("0x2a".into())), "victim: one with a single OP node whose every fee leaves out the L1 data fee");
+        assert_eq!(two.value.get("l1Fee"), one.value.get("l1Fee"), "one node and two say the same");
+        let plain = Scene { down: vec![], rule: |_, _| r#"{"blockNumber":"0x5","effectiveGasPrice":"0x7","gasUsed":"0x5208","logs":[],"status":"0x1"}"#.into(), threads: Default::default() };
+        let none = read_agreed(&plain, &table(&[31054]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("one node");
+        assert!(none.value.get("l1Fee").is_none(), "a receipt without the member stays without it, so the fee is marked partial");
+        let split = Scene { down: vec![], rule: |p, _| if p == 31055 { r#"{"blockNumber":"0x5","effectiveGasPrice":"0x7","gasUsed":"0x5208","l1Fee":"0x2a","logs":[],"status":"0x1"}"#.into() } else { r#"{"blockNumber":"0x5","effectiveGasPrice":"0x7","gasUsed":"0x5208","logs":[],"status":"0x1"}"#.into() }, threads: Default::default() };
+        let half = read_agreed(&split, &table(&[31055, 31056]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("two nodes");
+        assert!(half.value.get("l1Fee").is_none(), "a member only one of two nodes gives is not taken");
+    }
+
     const RECEIPTS_EXTRA: &str = r#"[{"blobGasUsed":"0x0","blockHash":"0xb1","cumulativeGasUsed":"0x5208","effectiveGasPrice":"0x7","logs":[{"address":"0x01","blockTimestamp":"0x9","data":"0x","logIndex":"0x0","topics":["0xaa"]}],"logsBloom":"0x00","status":"0x1","transactionHash":"0xt0","type":"0x2"},{"blobGasUsed":"0x0","cumulativeGasUsed":"0xa410","logs":[],"logsBloom":"0x00","status":"0x1","transactionHash":"0xt1","type":"0x0"}]"#;
     const RECEIPTS_PLAIN: &str = r#"[{"blockHash":"0xb1","cumulativeGasUsed":"0x5208","logs":[{"address":"0x01","data":"0x","logIndex":"0x0","topics":["0xaa"]}],"logsBloom":"0x00","status":"0x1","transactionHash":"0xt0","type":"0x2"},{"cumulativeGasUsed":"0xa410","logs":[],"logsBloom":"0x00","status":"0x1","transactionHash":"0xt1","type":"0x0"}]"#;
 
@@ -2633,6 +2698,15 @@ mod tests {
         let off = Scene { down: vec![], rule: |p, _| if p == 31084 { r#"{"accountProof":["0xf1","0xf3"]}"#.into() } else { r#"{"accountProof":["0xf1","0xf2"]}"#.into() }, threads: Default::default() };
         let f = account_proof(&off, &table(&[31084, 31085]), addr, 9).unwrap_err();
         assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().contains("的账户证明各家说法不一") && f.detail().contains(":31085 在 accountProof[1]"), "{f:?}");
+    }
+
+    #[test]
+    fn a_storage_proof_keeps_its_storage_nodes() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let s = Scene { down: vec![], rule: |_, _| r#"{"accountProof":["0xf1"],"address":"0x000000000000000000000000000000000000abcd","balance":"0x0","storageProof":[{"key":"0x01","value":"0x1","proof":["0xe1","0xe2"]}]}"#.into(), threads: Default::default() };
+        let (v, _) = storage_proof(&s, &table(&[31196]), "0x000000000000000000000000000000000000abcd", "0x01", 9).expect("one node answers");
+        let nodes = v.get("storageProof").and_then(In::as_arr).and_then(|a| a.first().and_then(|x| x.get("proof")).and_then(In::as_arr).map(<[In]>::len));
+        assert_eq!(nodes, Some(2), "victim: one whose withdrawal proof would lose its storage nodes and never prove");
     }
 
     #[test]

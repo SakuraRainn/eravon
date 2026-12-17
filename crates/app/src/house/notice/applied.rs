@@ -45,6 +45,11 @@ pub fn of_applied(sh: &crate::shell::Shell, a: &Applied, typed: Typed<'_>) -> Op
         Applied::IdentityKept { .. } => None,
         Applied::IdentityDeleted { .. } => note(fill1(Key::SaidIdentityDeleted, &typed.deleting.unwrap_or_else(|| t(Key::Unnamed).to_string()))),
         Applied::KeyBackedUp { path, .. } => note(fill1(Key::SaidKeyBackedUp, &eravon_ui::width::file_name(path))),
+        Applied::Migrated { root } => note(fill1(Key::SaidMigrated, root)),
+        Applied::Homed { root, .. } if sh.home_fresh && !root.trim().is_empty() => {
+            *typed.home_seen = root.clone();
+            note(fill1(Key::SaidHomeFresh, root))
+        }
         Applied::Homed { root, mode } => note(homed(typed.home_seen, root, mode.writable()).unwrap_or_else(|| fill2(Key::SaidHomed, &eravon_ui::width::file_name(root), t(Key::NoteReader)))),
         Applied::Endpoints(n) => note(fill1(Key::SaidEndpoints, &n.to_string())),
         Applied::LogAsks(_) => None,
@@ -52,6 +57,8 @@ pub fn of_applied(sh: &crate::shell::Shell, a: &Applied, typed: Typed<'_>) -> Op
         Applied::RestAdded { base } => note(fill1(Key::SaidRestAdded, &eravon_net::sayable(base))),
         Applied::RestKeyed { base } => note(fill1(Key::SaidRestKeyed, &eravon_net::sayable(base))),
         Applied::RestRemoved { .. } => note(t(Key::SaidRestRemoved).to_string()),
+        Applied::LogIndexAdded { url, .. } => note(fill1(Key::SaidLogIndexAdded, &eravon_net::sayable(url))),
+        Applied::LogIndexRemoved { .. } => note(t(Key::SaidLogIndexRemoved).to_string()),
         Applied::Spoken(l) => note(fill1(Key::SaidLang, l.label())),
         Applied::Zoned(z) => note(zoned(*z)),
         Applied::Appeared(a) => note(fill1(Key::SaidAppearance, appearance_label(a))),
@@ -63,7 +70,7 @@ pub fn of_applied(sh: &crate::shell::Shell, a: &Applied, typed: Typed<'_>) -> Op
         Applied::Update(crate::update::Did::Unmatched(v)) => Some(Notice { next: t(Key::UpdateDeletedSmall).to_string(), ..Notice::bad(fill1(Key::UpdateSumsFailed, &crate::update::shown(*v))) }),
         Applied::Update(_) => None,
         Applied::CliDesktopSet(on) => note(t(if *on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string()),
-        Applied::CliAloneSet(Some(expires)) => note(fill1(Key::SaidCliAloneOn, &cli_expiry_said(*expires))),
+        Applied::CliAloneSet(Some(expires)) => note(fill1(Key::SaidCliAloneOn, &cli_expiry_said(*expires, crate::when::zone()))),
         Applied::CliAloneSet(None) => note(t(Key::SaidCliAloneOff).to_string()),
         Applied::Trouble(_) => None,
     }
@@ -125,9 +132,9 @@ pub fn id_seat_key(r: crate::roles::Role) -> Key {
     }
 }
 
-pub fn cli_expiry_said(expires: Option<u64>) -> String {
+pub fn cli_expiry_said(expires: Option<u64>, zone: crate::when::Zone) -> String {
     match expires {
-        Some(at) => fill1(Key::CliAloneUntil, &crate::when::when(at)),
+        Some(at) => fill1(Key::CliAloneUntil, &crate::when::when_in(zone, at)),
         None => t(Key::CliLastsNever).to_string(),
     }
 }
@@ -203,5 +210,21 @@ mod tests {
         assert_eq!(super::homed(&mut seen, "/data/a", true).as_deref(), Some(super::t(super::Key::HomedWriter)));
         assert_eq!(super::homed(&mut seen, "/data/b", true).as_deref(), Some(super::t(super::Key::HomedNew)));
         assert_eq!(super::homed(&mut seen, "/data/b", false), None);
+    }
+
+    #[test]
+    fn a_change_to_an_empty_folder_says_the_new_folder_by_its_path() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::find(), missing: Vec::new() });
+        sh.home_fresh = true;
+        let root = "/data/新的 家";
+        let mut seen = String::new();
+        let a = crate::action::Applied::Homed { root: root.to_string(), mode: crate::lock::Mode::Writer };
+        let n = super::of_applied(&sh, &a, super::Typed { new_label: "", deleting: None, home_seen: &mut seen }).expect("a change of data folder is said");
+        assert!(n.head.contains(root), "victim: one who made a new data folder and is told it was made at an empty place: {}", n.head);
+        assert_eq!(n.head, super::fill1(super::Key::SaidHomeFresh, root));
+        assert!(n.detail.is_empty(), "the path stays in the line itself, not moved into the details");
+        sh.home_fresh = false;
+        let n = super::of_applied(&sh, &a, super::Typed { new_label: "", deleting: None, home_seen: &mut seen }).expect("said");
+        assert!(!n.head.contains("新建"), "a folder already holding a home is not said to be made: {}", n.head);
     }
 }

@@ -13,7 +13,7 @@ pub fn run(verb: &str, c: &Ctx, f: &Flags) -> Option<R<Out>> {
         "seat-set" => seat_set(c, f),
         "backup-export" => backup_export(c, f),
         "backup-restore" => backup_restore(c, f),
-        "settings-endpoints" | "chain-list" | "chain-check" | "chain-add" | "chain-remove" | "settings-rest-add" | "settings-rest-remove" | "settings-rest-mode" | "settings-log-asks" | "face-consent" | "home-measure" | "home-change" | "self-check" | "note-list" | "book-list" | "book-add" | "book-rename" | "book-readdress" | "book-remove" | "wallet-flows" | "wallet-bridge" | "wallet-bridge-next" | "wallet-quote" | "wallet-swap" | "wallet-wrap" | "wallet-unwrap" | "wallet-allowance-revoke" => crate::deskport::run(verb, c, f),
+        "settings-endpoints" | "chain-list" | "chain-check" | "chain-add" | "chain-remove" | "chain-home" | "settings-rest-add" | "settings-rest-remove" | "settings-log-index-add" | "settings-log-index-remove" | "settings-rest-mode" | "settings-log-asks" | "face-consent" | "home-measure" | "home-change" | "home-move" | "self-check" | "note-list" | "book-list" | "book-add" | "book-rename" | "book-readdress" | "book-remove" | "wallet-flows" | "wallet-bridge" | "wallet-bridge-next" | "wallet-quote" | "wallet-swap" | "wallet-wrap" | "wallet-unwrap" | "wallet-allowance-revoke" | "wallet-swap-cancel" | "message-lines" | "message-list" | "message-inbox" | "message-status" | "message-read" | "message-send" | "message-send-file" | "message-resend" | "message-fetch" | "message-mute" | "message-receiving" | "message-evidence" | "settings-messages" | "settings-inbox-add" | "settings-inbox-remove" | "settings-files-add" | "settings-files-remove" => crate::deskport::run(verb, c, f),
         "settings-zikaron" => zikaron(c, f),
         "settings-zikaron-link" => zikaron_link(c, f),
         "settings-zone" => zone(c, f),
@@ -46,13 +46,17 @@ pub const VERBS: &[&str] = &[
     "chain-check",
     "chain-add",
     "chain-remove",
+    "chain-home",
     "settings-rest-add",
     "settings-rest-remove",
+    "settings-log-index-add",
+    "settings-log-index-remove",
     "settings-rest-mode",
     "settings-log-asks",
     "face-consent",
     "home-measure",
     "home-change",
+    "home-move",
     "self-check",
     "note-list",
     "book-list",
@@ -68,6 +72,7 @@ pub const VERBS: &[&str] = &[
     "wallet-wrap",
     "wallet-unwrap",
     "wallet-allowance-revoke",
+    "wallet-swap-cancel",
     "settings-zikaron",
     "settings-zikaron-link",
     "settings-zone",
@@ -91,6 +96,23 @@ pub const VERBS: &[&str] = &[
     "direct-check",
     "direct-give-up",
     "direct-resend",
+    "message-lines",
+    "message-list",
+    "message-inbox",
+    "message-status",
+    "message-read",
+    "message-send",
+    "message-send-file",
+    "message-resend",
+    "message-fetch",
+    "message-mute",
+    "message-receiving",
+    "message-evidence",
+    "settings-messages",
+    "settings-inbox-add",
+    "settings-inbox-remove",
+    "settings-files-add",
+    "settings-files-remove",
 ];
 
 fn need(f: &Flags, k: &str) -> R<String> {
@@ -129,8 +151,8 @@ pub(crate) fn seat_set(c: &Ctx, f: &Flags) -> R<Out> {
             h2::accounts::primary_of(&v, c.seat).map(|i| i.address.clone()).ok_or_else(|| Fault::State(format!("{} 这一席还没有当前钥:先跑 vault-init", c.seat.word())))?
         }
     };
-    let chain = home::birth_on(f.opt_int("--chain")?)?;
-    if let (h2::chains::Ground::On(asked), Some(h)) = (chain, h2::store::home_settings(&c.data, &who)?) {
+    let chain = home::birth_on(&c.data, f.opt_int("--chain")?)?;
+    if let (h2::chains::Ground::On(asked), Some(h)) = (chain, h2::store::written_settings(&c.data, &who)?) {
         let here = h2::chains::all_chains(&h);
         if here != [asked] {
             return Err(chains_kept(c.seat.word(), asked, &here));
@@ -195,7 +217,8 @@ fn zone(c: &Ctx, f: &Flags) -> R<Out> {
 fn cli_path(_c: &Ctx, f: &Flags) -> R<Out> {
     let on = on_off(f, "--on")?;
     let st = deskops::home::cli_path(on).map_err(no)?;
-    Ok(ok(vec![("on", Out::B(on)), ("state", Out::S(format!("{st:?}")))]))
+    let (word, says) = deskops::home::cli_word(&st);
+    Ok(ok(vec![("on", Out::B(on)), ("state", Out::S(word.to_string())), ("stateSays", Out::S(says))]))
 }
 
 fn on_desktop(verb: &str) -> R<Out> {
@@ -302,7 +325,18 @@ fn seal(c: &Ctx, f: &Flags) -> R<Out> {
     let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let p6 = |(token, why): (String, String)| Fault::Down { layer: "P6", token, why };
     let s6 = |(token, why): (String, String)| Fault::Down { layer: "S6", token, why };
-    let (case_id, _, _, block) = eravon_dispute::settle::opened(&dw, &instance).map_err(p6)?;
+    let (case_id, block) = match eravon_dispute::settle::opened(&dw, &instance) {
+        Ok((case_id, _, _, block)) => (case_id, block),
+        Err(e) => {
+            let (owners, _) = deskops::export::owners_keys(&*c.session(None)?, &c.data, &who, buyer).map_err(no)?;
+            let side = if buyer { eravon_scan::scan::Side::Buyer } else { eravon_scan::scan::Side::Seller };
+            let local = eravon_orders::table::local_cases(&c.data, &owners, side).map_err(|(token, why)| Fault::Down { layer: "S2", token, why })?;
+            match local.into_iter().find(|l| l.instance.eq_ignore_ascii_case(&instance)) {
+                Some(l) => (l.case_id, 0),
+                None => return Err(p6(e)),
+            }
+        }
+    };
     let view = eravon_dispute::view::case(&dw, &instance, &case_id, block).map_err(p6)?;
     let (hash, given) = shared::evidence_arg(f)?;
     let manifest = match given {
