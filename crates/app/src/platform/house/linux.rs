@@ -1,7 +1,7 @@
 pub use super::unix::{alert, console, downloads_dir, system_home};
 
 pub fn open_url(url: &str) -> Result<(), String> {
-    super::unix::run("xdg-open", &[url])
+    super::unix::launch("xdg-open", &[url])
 }
 
 pub fn opens(url: &str) -> Result<bool, String> {
@@ -14,7 +14,7 @@ pub fn opens(url: &str) -> Result<bool, String> {
 
 pub fn reveal(path: &str) -> Result<(), String> {
     let dir = std::path::Path::new(path).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
-    super::unix::run("xdg-open", &[&dir])
+    super::unix::launch("xdg-open", &[&dir])
 }
 
 pub const COMMAND_WORD: &str = "key.commandOther";

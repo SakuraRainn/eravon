@@ -1,7 +1,7 @@
 pub use super::unix::{alert, console, downloads_dir, system_home};
 
 pub fn open_url(url: &str) -> Result<(), String> {
-    super::unix::run("open", &[url])
+    super::unix::launch("open", &[url])
 }
 
 pub fn opens(url: &str) -> Result<bool, String> {
@@ -26,7 +26,7 @@ pub fn opens(url: &str) -> Result<bool, String> {
 }
 
 pub fn reveal(path: &str) -> Result<(), String> {
-    super::unix::run("open", &["-R", path])
+    super::unix::launch("open", &["-R", path])
 }
 
 pub(super) fn panel_in(panel: *mut std::ffi::c_void, dir: &str) {
