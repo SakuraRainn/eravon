@@ -31,6 +31,7 @@ pub fn cell_name(i: usize) -> &'static str {
         cs::CELL_FROM => "from-block",
         cs::CELL_NODES => "endpoint",
         cs::CELL_REST => "rest",
+        cs::CELL_INDEXES => "log-index",
         cs::CELL_TOKEN => "token",
         i => Contract::ALL.get(i.wrapping_sub(cs::CELL_CONTRACTS)).map_or("cell", |c| c.word()),
     }
@@ -44,6 +45,7 @@ pub fn cell_label(i: usize) -> String {
         cs::CELL_FROM => t(Key::BasisFrom).to_string(),
         cs::CELL_NODES => t(Key::NetRpcTitle).to_string(),
         cs::CELL_REST => t(Key::NetRestTitle).to_string(),
+        cs::CELL_INDEXES => t(Key::NetLogIndexTitle).to_string(),
         i => Contract::ALL.get(i.wrapping_sub(cs::CELL_CONTRACTS)).map_or_else(String::new, |c| t(label(*c)).to_string()),
     }
 }
@@ -54,7 +56,7 @@ pub fn fault_of(r: &Refused) -> Fault {
         Refused::Whole(i) => Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::ChainCellWhole, &[&cell_label(*i)]))),
         Refused::Address(i) => Fault::known(Known::AddressShape, cell_name(*i).to_string()),
         Refused::Fixed(i) => Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::ChainCellFixed, &[&cell_label(*i)]))),
-        Refused::Node(u) => Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::chainx::address_said(u))),
+        Refused::Node(u) | Refused::Index(u) => Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::chainx::address_said(u))),
         Refused::Rest(b) => Fault::known(Known::SettingsShape, b.clone()),
         Refused::TestMode => Fault::known(Known::TestModeFixed, String::new()),
         Refused::Listed(c) => Fault::known(Known::NetworkListed, c.to_string()),
@@ -77,6 +79,7 @@ pub fn cell_of(r: &Refused) -> Option<usize> {
         Refused::Whole(i) | Refused::Address(i) | Refused::Fixed(i) => Some(*i),
         Refused::Node(_) => Some(cs::CELL_NODES),
         Refused::Rest(_) => Some(cs::CELL_REST),
+        Refused::Index(_) => Some(cs::CELL_INDEXES),
         Refused::Listed(_) | Refused::Preset(_) => Some(cs::CELL_CHAIN),
         Refused::TestMode => None,
     }
@@ -372,7 +375,7 @@ mod tests {
 
     #[test]
     fn the_sheet_cells_and_the_nine_kinds_stand_in_one_order() {
-        assert_eq!((crate::chainpages::NAME, crate::chainpages::CHAIN, crate::chainpages::FROM, crate::chainpages::NODES, crate::chainpages::REST, crate::chainpages::CONTRACTS), (cs::CELL_NAME, cs::CELL_CHAIN, cs::CELL_FROM, cs::CELL_NODES, cs::CELL_REST, cs::CELL_CONTRACTS));
+        assert_eq!((crate::chainpages::NAME, crate::chainpages::CHAIN, crate::chainpages::FROM, crate::chainpages::NODES, crate::chainpages::REST, crate::chainpages::INDEXES, crate::chainpages::CONTRACTS), (cs::CELL_NAME, cs::CELL_CHAIN, cs::CELL_FROM, cs::CELL_NODES, cs::CELL_REST, cs::CELL_INDEXES, cs::CELL_CONTRACTS));
         assert_eq!(cs::CELLS, cs::CELL_CONTRACTS + Contract::ALL.len());
         for (i, c) in Contract::ALL.iter().enumerate() {
             match c.at() {

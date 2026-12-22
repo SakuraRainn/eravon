@@ -97,7 +97,7 @@ impl Win {
                     tell_copied(ui.ctx(), Some(v.clone()));
                 }
             }
-            Self::sheet_keys_n(keys, "", &[(&t(crate::house::i18n::Key::ToastClose), Role::Primary, true)]);
+            Self::sheet_keys(keys, &t(crate::house::i18n::Key::ToastClose), None);
         });
         if hit.is_some() || back {
             self.shell.desk.info = None;
@@ -154,10 +154,10 @@ impl Win {
         }
         let mut open: Option<String> = None;
         if let (Some(Ok(_)), Some(u)) = (&os.table, &os.unscanned) {
-            states::err_box(ui, "orders-unscanned", &t(crate::house::i18n::Key::OrdersScanRefused), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&u.name, &u.detail));
+            states::err_box(ui, "orders-unscanned", &t(crate::house::i18n::Key::OrdersScanRefused), &t(crate::house::sync::unsynced_next(u)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&u.name, &u.detail));
         }
         match &os.table {
-            Some(Err(s)) => states::err_box(ui, "orders", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
+            Some(Err(s)) => states::err_box(ui, "orders", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::sync::unsynced_next(s)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
             Some(Ok(_)) => {
                 let shown = os.shown();
                 let heads = [t(crate::house::i18n::Key::OrdersColNo), t(crate::house::i18n::Key::IdSeatGrantee), t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::OrdersColDeadline), t(crate::house::i18n::Key::OrdersAmount), t(crate::house::i18n::Key::SetZkState)];
@@ -206,7 +206,7 @@ impl Win {
                 return;
             }
             Some(Err(e)) => {
-                states::err_box(ui, "order-table", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail));
+                states::err_box(ui, "order-table", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail));
                 return;
             }
             Some(Ok(rows)) => match rows.iter().find(|r| r.instance.eq_ignore_ascii_case(&sel)) {
@@ -859,10 +859,7 @@ impl Win {
                 for (k, e) in x.evidence.iter().enumerate() {
                     let who = match e.who {
                         "self" => t(crate::house::i18n::Key::OrdersBySelf),
-                        "buyer" => t(crate::house::i18n::Key::IdSeatGrantee),
-                        "judge" => t(crate::house::i18n::Key::PlCands),
-                        "seller" => t(crate::house::i18n::Key::IdSeatAuthor),
-                        _ => t(crate::house::i18n::Key::OrdersByOther),
+                        seat => Some(crate::house::post::words::seat_word(seat)).filter(|w| !w.is_empty()).unwrap_or_else(|| t(crate::house::i18n::Key::OrdersByOther)),
                     };
                     let title = if e.kind == "delivery" { format!("{who} · {} · {}", t(crate::house::i18n::Key::MsgKindDelivery), eravon_orders::when::minute(e.at)) } else { format!("{who} · {}", eravon_orders::when::minute(e.at)) };
                     let sub = match &e.files {
@@ -1024,7 +1021,7 @@ impl Win {
                     open_tx = Some(vec![(t(crate::house::i18n::Key::WlColTime), at_of(m.at), true), (t(crate::house::i18n::Key::BoEvent), crate::house::i18n::library(lang, &m.say), false), (t(crate::house::i18n::Key::SendTx), m.tx.clone(), true)]);
                 }
             }
-            Err(s) => states::err_box(ui, "orders-record", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
+            Err(s) => states::err_box(ui, "orders-record", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::sync::unsynced_next(s)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
         }
         if let Some(n) = os.order.as_ref().and_then(|o| o.extra("sweepNote")) {
             states::banner(ui, states::Banner::Note, &crate::house::i18n::library(lang, n), |_| ());

@@ -27,6 +27,7 @@ pub fn cell_word(i: usize) -> &'static str {
         cs::CELL_FROM => "from-block",
         cs::CELL_NODES => "nodes",
         cs::CELL_REST => "rest",
+        cs::CELL_INDEXES => "log-index",
         i => Contract::ALL.get(i.wrapping_sub(cs::CELL_CONTRACTS)).map_or("cell", |c| c.word()),
     }
 }
@@ -38,6 +39,7 @@ pub fn no_of(r: &Refused) -> No {
         Refused::Address(i) => No::new(E_CHAIN_CELL, vec![format!("{} is not an address", cell_word(*i))]),
         Refused::Fixed(i) => No::new(E_CHAIN_CELL, vec![format!("{} stands at a fixed address", cell_word(*i))]),
         Refused::Node(u) => No::new(E_CHAIN_CELL, vec![format!("node {u}")]),
+        Refused::Index(u) => No::new(E_CHAIN_CELL, vec![format!("log index {u}")]),
         Refused::Rest(b) => No::new(E_CHAIN_CELL, vec![format!("rest {b}")]),
         Refused::TestMode => No::new(E_TEST_MODE_FIXED, Vec::new()),
         Refused::Listed(c) => No::new(E_NETWORK_LISTED, vec![c.to_string()]),
@@ -405,6 +407,7 @@ pub fn cells_of(preset: Option<&str>, kind: Option<&str>, chain: Option<u64>, la
     if let Some(t) = token {
         cells[cs::CELL_TOKEN] = t.to_string();
     }
+    cs::index_follows(&mut cells);
     Ok(cells)
 }
 
@@ -557,6 +560,21 @@ mod tests {
         assert_eq!((a.chain.chain_id, a.chain.from_block, a.chain.name.clone(), a.chain.nodes.clone()), (4242, 9, Some("私链".to_string()), nodes));
         let bare = cells_of(None, None, Some(4242), None, None, &[], None, &[]).expect("cells");
         assert_eq!(cs::asked_of(&bare).map_err(|r| no_of(&r).name), Err(E_CHAIN_CELL.to_string()), "a sheet missing cells is refused by its cells");
+    }
+
+    #[test]
+    fn a_chain_given_on_the_command_line_takes_its_log_index_by_its_nodes() {
+        let given = eravon_literals::constants::NETWORK_OP.log_indexes.join(" ");
+        let index = |preset: Option<&str>, chain: Option<u64>, node: Option<&str>| {
+            let nodes: Vec<String> = node.into_iter().map(str::to_string).collect();
+            cells_of(preset, None, chain, None, None, &nodes, None, &[]).expect("cells")[cs::CELL_INDEXES].clone()
+        };
+        assert_eq!(index(Some("op-mainnet"), None, None), given, "a preset brings its log index");
+        assert_eq!(index(Some("op-mainnet"), None, Some("http://127.0.0.1:1")), "", "none beside a node on this machine alone");
+        assert_eq!(index(None, Some(10), Some("https://own.example")), given, "a known chain on the owner's own public node takes it");
+        assert_eq!(index(None, Some(4242), Some("https://own.example")), "", "a chain off the table takes none");
+        let bad = cs::Refused::Index("not-a-node".into());
+        assert_eq!(no_of(&bad).name, E_CHAIN_CELL, "an index that is no address is refused by its cell");
     }
 
     #[test]

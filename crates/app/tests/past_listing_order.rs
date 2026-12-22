@@ -157,3 +157,20 @@ fn a_past_listings_order_is_neither_paid_nor_opened() {
         assert_ne!(r.get("downToken"), "E_A1_PAST_LISTING", "{verb} on a current order: {}", r.text);
     }
 }
+
+#[test]
+fn an_order_signed_and_not_opened_is_shown_without_asking_its_logs() {
+    let h = Home::new("show-unopened");
+    let (n, idx) = (node(), node());
+    import(&h, &n, "now", k7::STANDARD_TABLE.logic);
+    let bytes = pack(k7::STANDARD_TABLE.logic, &h.address);
+    let instance = k1::canon::accept(&bytes).expect("canonical").get("instance").and_then(Value::as_str).expect("its address").to_ascii_lowercase();
+    let scene = || common::Scene { chain: Some(k7::TRIAL_SEPOLIA.chain_id), logs: Some("[]".into()), head: common::ok("\"0x493e0\""), ..common::Scene::default() };
+    n.set(scene());
+    idx.set(common::Scene { unlisted: vec![instance.clone()], ..scene() });
+    let r = h.run(&["buyer-show", "--data", h.data_s(), "--writer", "t", "--now", NOW, "--passcode", common::PIN, "--endpoint", &n.url, "--log-index", &idx.url, "--chain", SEPOLIA, "--instance", &instance], |_| {});
+    assert_eq!(r.code, 0, "{} {}", r.text, r.err);
+    assert_eq!((r.out.member("status"), r.out.member("history")), (Some(&eravon::json::Value::Null), Some(&eravon::json::Value::Arr(Vec::new()))), "shown as an order not opened yet: {}", r.text);
+    let asked = |n: &Node| n.questions.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(m, q)| m == "eth_getLogs" && q.to_ascii_lowercase().contains(&instance)).count();
+    assert_eq!((asked(&n), asked(&idx)), (0, 0), "victim: a buyer opening one signed order not opened yet, waiting minutes while public nodes are read from the chain's first block");
+}

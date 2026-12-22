@@ -155,6 +155,10 @@ impl Recall {
         Arc::new(Recall { store, wanted: Mutex::new(Vec::new()), used: Mutex::new(BTreeSet::new()), instead: why })
     }
 
+    pub fn failed(&self) -> Option<&Fault> {
+        self.instead.as_ref()
+    }
+
     fn unread(&self, what: &str) -> Fault {
         self.instead.clone().unwrap_or_else(|| unread(what))
     }

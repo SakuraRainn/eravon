@@ -24,14 +24,16 @@ pub const OP_DEPOSIT: Bridge = Bridge { kind: BridgeKind::Op, send: "0x99C9fc46f
 pub const BASE_DEPOSIT: Bridge = Bridge { kind: BridgeKind::Op, send: "0x3154Cf16ccdb4C6d922629664174b904d80F2C35", log: "0x49048044D57e1C92A77f79988d21Fa8fAF74E97e", arrive: Some(L2_BRIDGE) };
 pub const ARB_DEPOSIT: Bridge = Bridge { kind: BridgeKind::Arb, send: "0x4Dbd4fc535Ac27206064B68FfCf827b0A60BAB3f", log: "0x4Dbd4fc535Ac27206064B68FfCf827b0A60BAB3f", arrive: None };
 pub const OP_SEPOLIA_DEPOSIT: Bridge = Bridge { kind: BridgeKind::Op, send: "0xFBb0621E0B23b5478B630BD55a5f21f67730B0F1", log: "0x16Fc5058F25648194471939df75CF27A2fdC48BC", arrive: Some(L2_BRIDGE) };
+pub const BASE_SEPOLIA_DEPOSIT: Bridge = Bridge { kind: BridgeKind::Op, send: "0xfd0Bf71F60660E2f608ed56e1659C450eB113120", log: "0x49f53e41452C74589E85cA1677426Ba426459e85", arrive: Some(L2_BRIDGE) };
 pub const L2_BRIDGE: &str = "0x4200000000000000000000000000000000000010";
 
 pub const TO_OP: EthLane = EthLane { from: 1, to: 10, bridge: OP_DEPOSIT, expect_secs: 1_800 };
 pub const TO_BASE: EthLane = EthLane { from: 1, to: 8453, bridge: BASE_DEPOSIT, expect_secs: 1_800 };
 pub const TO_ARBITRUM: EthLane = EthLane { from: 1, to: 42_161, bridge: ARB_DEPOSIT, expect_secs: 3_600 };
 pub const TO_OP_SEPOLIA: EthLane = EthLane { from: 11_155_111, to: 11_155_420, bridge: OP_SEPOLIA_DEPOSIT, expect_secs: 1_800 };
+pub const TO_BASE_SEPOLIA: EthLane = EthLane { from: 11_155_111, to: 84_532, bridge: BASE_SEPOLIA_DEPOSIT, expect_secs: 1_800 };
 
-pub const LANES: [EthLane; 4] = [TO_OP, TO_BASE, TO_ARBITRUM, TO_OP_SEPOLIA];
+pub const LANES: [EthLane; 5] = [TO_OP, TO_BASE, TO_ARBITRUM, TO_OP_SEPOLIA, TO_BASE_SEPOLIA];
 
 pub const DEPOSIT_MIN_GAS: u32 = 200_000;
 
@@ -42,11 +44,49 @@ pub struct WithdrawLane {
     pub portal: &'static str,
     pub passer: &'static str,
     pub l2_bridge: &'static str,
+    pub tokens: &'static [&'static str],
 }
 
-pub const OP_WITHDRAW: WithdrawLane = WithdrawLane { from: 10, to: 1, portal: "0xbEb5Fc579115071764c7423A4f12eDde41f106Ed", passer: "0x4200000000000000000000000000000000000016", l2_bridge: L2_BRIDGE };
+pub const L2_PASSER: &str = "0x4200000000000000000000000000000000000016";
+pub const OP_OLD_USDT: &str = "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58";
+pub const BASE_USDT: &str = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2";
 
-pub const WITHDRAW_LANES: [WithdrawLane; 1] = [OP_WITHDRAW];
+pub const OP_WITHDRAW: WithdrawLane = WithdrawLane { from: 10, to: 1, portal: "0xbEb5Fc579115071764c7423A4f12eDde41f106Ed", passer: L2_PASSER, l2_bridge: L2_BRIDGE, tokens: &[OP_OLD_USDT] };
+pub const BASE_WITHDRAW: WithdrawLane = WithdrawLane { from: 8453, to: 1, portal: "0x49048044D57e1C92A77f79988d21Fa8fAF74E97e", passer: L2_PASSER, l2_bridge: L2_BRIDGE, tokens: &[BASE_USDT] };
+
+pub const WITHDRAW_LANES: [WithdrawLane; 2] = [OP_WITHDRAW, BASE_WITHDRAW];
+
+impl WithdrawLane {
+    pub fn takes(&self, token: &str) -> bool {
+        self.tokens.iter().any(|t| t.eq_ignore_ascii_case(token.trim()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameShape {
+    Block,
+    SuperTime,
+    SequenceBlock,
+}
+
+pub const GAME_SHAPES: [(u32, GameShape); 12] = [
+    (0, GameShape::Block),
+    (1, GameShape::Block),
+    (2, GameShape::Block),
+    (3, GameShape::Block),
+    (6, GameShape::Block),
+    (8, GameShape::Block),
+    (10, GameShape::Block),
+    (4, GameShape::SuperTime),
+    (5, GameShape::SuperTime),
+    (7, GameShape::SuperTime),
+    (9, GameShape::SuperTime),
+    (621, GameShape::SequenceBlock),
+];
+
+pub fn game_shape(game_type: u32) -> Option<GameShape> {
+    GAME_SHAPES.iter().find(|(t, _)| *t == game_type).map(|(_, s)| *s)
+}
 
 pub fn withdraw_lane(from: u64, to: u64) -> Option<WithdrawLane> {
     WITHDRAW_LANES.iter().copied().find(|l| l.from == from && l.to == to)
@@ -236,7 +276,9 @@ mod tests {
         }
         assert_eq!(lane(1, 1), None);
         assert_eq!(targets(1), vec![10, 8453, 42_161]);
-        assert_eq!(targets(11_155_111), vec![11_155_420], "the test net lane goes only to OP Sepolia");
+        assert_eq!(targets(11_155_111), vec![11_155_420, 84_532], "the test net lanes go to OP Sepolia and Base Sepolia, as mainnet's go to OP and Base");
+        let (op, base) = (lane(11_155_111, 11_155_420).expect("OP Sepolia"), lane(11_155_111, 84_532).expect("Base Sepolia"));
+        assert!(!op.bridge.send.eq_ignore_ascii_case(base.bridge.send) && !op.bridge.log.eq_ignore_ascii_case(base.bridge.log), "victim: one who moves test ETH to Base Sepolia and finds it sent through the OP Sepolia bridge");
     }
 
     #[test]

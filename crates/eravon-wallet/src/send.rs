@@ -251,7 +251,7 @@ pub fn send_out(k: &Keep<'_>, wire_of: &dyn Fn() -> eravon_cli::fault::R<Wire>, 
     if !still() {
         return Err(stale());
     }
-    let mut d = eravon_cli::send::deliver_key(&key, &o, w, me, &call, &value)?;
+    let mut d = eravon_cli::send::direct_ours(&key, &o, w, me, &call, &value, &eravon_cli::send::ours_in_flight(k.data, me, w.chain_id))?;
     if let Some(x) = source {
         d.fee_source = x;
     }

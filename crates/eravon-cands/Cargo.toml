@@ -20,3 +20,6 @@ eravon-literals = { path = "../eravon-literals" }
 [[bin]]
 name = "erq"
 path = "src/bin/erq.rs"
+
+[dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }

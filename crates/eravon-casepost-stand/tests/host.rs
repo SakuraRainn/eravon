@@ -2,7 +2,7 @@
 #[allow(dead_code)]
 mod stand;
 
-use eravon_casepost::host::{Host, Keys, Said, Set, Shelf, Store};
+use eravon_casepost::host::{Fact, Host, Keys, Known, Said, Set, Shelf, Store, Want};
 use eravon_casepost::letter::Case;
 use eravon_casepost::member::{self, Members, Reading, SeatRead};
 use eravon_casepost::post;
@@ -76,13 +76,22 @@ impl Host for Mem {
         Some(self.set.clone())
     }
 
-    fn members(&self, _owner: &str, case: &Case) -> Result<Members, Said> {
+    fn facts(&self, _owner: &str, case: &Case, _since: u64) -> Known<Fact<Members>> {
         let r = Reading { case: case.clone(), ..self.reading.clone() };
-        r.members().map_err(eravon_casepost::host::said)
+        match r.members() {
+            Ok(m) => Known::Is(Fact { value: m, block: 1, read: u64::MAX }),
+            Err(e) => Known::No(eravon_casepost::host::said(e)),
+        }
     }
 
-    fn current(&self, owner: &str, _chain: u64) -> Result<String, Said> {
-        Ok(owner.to_string())
+    fn current(&self, owner: &str, _chain: u64, _since: u64) -> Known<Fact<String>> {
+        Known::Is(Fact { value: owner.to_string(), block: 1, read: u64::MAX })
+    }
+
+    fn ask(&self, _owner: &str, _want: &Want) {}
+
+    fn stamp(&self) -> u64 {
+        NOW * 1000
     }
 
     fn locals(&self) -> Vec<(String, String)> {

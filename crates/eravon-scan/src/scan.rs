@@ -464,10 +464,11 @@ pub fn history<T: Transport>(
     chain_id: u64,
     logic: &str,
     instance: &str,
+    deployed: a2::read::Deployed,
     from: u64,
     to: a2::seam::Upto,
 ) -> R<Vec<Moment>> {
-    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instance(instance, from, to))?;
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instance(instance, deployed, from, to))?;
     let mut out = Vec::new();
     let mut opened: Option<(String, String, String, String)> = None;
     let mut settled: Option<String> = None;

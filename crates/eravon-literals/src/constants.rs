@@ -95,6 +95,11 @@ pub const SETTLEMENT_TOKENS_SEPOLIA: &[Token] = &[
     Token { symbol: "RPT", address: "0xc204f101fc22ffe8a4d372b7bb68d23926b0a1d1", decimals: 18 },
 ];
 
+pub const SETTLEMENT_TOKENS_BASE_SEPOLIA: &[Token] = &[
+    Token { symbol: "USDC", address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6 },
+    Token { symbol: "WETH", address: "0x4200000000000000000000000000000000000006", decimals: 18 },
+];
+
 pub const SETTLEMENT_TOKENS_OP_SEPOLIA: &[Token] = &[
     Token { symbol: "USDC", address: "0x5fd84259d66Cd46123540766Be93DFE6D43130D7", decimals: 6 },
     Token { symbol: "WETH", address: "0x4200000000000000000000000000000000000006", decimals: 18 },
@@ -146,6 +151,8 @@ pub const PRICE_FEEDS: &[PriceFeed] = &[
     PriceFeed { chain_id: 11_155_111, token: "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14", legs: &[leg("0x694AA1769357215DE4FAC081bf1f309aDC325306", 5_400)] },
     PriceFeed { chain_id: 11_155_420, token: "0x5fd84259d66Cd46123540766Be93DFE6D43130D7", legs: &[leg("0x6e44e50E3cc14DD16e01C590DC1d7020cb36eD4C", 129_600)] },
     PriceFeed { chain_id: 11_155_420, token: "0x4200000000000000000000000000000000000006", legs: &[leg("0x61Ec26aA57019C486B10502285c5A3D4A4750AD7", 5_400)] },
+    PriceFeed { chain_id: 84_532, token: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", legs: &[leg("0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165", 129_600)] },
+    PriceFeed { chain_id: 84_532, token: "0x4200000000000000000000000000000000000006", legs: &[leg("0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1", 1_800)] },
 ];
 
 pub const NATIVE_PRICED_BY: &[(u64, &str)] = &[
@@ -154,6 +161,7 @@ pub const NATIVE_PRICED_BY: &[(u64, &str)] = &[
     (11_155_111, "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14"),
     (11_155_420, "0x4200000000000000000000000000000000000006"),
     (8453, "0x4200000000000000000000000000000000000006"),
+    (84_532, "0x4200000000000000000000000000000000000006"),
     (42_161, "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1"),
 ];
 
@@ -313,7 +321,7 @@ pub const NETWORK_MAINNET: Network = Network {
     tokens: SETTLEMENT_TOKENS_MAINNET,
     block_ms: crate::factory::MAINNET.block_ms,
     guild_lane: true,
-    records_first_block: 0,
+    records_first_block: MAINNET_RECORDS_FIRST_BLOCK,
     native: crate::factory::MAINNET.native,
     log_indexes: &["https://logs.galeed.xyz/mainnet"],
 };
@@ -324,7 +332,7 @@ pub const NETWORK_SEPOLIA: Network = Network {
     kind: PresetKind::Test,
     chain_id: 11_155_111,
     past: &[TRIAL_SEPOLIA],
-    factory: &["https://rpc.sepolia.ethpandaops.io", "https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com"],
+    factory: &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_SEPOLIA,
     block_ms: 12_000,
@@ -333,6 +341,8 @@ pub const NETWORK_SEPOLIA: Network = Network {
     native: NATIVE_SYMBOL,
     log_indexes: &["https://logs.galeed.xyz/sepolia"],
 };
+
+pub const MAINNET_RECORDS_FIRST_BLOCK: u64 = 26_387_027;
 
 pub const SEPOLIA_RECORDS_FIRST_BLOCK: u64 = 11_998_635;
 
@@ -355,6 +365,26 @@ pub const NETWORK_OP_SEPOLIA: Network = Network {
 pub const OP_SEPOLIA_RECORDS_FIRST_BLOCK: u64 = 52_436_766;
 
 pub const JUDGE_REGISTRIES_OP_SEPOLIA: &[Registry] = &[Registry { address: "0x5da2894fc5260832330305f50f948401b3c904d8", from_block: 52_436_772 }];
+
+pub const BASE_SEPOLIA_RECORDS_FIRST_BLOCK: u64 = 74_004_544;
+
+pub const JUDGE_REGISTRIES_BASE_SEPOLIA: &[Registry] = &[Registry { address: "0x5da2894fc5260832330305f50f948401b3c904d8", from_block: 74_004_562 }];
+
+pub const NETWORK_BASE_SEPOLIA: Network = Network {
+    name: "base-sepolia",
+    word: "set.chainBaseSepolia",
+    kind: PresetKind::Test,
+    chain_id: 84_532,
+    past: &[],
+    factory: &["https://sepolia.base.org", "https://base-sepolia.gateway.tenderly.co"],
+    registries: Slot::Fixed(JUDGE_REGISTRIES_BASE_SEPOLIA),
+    tokens: SETTLEMENT_TOKENS_BASE_SEPOLIA,
+    block_ms: 200,
+    guild_lane: true,
+    records_first_block: BASE_SEPOLIA_RECORDS_FIRST_BLOCK,
+    native: NATIVE_SYMBOL,
+    log_indexes: &["https://logs.galeed.xyz/base-sepolia"],
+};
 
 pub const JUDGE_REGISTRIES_OP: &[Registry] = &[Registry { address: "0x5da2894fc5260832330305f50f948401b3c904d8", from_block: 160_086_536 }];
 
@@ -412,11 +442,11 @@ pub const NETWORK_ARBITRUM: Network = Network {
     log_indexes: &[],
 };
 
-pub const PRESETS: [Network; 6] = [NETWORK_MAINNET, NETWORK_SEPOLIA, NETWORK_OP_SEPOLIA, NETWORK_OP, NETWORK_BASE, NETWORK_ARBITRUM];
+pub const PRESETS: [Network; 7] = [NETWORK_MAINNET, NETWORK_SEPOLIA, NETWORK_OP_SEPOLIA, NETWORK_OP, NETWORK_BASE, NETWORK_ARBITRUM, NETWORK_BASE_SEPOLIA];
 
 pub const FACTORY_ORDER: [Network; 3] = [NETWORK_MAINNET, NETWORK_OP, NETWORK_BASE];
 
-pub const TEST_ORDER: [Network; 2] = [NETWORK_SEPOLIA, NETWORK_OP_SEPOLIA];
+pub const TEST_ORDER: [Network; 3] = [NETWORK_SEPOLIA, NETWORK_OP_SEPOLIA, NETWORK_BASE_SEPOLIA];
 
 pub const WRITE_DEFAULT: Network = NETWORK_OP;
 
@@ -468,13 +498,14 @@ pub struct OrderChain {
     pub explorer: &'static str,
 }
 
-pub const ORDER_CHAINS: [OrderChain; 6] = [
+pub const ORDER_CHAINS: [OrderChain; 7] = [
     OrderChain { chain_id: 1, prefix: "Ethereum", explorer: "etherscan.io" },
     OrderChain { chain_id: 10, prefix: "OP", explorer: "optimistic.etherscan.io" },
     OrderChain { chain_id: 11_155_111, prefix: "Sepolia", explorer: "sepolia.etherscan.io" },
     OrderChain { chain_id: 11_155_420, prefix: "OP Sepolia", explorer: "sepolia-optimism.etherscan.io" },
     OrderChain { chain_id: 42_161, prefix: "Arbitrum", explorer: "arbiscan.io" },
     OrderChain { chain_id: 8453, prefix: "Base", explorer: "basescan.org" },
+    OrderChain { chain_id: 84_532, prefix: "Base Sepolia", explorer: "sepolia.basescan.org" },
 ];
 
 pub fn order_chain(chain_id: u64) -> Option<OrderChain> {
@@ -523,7 +554,7 @@ pub struct ProtocolAt {
     pub address: &'static str,
 }
 
-pub const PROTOCOLS: [ProtocolAt; 26] = [
+pub const PROTOCOLS: [ProtocolAt; 27] = [
     ProtocolAt { chain_id: 1, kind: Protocol::CowSettlement, address: "0x9008D19f58AAbD9eD0D60971565AA8510560ab41" },
     ProtocolAt { chain_id: 1, kind: Protocol::CowRelayer, address: "0xC92E8bdf79f0507f65a392b0ab4667716BFE0110" },
     ProtocolAt { chain_id: 8453, kind: Protocol::CowSettlement, address: "0x9008D19f58AAbD9eD0D60971565AA8510560ab41" },
@@ -536,6 +567,7 @@ pub const PROTOCOLS: [ProtocolAt; 26] = [
     ProtocolAt { chain_id: 10, kind: Protocol::Weth, address: "0x4200000000000000000000000000000000000006" },
     ProtocolAt { chain_id: 11_155_111, kind: Protocol::Weth, address: "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14" },
     ProtocolAt { chain_id: 11_155_420, kind: Protocol::Weth, address: "0x4200000000000000000000000000000000000006" },
+    ProtocolAt { chain_id: 84_532, kind: Protocol::Weth, address: "0x4200000000000000000000000000000000000006" },
     ProtocolAt { chain_id: 1, kind: Protocol::CctpMessenger, address: "0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d" },
     ProtocolAt { chain_id: 1, kind: Protocol::CctpTransmitter, address: "0x81D40F21F12A8F0E3252Bccb954D722d4c464B64" },
     ProtocolAt { chain_id: 10, kind: Protocol::CctpMessenger, address: "0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d" },
@@ -677,13 +709,16 @@ const fn eth_row(l: crate::ethbridge::EthLane) -> Lane {
     Lane { from: l.from, to: l.to, coin: None, get: None, way: Way::Bridge(l.bridge), expect_secs: l.expect_secs }
 }
 
-pub const LANES: [Lane; 6] = [
+pub const LANES: [Lane; 9] = [
     eth_row(crate::ethbridge::TO_OP),
-    Lane { from: 1, to: 10, coin: Some("0xdAC17F958D2ee523a2206206994597C13D831ec7"), get: Some("0x94b008aA00579c1307B0EF2c499aD98a8ce58e58"), way: Way::Bridge(crate::ethbridge::OP_DEPOSIT), expect_secs: 1_800 },
-    Lane { from: 10, to: 1, coin: Some("0x94b008aA00579c1307B0EF2c499aD98a8ce58e58"), get: Some("0xdAC17F958D2ee523a2206206994597C13D831ec7"), way: Way::Withdraw, expect_secs: 0 },
+    Lane { from: 1, to: 10, coin: Some("0xdAC17F958D2ee523a2206206994597C13D831ec7"), get: Some(crate::ethbridge::OP_OLD_USDT), way: Way::Bridge(crate::ethbridge::OP_DEPOSIT), expect_secs: 1_800 },
+    Lane { from: 10, to: 1, coin: Some(crate::ethbridge::OP_OLD_USDT), get: Some("0xdAC17F958D2ee523a2206206994597C13D831ec7"), way: Way::Withdraw, expect_secs: 0 },
     eth_row(crate::ethbridge::TO_BASE),
+    Lane { from: 1, to: 8453, coin: Some("0xdAC17F958D2ee523a2206206994597C13D831ec7"), get: Some(crate::ethbridge::BASE_USDT), way: Way::Bridge(crate::ethbridge::BASE_DEPOSIT), expect_secs: 1_800 },
+    Lane { from: 8453, to: 1, coin: Some(crate::ethbridge::BASE_USDT), get: Some("0xdAC17F958D2ee523a2206206994597C13D831ec7"), way: Way::Withdraw, expect_secs: 0 },
     eth_row(crate::ethbridge::TO_ARBITRUM),
     eth_row(crate::ethbridge::TO_OP_SEPOLIA),
+    eth_row(crate::ethbridge::TO_BASE_SEPOLIA),
 ];
 
 pub const FLOW_SCAN_SECS: u64 = 86_400;
@@ -778,7 +813,7 @@ pub const FLOW_KEEP_MESSAGE: &str = "message";
 pub const FLOW_KEEP_ATTESTATION: &str = "attestation";
 pub const FLOW_COIN_NATIVE: &str = crate::ethbridge::COIN_NATIVE;
 pub const FLOW_GASLESS: &str = "gasless";
-pub const OP_OLD_USDT: &str = "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58";
+pub const OP_OLD_USDT: &str = crate::ethbridge::OP_OLD_USDT;
 pub const OP_USDT0: &str = "0x01bFF41798a0BcF287b996046Ca68b395DbC1071";
 pub const FLOW_ETH_WITHDRAW: &str = crate::ethbridge::KIND_ETH_WITHDRAW;
 pub const FLOW_TOKEN_WITHDRAW: &str = crate::ethbridge::KIND_TOKEN_WITHDRAW;
@@ -929,6 +964,7 @@ pub const BOOK_CODE_HASH: &str = "0xdb3293b42187b8b7270e62d5eaafee45af02c9caf3a0
 pub const ROUTE_GAS: u64 = 1_000_000;
 pub const CANCEL_GAS: u64 = 300_000;
 pub const OPEN_GAS: u64 = 1_000_000;
+pub const TOKEN_TRANSFER_GAS: u64 = 100_000;
 
 pub fn endpoint_table_factory_sample() -> Slot<&'static [&'static str]> {
     Slot::Fixed(default_network().factory)
@@ -1172,7 +1208,10 @@ mod tests {
                 assert_eq!((l.way, l.get), (Way::Cctp, factory(to, "USDC")), "victim: one whose USDC from {from} is minted on {to} as a coin that chain does not list");
             }
         }
-        for (chain, coin) in [(8453u64, "EURC"), (42_161, "USDT0"), (8453, "USDT")] {
+        let base_usdt = lane(Some("0xdac17f958d2ee523a2206206994597c13d831ec7"), 1, 8453).expect("USDT goes 1 to Base");
+        assert_eq!(base_usdt.get, factory(8453, "USDT"), "victim: one whose USDT lands on Base as a coin Base does not list");
+        assert_eq!(lane(factory(8453, "USDT"), 8453, 1).map(|l| l.way), Some(Way::Withdraw), "Base's USDT, minted by its standard bridge, goes back to mainnet as a withdrawal");
+        for (chain, coin) in [(8453u64, "EURC"), (42_161, "USDT0")] {
             assert!(usdc.iter().all(|to| lane(factory(chain, coin), chain, *to).is_none()), "{coin} on {chain} has no lane");
         }
         let base = lane(None, 1, 8453).expect("ETH goes 1 to Base");
@@ -1202,10 +1241,10 @@ mod tests {
 
     #[test]
     fn only_the_listed_contracts_can_be_approved_and_each_chain_lists_its_own() {
-        assert_eq!(spenders(1).len(), 4, "router, TokenMessenger, the gas-free vault relayer, L1 bridge on mainnet");
+        assert_eq!(spenders(1).len(), 5, "router, TokenMessenger, the gas-free vault relayer, the OP and Base L1 bridges on mainnet");
         assert_eq!(spenders(10).len(), 2, "router and TokenMessenger on OP");
         assert_eq!((spenders(8453).len(), spenders(42_161).len()), (3, 2), "router and TokenMessenger on each wallet chain, and the gas-free vault relayer on Base");
-        assert!(!spender_known(1, "0x3154Cf16ccdb4C6d922629664174b904d80F2C35"), "no coin lane to Base: its bridge takes no allowance");
+        assert!(spender_known(1, "0x3154Cf16ccdb4C6d922629664174b904d80F2C35"), "the USDT lane to Base takes an allowance on Base's bridge");
         assert!(spender_known(1, "0x99c9fc46f92e8a1c0dec1b1747d010903e884be1"));
         assert!(!spender_known(10, "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1"), "victim: one who takes back an approval from a contract that is not on that chain");
         assert!(!spender_known(1, "0x81D40F21F12A8F0E3252Bccb954D722d4c464B64"), "the transmitter takes no allowance");
@@ -1262,6 +1301,8 @@ mod tests {
             (11_155_111, "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14", &[("0x694AA1769357215DE4FAC081bf1f309aDC325306", 5_400)]),
             (11_155_420, "0x5fd84259d66Cd46123540766Be93DFE6D43130D7", &[("0x6e44e50E3cc14DD16e01C590DC1d7020cb36eD4C", 129_600)]),
             (11_155_420, "0x4200000000000000000000000000000000000006", &[("0x61Ec26aA57019C486B10502285c5A3D4A4750AD7", 5_400)]),
+            (84_532, "0x036CbD53842c5426634e7929541eC2318f3dCF7e", &[("0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165", 129_600)]),
+            (84_532, "0x4200000000000000000000000000000000000006", &[("0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1", 1_800)]),
         ];
         let have: Vec<(u64, &str, Vec<(&str, u64)>)> = PRICE_FEEDS.iter().map(|f| (f.chain_id, f.token, f.legs.iter().map(|l| (l.address, l.max_age)).collect())).collect();
         assert_eq!(have, want.iter().map(|(c, t, l)| (*c, *t, l.to_vec())).collect::<Vec<_>>(), "addresses spelled and ceilings as the price table has them");
@@ -1329,9 +1370,6 @@ mod tests {
                 assert!(nodes.insert(*e), "{e} 在表里出现两次");
             }
             assert!(!n.word.is_empty());
-            if n.name == NETWORK_MAINNET.name {
-                assert_eq!(n.records_first_block, 0, "主网照法文自第 0 块读 §6.1 的记录");
-            }
             for r in n.past {
                 assert!(n.records_first_block <= r.first_block, "{} 的记录下界 {} 高过往代行首块 {}:那一行的记录会读漏", n.name, n.records_first_block, r.first_block);
             }
@@ -1341,7 +1379,7 @@ mod tests {
                 assert_eq!(n.registry_from(r.address), Some(r.from_block));
             }
             assert!(n.block_ms > 0, "{}: a preset pace is a positive count of milliseconds", n.name);
-            assert_eq!(n.kind.trades(), n.lowest_block() > 0 || n.chain_id == NETWORK_MAINNET.chain_id, "{}: a trading chain has its records floor, a wallet chain has none to scan", n.name);
+            assert_eq!(n.kind.trades(), n.lowest_block() > 0, "{}: a trading chain has its records floor, a wallet chain has none to scan", n.name);
             let (mut syms, mut addrs) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
             assert!(!n.tokens.is_empty(), "{} 没有结算币", n.name);
             for t in n.tokens {
@@ -1353,7 +1391,7 @@ mod tests {
             assert_eq!(network_of(n.chain_id).map(|x| x.name), Some(n.name));
             assert_eq!(preset_named(n.name).map(|x| x.chain_id), Some(n.chain_id));
         }
-        assert_eq!((NETWORK_MAINNET.lowest_block(), NETWORK_SEPOLIA.lowest_block()), (0, 11_936_067), "the lowest block each known chain's record starts from");
+        assert_eq!((NETWORK_MAINNET.lowest_block(), NETWORK_SEPOLIA.lowest_block()), (MAINNET_RECORDS_FIRST_BLOCK, 11_936_067), "the lowest block each known chain's record starts from");
         assert_eq!((NETWORK_MAINNET.kind, NETWORK_SEPOLIA.kind, NETWORK_OP.kind), (PresetKind::Factory, PresetKind::Test, PresetKind::Factory));
         assert_eq!((NETWORK_BASE.kind, NETWORK_ARBITRUM.kind), (PresetKind::Factory, PresetKind::Wallet));
         assert!(PRESETS.iter().filter(|n| !n.kind.trades()).all(|n| !n.guild_lane && n.registries.get().copied().unwrap_or(&[]).is_empty()), "a wallet chain carries no records and no lane");
@@ -1393,6 +1431,68 @@ mod tests {
     }
 
     #[test]
+    fn each_preset_trade_chain_of_the_ordinary_home_has_its_test_chain_in_the_same_place() {
+        let pairs: Vec<(&str, &str)> = FACTORY_ORDER.iter().zip(TEST_ORDER.iter()).map(|(f, t)| (f.name, t.name)).collect();
+        assert_eq!(FACTORY_ORDER.len(), TEST_ORDER.len(), "victim: one whose test home has no chain to rehearse a main network's run on");
+        assert_eq!(pairs, vec![(NETWORK_MAINNET.name, "sepolia"), (NETWORK_OP.name, "op-sepolia"), (NETWORK_BASE.name, "base-sepolia")]);
+        assert!(TEST_ORDER.iter().all(|t| t.kind == PresetKind::Test && network_of(t.chain_id).is_some()));
+        assert_eq!(TEST_WRITE_DEFAULT.chain_id, TEST_ORDER[1].chain_id, "a test home publishes where an ordinary one does, on OP's test chain");
+    }
+
+    #[test]
+    fn the_base_sepolia_row_reads_off_the_official_nodes_and_coins() {
+        let n = network_of(84_532).expect("Base Sepolia is a preset");
+        assert_eq!((n.name, n.kind, n.chain_id, n.block_ms, n.guild_lane, n.native), ("base-sepolia", PresetKind::Test, 84_532, 200, true, NATIVE_SYMBOL));
+        assert_eq!(n.factory, &["https://sepolia.base.org", "https://base-sepolia.gateway.tenderly.co"]);
+        let tokens: Vec<(&str, &str, u8)> = n.tokens.iter().map(|t| (t.symbol, t.address, t.decimals)).collect();
+        assert_eq!(tokens, vec![("USDC", "0x036CbD53842c5426634e7929541eC2318f3dCF7e", 6), ("WETH", "0x4200000000000000000000000000000000000006", 18)]);
+        assert_eq!(order_chain(84_532).map(|c| (c.prefix, c.explorer)), Some(("Base Sepolia", "sepolia.basescan.org")));
+        assert!(native_feed(84_532).is_some(), "Base Sepolia's ETH is priced as OP Sepolia's is");
+    }
+
+    #[test]
+    fn each_test_chain_prices_and_takes_deposits_as_its_trade_chain_does() {
+        let unfed: [(u64, &str); 2] = [(11_155_111, "0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4"), (11_155_111, "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0")];
+        let l1 = (FACTORY_ORDER[0].chain_id, TEST_ORDER[0].chain_id);
+        for (m, t) in FACTORY_ORDER.iter().zip(TEST_ORDER.iter()) {
+            assert_eq!(native_feed(m.chain_id).is_some(), native_feed(t.chain_id).is_some(), "{}: its coin is priced as {}'s is; victim: one testing on {} who sees no value", t.name, m.name, t.name);
+            for tok in t.tokens {
+                let priced_on_main = m.tokens.iter().find(|x| x.symbol == tok.symbol).is_some_and(|x| price_feed(m.chain_id, x.address).is_some());
+                let priced = price_feed(t.chain_id, tok.address).is_some();
+                assert!(!priced_on_main || priced || unfed.contains(&(t.chain_id, tok.address)), "{} {}: priced as on {}, or named as a coin the price service keeps no feed for there", t.name, tok.symbol, m.name);
+            }
+            if m.chain_id != l1.0 {
+                let main = lane(None, l1.0, m.chain_id).map(|l| l.way);
+                let test = lane(None, l1.1, t.chain_id).map(|l| l.way);
+                assert_eq!(main.is_some(), test.is_some(), "{}: ETH is deposited to it from {} through the official bridge as to {}; victim: one rehearsing a deposit to {}", t.name, TEST_ORDER[0].name, m.name, t.name);
+                if let (Some(Way::Bridge(a)), Some(Way::Bridge(b))) = (main, test) {
+                    assert_eq!(a.kind, b.kind, "{}: the same kind of bridge", t.name);
+                }
+            }
+        }
+        for (c, a) in unfed {
+            assert!(network_of(c).is_some_and(|n| n.tokens.iter().any(|x| x.address == a)) && price_feed(c, a).is_none(), "{c} {a}: a coin of the chain, unpriced");
+        }
+    }
+
+    #[test]
+    fn the_base_sepolia_row_is_the_one_read_off_its_chain_and_no_floor_is_above_a_deployment() {
+        let n = network_of(84_532).expect("Base Sepolia is a preset");
+        let deployed: [(&str, u64); 6] = [
+            (SUCCESSION_BOOK, 74_004_544),
+            (JUDGE_REGISTRIES_MAINNET[0].address, 74_004_562),
+            (VERIFIER, 74_004_571),
+            (PANEL, 74_004_580),
+            (BOARD, 74_004_589),
+            (STANDARD_TABLE.logic, 74_004_600),
+        ];
+        let earliest = deployed.iter().map(|(_, b)| *b).min().unwrap_or(0);
+        assert_eq!((n.records_first_block, n.lowest_block()), (earliest, earliest), "victim: one whose Base Sepolia record is read from above the block the first contract landed in");
+        assert_eq!(n.registry_from(judge_registry()), Some(74_004_562));
+        assert_eq!(n.log_indexes, &["https://logs.galeed.xyz/base-sepolia"], "the log index serves Base Sepolia as it does the other test chains; victim: one whose wide log reads the public nodes cap at 200 blocks");
+    }
+
+    #[test]
     fn the_base_row_is_a_trading_chain_read_off_its_chain_and_no_floor_is_above_a_deployment() {
         let base = network_of(8453).expect("Base is a preset");
         assert_eq!((base.name, base.kind, base.chain_id, base.block_ms, base.guild_lane), ("base", PresetKind::Factory, 8453, 200, true));
@@ -1418,10 +1518,19 @@ mod tests {
     fn every_trading_chain_names_its_registry_and_reads_its_records_from_above_block_zero() {
         for n in PRESETS.iter().filter(|n| n.kind.trades()) {
             assert!(!n.registries.get().copied().unwrap_or(&[]).is_empty(), "{}: a trading chain names its judge registry; victim: one whose judge query reads from block zero to the head", n.name);
-            if n.chain_id != NETWORK_MAINNET.chain_id {
-                assert!(n.records_first_block > 0, "{}: its records are read from the block they were deployed in, not block zero", n.name);
-            }
+            assert!(n.records_first_block > 0, "{}: its records are read from the block they were deployed in, not block zero", n.name);
         }
+    }
+
+    #[test]
+    fn the_mainnet_row_reads_its_records_from_the_block_its_succession_book_landed_in_and_no_floor_is_above_a_deployment() {
+        let n = network_of(1).expect("Ethereum mainnet is a preset");
+        assert_eq!(n.records_first_block, 26_387_027);
+        assert_eq!(n.lowest_block(), 26_387_027);
+        let deployed: [(&str, u64); 4] = [(SUCCESSION_BOOK, 26_387_027), ("0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", 26_387_028), (JUDGE_REGISTRIES_MAINNET[0].address, 26_496_122), (STANDARD_TABLE.logic, 26_496_124)];
+        let earliest = deployed.iter().map(|(_, b)| *b).min().unwrap_or(0);
+        assert!(earliest > 0 && n.records_first_block == earliest && n.lowest_block() <= earliest, "mainnet is read from the block the succession book landed in, not block zero; the list holds the deployments this code names; victim: a mainnet user whose log index refuses an event read from before its first block");
+        assert_eq!(n.registry_from(judge_registry()), Some(26_496_122));
     }
 
     #[test]
@@ -1458,8 +1567,8 @@ mod tests {
         assert_eq!(presets_of(PresetKind::Wallet).map(|n| n.chain_id).collect::<Vec<_>>(), vec![42_161], "the wallet chain the wallet sheet can offer");
         assert_eq!(FACTORY_ORDER.map(|n| n.chain_id), [1, 10, 8453], "a new home is laid out mainnet first, then OP, then Base");
         assert_eq!(WRITE_DEFAULT.chain_id, 10, "publishing defaults to OP");
-        assert_eq!(factory_set(true).iter().map(|n| n.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420], "a test home stands on Sepolia and OP Sepolia; victim: one trying an L2 in test mode");
-        assert_eq!(presets_of(PresetKind::Test).map(|n| n.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420]);
+        assert_eq!(factory_set(true).iter().map(|n| n.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420, 84_532], "a test home stands on Sepolia, OP Sepolia and Base Sepolia, as an ordinary home on mainnet, OP and Base; victim: one trying an L2 in test mode");
+        assert_eq!(presets_of(PresetKind::Test).map(|n| n.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420, 84_532]);
         assert_eq!(TEST_WRITE_DEFAULT.chain_id, 11_155_420, "a test home publishes to OP Sepolia, as a home publishes to OP");
         for n in PRESETS.iter().filter(|n| n.kind != PresetKind::Test) {
             let row = crate::factory::row_of(n.chain_id).expect("a factory row");

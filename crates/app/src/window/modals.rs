@@ -107,7 +107,7 @@ impl Win {
                 if key::key(ui, t(Key::PickFolder), Role::Secondary, true).clicked() {
                     kind = Some(crate::platform::Pick::Folder);
                 }
-                close = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked()).inner;
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {

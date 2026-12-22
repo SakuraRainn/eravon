@@ -5,6 +5,9 @@ pub(super) fn product_save(c: &Ctx, f: &Flags) -> R<Out> {
 }
 
 pub(super) fn product_publish(c: &Ctx, f: &Flags) -> R<Out> {
+    if let Some(fp) = f.opt("--bundle") {
+        return super::bundle::bundle_publish(c, f, &fp);
+    }
     store(c, f, true)
 }
 
@@ -229,7 +232,7 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
             let b = home::read_bounded(&p)?;
             eravon_goods::draft::Draft::open(&b, from).ok_or_else(|| Fault::Arg(format!("{p} 不是一份读得回的商品稿")))?
         }
-        (None, Some(i)) => match eravon_goods::goods::load(&c.data, &who, i) {
+        (None, Some(i)) => match eravon_goods::goods::load_edit(&c.data, &who, i) {
             Ok(d) => d,
             Err(eravon_goods::goods::Fault::Missing(_)) => eravon_goods::draft::Draft::default(),
             Err(e) => return Err(goods_down(e)),
@@ -244,6 +247,17 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
     for (k, cell) in [("--title", "name"), ("--price", "price"), ("--note", "description"), ("--t1", "t1"), ("--t1h", "t1h"), ("--t1m", "t1m"), ("--t2", "t2"), ("--t2h", "t2h"), ("--t2m", "t2m"), ("--stage", "stage"), ("--stages", "stages")] {
         if let Some(v) = f.one(k) {
             d.set(cell, v);
+        }
+    }
+    for (k, cell) in [("--auto-open", eravon_goods::draft::AUTO_OPEN), ("--auto-relist", eravon_goods::draft::AUTO_RELIST)] {
+        let Some(v) = f.one(k) else { continue };
+        if !d.set(cell, v) || v.is_empty() {
+            return Err(Fault::Arg(format!("{k} takes true or false, not {v:?}")));
+        }
+        if let Some(i) = id.as_deref().filter(|i| eravon_goods::goods::on_disk(&c.data, &who, i)) {
+            let on = Some(v == "true");
+            let set: fn(&str, &str, &str, u64, &str, Option<bool>) -> Result<usize, eravon_goods::goods::Fault> = if cell == eravon_goods::draft::AUTO_OPEN { eravon_goods::opening::set_auto_open } else { eravon_goods::opening::set_auto_relist };
+            set(&c.data, &c.writer, &who, c.now, i, on).map_err(goods_down)?;
         }
     }
     let limit_down = |(token, why): eravon_watch::Why| Fault::Down { layer: "S1", token, why };

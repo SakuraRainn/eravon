@@ -273,6 +273,7 @@ impl Tasks {
     }
 
     pub fn read_logs_at(&mut self, indexes: crate::chainx::IndexTable) {
+        crate::chainx::read_index_table_by_default(indexes.clone());
         self.log_indexes = indexes;
     }
 

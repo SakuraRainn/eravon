@@ -92,6 +92,7 @@ pub(crate) fn fam_of(sh: &mut Shell, act: Action, st: &In) -> Option<Result<Opti
             Action::UpdateInstall => Fam::OpenUpdate,
             Action::SetUpdateCheck => Fam::SetUpdateCheck { on: on_off(&arg(st, "v")?)? },
             Action::SetUpdateFetch => Fam::SetUpdateFetch { on: on_off(&arg(st, "v")?)? },
+            Action::SetUpdateSmall => Fam::SetUpdateSmall { on: on_off(&arg(st, "v")?)? },
             Action::SetCliAnchor => {
                 let v = arg(st, "v")?;
                 let to = crate::machine::CliAnchor::ALL.into_iter().find(|x| x.as_str() == v).ok_or_else(|| format!("v 只认 send 或 queue:{v}"))?;

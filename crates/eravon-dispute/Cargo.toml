@@ -23,6 +23,8 @@ eravon-casepost = { path = "../eravon-casepost" }
 eravon-vault = { path = "../eravon-vault" }
 
 [dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }
+eravon-casepost = { path = "../eravon-casepost", features = ["testing"] }
 eravon = { path = "../eravon" }
 galeed = { path = "../../vendor/galeed-crates/crates/galeed" }
 galeed-evidence = { path = "../../vendor/galeed-crates/crates/galeed-evidence" }

@@ -138,7 +138,8 @@ fn unused(w: &Wire, from: &str, txs: &[String], nonce: u64) -> Result<bool, No> 
 pub fn lost(w: &Wire, tx: &str) -> Result<bool, No> {
     let machine = eravon_store::writer::machine_dir().map_err(No::store)?;
     let Some((nonce, from)) = tx_of(&machine, tx) else { return Ok(false) };
-    if eravon_chain::sending::receipt(&w.t, &w.table, tx).map_err(|e| No::new(e.name(), vec![e.detail()]))?.is_some() {
+    if let Some(r) = eravon_chain::sending::receipt(&w.t, &w.table, tx).map_err(|e| No::new(e.name(), vec![e.detail()]))? {
+        crate::send::landed(w, r.block);
         return Ok(false);
     }
     unused(w, &from, &[tx.to_string()], nonce)
@@ -173,6 +174,7 @@ pub fn check(w: &Wire, d: &Direct, secret: &[u8; 32], sole: bool) -> Result<Chec
     eravon_chain::read::ahead_receipts(&w.t, &w.table, &d.txs);
     for tx in &d.txs {
         if let Some(r) = eravon_chain::sending::receipt(&w.t, &w.table, tx).map_err(|e| No::new(e.name(), vec![e.detail()]))? {
+            crate::send::landed(w, r.block);
             eravon_send::sent::done(dir, &eravon_send::sent::Seal::of(secret, dir), &crate::send::hash_of(tx).map_err(io)?).map_err(|e| io(crate::send::record_fault(e)))?;
             return Ok(Checked::Done { tx: tx.clone(), block: r.block, status: r.status });
         }

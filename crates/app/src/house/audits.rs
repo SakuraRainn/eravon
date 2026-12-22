@@ -179,7 +179,7 @@ fn spawn() {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let started = crate::task::start_named("audits", || {
+    let started = crate::house::refresh::start_carrying("audits", || {
         loop {
             queue().run_each(wake);
             RUNNING.store(false, Ordering::SeqCst);

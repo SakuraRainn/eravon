@@ -31,3 +31,14 @@ fn through_the_desktop_the_retired_network_verb_is_the_same_misuse_as_run_direct
     }
     assert!(before == (tree(&h.data), tree(&h.home)), "nothing written");
 }
+
+#[test]
+fn a_node_whose_query_follows_its_host_is_refused_where_it_is_added_and_said_without_its_key() {
+    const KEY: &str = "k3yAfterTheHost77";
+    for spec in [format!("8453=https://node.example?apikey={KEY}"), format!("8453=https://node.example#{KEY}")] {
+        let said = app::house::settings::node_typed(&spec).expect_err("refused when added");
+        assert!(!said.to_lowercase().contains(&KEY.to_lowercase()), "{spec}: {said}");
+        assert!(said.contains("node.example"), "{spec}: names the node: {said}");
+    }
+    app::house::settings::node_typed(&format!("8453=https://node.example/?apikey={KEY}")).expect("the form with / after the host is taken");
+}

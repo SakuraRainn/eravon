@@ -72,24 +72,19 @@ impl Proves for Pv<'_> {
         Ok((fields, hash))
     }
 
-    fn l2_proof(&self, addr: &str, slot: &[u8; 32], n: u64) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), (String, String)> {
-        let mut said = Vec::new();
-        for row in &self.l2.table.list {
-            let mut one = self.l2.table.clone();
-            one.list = vec![row.clone()];
-            match eravon_chain::read::storage_proof(&self.l2.t, &one, addr, &a1::order::hex_of(slot), n) {
-                Ok((v, _)) => {
-                    let storage = v.get("storageProof").and_then(In::as_arr).and_then(|a| a.first()).map(|x| hex_list(x.get("proof"))).unwrap_or_default();
-                    let account = hex_list(v.get("accountProof"));
-                    if !account.is_empty() {
-                        return Ok((account, storage));
-                    }
-                    said.push(format!("{}: no account proof", eravon_chain::seam::NodeAt::new(row.clone()).said()));
-                }
-                Err(f) => said.push(f.detail()),
+    fn l2_proof(&self, node: usize, addr: &str, slot: &[u8; 32], n: u64) -> Option<(String, Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), (String, String)>)> {
+        let row = self.l2.table.list.get(node)?;
+        let mut one = self.l2.table.clone();
+        one.list = vec![row.clone()];
+        let got = match eravon_chain::read::storage_proof(&self.l2.t, &one, addr, &a1::order::hex_of(slot), n) {
+            Ok((v, _)) => {
+                let storage = v.get("storageProof").and_then(In::as_arr).and_then(|a| a.first()).map(|x| hex_list(x.get("proof"))).unwrap_or_default();
+                let account = hex_list(v.get("accountProof"));
+                if account.is_empty() { Err(unread("no account proof")) } else { Ok((account, storage)) }
             }
-        }
-        Err(unread(format!("no node gave a proof for block {n} ({}); a node that keeps proofs this old is needed", said.join("; "))))
+            Err(f) => Err(unread(f.detail())),
+        };
+        Some((eravon_chain::seam::NodeAt::new(row.clone()).said(), got))
     }
 
     fn l1_cost(&self, gas: u64) -> Result<u128, (String, String)> {
@@ -126,17 +121,26 @@ pub fn lane_for(from: u64, to: u64) -> Option<eb::WithdrawLane> {
     eb::withdraw_lane(from, to)
 }
 
+fn lane_takes(lane: &eb::WithdrawLane, coin: &str) -> bool {
+    lane.takes(coin)
+}
+
+
+fn usdt0_on(coin: &str, from: u64) -> bool {
+    from == eb::OP_WITHDRAW.from && coin.eq_ignore_ascii_case(k7::OP_USDT0)
+}
+
 pub fn goes_back(coin: Option<&str>, from: u64, to: u64) -> bool {
-    lane_for(from, to).is_some() && coin.is_none_or(|c| c.eq_ignore_ascii_case(k7::OP_OLD_USDT) || c.eq_ignore_ascii_case(k7::OP_USDT0))
+    lane_for(from, to).is_some_and(|l| coin.is_none_or(|c| lane_takes(&l, c) || usdt0_on(c, from)))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn withdraw_out(k: &Keep<'_>, wires: Wires<'_>, s: &eravon_vault::session::Session, me: &str, from: u64, to: u64, coin: Option<&str>, f: &Flags, now: u64, still: &dyn Fn() -> bool) -> CR<Done> {
     let lane = lane_for(from, to).ok_or_else(|| p9(crate::cross::E_FLOW_NO_LANE, crate::cross::NO_LANE_SAY))?;
-    if coin.is_some_and(|c| c.eq_ignore_ascii_case(k7::OP_USDT0)) {
+    if coin.is_some_and(|c| usdt0_on(c, from)) {
         return Err(p9(E_FLOW_USDT0, "USD₮0 does not go back to mainnet over the OP bridge"));
     }
-    if coin.is_some_and(|c| !c.eq_ignore_ascii_case(k7::OP_OLD_USDT)) {
+    if coin.is_some_and(|c| !lane_takes(&lane, c)) {
         return Err(p9(crate::cross::E_FLOW_NO_LANE, crate::cross::NO_LANE_SAY));
     }
     let l2 = wires(from).map_err(|why| p9(fl::E_FLOW_UNREAD, why))?;

@@ -8,17 +8,19 @@ use crate::verdict::{self, Verdict};
 
 
 mod group;
-pub use group::{coin, fold, group_of, Coin, groups, lead_of, own_cands, piece_token, pieces_of, piece_state, pick_token, plan, save_group, token_set, Act, Done, Group, Piece, PieceState, Plan, E_GOODS_TOKEN_FOLLOWS, E_GOODS_TOKEN_NOT_ON_CHAIN};
+pub use group::{coin, fold, group_of, signed_already, Coin, groups, lead_of, own_cands, piece_token, pieces_of, piece_state, pick_token, plan, save_group, save_group_marked, token_set, Act, Done, Group, Piece, PieceState, Plan, E_GOODS_TOKEN_FOLLOWS, E_GOODS_TOKEN_NOT_ON_CHAIN};
 mod judge;
 pub use judge::{judge, judge_with, local, secs_of, span, terms_fees, DAYS_MAX, E_GOODS_QUOTE_MOVED, E_GOODS_FUND, E_GOODS_FUND_UNSET, HOURS_MAX, MINUTES_MAX};
 mod save;
 pub use save::{confirm_fees, delete, note_fund, note_payout, post, publish, publish_recorded, publish_seen, revoke, revoke_proposal, revoke_version, revoked_recorded, save, set_listed, sweep, sweep_read, sweep_with, Posted, Sender, HELD, POST, PRESIGN, E_GOODS_COMPANY_PROPOSES, E_GOODS_KEY_HANDED_ON, E_GOODS_POST_UNSEEN, E_GOODS_REVOKE_UNSEEN};
 mod view;
 pub mod limit;
-pub use view::{Kept, LinkRow, Row, View, by_terms, chain_here, chain_of, item_chain, piece_chain, company_check, company_version, kept, dirty, export_proposal, list, listed_order, live_bytes, load, load_edit, name_of, names, proposal_dir, proposal_time, record, records, revoke_dir, selling_on, signed_words, stored, stamp_chain, terms_hashes, terms_of, using, view, SendFault, Sent, REVOKED_BY_COMPANY};
+pub mod relist;
+pub use view::{Kept, LinkRow, Row, View, by_terms, row_on_sale, chain_here, chain_of, item_chain, piece_chain, company_check, company_version, kept, dirty, export_proposal, list, listed_order, live_bytes, load, load_edit, name_of, names, on_disk, proposal_dir, proposal_time, record, records, revoke_dir, selling_on, signed_words, stored, stamp_chain, terms_hashes, terms_of, using, view, SendFault, Sent, REVOKED_BY_COMPANY};
 use view::*;
 pub const FEES_SHOWN: &str = field::FEES_SHOWN;
 pub const TERMS_ID: &str = field::TERMS_ID;
+pub const BUNDLE: &str = field::BUNDLE;
 
 mod field {
     pub const TITLE: &str = "title";
@@ -50,6 +52,7 @@ mod field {
     pub const GROUP: &str = "group";
     pub const EVERY: &str = "everyChain";
     pub const TOKEN_SET: &str = "tokenSet";
+    pub const BUNDLE: &str = "bundle";
     pub const FAULT: &str = "sendFault";
     pub const SENT: &str = "sentTx";
 }
@@ -88,6 +91,7 @@ pub const FEES_DUE: &str = "fees";
 pub const E_GOODS_FEES_CHANGED: &str = "E_GOODS_FEES_CHANGED";
 
 pub const E_GOODS_FEES_UNSEEN: &str = "E_GOODS_FEES_UNSEEN";
+pub const E_GOODS_FEES_MOVED: &str = "E_GOODS_FEES_MOVED";
 
 impl Fault {
     pub fn name(&self) -> &'static str {
@@ -170,6 +174,7 @@ pub struct Mark {
     pub group: String,
     pub every: bool,
     pub token: Option<String>,
+    pub bundle: Option<String>,
 }
 
 #[cfg(test)]

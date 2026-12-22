@@ -8,6 +8,7 @@ use crate::house::i18n::{filln, get, library, Key, Lang};
 pub enum NoteGo {
     Order(String),
     Goods,
+    Relist(String, Option<String>),
     Identity(String),
     Flow(String),
 }
@@ -16,6 +17,10 @@ pub fn note_go(n: &eravon_home::notes::Note) -> Option<(&'static str, NoteGo)> {
     use eravon_home::notes::Kind;
     match n.kind {
         Kind::Link if n.instance.is_empty() => Some(("home.goGoods", NoteGo::Goods)),
+        Kind::Relist => {
+            let (reason, cand) = crate::house::seller::relist::subject_parts(&n.subject);
+            Some(("home.goGoods", NoteGo::Relist(reason, cand)))
+        }
         Kind::Identity => n.key.strip_prefix(crate::house::buyer_home::OTHER_KEY).map(|id| ("home.goIdentity", NoteGo::Identity(id.to_string()))),
         Kind::Claim => Some(("home.goWallet", NoteGo::Flow(n.flow.clone()))),
         _ if !n.instance.is_empty() => Some(("home.goOrder", NoteGo::Order(n.instance.clone()))),
@@ -154,6 +159,7 @@ fn note_row(lang: Lang, n: &eravon_home::notes::Note) -> Out {
         Some(NoteGo::Order(i)) => obj(vec![("instance", s(i)), ("to", s("order"))]),
         Some(NoteGo::Identity(id)) => obj(vec![("identity", s(id)), ("to", s("identity"))]),
         Some(NoteGo::Flow(id)) => obj(vec![("flow", s(id)), ("to", s("wallet"))]),
+        Some(NoteGo::Relist(reason, cand)) => obj(vec![("candidate", opt(cand)), ("reason", s(reason)), ("to", s("relist"))]),
         Some(NoteGo::Goods) | None => Out::Null,
     };
     obj(vec![

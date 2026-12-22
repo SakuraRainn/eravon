@@ -99,8 +99,23 @@ fn page(sh: &mut Shell, a: &Act) -> Said {
         (Some(Page::Orders), Some("active")) if seat == Seat::Buyer => Some(false),
         (_, Some(v)) => return Err(format!("分段只在买家席订单页,取 active 或 done:{v}")),
     };
+    let section = match (p, a.opt("section")) {
+        (_, None) => None,
+        (Some(Page::Settings), Some(s)) => {
+            let house = crate::house::settings::Section::of(s).ok_or_else(|| format!("没有这一节:{s}"))?;
+            if !house.in_seat(seat) {
+                return Err(format!("这一席没有这一节:{s}"));
+            }
+            Some((house, crate::nav::Section::ALL.into_iter().chain(crate::nav::Own::ALL.into_iter().map(crate::nav::Section::House)).find(|x| x.as_str() == s)))
+        }
+        (_, Some(s)) => return Err(format!("节只随设置页给:{s}")),
+    };
     if !sh.go_page_now(p) {
         return Ok(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
+    }
+    if let Some((house, shown)) = section {
+        crate::house::exec::settings::to_section(sh, Some(house))?;
+        sh.desk.goto_section = shown;
     }
     if let Some(done) = tab {
         let me = sh.desk.addr.clone();
@@ -134,8 +149,19 @@ fn seat(sh: &mut Shell, a: &Act) -> Said {
     Ok(crate::house::i18n::get_named(crate::lang::lang(), &format!("seat.{to}")).0)
 }
 
-pub(super) fn switch_seat(sh: &mut Shell, s: Seat) -> Result<bool, String> {
+fn held_elsewhere(role: crate::roles::Role) -> Option<crate::fault::Fault> {
+    let (row, _) = crate::register::now_row_listed().ok().flatten()?;
+    let at = row.home(role).filter(|p| p.is_dir())?;
+    let home = crate::home::Home::open(at).ok()?;
+    let lock = crate::lock::take(&home).ok()?;
+    (lock.mode() == crate::lock::Mode::Reader).then(|| crate::fault::Fault::known(crate::fault::Known::ReadOnly, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&lock.holder().to_string()]))))
+}
+
+pub(crate) fn switch_seat(sh: &mut Shell, s: Seat) -> Result<bool, String> {
     if s != sh.desk.seat() {
+        if let Some(f) = held_elsewhere(eravon_vault::vault::role_of(s.store())) {
+            return Err(format!("{} · {}", f.said(), f.tail()));
+        }
         if !sh.desk.sh.go(crate::house::seller::Leave::Seat(s)) {
             return Ok(false);
         }
@@ -234,23 +260,45 @@ pub(crate) fn buyer_order(sh: &mut Shell, instance: &str) -> Result<(), String> 
     buyer_order_at(sh, instance, crate::house::buyer_orders::Tab::Overview)
 }
 
+pub(crate) fn buyer_order_on(sh: &mut Shell, instance: &str, chain: u64, tab: crate::house::buyer_orders::Tab) -> Result<(), String> {
+    buyer_order_with(sh, instance, tab, Some(chain))
+}
+
 pub(crate) fn buyer_order_at(sh: &mut Shell, instance: &str, tab: crate::house::buyer_orders::Tab) -> Result<(), String> {
+    buyer_order_with(sh, instance, tab, None)
+}
+
+fn buyer_order_with(sh: &mut Shell, instance: &str, tab: crate::house::buyer_orders::Tab, chain: Option<u64>) -> Result<(), String> {
     if !sh.desk.sh.go(crate::house::seller::Leave::Page(Some(Page::Orders))) {
         return Err(crate::house::i18n::t(crate::house::i18n::Key::GoodsAskSave));
     }
     sh.desk.goto = Some(Some(Page::Orders));
     sh.desk.bo_opening = Some(instance.to_string());
-    let v = instance.to_string();
+    sh.desk.bo_opening_tab = tab;
+    sh.desk.bo_opening_chain = chain;
+    bo_open_read(sh);
+    Ok(())
+}
+
+pub(crate) fn bo_open_read(sh: &mut Shell) -> bool {
+    let Some(v) = sh.desk.bo_opening.clone() else { return false };
+    let (tab, chain) = (sh.desk.bo_opening_tab, sh.desk.bo_opening_chain);
+    let kind = sh.kind_for(crate::task::Kind::Bo, crate::house::flow::Ask::Asked);
     let go = sh.spawn_bo_at(Site::Page, crate::house::flow::Ask::Asked, move |s, data, me, _| {
         let mut b = crate::house::buyer_orders::BOrders::load(s, data, me);
-        b.open_row(data, me, &v, tab);
+        match chain {
+            Some(c) => b.open_row_on(data, me, &v, c, tab),
+            None => b.open_row(data, me, &v, tab),
+        }
         b
     });
     sh.desk.bo_open_owed = !go;
-    if !go {
+    if go {
+        sh.desk.bo_open_kind = Some(kind);
+    } else {
         sh.desk.not_started = None;
     }
-    Ok(())
+    go
 }
 
 fn home_order(sh: &mut Shell, a: &Act) -> Said {

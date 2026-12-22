@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
+pub mod bundle;
 pub mod company;
 pub mod draft;
 pub mod fund;
 pub mod goods;
 pub mod link;
+pub mod next;
 pub mod opening;
 pub mod pool;
 pub mod refs;

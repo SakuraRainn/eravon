@@ -45,10 +45,10 @@ mod tests {
         sh.post_listen();
         let me = sh.desk.addr.clone();
         let c = crate::house::post::case_ref(&data, &me, eravon_store::vault::Seat::Buyer, INST).expect("the case");
-        let home = crate::house::post::ops::Home { s: None, data: &data, now: NOW };
+        let home = crate::house::post::ops::Home { now: NOW, ..crate::house::post::ops::Home::of(&data) };
         let mut book = crate::house::post::ops::book_of(&data, &me, &c).expect("the book");
         let case = Case::new(1, INST, "0x7").expect("a case");
-        book.push(Line::Group, letter(&case, "监听这一轮收到的新信", 9, NOW + 600), Vec::new(), "0x00000000000000000000000000000000000000c2", false, NOW + 600);
+        book.push(Line::Group, letter(&case, "监听这一轮收到的新信", 9, NOW + 600), Vec::new(), "0x00000000000000000000000000000000000000c2", false, NOW + 600, 0);
         book.save(&home).expect("the letter the listener kept");
         crate::house::post::listen::bump();
         sh.post_tick(true);
@@ -74,10 +74,21 @@ mod tests {
             ("text", s("附件是交付清单")),
             ("unread", Out::B(false)),
         ]);
-        let up = crate::house::post::page::Outgoing { instance: INST.into(), line: "all".into(), text: "样张".into(), file: "样张.pdf".into(), at: NOW, seq: 1 };
-        let extra = super::super::chat::Extra { outgoing: vec![up], set_up_at: None, lock: None, fetching: Some("f1".into()) };
+        let up = Out::O(vec![
+            ("at", Out::N(NOW + 1)),
+            ("delivery", Out::O(vec![("sending", Out::B(true)), ("to", Out::A(Vec::new()))])),
+            ("file", Out::O(vec![("bytes", Out::N(45)), ("name", s("样张.pdf")), ("path", Out::Null), ("sha256", s("0x02")), ("state", s("sent"))])),
+            ("from", Out::O(vec![("address", s("0x00000000000000000000000000000000000000b1")), ("label", s("")), ("me", Out::B(true)), ("seat", s("buyer")), ("former", Out::B(false))])),
+            ("id", s("u1")),
+            ("kind", s("file")),
+            ("line", s("all")),
+            ("seq", Out::N(2)),
+            ("text", s("样张")),
+            ("unread", Out::B(false)),
+        ]);
+        let extra = super::super::chat::Extra { set_up_at: None, lock: None, fetching: Some("f1".into()) };
         let mut first = None;
-        let items = super::super::chat::stream_of(&[row], false, &[], NOW, &mut first, &extra);
+        let items = super::super::chat::stream_of(&[row, up], false, &[], NOW, &mut first, &extra);
         let states: Vec<(String, String)> = items.iter().filter_map(|i| match i {
             Item::Msg(m) => match &m.body {
                 Body::File { state: FileState::Moving(up, said), caption, .. } => Some((if *up { "up".to_string() } else { "down".to_string() }, format!("{said}|{caption}"))),
@@ -105,11 +116,22 @@ mod tests {
             ("text", s("")),
             ("unread", Out::B(false)),
         ]);
-        let up = crate::house::post::page::Outgoing { instance: INST.into(), line: "all".into(), text: String::new(), file: "样张.pdf".into(), at: NOW, seq: 9 };
-        let extra = super::super::chat::Extra { outgoing: vec![up], set_up_at: None, lock: None, fetching: Some("f9".into()) };
+        let up = Out::O(vec![
+            ("at", Out::N(NOW + 1)),
+            ("delivery", Out::O(vec![("sending", Out::B(true)), ("to", Out::A(Vec::new()))])),
+            ("file", Out::O(vec![("bytes", Out::N(984)), ("name", s("样张.pdf")), ("path", Out::Null), ("sha256", s("0x02")), ("state", s("sent"))])),
+            ("from", Out::O(vec![("address", s("0x00000000000000000000000000000000000000b1")), ("label", s("")), ("me", Out::B(true)), ("seat", s("buyer")), ("former", Out::B(false))])),
+            ("id", s("u9")),
+            ("kind", s("file")),
+            ("line", s("all")),
+            ("seq", Out::N(2)),
+            ("text", s("")),
+            ("unread", Out::B(false)),
+        ]);
+        let extra = super::super::chat::Extra { set_up_at: None, lock: None, fetching: Some("f9".into()) };
         let states = || {
             let mut first = None;
-            super::super::chat::stream_of(&[row.clone()], false, &[], NOW, &mut first, &extra)
+            super::super::chat::stream_of(&[row.clone(), up.clone()], false, &[], NOW, &mut first, &extra)
                 .iter()
                 .filter_map(|i| match i {
                     Item::Msg(m) => match &m.body {
@@ -133,7 +155,7 @@ mod tests {
             let (tx2, rx2) = std::sync::mpsc::channel::<()>();
             let (back2, seen2) = std::sync::mpsc::channel::<()>();
             let b = sc.spawn(move || {
-                let _u = eravon_casepost::moving::under("outgoing-9".into());
+                let _u = eravon_casepost::moving::under("u9".into());
                 eravon_casepost::moving::report(600, Some(1000));
                 back2.send(()).unwrap();
                 rx2.recv().unwrap();
@@ -174,6 +196,8 @@ mod tests {
     }
 
     fn home(tag: &str, set_up: bool, letters: usize) -> (std::path::PathBuf, Shell) {
+        let nobody = |scheme: &str| vec![format!("{scheme}://127.0.0.1:9")];
+        eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: nobody("ws"), inbox: nobody("ws"), files: nobody("http") }));
         let root = std::env::temp_dir().join(format!("eravon-chat-live-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let data = root.join("data").display().to_string();
@@ -200,9 +224,9 @@ mod tests {
         let c = crate::house::post::case_ref(&data, &me, eravon_store::vault::Seat::Buyer, INST).expect("the order has its case on disk");
         let mut book = crate::house::post::keep::fresh(&me, &c.case, "buyer", &c.title);
         for i in 0..letters {
-            book.push(Line::Group, letter(&case, &format!("第 {i} 封信:交付包里请附字体授权说明。"), i as u8 + 1, NOW + i as u64 * 60), Vec::new(), "0x00000000000000000000000000000000000000c2", false, NOW + i as u64 * 60);
+            book.push(Line::Group, letter(&case, &format!("第 {i} 封信:交付包里请附字体授权说明。"), i as u8 + 1, NOW + i as u64 * 60), Vec::new(), "0x00000000000000000000000000000000000000c2", false, NOW + i as u64 * 60, 0);
         }
-        book.save(&crate::house::post::ops::Home { s: None, data: &data, now: NOW }).expect("the kept letters");
+        book.save(&crate::house::post::ops::Home { now: NOW, ..crate::house::post::ops::Home::of(&data) }).expect("the kept letters");
         let run = crate::house::drive::Run { data: &data, lang: crate::house::i18n::Lang::Zh, budget_ms: 5_000, now: NOW + 3600, door_tallied: std::cell::Cell::new(0), registries: Vec::new(), home: String::new(), passcode: Some("27618394".into()) };
         let mut sh = crate::house::drive::booted(&run).expect("the home boots unlocked");
         sh.desk.addr = me;
@@ -324,12 +348,9 @@ mod tests {
         let (root, sh) = home("unsent", true, 1);
         let mut d = WinDrive::start(sh, None).expect("the window starts");
         to_messages(&mut d);
-        let said = d.step(Action::MsgSend, &st(&[("instance", INST), ("line", "all"), ("text", "这句话发不出去")]));
-        assert!(said.is_ok());
-        assert!(d.shell_mut().desk.post.outgoing.iter().any(|o| o.text == "这句话发不出去") || d.shell_mut().desk.post.unsent.is_some(), "victim: one who presses send and sees nothing in the stream");
+        let _ = d.step(Action::MsgSend, &st(&[("instance", INST), ("line", "all"), ("text", "这句话发不出去")]));
         let _ = d.step(Action::WinSettle, &st(&[]));
         d.frames(4);
-        assert!(d.shell_mut().desk.post.outgoing.is_empty(), "the letter leaves the sending row once it lands");
         let draft = d.ctx().data(|m| m.get_temp::<String>(egui::Id::new(("chat-draft", INST.to_string())))).unwrap_or_default();
         assert_eq!(draft, "这句话发不出去", "victim: one whose words vanish when the send is refused (no case on chain here)");
         let _ = std::fs::remove_dir_all(&root);

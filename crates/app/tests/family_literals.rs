@@ -77,6 +77,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
         ("eravon_os::DATA_VAR", eravon_os::DATA_VAR.into()),
         ("app::trace::SINK_ENV", app::trace::SINK_ENV.into()),
+        ("eravon_net::LOOPBACK_ONLY_VAR", eravon_net::LOOPBACK_ONLY_VAR.into()),
         ("app::chainx::REST_KEYS_ENV", app::chainx::REST_KEYS_ENV.into()),
         ("eravon_send::sent::LOGS_INFO", eravon_send::sent::LOGS_INFO.into()),
         ("eravon_chain::settled::FORM", eravon_chain::settled::FORM.into()),

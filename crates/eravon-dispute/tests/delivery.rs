@@ -54,7 +54,7 @@ fn sheet(root: &Path, me: &str) -> (Origins, Vec<u8>) {
     let mut items = k6::listing::items_from_tree(&drop, "", "application/octet-stream").expect("the dropped half");
     items.extend(k6::listing::items_from_tree(&kit, a4::seam::kit_prefix(), "application/octet-stream").expect("the kit half"));
     items.sort_by(|a, b| a.name().as_bytes().cmp(b.name().as_bytes()));
-    let ev = eravon_dispute::evidence::sheet_for(items, String::new(), me, INSTANCE, &format!("0x{:0>64}", "7"), 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
+    let ev = eravon_dispute::evidence::sheet_for(items, Origins::default(), me, INSTANCE, &format!("0x{:0>64}", "7"), 1, &format!("0x{}", "ee".repeat(20)), None).expect("a manifest");
     (Origins { kit_root: Some(kit.to_string_lossy().to_string()), drop: Some(drop.to_string_lossy().to_string()) }, ev.bytes)
 }
 
@@ -94,9 +94,75 @@ struct Chain {
     reads: RefCell<usize>,
 }
 
+struct Host {
+    data: String,
+    raw: stand::keys::Raw,
+}
+
+impl Host {
+    fn kept(&self) -> eravon_dispute::host::Kept<'_> {
+        eravon_dispute::host::Kept { data: &self.data, writer: "test", now: NOW }
+    }
+}
+
+impl eravon_casepost::host::Store for Host {
+    fn fields(&self, owner: &str, shelf: eravon_casepost::host::Shelf, name: &str) -> Result<Option<Vec<(String, String)>>, eravon_casepost::host::Said> {
+        self.kept().fields(owner, shelf, name)
+    }
+    fn part(&self, owner: &str, shelf: eravon_casepost::host::Shelf, name: &str, part: &str) -> Result<Option<Vec<u8>>, eravon_casepost::host::Said> {
+        self.kept().part(owner, shelf, name, part)
+    }
+    fn put(&self, owner: &str, shelf: eravon_casepost::host::Shelf, name: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]) -> Result<(), eravon_casepost::host::Said> {
+        self.kept().put(owner, shelf, name, fields, parts)
+    }
+    fn names(&self, owner: &str, shelf: eravon_casepost::host::Shelf) -> Result<Vec<String>, eravon_casepost::host::Said> {
+        self.kept().names(owner, shelf)
+    }
+    fn delete(&self, owner: &str, shelf: eravon_casepost::host::Shelf, name: &str) -> Result<(), eravon_casepost::host::Said> {
+        self.kept().delete(owner, shelf, name)
+    }
+}
+
+impl eravon_casepost::host::Keys for Host {
+    fn address(&self, owner: &str) -> Result<String, eravon_casepost::host::Said> {
+        self.raw.address(owner)
+    }
+    fn derive(&self, owner: &str, info: &str) -> Result<[u8; 32], eravon_casepost::host::Said> {
+        self.raw.derive(owner, info)
+    }
+    fn sign(&self, owner: &str, text: &str) -> Result<[u8; 65], eravon_casepost::host::Said> {
+        self.raw.sign(owner, text)
+    }
+}
+
+impl eravon_casepost::host::Host for Host {
+    fn set(&self) -> Option<eravon_casepost::host::Set> {
+        None
+    }
+    fn facts(&self, _owner: &str, _case: &eravon_casepost::letter::Case, _since: u64) -> eravon_casepost::host::Known<eravon_casepost::host::Fact<eravon_casepost::member::Members>> {
+        eravon_casepost::host::Known::NotYet
+    }
+    fn current(&self, owner: &str, _chain: u64, _since: u64) -> eravon_casepost::host::Known<eravon_casepost::host::Fact<String>> {
+        eravon_casepost::host::Known::Is(eravon_casepost::host::Fact { value: owner.to_string(), block: 1, read: u64::MAX })
+    }
+    fn ask(&self, _owner: &str, _want: &eravon_casepost::host::Want) {}
+    fn locals(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn title(&self, case: &eravon_casepost::letter::Case) -> String {
+        case.venue.clone()
+    }
+    fn now(&self) -> u64 {
+        NOW
+    }
+    fn stamp(&self) -> u64 {
+        NOW * 1000
+    }
+}
+
 impl Chain {
     fn post(&self) -> PostRead {
-        PostRead { roles: "buyer,seller".into(), parties: vec![address(&BUYER), address(&SELLER), "0x00000000000000000000000000000000000000f1".into()], seats: vec![(address(&JUDGES[*self.judge.borrow()]), member::SEATED)], current: vec![] }
+        PostRead { roles: "buyer,seller".into(), parties: vec![address(&BUYER), address(&SELLER), "0x00000000000000000000000000000000000000f1".into()], seats: vec![(address(&JUDGES[*self.judge.borrow()]), member::SEATED)], accepted: 1, current: vec![], phase: 3 }
     }
 
     fn reading(&self) -> Reading {
@@ -156,11 +222,12 @@ fn a_new_judge_gets_evidence_sealed_to_them_and_a_mismatch_is_never_receipted() 
     let picks: Vec<(String, String)> = (0..3).map(|i| (address(&JUDGES[i]), ages[i].recipient())).collect();
     let pick = |j: &str| -> Result<Pick, Why> { picks.iter().find(|(a, _)| a.eq_ignore_ascii_case(j)).map(|(_, r)| one(r)).ok_or_else(|| ("E_EVIDENCE_NO_RECIPIENT".to_string(), j.to_string())) };
     let at = Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] };
+    eravon_casepost::table::set_stations(Some(eravon_casepost::table::Stations { directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()] }));
     let chain = Chain { judge: RefCell::new(0), reads: RefCell::new(0) };
     let desk = |i: usize| Desk { identity: JUDGES[i], directory: vec![st.relay.clone()], inbox: vec![st.relay.clone()], files: vec![st.files.clone()], now: NOW };
     seat_party(&data);
     eravon_vault::store::open_write(&data, "test", NOW).expect("the store opens").init_identity(&me, NOW).expect("the party is in the store");
-    let mut s = outbox::stage(&data, "test", NOW, &me, INSTANCE, 1, CASE, &manifest, &origins, &files, Some(&[pick(&picks[0].0).expect("a pick")]), false).expect("staged");
+    let mut s = outbox::stage(&data, "test", NOW, &me, INSTANCE, 1, CASE, &manifest, &origins, &files, Some(&[pick(&picks[0].0).expect("a pick")]), outbox::FROM_EVIDENCE).expect("staged");
     outbox::tick_one(&data, "test", NOW, &me, &stand::keys::Raw(BUYER), &chain, &at, &mut s, std::slice::from_ref(&me), &pick).expect("the first tick");
     assert_eq!((s.state.as_str(), s.judge.as_str()), (outbox::DELIVERED, picks[0].0.as_str()), "victim: a party whose committed evidence never reaches the seated judge: {}", s.why);
     let first = evidence_of(&desk(0), &chain.reading(), &s.letter);
@@ -186,12 +253,25 @@ fn a_new_judge_gets_evidence_sealed_to_them_and_a_mismatch_is_never_receipted() 
     let wrong = evidence_of(&desk(1), &chain.reading(), &odd.letter);
     assert_eq!(desk(1).judged(&wrong, &opener(&ages[1]), &|m| m.eq_ignore_ascii_case(&odd.manifest)), Err(Unmatched::Manifest), "victim: a party told the judge holds evidence whose manifest is not the one the chain committed");
 
+    let host = Host { data: data.clone(), raw: stand::keys::Raw(BUYER) };
+    let set = eravon_casepost::host::Set { on: true, inbox: vec![st.relay.clone()], files: vec![st.files.clone()] };
+    let mine = [me.clone()];
+    let ob = outbox::Chain { w: &chain, mine: &mine, pick: &pick };
     outbox::received(&data, "test", NOW, &me, &s.manifest, &s.letter).expect("the receipt lands");
-    let mut gone = outbox::list(&data, &me).expect("the outbox").into_iter().find(|x| x.id == s.id).expect("the record");
-    assert!(gone.sealed.is_empty() && gone.plain.is_empty(), "a receipted record drops its parts");
-    std::fs::remove_dir_all(root.join("drop")).expect("the originals moved away");
+    let had = outbox::list(&data, &me).expect("the outbox").into_iter().find(|x| x.id == s.id).expect("the record");
+    assert!(had.state == outbox::RECEIVED && had.sealed.is_empty() && had.plain.is_empty(), "a receipted record drops its parts");
     *chain.judge.borrow_mut() = 2;
-    outbox::tick_one(&data, "test", NOW, &me, &stand::keys::Raw(BUYER), &chain, &at, &mut gone, std::slice::from_ref(&me), &pick).expect("the tick after the originals left");
+    eravon_casepost::outbox::tick_all(&host, &ob, &me, &set);
+    let again = outbox::list(&data, &me).expect("the outbox").into_iter().find(|x| x.id == s.id).expect("the record");
+    assert_eq!((again.state.as_str(), again.judge.as_str(), again.was_judge.as_str()), (outbox::DELIVERED, picks[2].0.as_str(), picks[1].0.as_str()), "victim: a new judge who gets nothing because the judge before had already receipted: {}", again.why);
+    let third = evidence_of(&desk(2), &chain.reading(), &again.letter);
+    assert_eq!(desk(2).judged(&third, &opener(&ages[2]), &on_chain), Ok(()), "the copy is sealed to the new judge, read again from the originals");
+    outbox::received(&data, "test", NOW, &me, &again.manifest, &again.letter).expect("the receipt lands");
+    std::fs::remove_dir_all(root.join("drop")).expect("the originals moved away");
+    *chain.judge.borrow_mut() = 0;
+    eravon_casepost::outbox::tick_all(&host, &ob, &me, &set);
+    let gone = outbox::list(&data, &me).expect("the outbox").into_iter().find(|x| x.id == s.id).expect("the record");
     assert_eq!((gone.state.as_str(), gone.why.as_str()), (outbox::ON, outbox::WHY_RESELECT), "victim: a party whose new judge would get nothing while the record still said received");
+    eravon_casepost::table::set_stations(None);
     let _ = std::fs::remove_dir_all(&root);
 }

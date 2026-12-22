@@ -2,7 +2,8 @@
 
 [中文](README.md) | English
 
-Version 0.1.5
+Version 0.1.5. `main` is under development; stable versions are on the `stable` branch and the
+[releases page](https://github.com/kaptonia/eravon/releases).
 
 Eravon lets a seller sell goods through payment links whose funds are held on chain until the order completes, with a
 judge or a guild of judges named in the terms to rule a dispute. The seller publishes products and follows orders in
@@ -228,9 +229,12 @@ cargo test --workspace
 | Script | Output |
 |---|---|
 | `packaging/macos/build.sh [--identity NAME]` | `Eravon.app` in a `.dmg` and a `.pkg` (macOS) |
+| `packaging/macos/build.sh --app-only` | Builds and lays out `dist/Eravon.app` only, not signed |
+| `packaging/macos/build.sh --from-app <Eravon.app> [--identity NAME]` | Signs the `Eravon.app` laid out above and makes the `.dmg` and the `.pkg`, without building it again |
 | `packaging/linux/build.sh` | Built natively on Linux: `.deb` and AppImage on x86_64; only the `.deb` on aarch64 (the AppImage step stops with an error) |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages from another host, with zig and `cargo-zigbuild` (glibc 2.31 or later) |
 | `packaging/linux/build-server.sh [x86_64\|aarch64]` | The headless command line `eravon`, static (musl) and loading no library: one `eravon-<version>-linux-<arch>-musl.tar.gz` for x86_64 and one for aarch64 (the program, the product's licence files and the third-party notices), with `SHA256SUMS-server-linux.txt`; the same commit gives the same bytes on any machine. Needs zig and `cargo-zigbuild`; runs on Linux or macOS |
+| `packaging/linux/check-packages.sh [--start] [<folder>]` | Unpacks the finished Linux packages and checks them; `--start` also installs the `.deb` and starts the programs (Linux x86_64, needs sudo) |
 | `cargo run --release --locked -p eravon-pack -- windows --out dist` | The Windows x86_64 package folder: window binary, command line, licences (built on Windows with the MSVC toolchain; `.github/workflows/package-windows.yml` runs exactly this) |
 
 The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<os>-<arch>.txt`; the Windows command lays out

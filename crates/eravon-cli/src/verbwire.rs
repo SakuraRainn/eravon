@@ -21,6 +21,8 @@ pub const SHARED: &[&str] = &["data", "now", "writer", "endpoint", "log-index", 
 pub const SENDING: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
 pub const LOCAL: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic"];
 pub const HOME_NODES: &[&str] = &["data", "now", "writer", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
+pub const DESK: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
+pub const DESK_SENDING: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
 
 pub fn run(a: &Args) -> Answer {
     let (seat, verb) = split(a.verb()).unwrap_or_else(|| out::misuse(Reason::Args, Subject::Placed { at: 1, bytes: a.verb().len() }, out::Said::NotAVerb));
@@ -189,22 +191,47 @@ mod tests {
         assert_eq!(other.exit.code(), 4);
         assert_ne!(other.told.as_deref(), Some(line.as_str()), "another refusal does not say the limit");
     }
+
+    #[test]
+    fn a_read_the_log_index_did_not_serve_leaves_with_four_and_says_what_to_do_on_stderr() {
+        let name = eravon_chain::fault::Fault::LogIndex(String::new()).name();
+        let line = super::log_index_line();
+        let (what, next) = (eravon_glue::book::LOG_INDEX_WORDS, eravon_glue::book::LOG_INDEX_NEXT_WORDS);
+        assert!(line.contains(crate::out::say(what.0, what.1)) && line.contains(crate::out::say(next.0, next.1)), "{line}");
+        let a = super::answer_bytes(format!(r#"{{"ok":false,"token":"{name}","detail":"http://127.0.0.1:1 LOG_INDEX eth_getLogs HTTP_503"}}"#).as_bytes(), 4);
+        assert_eq!((a.exit.code(), a.told.as_deref()), (4, Some(line.as_str())), "victim: one told nothing on stderr, or told to change nodes, while the log index node failed");
+        assert_ne!(a.told.as_deref(), Some(crate::out::over_asks_line().as_str()));
+    }
 }
 
 fn over_asks_in(value: &eravon::json::Value) -> bool {
-    let over = eravon_chain::fault::Fault::OverAsks(String::new()).name();
-    let named = [crate::codes::Key::Reason, crate::codes::Key::Token].iter().any(|k| value.member(k.as_str()).and_then(eravon::json::Value::as_str) == Some(over));
-    named || value.member(crate::codes::Key::Detail.as_str()).and_then(eravon::json::Value::as_str).and_then(crate::fault::down_of).is_some_and(|(_, token, _)| token == over)
+    named_in(value, eravon_chain::fault::Fault::OverAsks(String::new()).name())
+}
+
+fn log_index_in(value: &eravon::json::Value) -> bool {
+    named_in(value, eravon_chain::fault::Fault::LogIndex(String::new()).name())
+}
+
+fn named_in(value: &eravon::json::Value, name: &str) -> bool {
+    let named = [crate::codes::Key::Reason, crate::codes::Key::Token].iter().any(|k| value.member(k.as_str()).and_then(eravon::json::Value::as_str) == Some(name));
+    named || value.member(crate::codes::Key::Detail.as_str()).and_then(eravon::json::Value::as_str).and_then(crate::fault::down_of).is_some_and(|(_, token, _)| token == name)
+}
+
+pub fn log_index_line() -> String {
+    let (what, next) = (eravon_glue::book::LOG_INDEX_WORDS, eravon_glue::book::LOG_INDEX_NEXT_WORDS);
+    format!("{} {}", crate::out::say(what.0, what.1), crate::out::say(next.0, next.1))
 }
 
 pub(crate) fn unanswered_as_is(value: eravon::json::Value) -> crate::out::Answer {
     let asked = value.member(crate::codes::Key::Detail.as_str()).and_then(eravon::json::Value::as_str).and_then(eravon_chain::rpc::proxy_credentials_of);
     let over = over_asks_in(&value);
+    let unindexed = log_index_in(&value);
     let a = crate::out::verbatim(crate::codes::Exit::Unanswered, value);
     match asked {
         Some(true) => a.telling(crate::out::Said::ProxyCredentialsRefused.text().to_string()),
         Some(false) => a.telling(crate::out::Said::ProxyCredentialsMissing.text().to_string()),
         None if over => a.telling(crate::out::over_asks_line()),
+        None if unindexed => a.telling(log_index_line()),
         None => match eravon_chain::rpc::script_trouble_last() {
             Some(x) => a.telling(crate::out::script_line(x)),
             None => a,

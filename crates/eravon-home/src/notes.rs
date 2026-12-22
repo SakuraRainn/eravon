@@ -17,6 +17,7 @@ pub enum Kind {
     Stale,
     Todo,
     Link,
+    Relist,
     Pay,
     Deploy,
     Confirm,
@@ -40,6 +41,7 @@ impl Kind {
             Kind::Stale => "stale",
             Kind::Todo => "todo",
             Kind::Link => "link",
+            Kind::Relist => "relist",
             Kind::Pay => "pay",
             Kind::Deploy => "deploy",
             Kind::Confirm => "confirm",
@@ -90,6 +92,8 @@ impl Note {
 pub fn listed(v: Vec<Note>) -> Vec<Note> {
     v.into_iter().filter(|n| n.act).collect()
 }
+
+pub const RELIST: &str = "relist";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Goods {
@@ -158,6 +162,9 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
     for r in &t.rows {
         let name = table::name(r);
         let word = r.status.as_ref().ok().map(|s| s.word);
+        if let Err((token, detail)) = &r.status {
+            out.push(unread(w.chain_id, &name, &r.instance, token, detail, filln));
+        }
         let day = |t: u64| eravon_orders::when::day(t);
         match word {
             Some(Word::AwaitDelivery) => out.push(note(Kind::Deliver, &name, &r.instance, fill2(Key::HomeNoteDeliver, &name, &day(r.deadline)), r.deadline)),
@@ -183,14 +190,22 @@ fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Res
             }
         }
     }
-    for g in goods {
+    for g in goods.iter().filter(|g| g.why == RELIST) {
+        out.push(note_on(0, Kind::Relist, &g.id, "", g.name.clone(), g.expiry));
+    }
+    for g in goods.iter().filter(|g| g.why != RELIST) {
         let say = match g.why.as_str() {
             "expiring" => fill2(Key::HomeNoteLinkExpiring, &g.name, &eravon_orders::when::day(g.expiry)),
+            "post" => fill1(Key::HomeNoteLinkPost, &g.name),
             _ => fill1(Key::HomeNoteLinkResign, &g.name),
         };
         out.push(note_on(0, Kind::Link, &g.id, "", say, g.expiry));
     }
     Ok(out)
+}
+
+pub fn unread(chain: u64, name: &str, instance: &str, token: &str, detail: &str, fill: impl Fn(Key, &[&str]) -> String) -> Note {
+    note_on(chain, Kind::Unread, name, instance, fill(Key::BhNoteUnread, &[name, token, detail]), 0)
 }
 
 pub fn overdue(chain: u64, w: Word, name: &str, instance: &str, deadline: u64) -> Note {
@@ -220,8 +235,24 @@ pub fn dedupe(v: Vec<Note>) -> Vec<Note> {
 
 pub fn notes(w: &Wire<'_>, data: &str, me: &str, t: &Result<Table, Why>, goods: &[Goods]) -> Result<Vec<Note>, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let t = t.as_ref().map_err(Clone::clone)?;
-    Ok(dedupe(gather(w, data, me, t, goods)?))
+    let none = Table { rows: Vec::new(), foreign: 0, agreement: String::new(), unscanned: None };
+    let (t, unread) = match t {
+        Ok(t) => (t, t.unscanned.clone()),
+        Err(e) => (&none, Some(e.clone())),
+    };
+    let mut v = gather(w, data, me, t, goods)?;
+    if let Some((token, detail)) = unread {
+        v.push(chain_unread(w.chain_id, &token, &detail, filln));
+    }
+    Ok(dedupe(v))
+}
+
+pub fn chain_name(chain: u64) -> String {
+    eravon_literals::constants::order_prefix(chain)
+}
+
+pub fn chain_unread(chain: u64, token: &str, detail: &str, fill: impl Fn(Key, &[&str]) -> String) -> Note {
+    unread(chain, &chain_name(chain), "", token, detail, fill)
 }
 
 fn record_id(key: &str) -> String {
@@ -340,6 +371,62 @@ mod tests {
         let shown = listed(all);
         assert_eq!(shown.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Deliver, Kind::Unread], "victim: a seat shown notices for what the other side or the judge must do");
         assert_eq!(badge(&shown, &[]), 2, "the count is what is listed");
+    }
+
+    fn seller_row(status: Result<eravon_orders::status::Status, Why>) -> table::Row {
+        table::Row {
+            chain_id: 31_337,
+            instance: format!("0x{}", "ab".repeat(20)),
+            case_id: String::new(),
+            record: String::new(),
+            number: "R-7".into(),
+            buyer: String::new(),
+            party: String::new(),
+            label: String::new(),
+            product: String::new(),
+            amount: String::new(),
+            token: String::new(),
+            status,
+            deadline: 1_790_000_000,
+            placed: 0,
+            block: None,
+            chain: None,
+            local: None,
+            handed: false,
+            note: String::new(),
+            seen: Default::default(),
+            terms_hash: String::new(),
+            decimals: None,
+            past: false,
+            logic: String::new(),
+            series: None,
+        }
+    }
+
+    #[test]
+    fn a_sellers_order_whose_state_cannot_be_read_is_a_note_and_never_vanishes() {
+        let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
+        let nodes = eravon_chain::endpoints::Table::new(31_337, vec!["http://127.0.0.1:9".into()]).expect("a table");
+        let w = Wire { t: &t, table: &nodes, chain_id: 31_337, logic: "", registries: &[] };
+        let table = |status| Table { rows: vec![seller_row(status)], foreign: 0, agreement: String::new(), unscanned: None };
+        let unread = gather(&w, "", "", &table(Err(why("E_CHAIN_TRANSPORT", "down"))), &[]).expect("notes");
+        assert_eq!(unread.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Unread], "victim: a seller with an order to deliver shown no task while its state was not read");
+        assert!(unread[0].act && unread[0].say.contains("R-7") && unread[0].say.contains("E_CHAIN_TRANSPORT") && unread[0].instance == format!("0x{}", "ab".repeat(20)), "{:?}", unread[0]);
+        let (zh, en) = eravon_vault::lang::both(Key::BhNoteUnread);
+        let either = [zh, en].map(|t| t.replace("{0}", "R-7").replace("{1}", "E_CHAIN_TRANSPORT").replace("{2}", "down"));
+        assert!(either.contains(&unread[0].say), "the buyer's own words, in whichever language the page speaks: {}", unread[0].say);
+        let read = gather(&w, "", "", &table(Ok(eravon_orders::status::Status::of(Word::AwaitDelivery))), &[]).expect("notes");
+        assert_eq!(read.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Deliver], "read again: the unread note is gone and the task is there");
+    }
+
+    #[test]
+    fn a_chain_not_read_is_named_as_its_orders_name_it() {
+        for chain in [1, 10, 8453, 11_155_111, 31_337] {
+            let order = eravon_literals::constants::order_number(chain, &format!("0x{}", "ab".repeat(20)));
+            let unread = chain_unread(chain, "E_CHAIN_TRANSPORT", "down", |_, a| a.join("|"));
+            let named = unread.say.split('|').next().unwrap_or_default().to_string();
+            assert!(order.starts_with(&format!("{named} \u{b7} ")), "victim: one who sees {named} beside {order} on the same page and cannot tell they are one chain");
+        }
     }
 
     #[test]

@@ -122,7 +122,7 @@ impl Win {
                 }
             }
             Some(Err(e)) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
-            Some(Err(e)) => states::err_box(ui, "bhome-activity", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+            Some(Err(e)) => states::err_box(ui, "bhome-activity", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
             None => eravon_ui::states::skeleton_lines(ui, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
         });
         if let Some(Ok(all)) = &h.activity {
@@ -156,7 +156,7 @@ impl Win {
                 jump = j_;
             }
             Some(Err(e)) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
-            Some(Err(e)) => states::err_box(ui, "balerts", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+            Some(Err(e)) => states::err_box(ui, "balerts", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
             None => eravon_ui::states::skeleton_lines(ui, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
         });
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 1)), since.to_bits(), 1, |ui| self.buyer_activity(ui, &h));
@@ -197,7 +197,7 @@ impl Win {
         if w.purses.is_empty() {
             match &w.balances {
                 Some(Err(e)) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_FIG, eravon_ui::house::SKEL_MID]),
-                Some(Err(e)) => states::err_box(ui, "wl-bal", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+                Some(Err(e)) => states::err_box(ui, "wl-bal", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
                 _ => eravon_ui::states::skeleton_lines(ui, &[eravon_ui::house::SKEL_FIG, eravon_ui::house::SKEL_MID]),
             }
         } else {
@@ -231,7 +231,7 @@ impl Win {
                     Err(e) if super::unread(&e.name) => {
                         card::section(ui, &title, "", |ui| super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_FIG, eravon_ui::house::SKEL_MID]));
                     }
-                    Err(e) => states::err_box(ui, &format!("wl-bal-{}", p.chain), &title, &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+                    Err(e) => states::err_box(ui, &format!("wl-bal-{}", p.chain), &title, &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
                 }
             }
         }
@@ -259,7 +259,7 @@ impl Win {
                 }
             }
             Some(Err(e)) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
-            Some(Err(e)) => states::err_box(ui, "wl-txs", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+            Some(Err(e)) => states::err_box(ui, "wl-txs", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
             None => eravon_ui::states::skeleton_lines(ui, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
         });
         if txs_open {
@@ -354,7 +354,7 @@ impl Win {
                 }
                 Err(e) => states::err_box(ui, "wl-txs-more-said", &crate::house::refusal::line(lang, &e.name, &e.detail), "", &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
             }
-        }, |ui, _| key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked());
+        }, |ui, _| foot_leave(ui, &t(crate::house::i18n::Key::ToastClose), true));
         if let Some(h) = open {
             self.step(Step::WlTx, &[("hash", &h)]);
         }
@@ -378,7 +378,7 @@ impl Win {
             let vals: Vec<(&str, kv::Val)> = rows.iter().map(|(k, v)| (k.as_str(), if *k == fee_word { kv::Val::Amount(fee.clone()) } else { kv::Val::Text(v.clone()) })).chain(mono.iter().map(|(k, v)| (k.as_str(), kv::Val::Mono(v.clone())))).collect();
             kv::kv(ui, &vals);
         }, |ui, _| {
-            let close = key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked();
+            let close = foot_leave(ui, &t(crate::house::i18n::Key::ToastClose), true);
             if key::key(ui, &t(crate::house::i18n::Key::WlCopyHash), Role::Secondary, true).clicked() {
                 ui.ctx().copy_text(x.hash.clone());
                 tell_copied(ui.ctx(), Some(x.hash.clone()));
@@ -393,7 +393,7 @@ impl Win {
     pub(super) fn receive_sheet(&mut self, ctx: &egui::Context, w: &crate::house::wallet::Wallet, head: crate::house::i18n::Key) {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        let (title, key, scan, copy, close_word) = (t(head), t(crate::house::i18n::Key::Address), String::new(), t(crate::house::i18n::Key::IdDoCopy), t(crate::house::i18n::Key::ToastClose));
+        let (title, key, scan, copy) = (t(head), t(crate::house::i18n::Key::Address), String::new(), t(crate::house::i18n::Key::IdDoCopy));
         let me = w.me.clone();
         let out = eravon_ui::sheet::show(
             ctx,
@@ -405,7 +405,7 @@ impl Win {
                 eravon_ui::house::address_face(ui, &key, &me, &scan, qr_plate_w(), |ui| qr_plate(ui, &code));
             },
             |ui, _| {
-                let close = key::key(ui, &close_word, Role::Primary, true).clicked();
+                let close = foot_leave(ui, &t(crate::house::i18n::Key::ToastClose), true);
                 let copied = key::key(ui, &copy, Role::Secondary, true).clicked();
                 (close, copied)
             },

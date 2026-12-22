@@ -91,11 +91,11 @@ pub fn spender_of(coin: Option<&str>, from: u64, to: u64) -> Option<&'static str
 
 pub fn lane_why(home: &[u64], flows: Option<&Flows>, coin: Option<&str>, from: u64, to: u64) -> Option<Why> {
     if eravon_wallet::withdraw::goes_back(coin, from, to) {
-        return withdraw_why(home, coin, to);
+        return withdraw_why(home, coin, from, to);
     }
     let Some(l) = k7::lane(coin, from, to) else { return Some(Why::NoLane) };
     if l.way == k7::Way::Withdraw {
-        return withdraw_why(home, coin, to);
+        return withdraw_why(home, coin, from, to);
     }
     if !home.contains(&to) {
         return Some(Why::AddTo(to));
@@ -113,10 +113,11 @@ pub fn lane_why(home: &[u64], flows: Option<&Flows>, coin: Option<&str>, from: u
 }
 
 
-fn withdraw_why(home: &[u64], coin: Option<&str>, to: u64) -> Option<Why> {
+fn withdraw_why(home: &[u64], coin: Option<&str>, from: u64, to: u64) -> Option<Why> {
+    let lane = eravon_literals::ethbridge::withdraw_lane(from, to)?;
     match coin {
-        Some(c) if c.eq_ignore_ascii_case(k7::OP_USDT0) => return Some(Why::Usdt0),
-        Some(c) if !c.eq_ignore_ascii_case(k7::OP_OLD_USDT) => return Some(Why::NoLane),
+        Some(c) if from == eravon_literals::ethbridge::OP_WITHDRAW.from && c.eq_ignore_ascii_case(k7::OP_USDT0) => return Some(Why::Usdt0),
+        Some(c) if !lane.takes(c) => return Some(Why::NoLane),
         _ => {}
     }
     (!home.contains(&to)).then_some(Why::AddTo(to))
@@ -271,7 +272,7 @@ fn sheet_row(lang: Lang, r: crate::ethbridge::SheetRow, wait: Option<u64>) -> (S
         SheetRow::Arrive { arb } => (t(Key::FlowArrive), t(if arb { Key::FlowArriveArb } else { Key::FlowArriveOp })),
         SheetRow::Txs(c) => (t(Key::FlowTxs), filln_in(lang, Key::FlowTxsOne, &[&name(c)])),
         SheetRow::Wait => (t(Key::FlowArrive), wait.map_or_else(|| t(Key::WdProvenWhy), |s| filln_in(lang, Key::WdArriveDays, &[&s.div_ceil(86_400).to_string()]))),
-        SheetRow::TwoMore(c) => (t(Key::FlowTxs), filln_in(lang, Key::WdTxs, &[&name(c)])),
+        SheetRow::TwoMore { from, to } => (t(Key::FlowTxs), filln_in(lang, Key::WdTxs, &[&name(from), &name(to)])),
     }
 }
 

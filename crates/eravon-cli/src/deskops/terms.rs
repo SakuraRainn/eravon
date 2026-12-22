@@ -125,18 +125,34 @@ pub fn wire(f: &Flags, chain: u64) -> R<(Auto, Table, Source)> {
     let (inline, file) = crate::shared::nodes_given(f);
     if !inline.is_empty() || file.is_some() {
         let (table, source) = home::table(chain, None, &inline, file, None)?;
+        let table = table.and_indexes(crate::shared::log_indexes_given(f, chain)?);
         return Ok((home::transport(f.one("--roots"), f.one("--proxy"), false)?, table, source));
     }
     if let (Some(data), Some(addr)) = (f.one("--data"), f.one("--address")) {
-        let (nodes, facts) = home::or_missing(eravon_vault::store::reach(data, addr, chain).map_err(Fault::from))?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let c = home::open_ctx(data.to_string(), now, "eravon".to_string(), eravon_store::vault::Seat::Buyer, f.one("--passcode"));
+        if let home::Opened::Failed(e) = c.opened() {
+            return Err(e);
+        }
+        let (nodes, facts) = home::or_missing(eravon_vault::store::reach(data, addr, chain).map_err(Fault::from).map_err(|e| locked_said(&c, e)))?;
         if !nodes.is_empty() {
-            let table = Table::new(chain, nodes)?.with_facts(facts).with_indexes(eravon_vault::store::indexes(data, addr));
+            let table = Table::new(chain, nodes)?.with_facts(facts).with_indexes(eravon_vault::store::indexes(data, addr)).and_indexes(crate::shared::log_indexes_given(f, chain)?);
             return Ok((home::transport(f.one("--roots"), f.one("--proxy"), true)?, table, Source::Identity));
         }
     }
     match eravon_literals::constants::network_of(chain) {
-        Some(n) => Ok((home::transport(f.one("--roots"), f.one("--proxy"), false)?, Table::new(chain, n.factory.iter().map(|x| x.to_string()).collect())?, Source::Factory)),
-        None => Err(Fault::Named { name: E_TERMS_EXPORT_NO_NODES, why: format!("链 {chain} 不是已知的网:用 --endpoint 或 --table 给节点") }),
+        Some(n) => {
+            let table = Table::new(chain, n.factory.iter().map(|x| x.to_string()).collect())?.and_indexes(crate::shared::log_indexes_given(f, chain)?);
+            Ok((home::transport(f.one("--roots"), f.one("--proxy"), false)?, table, Source::Factory))
+        }
+        None => Err(Fault::Named { name: E_TERMS_EXPORT_NO_NODES, why: format!("链 {chain} 不是已知的网:用 --endpoint 或 --table 给节点,或用 --data 与 --address 指明自己的数据目录与地址(加 --passcode 解锁)") }),
+    }
+}
+
+fn locked_said(c: &crate::home::Ctx, e: Fault) -> Fault {
+    match (&e, c.opened()) {
+        (Fault::Down { token, layer, .. }, home::Opened::Closed) if token == "E_VAULT_LOCKED" => Fault::Down { layer: *layer, token: token.clone(), why: "读 --data 里这个地址的节点要先解锁:请加 --passcode(或 --passcode-file),或给 --endpoint、--table".to_string() },
+        _ => c.why_locked(e),
     }
 }
 

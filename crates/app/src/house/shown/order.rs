@@ -325,7 +325,9 @@ pub fn title(sh: &crate::house::shell::Shell, route: &crate::nav::Route, lang: c
     }
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
     let d = sh;
+    let updating = d.seller.goods.as_ref().is_some_and(|g| g.updates.is_some() && g.edit.is_none());
     match route {
+        Route::Root(Place::View(crate::nav::View::Goods, _)) | Route::House(Detail::Goods(_)) if updating => t(crate::house::i18n::Key::RelistTitle),
         Route::Root(Place::Home) | Route::Root(Place::Page(_)) => t(crate::house::i18n::Key::NavHome),
         Route::Root(Place::View(v, _)) => crate::lang::t(v.key()).to_string(),
         Route::House(Detail::PayLink) => crate::lang::t(crate::nav::View::PayLink.key()).to_string(),

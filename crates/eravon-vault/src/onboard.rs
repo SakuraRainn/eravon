@@ -737,7 +737,7 @@ mod tests {
         let (test, _) = crate::accounts::new_words(&open, Seat::Seller, "三号", 902).unwrap();
         land_key(&st, &d, &test, Landing { ground: crate::chains::Ground::Factory, testing: true, custom: None, defaults: false }, 902).1.unwrap();
         let h = crate::store::home_settings(&d, &test).unwrap().expect("a home");
-        assert_eq!((h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing), (vec![11_155_111, 11_155_420], true));
+        assert_eq!((h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing), (vec![11_155_111, 11_155_420, 84_532], true));
         assert!(!payout::own(&d, &test).unwrap(), "no defaults asked, none laid");
         let (on, _) = crate::accounts::new_words(&open, Seat::Seller, "四号", 903).unwrap();
         land_key(&st, &d, &on, Landing { ground: crate::chains::Ground::On(1), testing: false, custom: None, defaults: false }, 903).1.unwrap();

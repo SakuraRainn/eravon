@@ -150,6 +150,23 @@ pub(super) fn receipt_paste(c: &Ctx, f: &Flags) -> R<Out> {
         (None, Some(_)) => return Err(Fault::Arg("要 --listing(清单档),与 --terms 一起给;两份都不给时取本机商品归档".into())),
     };
     let rtext = f.opt("--receipt").ok_or_else(|| Fault::Arg("要 --receipt".into()))?;
+    let held = home::read_bounded(&rtext).ok().and_then(|b| String::from_utf8(b).ok()).map(|t| t.trim().to_string()).unwrap_or_else(|| rtext.clone());
+    if crate::deskops::batch::is_batch(&held) {
+        if docs.is_some() {
+            return Err(Fault::Arg("一批回执只配本机商品归档:不给 --listing 与 --terms".into()));
+        }
+        let singles = crate::deskops::batch::singles(&held).map_err(|e| Fault::Down { layer: "S4", token: crate::deskops::batch::E_RECEIPTS_FORM.into(), why: e.0 })?;
+        let mut orders: Vec<Out> = Vec::new();
+        for one in &singles {
+            let mut g = f.clone_with(&[("--receipt", one.as_str())]);
+            g.drop_key("--id");
+            orders.push(Out::O(match receipt_paste(c, &g)? {
+                Out::O(m) => m.into_iter().filter(|(k, _)| *k != "ok").collect(),
+                _ => Vec::new(),
+            }));
+        }
+        return Ok(ok(vec![("count", Out::N(orders.len() as u64)), ("orders", Out::A(orders))]));
+    }
     let rb = match home::read_bounded(&rtext) {
         Ok(b) => b,
         Err(_) => decode_receipt_field(&rtext)?,

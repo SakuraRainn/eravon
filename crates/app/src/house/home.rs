@@ -93,6 +93,13 @@ impl Home {
 
     pub fn merge(mut parts: Vec<Home>, trade: &[u64]) -> Home {
         let short = short_of(&parts.iter().map(|h| (h.chain, h.cards.active.is_ok() && h.cards.income.is_ok())).collect::<Vec<_>>(), trade);
+        if parts.len() > 1 {
+            for h in &mut parts {
+                if let Err(e) = &h.notes {
+                    h.notes = Ok(vec![notes::chain_unread(h.chain, &e.name, &e.detail, crate::house::i18n::filln)]);
+                }
+            }
+        }
         let mut base = if parts.is_empty() { return Home::open("", "") } else { parts.remove(0) };
         base.short = short;
         for h in parts {
@@ -115,16 +122,14 @@ impl Home {
                     a.extend(b);
                     Ok(a)
                 }
-                (Ok(a), Err(_)) | (Err(_), Ok(a)) => Ok(a),
-                (Err(e), Err(_)) => Err(e),
+                (Err(e), _) | (_, Err(e)) => Err(e),
             };
             base.notes = match (base.notes, h.notes) {
                 (Ok(mut a), Ok(b)) => {
                     a.extend(b);
                     Ok(a)
                 }
-                (Ok(a), Err(_)) | (Err(_), Ok(a)) => Ok(a),
-                (Err(e), Err(_)) => Err(e),
+                (Err(e), _) | (_, Err(e)) => Err(e),
             };
             base.system.extend(h.system);
             base.toast = base.toast.or(h.toast);
@@ -181,7 +186,7 @@ impl Home {
         let goods_notes = goods_notes(chain_t);
         let cards = eravon_home::cards::cards(&w, data, addr, &tbl, chain_t);
         let activity = eravon_home::activity::recent(&w, data, addr, &tbl, usize::MAX).map_err(said);
-        let ns = notes::notes(&w, data, addr, &tbl, &goods_notes).map(listed).map_err(said);
+        let ns = notes::notes(&w, data, addr, &tbl, &goods_notes).map(listed).map_err(said).map(|v| crate::house::refresh::with_unread(v, chain_id));
         let mut local_err = None;
         let marks = notes::marks(data, addr).map_err(|e| local_err = Some(e)).ok();
         let (badge, system) = match (&ns, &marks) {
@@ -251,7 +256,7 @@ impl Home {
                 self.notes = Err(e);
                 return self;
             }
-            Err(_) => Vec::new(),
+            Err(e) => vec![notes::chain_unread(self.chain, &e.name, &e.detail, crate::house::i18n::filln)],
         };
         v.extend(add);
         let v = notes::dedupe(v);
@@ -375,26 +380,32 @@ fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Ve
             let groups = eravon_goods::goods::groups(rows, &order);
             let n = groups.iter().filter(|g| g.pieces.iter().any(|p| !p.row.draft && p.row.listed)).count() as u64;
             let (d, a) = (data.to_string(), addr.to_string());
+            let items = eravon_cli::deskops::relist::items(data, addr).unwrap_or_default();
+            let cands = cands_of(data, addr).1;
             let make = move |now: u64| -> Vec<Goods> {
                 let lead = u64::from(eravon_literals::constants::RESIGN_LEAD_DAYS) * 86_400;
                 let mut out: Vec<Goods> = Vec::new();
+                let mut expiring = 0usize;
                 for g in &groups {
                     let live: Vec<&eravon_goods::goods::Row> = g.pieces.iter().map(|p| &p.row).filter(|r| !r.draft && r.listed).collect();
                     if live.is_empty() {
                         continue;
                     }
+                    if live.iter().any(|r| items.iter().any(|i| i.id == r.id)) {
+                        continue;
+                    }
                     let name = g.lead_row().name.clone();
                     let expiries: Vec<u64> = live.iter().map(|r| eravon_goods::goods::view(&d, &a, &r.id, now).ok().and_then(|v| v.links.first().map(|l| l.expiry)).unwrap_or(0)).collect();
-                    let soonest = expiries.iter().copied().filter(|e| *e != 0).min().unwrap_or(0);
-                    let owed = live.iter().zip(&expiries).filter(|(r, _)| !r.pending.is_empty()).map(|(_, e)| *e).collect::<Vec<u64>>();
+                    let owed = live.iter().zip(&expiries).filter(|(r, _)| !r.pending.is_empty()).map(|(r, e)| (r.pending.iter().all(|p| p == eravon_goods::goods::POST), *e)).collect::<Vec<(bool, u64)>>();
                     if !owed.is_empty() {
-                        let at = owed.iter().copied().filter(|e| *e != 0).min().unwrap_or(0);
-                        out.push(Goods { id: g.id.clone(), name: name.clone(), why: "resign".into(), expiry: at });
-                    }
-                    if now != 0 && soonest != 0 && soonest >= now && soonest - now <= lead {
-                        out.push(Goods { id: g.id.clone(), name: name.clone(), why: "expiring".into(), expiry: soonest });
+                        let at = owed.iter().map(|(_, e)| *e).filter(|e| *e != 0).min().unwrap_or(0);
+                        let why = if owed.iter().all(|(post, _)| *post) { "post" } else { "resign" };
+                        out.push(Goods { id: g.id.clone(), name: name.clone(), why: why.into(), expiry: at });
+                    } else if expiries.iter().any(|e| now != 0 && *e != 0 && *e >= now && *e - now <= lead) {
+                        expiring += 1;
                     }
                 }
+                out.extend(crate::house::seller::relist::note_rows(&items, expiring, &cands, crate::lang::lang()));
                 out
             };
             (Ok(n), Box::new(make))
@@ -442,6 +453,19 @@ crate::house::merge::lands!(Home {
 #[cfg(test)]
 mod merge_tests {
     use eravon_home::activity::Act;
+
+    #[test]
+    fn a_chain_not_read_is_kept_as_a_note_when_the_chains_are_merged() {
+        let why = ("E_CHAIN_TRANSPORT".to_string(), "down".to_string());
+        let mut read = super::Home::empty("0xme", 1, Ok(0), Ok(0), Vec::new(), &why);
+        read.notes = Ok(Vec::new());
+        read.activity = Ok(Vec::new());
+        let down = super::Home::empty("0xme", 11_155_111, Ok(0), Ok(0), Vec::new(), &why);
+        let m = super::Home::merge(vec![read, down], &[1, 11_155_111]);
+        let notes = m.notes.expect("the notes stand");
+        assert_eq!(notes.iter().map(|n| (n.kind, n.chain)).collect::<Vec<_>>(), vec![(eravon_home::notes::Kind::Unread, 11_155_111)], "victim: a seller on three chains told there is nothing to do while one chain was not read");
+        assert!(m.activity.is_err(), "the activity of a chain not read is not dropped either");
+    }
 
     fn act(at: u64, tx: &str) -> Act {
         Act { at, block: 0, tx_index: None, pos: 0, order: String::new(), product: String::new(), say: String::new(), tx: tx.to_string(), unread: None }

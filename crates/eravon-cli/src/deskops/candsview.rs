@@ -162,6 +162,7 @@ pub fn judge_out(j: &eravon_cands::judge::JudgeView) -> Out {
             Ok(l) => {
                 let mut x = vec![
                     ("amanahFound", Out::B(l.amanah_found)),
+                    ("guildTrack", Out::B(l.guild_track)),
                     ("inLineage", Out::B(l.in_lineage)),
                     ("ok", Out::B(true)),
                     ("unadded", Out::A(l.unadded.iter().map(|c| eravon_cands::judge::unadded_out(*c)).collect())),
@@ -333,7 +334,7 @@ mod page_tests {
     use eravon_cands::view::{Brief, Summary};
 
     fn row(addr: &str) -> eravon_store::record::Candidate {
-        eravon_store::record::Candidate { kind: "judge".into(), address: addr.into(), label: "x".into(), added_at: 1, seen: String::new() }
+        eravon_store::record::Candidate { kind: "judge".into(), address: addr.into(), label: "x".into(), added_at: 1, seen: String::new(), from: None }
     }
 
     fn brief(addr: &str, state: Result<Summary, Absent>, flaw: Option<String>) -> Brief {

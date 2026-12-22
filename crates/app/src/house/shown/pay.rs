@@ -129,6 +129,10 @@ pub fn payout_why(pl: &PayLink, lang: Lang) -> Option<String> {
     pl.payout_said.as_ref().map(|s| super::said::said_line(&s.name, &crate::house::refusal::line(lang, &s.name, &s.detail)))
 }
 
+pub fn pay_word(pl: &PayLink) -> Key {
+    if pl.opens_only() { Key::BoActOpenCase } else { Key::PlTabPay }
+}
+
 pub fn pay_why(pl: &PayLink, lang: Lang) -> String {
     match pl.pay_key() {
         Err(why) => library(lang, why),
@@ -381,17 +385,26 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
     });
     let back_to = pl.back.as_ref().and_then(|b| b.to.as_ref().ok()).map(|b| b.shown.clone());
     let confirm = picked.as_ref().map_or(Out::Null, |c| {
-        let mut rows = vec![
-            (w(lang, Key::PlTitle), o.title.clone()),
-            (w(lang, Key::OrdersAmount), crate::house::coin::pair(o.chain_id, lang, &o.amount, o.decimals, &o.token).0),
+        let n = if pl.one_only(sh.desk.now()).is_some() { pl.count_now().min(1) } else { pl.count_now() };
+        let shown = |v: &str| crate::house::coin::pair(o.chain_id, lang, v, o.decimals, &o.token).0;
+        let mut rows = vec![(w(lang, Key::PlTitle), o.title.clone())];
+        if n > 1 {
+            let total = eravon_pay::pay::times(&eravon_terms::u256::U256::from_dec(&o.amount).unwrap_or(eravon_terms::u256::U256::ZERO), n).to_dec();
+            rows.extend([(w(lang, Key::PlQuantity), n.to_string()), (w(lang, Key::PlPerOrder), shown(&o.amount)), (w(lang, Key::TrTotal), shown(&total))]);
+        } else {
+            let due = if n == 0 { "0" } else { &o.amount };
+            rows.push((w(lang, Key::OrdersAmount), shown(due)));
+        }
+        rows.extend([
             (w(lang, Key::GoodsT1), term_line(o, lang)),
             (w(lang, Key::PlPickedCand), cand_who(&sh.desk.cand_names.2, lang, c)),
             (w(lang, Key::CandsQLapse), lapse_of(pl, c)),
             (w(lang, Key::PlSource), eravon_orders::table::short(&o.source)),
-        ];
-        rows.extend(fee_rows(o, c, lang).into_iter().map(|(k, (v, _))| (k, v)));
+        ]);
+        let per = w(lang, Key::PlPerOrder);
+        rows.extend(fee_rows(o, c, lang).into_iter().map(|(k, (v, _))| (if n > 1 { format!("{k} · {per}") } else { k }, v)));
         if let Some(to) = &back_to {
-            rows.push((w(lang, Key::PlBackRow), to.clone()));
+            rows.push((w(lang, if n > 1 { Key::PlBackAll } else { Key::PlBackRow }), to.clone()));
         }
         let mut raw = vec![(w(lang, Key::OrdersAmount), money(o, lang, &o.amount)), (w(lang, Key::AmtRaw), o.amount.clone()), (w(lang, Key::IdSeatAuthor), o.seller_key.clone()), (w(lang, Key::PlSource), o.source.clone())];
         if let Some(url) = pl.back.as_ref().and_then(|b| b.to.as_ref().ok()).map(|b| b.url.clone()) {
@@ -400,6 +413,7 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         obj(vec![
             ("covenant", if c.kind == "guild" { Out::B(true) } else { Out::B(false) }),
             ("missing", Out::A(missing_segments(pl, o, lang).into_iter().map(|n| s(filln(Key::PlSegWithout, &[&n]))).collect())),
+            ("separate", if pl.count_now() > 1 && pl.one_only(sh.desk.now()).is_none() { s(filln(Key::PlSeparateN, &[&pl.count_now().to_string()])) } else { Out::Null }),
             ("raw", pairs(&raw)),
             ("rows", pairs(&rows)),
         ])
@@ -411,6 +425,13 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("back", back),
         ("backRefused", Out::B(pl.back.as_ref().is_some_and(|b| b.to.is_err()))),
         ("balance", opt(o.balance.as_deref().map(|b| money(o, lang, b)))),
+        ("batch", batch_out(sh, pl, lang)),
+        ("count", Out::N(pl.count_now())),
+        ("payOrder", Out::N(sh.desk.pay_order.load(std::sync::atomic::Ordering::SeqCst) + 1)),
+        ("payHalting", Out::B(sh.desk.pay_halt.load(std::sync::atomic::Ordering::SeqCst))),
+        ("countBad", Out::B(pl.count_bad)),
+        ("countMax", Out::N(if pl.one_only(sh.desk.now()).is_some() { 1 } else { eravon_literals::literals::COUNT_MAX })),
+        ("total", s(money(o, lang, &eravon_pay::pay::times(&eravon_terms::u256::U256::from_dec(&o.amount).unwrap_or(eravon_terms::u256::U256::ZERO), pl.count_now()).to_dec()))),
         ("cands", Out::A(cands)),
         ("chainId", Out::N(o.chain_id)),
         ("company", Out::B(pl.company_on)),
@@ -422,13 +443,15 @@ pub fn opened_out(sh: &crate::shell::Shell, pl: &PayLink, o: &Opened, lang: Lang
         ("confirm", confirm),
         ("covenant", covenant),
         ("described", described),
+        ("followed", opt(followed_line(o, lang))),
+        ("oldHeld", opt(pl.old_held.as_ref().map(|(n, full)| filln_in(lang, if *full { Key::PlOldPaidFull } else { Key::PlOldHeld }, &[n])))),
         ("heldUnread", pl.held_said.as_ref().map_or(Out::Null, |e| obj(vec![("detail", s(crate::house::refusal::line(lang, &e.name, &e.detail))), ("head", s(w(lang, Key::PlHeldUnread)))]))),
-        ("gap", opt(o.gap.as_deref().map(|g| gap_line(o, lang, g, o.chain_id, &eravon_orders::table::short(&o.source))))),
+        ("gap", opt(pl.gap_now(o, sh.desk.now()).map(|g| gap_line(o, lang, &g, o.chain_id, &eravon_orders::table::short(&o.source))))),
         ("histories", Out::A(o.cands.iter().map(|c| obj(vec![("address", s(c.address.clone())), ("label", s(c.label()))])).collect())),
         ("lapses", Out::A(lapses)),
         ("paid", paid),
         ("passed", Out::B(crate::house::paylink::checks_pass(&o.steps))),
-        ("payKey", obj(vec![("enabled", Out::B(key.is_ok() && write.is_none() && pl.again().is_none())), ("why", s(pay_why(pl, lang)))])),
+        ("payKey", obj(vec![("enabled", Out::B(key.is_ok() && write.is_none() && pl.again().is_none())), ("why", s(pay_why(pl, lang))), ("word", s(w(lang, pay_word(pl))))])),
         ("payStep", Out::N(u64::from(sh.desk.pay_step.load(std::sync::atomic::Ordering::SeqCst)))),
         ("payout", obj(vec![("accepted", s(pl.payout.clone())), ("tried", s(pl.payout_tried.clone())), ("value", s(payout_value)), ("why", opt(payout_why(pl, lang)))])),
         ("rungs", pairs(&rung_rows(o, lang))),
@@ -537,6 +560,9 @@ mod tests {
             deposit_short: Vec::new(),
             stage_waits: false,
             series_held: None,
+            followed: None,
+            seeking: false,
+            unfollowed: None,
         }
     }
 
@@ -680,5 +706,44 @@ pub fn chain_add_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
             Some(Ok(c)) => Out::N(*c),
             _ => Out::Null,
         }),
+    ])
+}
+
+pub fn followed_line(o: &Opened, lang: Lang) -> Option<String> {
+    if o.seeking {
+        return Some(get(lang, Key::PlSeeking).0);
+    }
+    if o.unfollowed.is_some() {
+        return Some(crate::house::i18n::joined(&get(lang, Key::ErrEFOLLOWUNREAD).0, &get(lang, Key::ErrEFOLLOWUNREADNext).0));
+    }
+    o.followed.as_ref().map(|f| filln_in(lang, Key::PlFollowed, &[&f.hops.to_string()]))
+}
+
+pub fn row_word(r: &crate::house::paylink::PaidView, lang: Lang) -> String {
+    let why = || r.stale.as_ref().map(|x| crate::house::refusal::line(lang, &x.name, &x.detail)).unwrap_or_default();
+    match r.stop {
+        "opened" => w(lang, Key::OrdersSentDeploy),
+        "awaitSeller" => w(lang, Key::PlPaidAwaitSeller),
+        "awaitStage" => w(lang, Key::PlPaidStage),
+        "openMissed" => crate::house::i18n::joined(&w(lang, Key::PlPaidOpenMissed), &why()),
+        "unsure" => crate::house::i18n::joined(&w(lang, Key::PlPaidUnsure), &why()),
+        _ => crate::house::i18n::joined(&w(lang, Key::PlPaidStale), &why()),
+    }
+}
+
+pub fn batch_out(sh: &crate::shell::Shell, pl: &crate::house::paylink::PayLink, lang: Lang) -> Out {
+    let Some(b) = pl.batch.as_ref().filter(|b| b.n > 1) else { return Out::Null };
+    let rows: Vec<Out> = b.rows.iter().map(|r| obj(vec![("instance", s(r.instance.clone())), ("opened", Out::B(r.stop == "opened")), ("short", s(eravon_orders::table::short(&r.instance))), ("state", s(row_word(r, lang)))])).collect();
+    obj(vec![
+        ("backLong", Out::B(pl.back_sent.as_ref().is_some_and(|x| x.url.is_empty()))),
+        ("done", Out::B(b.done())),
+        ("n", Out::N(b.n)),
+        ("order", Out::N((b.placed() + sh.desk.pay_order.load(std::sync::atomic::Ordering::SeqCst) + 1).min(b.n))),
+        ("placed", Out::N(b.placed())),
+        ("receipts", opt(b.receipts())),
+        ("rows", Out::A(rows)),
+        ("short", b.short.as_ref().map_or(Out::Null, |x| obj(vec![("covers", Out::N(x.covers)), ("fee", Out::B(x.fee)), ("gap", s(x.gap.clone())), ("need", s(x.need.clone()))]))),
+        ("stopped", b.stopped.as_ref().map_or(Out::Null, |x| s(if x.name == "stopped" { w(lang, Key::PlBatchStopped) } else { crate::house::refusal::line(lang, &x.name, &x.detail) }))),
+        ("stopping", Out::B(b.stopping)),
     ])
 }

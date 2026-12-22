@@ -27,7 +27,7 @@ impl Orders {
             |chain| {
                 let view = views.iter().find(|(c, _, _)| *c == chain).and_then(|(_, _, v)| v.clone());
                 let one = || match wire_on(data, addr, chain) {
-                    Ok(w) => eravon_orders::table::table(data, addr, eravon_scan::scan::Side::Seller, &sw(&w)).map_err(said),
+                    Ok(w) => eravon_orders::table::table(data, addr, eravon_scan::scan::Side::Seller, &sw(&w)).inspect(|t| crate::house::post::facts::noted_table(data, addr, &w, t.rows.iter())).map_err(said),
                     Err(s) if s.name == eravon_watch::E_NO_ENDPOINT => eravon_orders::table::table_unread(data, addr, eravon_scan::scan::Side::Seller, chain, (s.name.clone(), s.detail.clone())).map_err(said),
                     Err(s) => Err(s),
                 };
@@ -191,7 +191,7 @@ impl Orders {
             }
             eravon_standard::chain::code_matches(&w.t, &w.table, &r.instance, &w.logic).map_err(|f| Said::bad(&f.name(), f.detail()))?;
             let call = eravon_standard::call::Action::Advance { case_id, seat }.call(&r.instance).map_err(|f| Said::bad(&f.name(), f.detail()))?;
-            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
+            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
             p.post(&call).map_err(said)
         })();
         self.said = Some(match sent {
@@ -207,12 +207,22 @@ impl Orders {
         rows.iter().find(|r| r.instance.eq_ignore_ascii_case(sel)).map(|r| r.buyer.clone()).filter(|b| !b.is_empty())
     }
 
+    pub fn open_row_on(&mut self, data: &str, addr: &str, now: u64, instance: &str, chain: u64) {
+        let held = self.table.as_ref().and_then(|t| t.as_ref().ok()).is_some_and(|t| t.iter().any(|r| crate::house::link::same_order(instance, chain, &r.instance, r.chain_id)));
+        if !held {
+            self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersNotInTable)));
+            return;
+        }
+        self.open_row(data, addr, now, instance);
+    }
+
     pub fn open_row(&mut self, data: &str, addr: &str, now: u64, instance: &str) {
         let Some(r) = self.table.as_ref().and_then(|t| t.as_ref().ok()).and_then(|t| t.iter().find(|r| r.instance.eq_ignore_ascii_case(instance))).cloned() else {
             self.said = Some(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersNotInTable)));
             return;
         };
         self.pick(&r.instance);
+        crate::house::post::facts::noted_row(data, addr, &r);
         self.open.tab = Tab::Overview;
         self.open.terms_open = false;
         self.open.inner = None;
@@ -324,7 +334,7 @@ impl Orders {
             let got = match key.get() {
                 Some(k) => {
                     let moved = || self.landed_now(data, addr);
-                    let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: Some(&moved) };
+                    let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
                     eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, Some(&mut p))
                 }
                 None => eravon_watch::scan::startup(data, seam::WRITER, now, addr, &sw(&w), from, &kept, opens, None),
@@ -367,7 +377,33 @@ impl Orders {
     }
 
     pub fn paste(&mut self, data: &str, addr: &str, now: u64, ask: &super::PasteAsk, key: &Key, part: &dyn Fn(&Self)) {
+        if eravon_cli::deskops::batch::is_batch(&ask.text) && ask.docs.is_none() {
+            let singles = match eravon_cli::deskops::batch::singles(&ask.text) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.pasted = None;
+                    self.said = Some(Said::bad(eravon_cli::deskops::batch::E_RECEIPTS_FORM, e.0));
+                    return;
+                }
+            };
+            let mut all = Vec::new();
+            let mut refused: Vec<(usize, Said)> = Vec::new();
+            for (k, one) in singles.into_iter().enumerate() {
+                self.said = None;
+                self.paste(data, addr, now, &super::PasteAsk { text: one, id: None, ..ask.clone() }, key, part);
+                if let Some(s) = self.said.clone().filter(|s| s.tone == crate::house::seller::Tone::Bad) {
+                    refused.push((k + 1, s));
+                }
+                all.extend(self.pasted.clone());
+            }
+            self.said = Some(receipts_said(all.len(), &refused, crate::lang::lang()));
+            self.pasted_all = all;
+            return;
+        }
         self.pasted = None;
+        if !eravon_cli::deskops::batch::is_batch(&ask.text) && ask.id.is_some() {
+            self.pasted_all.clear();
+        }
         let t = ask.text.trim();
         let bytes = if t.starts_with('{') {
             Ok(t.as_bytes().to_vec())
@@ -474,7 +510,7 @@ impl Orders {
             self.said = Some(Said::bad("E_VAULT_LOCKED", crate::house::i18n::t(crate::house::i18n::Key::OrdersBumpLocked)));
             return;
         };
-        let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
+        let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
         match eravon_watch::send::bump(data, seam::WRITER, now, addr, &sw(&w), &id, &mut p) {
             Ok(t) => {
                 self.said = Some(match (&t.sent, &t.refused) {
@@ -546,7 +582,7 @@ impl Orders {
         let got = match key.get() {
             Some(k) => {
                 let moved = || self.landed_now(data, addr);
-                let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: opts.clone(), moved: Some(&moved) };
+                let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: opts.clone(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: Some(&moved) };
                 eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, Some(&mut p))
             }
             None => eravon_watch::send::tick(data, seam::WRITER, now, addr, &sw(&w), &id, opens, None),
@@ -815,5 +851,27 @@ mod picked_tests {
         o.seal_export("/nonexistent");
         assert_eq!(o.said.as_ref().map(|s| s.name.as_str()), Some("E_ORDERS_NONE"), "parts read on another order are not sealed");
         assert!(o.open.sealed.is_none());
+    }
+}
+
+pub(crate) fn receipts_said(taken: usize, refused: &[(usize, Said)], lang: crate::house::i18n::Lang) -> Said {
+    if refused.is_empty() {
+        return Said::ok(crate::fill!(crate::house::i18n::Key::OrdersReceiptsIn; taken.to_string()));
+    }
+    let head = crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersReceiptsSome, &[&taken.to_string(), &refused.len().to_string()]);
+    let each: Vec<String> = refused.iter().map(|(k, s)| crate::house::i18n::filln_in(lang, crate::house::i18n::Key::OrdersReceiptNth, &[&k.to_string(), &crate::house::refusal::line(lang, &s.name, &s.detail)])).collect();
+    Said { tone: crate::house::seller::Tone::Bad, name: String::new(), detail: crate::house::i18n::joined(&head, &each.join("; ")) }
+}
+
+#[cfg(test)]
+mod receipts_tests {
+    #[test]
+    fn a_batch_of_receipts_names_each_one_left_out_and_counts_the_rest() {
+        use crate::house::i18n::Lang;
+        let all_in = super::receipts_said(3, &[], Lang::En);
+        assert_eq!(all_in.tone, crate::house::seller::Tone::Ok);
+        let some = super::receipts_said(3, &[(2, super::Said::bad("E_X", "the second one")), (4, super::Said::bad("E_Y", "the fourth one"))], Lang::En);
+        assert_eq!(some.tone, crate::house::seller::Tone::Bad, "victim: a seller told nothing about the orders after the first refusal");
+        assert!(some.detail.contains('3') && some.detail.contains("the second one") && some.detail.contains("the fourth one"), "{}", some.detail);
     }
 }

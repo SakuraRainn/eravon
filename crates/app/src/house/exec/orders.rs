@@ -65,7 +65,11 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
                 _ => Err("清单与条款要一起给".to_string()),
             }));
             ask.and_then(|ask| {
-                orders_do(sh, a, s, "贴入".into(), move |o, d, ad, k| o.paste(d, ad, now, &ask, k, &crate::house::orders::shown_now))
+                orders_do(sh, a, s, "贴入".into(), move |o, d, ad, k| {
+                    o.pasted = None;
+                    o.pasted_all.clear();
+                    o.paste(d, ad, now, &ask, k, &crate::house::orders::shown_now)
+                })
             })
         }
         Step::OrderOpen => {
@@ -256,9 +260,9 @@ fn orders_chain_do(sh: &mut Shell, a: &Act, step: Step, say: String, f: impl FnO
     if let Some(w) = sh.write_why(on) {
         let s = crate::house::seller::Said::bad("E_APP_WRITE", w);
         sh.desk.tr.push(step, feature_of(step), format!("{say} · 未起 · {}", s.name));
-        let line = format!("{} · {}", s.name, s.detail);
+        let line = format!("{}: {}", s.name, s.detail);
         sh.orders_said(s);
-        return Ok(line);
+        return Err(line);
     }
     orders_do(sh, a, step, say, f)
 }
@@ -301,9 +305,9 @@ fn orders_send(sh: &mut Shell, a: &Act, x: Sends) -> Said {
             o.deliver_close();
         }
         sh.desk.tr.push(a.step, eravon_watch::mark::FEATURE, format!("{say} · 未起 · {}", s.name));
-        let line = format!("{} · {}", s.name, s.detail);
+        let line = format!("{}: {}", s.name, s.detail);
         sh.orders_said(s);
-        return Ok(line);
+        return Err(line);
     }
     sh.desk.retry_on(crate::task::Kind::Orders, a.clone());
     let now = sh.desk.now();

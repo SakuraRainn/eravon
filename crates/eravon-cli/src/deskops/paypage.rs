@@ -18,6 +18,8 @@ pub const PL_STEP_CONSENT: &str = "consent";
 pub const PL_STEP_PLACE: &str = "place";
 pub const PL_STEP_BOOK: &str = "book";
 pub const PL_STEP_REVOKED: &str = "revoked";
+pub const PL_STEP_EXPIRY: &str = "expiry";
+pub const E_PL_EXPIRED: &str = "E_P3_EXPIRED";
 pub const PL_STEP_CURRENT: &str = "current";
 pub const PL_STEP_SERIES: &str = "series";
 pub const PL_STEP_DEPOSIT: &str = "deposit";
@@ -139,6 +141,9 @@ pub struct Opened {
     pub deposit_short: Vec<(usize, String, String)>,
     pub stage_waits: bool,
     pub series_held: Option<String>,
+    pub followed: Option<super::follow::Followed>,
+    pub seeking: bool,
+    pub unfollowed: Option<(String, String)>,
 }
 
 pub fn act(c: &PayChain, o: &a1::order::Order) -> Result<eravon_cands::act::Passed, eravon_cands::act::Refused> {
@@ -291,6 +296,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
             return Ok(page(&p, link, steps, buyer, Some((&notes, &quotes)), h));
         }
     };
+    steps.push((PL_STEP_EXPIRY, expiry_step(p.order.expiry, p.order.open_window, c.now)));
     land(&page(&p, link, ordered(p.terms.series.is_some(), &steps), buyer, None, h));
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
     #[derive(Clone, Copy)]
@@ -457,9 +463,16 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
     Ok(o)
 }
 
+pub fn expiry_step(expiry: u64, open_window: u64, now: u64) -> State {
+    match crate::shared::open_by_at(expiry, open_window, now) {
+        Ok(_) => State::Pass,
+        Err(f) => State::Fail(E_PL_EXPIRED.into(), f.detail()),
+    }
+}
+
 pub fn ordered(in_series: bool, got: &[(&'static str, State)]) -> Vec<(&'static str, State)> {
     let series: &[&'static str] = if in_series { &[PL_STEP_SERIES] } else { &[] };
-    [PL_STEP_PAYLOAD, PL_STEP_TERMS, PL_STEP_BOUND, PL_STEP_BOOK, PL_STEP_PLACE, PL_STEP_REVOKED]
+    [PL_STEP_PAYLOAD, PL_STEP_TERMS, PL_STEP_BOUND, PL_STEP_BOOK, PL_STEP_PLACE, PL_STEP_REVOKED, PL_STEP_EXPIRY]
         .iter()
         .chain(series)
         .chain(&[PL_STEP_JUDGES, PL_STEP_QUOTE, PL_STEP_STANDARD, PL_STEP_PRICE, PL_STEP_CONSENT, PL_STEP_CURRENT, PL_STEP_DEPOSIT, PL_STEP_ACT])
@@ -468,7 +481,7 @@ pub fn ordered(in_series: bool, got: &[(&'static str, State)]) -> Vec<(&'static 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn checked(
+pub(super) fn checked(
     p: &k3::listing::Listing,
     head: &[(&'static str, State)],
     h: &PayHooks,
@@ -704,6 +717,9 @@ pub fn page(p: &k3::listing::Listing, link: &[u8], steps: Vec<(&'static str, Sta
         deposit_short: Vec::new(),
         stage_waits: false,
         series_held: None,
+        followed: None,
+        seeking: false,
+        unfollowed: None,
     }
 }
 
@@ -787,10 +803,15 @@ pub fn opened_rows(o: &Opened) -> Out {
     if let Some(t) = &o.terms_text {
         m.push(("termsText", Out::S(t.clone())));
     }
+    if let Some(f) = &o.followed {
+        m.push(("followed", f.out()));
+    }
+    if let Some((n, d)) = &o.unfollowed {
+        m.push(("followUnread", Out::O(vec![("detail", Out::S(d.clone())), ("token", Out::S(n.clone()))])));
+    }
     m.sort_by(|a, b| a.0.cmp(b.0));
     Out::O(m)
 }
-
 
 #[cfg(test)]
 mod page_tests {
@@ -799,20 +820,20 @@ mod page_tests {
     #[test]
     fn a_page_landing_early_lists_every_check_in_its_place_and_marks_the_unread_due() {
         let early = ordered(false, &[(PL_STEP_PAYLOAD, State::Pass), (PL_STEP_BOOK, State::Fail("E_X".into(), "x".into()))]);
-        assert_eq!(early.len(), 14);
+        assert_eq!(early.len(), 15);
         assert_eq!(early[0], (PL_STEP_PAYLOAD, State::Pass));
         assert_eq!(early[3], (PL_STEP_BOOK, State::Fail("E_X".into(), "x".into())), "a check that landed keeps its own word in its own place");
         assert!(early.iter().filter(|(n, _)| *n != PL_STEP_PAYLOAD && *n != PL_STEP_BOOK).all(|(_, s)| *s == State::Due), "victim: a buyer shown a check as passed before it was read");
         assert!(!early.iter().any(|(n, _)| *n == PL_STEP_SERIES), "a single sale has no series row");
         let staged = ordered(true, &[]);
-        assert_eq!(staged.len(), 15);
-        assert_eq!(staged[6], (PL_STEP_SERIES, State::Due), "a stage of a series shows its series check, due until read");
+        assert_eq!(staged.len(), 16);
+        assert_eq!(staged[7], (PL_STEP_SERIES, State::Due), "a stage of a series shows its series check, due until read");
     }
 
     #[test]
     fn a_candidate_row_says_it_is_priced_at_opening() {
         let cand = Cand { n: 0, kind: "judge", address: "0x00000000000000000000000000000000000000f1".into(), amanah: String::new(), ruling_window: 0, premium: "1".into(), lf: String::new(), deposit: String::new(), priced_at_open: true, priced_why: (String::new(), String::new()), by_call: false, choosable: true, refusal: String::new(), note: String::new(), joined: false, covenant: None, name: String::new(), unadded: Vec::new() };
-        let o = Opened { steps: Vec::new(), title: String::new(), amount: "10".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: vec![cand], quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None };
+        let o = Opened { steps: Vec::new(), title: String::new(), amount: "10".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: vec![cand], quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None, followed: None, seeking: false, unfollowed: None };
         let Out::O(m) = opened_rows(&o) else { panic!("页答面是一个对象") };
         let Some((_, Out::A(cands))) = m.iter().find(|(k, _)| *k == "candidates") else { panic!("有 candidates") };
         let Out::O(c) = &cands[0] else { panic!("候选行是对象") };
@@ -824,7 +845,7 @@ mod page_tests {
     #[test]
     fn a_passing_candidate_whose_basis_holds_a_chain_the_home_never_added_says_so() {
         let cand = Cand { n: 0, kind: "judge", address: "0x00000000000000000000000000000000000000f1".into(), amanah: String::new(), ruling_window: 0, premium: "1".into(), lf: String::new(), deposit: String::new(), priced_at_open: false, priced_why: (String::new(), String::new()), by_call: false, choosable: true, refusal: String::new(), note: String::new(), joined: false, covenant: None, name: String::new(), unadded: vec![10, 777] };
-        let o = Opened { steps: Vec::new(), title: String::new(), amount: "10".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: vec![cand], quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None };
+        let o = Opened { steps: Vec::new(), title: String::new(), amount: "10".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: vec![cand], quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None, followed: None, seeking: false, unfollowed: None };
         let Out::O(m) = opened_rows(&o) else { panic!("页答面是一个对象") };
         let Some((_, Out::A(cands))) = m.iter().find(|(k, _)| *k == "candidates") else { panic!("有 candidates") };
         let Out::O(c) = &cands[0] else { panic!("候选行是对象") };

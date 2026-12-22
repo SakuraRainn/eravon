@@ -16,7 +16,6 @@ pub struct Swept {
     pub ticked: Vec<(String, State)>,
     pub sent: Vec<(String, &'static str, String)>,
     pub failed: Vec<(String, Why)>,
-    pub unsent: Vec<(String, Why)>,
     pub foreign: u64,
 }
 
@@ -207,9 +206,8 @@ fn catch_up(
                 continue;
             }
         };
-        if let (None, Some(e), true) = (&t.sent, &t.refused, t.tried) {
+        if let (None, Some(e), false) = (&t.sent, &t.refused, opens == send::Opens::Read) {
             out.failed.push((o.id.clone(), e.clone()));
-            out.unsent.push((o.id.clone(), e.clone()));
         }
         if let Some((what, tx)) = t.sent {
             out.sent.push((o.id.clone(), what, tx));

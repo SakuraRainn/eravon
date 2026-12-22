@@ -31,7 +31,7 @@ fn tools() -> Vec<(&'static str, Vec<&'static str>)> {
         .collect()
 }
 
-const AT_RELEASE: [&str; 247] = [
+const AT_RELEASE: [&str; 254] = [
     "seller-vault-derive",
     "seller-vault-accounts",
     "seller-payout-show",
@@ -58,6 +58,7 @@ const AT_RELEASE: [&str; 247] = [
     "seller-product-new",
     "seller-product-edit",
     "seller-product-save",
+    "seller-product-import",
     "seller-product-publish",
     "seller-product-list",
     "seller-product-show",
@@ -136,6 +137,7 @@ const AT_RELEASE: [&str; 247] = [
     "seller-update-install",
     "seller-settings-update-check",
     "seller-settings-update-fetch",
+    "seller-settings-update-small",
     "seller-settings-proxy",
     "seller-settings-token-add",
     "seller-settings-token-remove",
@@ -155,6 +157,8 @@ const AT_RELEASE: [&str; 247] = [
     "seller-candidate-rename",
     "seller-product-listed",
     "seller-product-post",
+    "seller-product-updates",
+    "seller-product-refresh",
     "seller-product-revoke",
     "seller-product-delete",
     "seller-product-export-proposal",
@@ -186,6 +190,7 @@ const AT_RELEASE: [&str; 247] = [
     "buyer-advance",
     "buyer-redraw",
     "buyer-sweep",
+    "buyer-link-pay",
     "buyer-withdraw-to",
     "buyer-wallet-balance",
     "buyer-wallet-send",
@@ -255,6 +260,7 @@ const AT_RELEASE: [&str; 247] = [
     "buyer-update-install",
     "buyer-settings-update-check",
     "buyer-settings-update-fetch",
+    "buyer-settings-update-small",
     "buyer-settings-proxy",
     "buyer-settings-token-add",
     "buyer-settings-token-remove",
@@ -270,6 +276,7 @@ const AT_RELEASE: [&str; 247] = [
     "buyer-direct-resend",
     "contract",
     "terms-export",
+    "order-link-read",
     "seller-vault-list",
     "seller-home-stand",
     "seller-terms-hash",
@@ -308,7 +315,7 @@ fn the_write_tools_are_the_rows_the_door_takes_less_the_secret_and_the_key_turni
     assert_eq!(writes, WRITE_TOOLS);
 }
 
-const WRITE_TOOLS: usize = 185;
+const WRITE_TOOLS: usize = 190;
 
 #[test]
 fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {
@@ -329,7 +336,7 @@ fn the_door_reads_are_the_rows_that_write_send_and_sign_nothing() {
 
 #[test]
 fn the_read_tools_write_nothing_and_withhold_flags_of_their_row() {
-    assert_eq!(T.reads.len(), 11);
+    assert_eq!(T.reads.len(), 12);
     for &(verb, withheld) in T.reads {
         assert!(!homed(verb), "{verb} is not a desktop verb");
         if let Some((seat, v)) = verbwire::split(verb) {

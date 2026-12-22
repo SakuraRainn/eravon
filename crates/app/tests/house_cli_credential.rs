@@ -177,3 +177,20 @@ fn receipt_paste_and_the_buyers_signing_verbs_open_the_vault_by_the_credential_o
     let open = run("seller-receipt-paste", Some(&key));
     assert!(!open.contains("CREDENTIAL"), "the credential opens the vault and the verb goes on to its own refusal: {open}");
 }
+
+#[test]
+fn a_program_key_with_no_machine_folder_to_find_is_told_the_folder_and_why() {
+    let b = Bench::new("unfound");
+    std::fs::create_dir_all(b.data.join("seller")).expect("a data folder on no machine");
+    let key = format!("{}{}", eravon_seal::credential::PASS_PREFIX, "1".repeat(64));
+    let o = Command::new(env!("CARGO_BIN_EXE_eravon"))
+        .args(["seller-receipt-paste", "--data", &b.data.display().to_string(), "--now", NOW])
+        .env_remove(eravon_os::HOME_VAR)
+        .env_remove("ERAVON_DATA")
+        .env("ERAVON_CLI_PASS", &key)
+        .output()
+        .expect("the binary runs");
+    let got = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(got.contains("E_CREDENTIAL_MISSING") && got.contains("NO_HOME") && got.contains(eravon_os::HOME_VAR), "victim: one running a program key under a service with no home folder, told to turn writing alone on in a desktop: {got}");
+    assert!(!got.contains("credential;") && !got.contains("\\u0000") && !got.contains("machine unfound"), "the inner mark stays inside: {got}");
+}

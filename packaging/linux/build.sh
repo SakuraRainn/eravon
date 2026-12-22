@@ -14,7 +14,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
 ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64) DEB_ARCH=amd64 ;;
@@ -33,16 +32,15 @@ NOTICE_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
 # (dpkg-deb reads it for the archive's dates).
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
 # The AppImage is the AppImage runtime followed by a squashfs image of the AppDir, made here as in
-# cross-build.sh: no other tool goes into it. The runtime is pinned by its bytes for each architecture
-# (`eravon-pack appimage-runtime --arch`: x86_64 is type2-runtime 8f39b89, the one the shipped AppImages
-# carry; an architecture with no pin is refused by name, after the .deb is built). The download below is the
-# moving `continuous` build; when it is no longer that build the check stops here, and the pinned file is
-# given as APPIMAGE_RUNTIME.
-RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$ARCH"
+# cross-build.sh: no other tool goes into it. The runtime is pinned by its bytes for each architecture, and is
+# cut from the head of the AppImage of an earlier full release of ours, without running it (`eravon-pack
+# appimage-runtime` says which release, and cuts); an architecture with no pin is refused by name, after the .deb
+# is built. A file given as APPIMAGE_RUNTIME is used instead, checked alike.
 
 # Keep local paths (home directory, checkout, build directory) out of the shipped binaries: the packaging tool
 # is built first and gives the flags, from the one table of path mappings (`eravon-pack rustflags`).
 cargo build --release --locked -p eravon-pack
+VERSION="$("$PACK" version)"
 CARGO_ENCODED_RUSTFLAGS="$("$PACK" rustflags --target-dir "$TARGET_DIR")"
 export CARGO_ENCODED_RUSTFLAGS
 cargo build --release --locked --features "$FEATURES" -p app -p eravon-cli
@@ -101,7 +99,11 @@ EOF
 chmod 755 "$APPDIR/AppRun"
 ln -s eravon-app.png "$APPDIR/.DirIcon"
 RUNTIME="${APPIMAGE_RUNTIME:-$WORK/runtime-$ARCH}"
-[ -f "$RUNTIME" ] || curl -fsSL -o "$RUNTIME" "$RUNTIME_URL"
+if [ ! -f "$RUNTIME" ]; then
+  RUNTIME_URL="$("$PACK" appimage-runtime --url --arch "$ARCH")"
+  curl -fsSL -o "$WORK/released.AppImage" "$RUNTIME_URL"
+  "$PACK" appimage-runtime --cut "$WORK/released.AppImage" --arch "$ARCH" --out "$RUNTIME"
+fi
 "$PACK" appimage-runtime "$RUNTIME" --arch "$ARCH"
 mksquashfs "$APPDIR" "$WORK/image.squashfs" -root-owned -noappend -comp zstd -quiet -no-xattrs
 APPIMAGE="$DIST/ERAVON-$VERSION-$ARCH.AppImage"

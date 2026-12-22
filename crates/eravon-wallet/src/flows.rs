@@ -411,6 +411,7 @@ pub(crate) fn receipt(w: &Wire, tx: &str) -> Result<Option<Got>, (String, String
     let bad = |k: &str| (E_FLOW_UNREAD.to_string(), format!("{tx} 的收据上没有 {k}"));
     let status = quantity(v.get("status")).ok_or_else(|| bad("status"))?;
     let block = quantity(v.get("blockNumber")).ok_or_else(|| bad("blockNumber"))?;
+    eravon_cli::send::landed(w, block);
     let mut logs = Vec::new();
     for l in v.get("logs").and_then(|x| x.as_arr()).unwrap_or_default() {
         let addr = l.get("address").and_then(|x| x.as_str()).unwrap_or_default().to_ascii_lowercase();

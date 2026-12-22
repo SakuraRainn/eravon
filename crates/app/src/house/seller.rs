@@ -14,6 +14,8 @@ mod cands;
 pub use cands::{pill_of, Cands, Field, Pill};
 pub(crate) mod goods;
 pub mod fees;
+pub mod bundle;
+pub mod relist;
 pub use goods::{GasRow, Goods, GoodsEdit, GoodsInner, Leave, Pass, Qr, Short, Shown};
 pub fn payout_row_shown(own_shown: bool, payout_own: bool) -> bool {
     !(own_shown && payout_own)

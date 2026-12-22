@@ -19,7 +19,7 @@ fn an_update_verb_with_no_desktop_is_refused_by_its_own_name_and_writes_nothing(
         std::fs::create_dir_all(d).expect("dir");
     }
     let verbs: Vec<&str> = eravon_cli::verbs::VERBS.iter().copied().filter(|v| v.contains("update-")).collect();
-    assert_eq!(verbs.len(), 12, "check, fetch, cancel, install and the two switches, for each seat");
+    assert_eq!(verbs.len(), 14, "check, fetch, cancel, install and the three switches, for each seat");
     for v in verbs {
         let mut args = vec![v, "--data", data.to_str().expect("utf-8"), "--now", "1"];
         if v.contains("settings-update-") {

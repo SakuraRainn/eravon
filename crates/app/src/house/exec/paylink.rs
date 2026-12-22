@@ -19,6 +19,8 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::PlAttach
             | Step::PlPay
             | Step::PlBack
+            | Step::PlCount
+            | Step::PlStop
             | Step::PlFresh
             | Step::PlForm
             | Step::PlCompanyOpen
@@ -28,6 +30,9 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     if sh.desk.seat() != Seat::Buyer {
         return Some(Err("付款链接页只在买家席".to_string()));
     }
+    if s == Step::PlPay && a.opt("link").is_some() {
+        return Some(by_link(sh, a));
+    }
     if sh.desk.sh.paylink.is_none() {
         return Some(Err("先打开付款链接页".to_string()));
     }
@@ -35,6 +40,18 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         Step::PlOpen => open(sh, a),
         Step::PlPay => pay(sh, a),
         Step::PlBack => back(sh),
+        Step::PlCount => {
+            let now = sh.desk.now();
+            let n = a.arg("v").and_then(|v| v.trim().parse::<u64>().map_err(|_| format!("{}: {v}", eravon_cli::deskops::launch::E_COUNT_FORM)));
+            n.and_then(|n| sh.desk.sh.paylink.as_mut().map_or(Err("先打开付款链接页".to_string()), |pl| pl.set_count(n, now).map(|n| n.to_string()).map_err(|e| format!("{e}: {n}"))))
+        }
+        Step::PlStop => {
+            sh.desk.pay_halt.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(b) = sh.desk.sh.paylink.as_mut().and_then(|p| p.batch.as_mut()) {
+                b.stopping = true;
+            }
+            Ok("pl-stop".into())
+        }
         Step::PlCompanyOpen => company_open(sh, a),
         Step::PlImport => import(sh),
         Step::PlBump => bump(sh, a),
@@ -127,9 +144,9 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
     let why = sh.write_why(if company { crate::house::shell::Write::Local } else { sh.pay_write() }).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
     let asked = sh.desk.sh.paylink.as_ref().map_or(Ok(()), |p| crate::house::asked(p.pay_plan())).and_then(|()| why.map_or(Ok(()), Err));
     if let Err(e) = asked {
-        let line = format!("{} · {}", e.name, e.detail);
+        let line = format!("{}: {}", e.name, e.detail);
         sh.pl_said(site, e);
-        return Ok(line);
+        return Err(line);
     }
     let (registries, now) = (sh.desk.sh.seller.field.registries.clone(), sh.desk.now());
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -138,20 +155,58 @@ fn pay(sh: &mut Shell, a: &Act) -> Said {
     let at = a.opt("lock").unwrap_or_default().to_string();
     let step = sh.desk.pay_step.clone();
     step.store(0, std::sync::atomic::Ordering::SeqCst);
+    let order = sh.desk.pay_order.clone();
+    order.store(0, std::sync::atomic::Ordering::SeqCst);
+    let halt = sh.desk.pay_halt.clone();
+    halt.store(false, std::sync::atomic::Ordering::SeqCst);
     sh.spawn_pl_act(site, move |pl, s, buyer, t| {
         let asked = std::cell::Cell::new(0u32);
         let stop = || {
             asked.set(asked.get() + 1);
             cancel.load(std::sync::atomic::Ordering::SeqCst) || !t.live() || matches!((at.as_str(), asked.get()), ("before", 1) | ("between", 2))
         };
-        pl.pay(s, buyer, &registries, now, &stop, &|n| step.store(n, std::sync::atomic::Ordering::SeqCst));
+        pl.pay_batch(s, buyer, &registries, now, &stop, &|n| step.store(n, std::sync::atomic::Ordering::SeqCst), &|k| order.store(k, std::sync::atomic::Ordering::SeqCst), &|| halt.load(std::sync::atomic::Ordering::SeqCst));
     });
     sh.desk.tr.push(Step::PlPay, eravon_pay::mark::FEATURE, String::new());
     Ok(if company { "pl-company" } else { "pl-pay" }.into())
 }
 
+fn by_link(sh: &mut Shell, a: &Act) -> Said {
+    use crate::house::flow::Ask;
+    use crate::house::paylink::{by_link::ByLink, link_chain, PayLink};
+    let link = a.arg("link")?;
+    let send = a.opt("send") == Some("true");
+    let given: Vec<String> = a.args.iter().filter(|(k, _)| k == "registry").map(|(_, v)| v.clone()).collect();
+    let (data, home) = (sh.desk.data.clone(), sh.desk.sh.seller.field.home.clone());
+    let buyer = crate::house::shell::current_key(&data, Seat::Buyer).unwrap_or_default();
+    let mut pl = PayLink::open(&home, &data, &buyer);
+    crate::house::orders::set_export_dir(&mut pl.export_dir, &mut pl.export_why, &home, &data);
+    let q = ByLink {
+        candidate: a.opt("candidate").map(str::to_string),
+        payout: a.opt("payout").map(str::to_string),
+        count: a.opt("count").and_then(|n| n.parse().ok()).unwrap_or(1),
+        send,
+        registries: if given.is_empty() { sh.desk.sh.seller.field.registries.clone() } else { given },
+        now: sh.desk.now(),
+        held_back: sh.write_why(sh.pay_write_on(link_chain(&link))).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w)),
+        link,
+    };
+    let fork = sh.desk.session.fork().map_err(|e| format!("{}: {}", e.name(), e.detail()))?;
+    let from = Some(pl.clone());
+    sh.desk.link_paid = None;
+    let went = sh.house_spawn(crate::task::Kind::PayLink, Site::Page, if send { Ask::Act } else { Ask::Asked }, move |t| {
+        let mut s = fork;
+        pl.ticket = *t;
+        pl.by_link(&q, &s, &buyer, &|| !t.live());
+        s.lock();
+        crate::house::landed::Landed::PayLink(Box::new(crate::house::merge::Pass::new(from, pl, false)))
+    });
+    sh.desk.tr.push(Step::PlPay, eravon_pay::mark::FEATURE, String::new());
+    went.then(|| "pl-pay".to_string()).ok_or_else(|| format!("E_IN_FLIGHT: {}", crate::task::Kind::PayLinkPay.as_str()))
+}
+
 fn back(sh: &mut Shell) -> Said {
-    let u = sh.desk.sh.paylink.as_mut().and_then(crate::house::paylink::PayLink::back_again).ok_or_else(|| "这一次没有可回的地址".to_string())?;
+    let u = sh.desk.sh.paylink.as_mut().and_then(crate::house::paylink::PayLink::back_again).ok_or_else(|| crate::house::i18n::t(crate::house::i18n::Key::PlNoBack))?;
     sh.desk.sh.back_out = Some(u.clone());
     sh.desk.tr.push(Step::PlBack, eravon_pay::mark::FEATURE, u.clone());
     Ok(u)
@@ -175,9 +230,9 @@ fn company_open(sh: &mut Shell, a: &Act) -> Said {
     let exported = if id.is_empty() { sh.desk.sh.paylink.as_ref().map_or(Ok(()), |p| crate::house::asked(p.co_open_plan())) } else { Ok(()) };
     let asked = exported.and_then(|()| why.map_or(Ok(()), Err));
     if let Err(e) = asked {
-        let line = format!("{} · {}", e.name, e.detail);
+        let line = format!("{}: {}", e.name, e.detail);
         sh.pl_said(site, e);
-        return Ok(line);
+        return Err(line);
     }
     let (registries, now) = (sh.desk.sh.seller.field.registries.clone(), sh.desk.now());
     sh.desk.retry_on(crate::task::Kind::PayLink, a.clone());
@@ -197,9 +252,9 @@ fn import(sh: &mut Shell) -> Said {
     let why = sh.write_why(crate::house::shell::Write::Vault).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
     let asked = sh.desk.sh.paylink.as_ref().map_or(Ok(()), |p| crate::house::asked(p.import_plan())).and_then(|()| why.map_or(Ok(()), Err));
     if let Err(e) = asked {
-        let line = format!("{} · {}", e.name, e.detail);
+        let line = format!("{}: {}", e.name, e.detail);
         sh.pl_said(site, e);
-        return Ok(line);
+        return Err(line);
     }
     let now = sh.desk.now();
     let word = crate::house::i18n::t(crate::house::i18n::Key::PlImported);

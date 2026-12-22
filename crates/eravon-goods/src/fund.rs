@@ -58,6 +58,31 @@ pub fn cover(c: &crate::goods::Ctx<'_>, sv: &crate::goods::Saved) -> Option<Cove
     judged(need, token, decimals, read)
 }
 
+pub fn need_all(svs: &[&crate::goods::Saved]) -> Option<(U256, String, Option<u64>)> {
+    let mut sum = U256::ZERO;
+    let mut coin: Option<(String, Option<u64>)> = None;
+    for sv in svs.iter().filter(|s| s.company_refused.is_none()) {
+        let Some((d, token, decimals)) = least(&sv.resolved.fees) else { continue };
+        if coin.as_ref().is_some_and(|(t, _)| !t.eq_ignore_ascii_case(&token)) {
+            return None;
+        }
+        coin.get_or_insert((token, decimals));
+        sum = sum.overflowing_add(&d).0;
+    }
+    coin.map(|(t, d)| (sum, t, d))
+}
+
+pub fn cover_all(c: &crate::goods::Ctx<'_>, svs: &[&crate::goods::Saved]) -> Option<Cover> {
+    let (need, token, decimals) = need_all(svs)?;
+    let fund = eravon_payways::ways::read(c.data, c.me).map(|w| w.fund).unwrap_or_default();
+    let read = if fund.trim().is_empty() {
+        Ok(None)
+    } else {
+        c.route.as_ref().map_err(Clone::clone).and_then(|(t, table)| state(t, table, eravon_literals::constants::STANDARD_TABLE.logic, c.me, &fund, &token).map(Some))
+    };
+    judged(need, token, decimals, read)
+}
+
 pub fn stands(available: &U256, ds: &[U256]) -> usize {
     let mut left = *available;
     for (i, d) in ds.iter().enumerate() {

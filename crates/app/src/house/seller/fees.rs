@@ -50,6 +50,18 @@ fn why(lang: Lang, name: &str, detail: &str) -> String {
     crate::house::refusal::line(lang, name, detail)
 }
 
+fn saved_fee<'a>(e: &'a GoodsEdit, chain: u64, address: &str) -> Option<&'a eravon_goods::resolve::Fee> {
+    match e.saved_on(chain) {
+        Some(Ok(sv)) => sv.resolved.fees.iter().find(|f| tail(&f.candidate) == tail(address)),
+        _ => None,
+    }
+}
+
+fn priced_pairs(chain: u64, lang: Lang, f: &eravon_goods::resolve::Fee, q: &eravon_standard::precheck::Quoted) -> [Pair; 3] {
+    let m = |v: &U256| crate::house::coin::pair(chain, lang, &v.to_dec(), f.decimals, &f.token);
+    [m(&q.premium), m(&q.lf), m(&q.deposit)]
+}
+
 pub fn said(e: &GoodsEdit, chain: u64, lang: Lang, price: &str, token: &str, address: &str, brief: Option<&Brief>) -> Said {
     if let Some(Ok(sv)) = e.saved_on(chain) {
         if let Some(x) = sv.resolved.excluded.iter().find(|x| x.address.eq_ignore_ascii_case(address)) {
@@ -57,6 +69,13 @@ pub fn said(e: &GoodsEdit, chain: u64, lang: Lang, price: &str, token: &str, add
         }
         if let Some((n, d)) = sv.resolved.fees.iter().find(|f| f.candidate.eq_ignore_ascii_case(address)).and_then(|f| f.priced.as_ref().err()) {
             return Err(why(lang, n, d));
+        }
+    }
+    if let Some(f) = saved_fee(e, chain, address) {
+        if let Ok(q) = &f.priced {
+            if q.rate.is_none() {
+                return Ok(priced_pairs(chain, lang, f, q));
+            }
         }
     }
     let Some(b) = brief else { return Err(why(lang, "E_GOODS_NOT_IN_TABLE", "")) };
@@ -92,6 +111,56 @@ pub fn pick(e: &GoodsEdit, data: &str, cands: &[Brief], lang: Lang) -> Vec<Chain
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub candidate: String,
+    pub quote: Option<String>,
+    pub said: Option<[Pair; 3]>,
+}
+
+fn tail(a: &str) -> String {
+    a.rsplit(':').next().unwrap_or(a).to_ascii_lowercase()
+}
+
+pub fn screen(e: &GoodsEdit, data: &str, cands: &[Brief], lang: Lang) -> Vec<(u64, Vec<Shown>)> {
+    chosen(e, data, cands, lang)
+        .into_iter()
+        .map(|c| {
+            let token = e.token_on(data, c.chain);
+            let rows = c
+                .judges
+                .iter()
+                .chain(c.guilds.iter())
+                .map(|r| {
+                    let read = r.brief.and_then(|i| cands[i].on.iter().find(|o| o.chain == c.chain)).and_then(|o| o.quotes.iter().find(|q| q.usable && q.token.eq_ignore_ascii_case(&token))).map(|q| q.spelling.clone());
+                    let quote = saved_fee(e, c.chain, &r.address).map(|f| f.quote.clone()).or_else(|| read.filter(|_| r.said.is_ok()));
+                    Shown { candidate: r.address.clone(), quote, said: r.said.as_ref().ok().cloned() }
+                })
+                .collect();
+            (c.chain, rows)
+        })
+        .collect()
+}
+
+pub fn moved(screen: &[(u64, Vec<Shown>)], signing: &[(u64, Vec<eravon_goods::resolve::Fee>)]) -> Vec<(u64, Vec<Shown>)> {
+    signing
+        .iter()
+        .filter(|(_, fees)| !fees.is_empty())
+        .filter_map(|(chain, fees)| {
+            let seen: Vec<Shown> = screen.iter().find(|(c, _)| c == chain).map(|(_, v)| v.clone()).unwrap_or_default();
+            let mut a: Vec<(String, String)> = fees.iter().map(|f| (tail(&f.candidate), f.quote.clone())).collect();
+            let mut b: Vec<(String, String)> = seen.iter().filter_map(|s| s.quote.clone().map(|q| (tail(&s.candidate), q))).collect();
+            a.sort();
+            b.sort();
+            (a != b).then_some((*chain, seen))
+        })
+        .collect()
+}
+
+pub fn was_of(moved: &[(u64, Vec<Shown>)], chain: u64, candidate: &str) -> Option<[Pair; 3]> {
+    moved.iter().find(|(c, _)| *c == chain).and_then(|(_, v)| v.iter().find(|s| tail(&s.candidate) == tail(candidate))).and_then(|s| s.said.clone())
+}
+
 pub fn chosen(e: &GoodsEdit, data: &str, cands: &[Brief], lang: Lang) -> Vec<ChainPick> {
     pick(e, data, cands, lang)
         .into_iter()
@@ -105,6 +174,23 @@ pub fn chosen(e: &GoodsEdit, data: &str, cands: &[Brief], lang: Lang) -> Vec<Cha
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_publish_signs_only_the_fees_the_page_showed() {
+        let fee = |cand: &str, q: &str| eravon_goods::resolve::Fee { candidate: cand.into(), quote: q.into(), token: "0xt".into(), decimals: Some(6), amount: U256::ZERO, priced: Err(("E_X".into(), String::new())) };
+        let shown = |cand: &str, q: Option<&str>| super::Shown { candidate: cand.into(), quote: q.map(str::to_string), said: None };
+        let screen = vec![(10, vec![shown("0x00000000000000000000000000000000000000d1", Some("q1")), shown("0x00000000000000000000000000000000000000a9", Some("g1"))])];
+        let same = vec![(10, vec![fee("0x00000000000000000000000000000000000000D1", "q1"), fee("galeed:guild:10:0x00000000000000000000000000000000000000a9", "g1")])];
+        assert!(super::moved(&screen, &same).is_empty(), "the fees on the page are the ones signed");
+        let raised = vec![(10, vec![fee("0x00000000000000000000000000000000000000d1", "q2"), fee("galeed:guild:10:0x00000000000000000000000000000000000000a9", "g1")])];
+        assert_eq!(super::moved(&screen, &raised).len(), 1, "victim: a seller whose terms are signed with a quote that changed after the page showed the old one");
+        let unseen = vec![(10, vec![shown("0x00000000000000000000000000000000000000d1", None)])];
+        let moved = super::moved(&unseen, &same);
+        assert!(moved.len() == 1 && moved[0].1.iter().all(|s| s.quote.is_none()), "fees never shown stop the publish too");
+        assert!(super::moved(&screen, &[(10, Vec::new())]).is_empty(), "a piece with nothing to sign is not stopped");
+        let never = super::moved(&[], &same);
+        assert!(never.len() == 1 && never[0].1.is_empty(), "victim: a seller whose page never read the candidates, so never showed a fee, and whose publish signed them anyway");
+    }
+
     use eravon_terms::quote::Quote;
     use eravon_terms::u256::U256;
 
@@ -143,7 +229,7 @@ mod tests {
     }
 
     fn brief(on: &[u64]) -> eravon_cands::view::Brief {
-        let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0x00000000000000000000000000000000000000b1".into(), label: "甲".into(), added_at: 0, seen: String::new() };
+        let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0x00000000000000000000000000000000000000b1".into(), label: "甲".into(), added_at: 0, seen: String::new(), from: None };
         let quotes = |chain: u64| vec![eravon_cands::quote::Row { token: OP_USDC.into(), spelling: String::new(), quote: Ok(quote()), usable: true, paced: true, laned: true, chain }];
         eravon_cands::view::Brief { row, state: Err(eravon_cands::fault::Absent::NoDocument), warn: None, flaw: None, on: on.iter().map(|c| eravon_cands::view::On { chain: *c, quotes: quotes(*c) }).collect() }
     }

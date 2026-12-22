@@ -78,7 +78,11 @@ fn chain_for(c: &Ctx<'_>, id: Option<&str>) -> Result<u64, Fault> {
 }
 
 fn stamp(fields: &mut Vec<(String, String)>, c: &Ctx<'_>, old: Option<&eravon_store::record::Record>) {
-    fields.retain(|(k, _)| k != field::GROUP && k != field::EVERY && k != field::TOKEN_SET);
+    fields.retain(|(k, _)| k != field::GROUP && k != field::EVERY && k != field::TOKEN_SET && k != field::BUNDLE);
+    let bundle = c.mark.as_ref().and_then(|m| m.bundle.clone()).or_else(|| old.and_then(|o| o.field(field::BUNDLE)).map(str::to_string));
+    if let Some(b) = bundle.filter(|b| !b.is_empty()) {
+        fields.push((field::BUNDLE.to_string(), b));
+    }
     let set = c.mark.as_ref().and_then(|m| m.token.clone()).or_else(|| old.and_then(|o| o.field(field::TOKEN_SET)).map(str::to_string));
     if let Some(t) = set.filter(|t| !t.is_empty()) {
         fields.push((field::TOKEN_SET.to_string(), t));
@@ -216,10 +220,18 @@ pub(super) fn save_with(c: &Ctx<'_>, id: Option<&str>, d: &Draft, why: &[String]
         (field::TITLE.to_string(), d.name.clone()),
         (field::DRAFT.to_string(), (!formal).to_string()),
         (field::VERSION.to_string(), version.to_string()),
-        (field::LISTED.to_string(), listed.unwrap_or_else(|| "true".into())),
+        (field::LISTED.to_string(), old.as_ref().and_then(|o| o.field(field::LISTED)).map(str::to_string).or(listed).unwrap_or_else(|| "true".into())),
         (field::CHAIN.to_string(), chain.to_string()),
     ];
     stamp(&mut fields, c, old.as_ref());
+    let resign = why.iter().any(|w| crate::resign::Reason::of(w).is_some());
+    if let Some(o) = old.as_ref() {
+        for k in super::relist::CARRIED.into_iter().filter(|k| resign || !super::relist::RELIST_ONLY.contains(k)) {
+            if let Some(v) = o.field(k) {
+                fields.push((k.to_string(), v.to_string()));
+            }
+        }
+    }
     let mut terms_hash = None;
     if let Some(b) = &bytes {
         let h = eravon_galeed::hash::hex_encode(&eravon_terms::doc::terms_hash(b));
@@ -412,7 +424,8 @@ pub fn post(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<Posted, Fa
         let (rt, table) = c.route.clone().map_err(chain_fault)?;
         if let Some(tx) = &sent_before {
             let seen = eravon_scan::board::by_tx(&rt, &table, tx, &hash).map_err(|e| Fault::Chain { name: e.name(), detail: e.detail() })?;
-            if seen.iter().any(|p| p.key == terms_hash) {
+            if let Some(p) = seen.iter().find(|p| p.key == terms_hash) {
+                eravon_scan::floor::landed_here(table.on, p.block, &table);
                 let link = crate::link::link_of(chain, tx, &listing).map_err(chain_fault)?;
                 return Ok((tx.clone(), link));
             }
@@ -516,8 +529,10 @@ pub fn revoke(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<String, 
     let r = eravon_vault::store::open_read(c.data)?;
     let owner = super::view::owner_in(&r, c.data, c.me, id)?;
     let rec = r.get(&owner, Box_::Products, id)?;
-    if let Some(tx) = rec.field(field::REVOKED) {
-        return Ok(tx.to_string());
+    if let Some(tx) = rec.field(field::REVOKED).map(str::to_string) {
+        drop(r);
+        revoke_rest(c, id, "", sender)?;
+        return Ok(tx);
     }
     let tid = rec.field(field::TERMS_ID).ok_or_else(|| Fault::Nothing(format!("{id} 没有上过架的条款,无可下架")))?.to_string();
     let terms = r.part(&owner, Box_::Products, &tid, PART_TERMS)?;
@@ -536,7 +551,15 @@ pub fn revoke(c: &Ctx<'_>, id: &str, sender: &mut dyn Sender) -> Result<String, 
         }
     };
     revoked_recorded(c.data, c.me, c.writer, c.now, id, &tx)?;
+    revoke_rest(c, id, &tid, sender)?;
     Ok(tx)
+}
+
+fn revoke_rest(c: &Ctx<'_>, id: &str, tid: &str, sender: &mut dyn Sender) -> Result<(), Fault> {
+    for v in super::relist::versions(c.data, c.me, id)?.into_iter().filter(|v| v.tid != tid && v.posted.is_some() && !v.revoked) {
+        revoke_version(c, id, &v.tid, sender)?;
+    }
+    Ok(())
 }
 
 fn revoke_sent(c: &Ctx<'_>, t: &eravon_terms::doc::Terms, ask_first: bool, sender: &mut dyn Sender) -> (Result<Option<String>, Fault>, Option<String>) {
@@ -715,7 +738,18 @@ pub fn sweep(c: &Ctx<'_>) -> Result<Vec<(String, Vec<String>, bool)>, Fault> {
 }
 
 fn pieces_on_ctx(c: &Ctx<'_>) -> Result<Vec<Row>, Fault> {
-    Ok(list(c.data, c.me, "")?.into_iter().filter(|r| !r.draft && r.chain == c.chain).collect())
+    Ok(list(c.data, c.me, "")?.into_iter().filter(|r| super::view::row_on_sale(r) && r.chain == c.chain).collect())
+}
+
+fn reason_words(bytes: &[u8], triggers: &[crate::resign::Reason], read: Option<&crate::resign::Read>) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in triggers {
+        match t {
+            crate::resign::Reason::Candidate => out.extend(crate::resign::moved_cands(bytes, read).into_iter().map(|a| format!("{}:{a}", t.word()))),
+            other => out.push(other.word().to_string()),
+        }
+    }
+    out
 }
 
 pub fn sweep_read(c: &Ctx<'_>) -> Result<Option<crate::resign::Read>, Fault> {
@@ -752,10 +786,9 @@ pub fn sweep_with(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec
         let rec = s.get(&owner, Box_::Products, &r.id)?;
         let Some(tid) = rec.field(field::TERMS_ID).map(str::to_string) else { continue };
         let Ok(bytes) = s.part(&owner, Box_::Products, &tid, PART_TERMS) else { continue };
-        let triggers: Vec<String> = crate::resign::due_with(c.data, c.me, &bytes, c.now, read)
-            .into_iter()
-            .map(|x| x.word().to_string())
-            .collect();
+        let due = crate::resign::due_with(c.data, c.me, &bytes, c.now, read);
+        let triggers: Vec<String> = due.iter().map(|x| x.word().to_string()).collect();
+        let words = reason_words(&bytes, &due, read);
         let mut why: Vec<String> = r.pending.iter().filter(|p| *p != POST).cloned().collect();
         for t in &triggers {
             if !why.contains(t) {
@@ -765,16 +798,35 @@ pub fn sweep_with(c: &Ctx<'_>, read: Option<&crate::resign::Read>) -> Result<Vec
         if why.is_empty() {
             continue;
         }
-        let d = load(c.data, c.me, &r.id)?;
-        if why.iter().all(|w| w == super::FEES_DUE) {
+        if !words.is_empty() {
+            super::relist::keep_reasons(c, &r.id, &words)?;
+        }
+        if why.iter().all(|w| w == super::FEES_DUE) || !c.signer.is_open() {
             out.push((r.id.clone(), why, false));
             continue;
         }
-        let done = if why.iter().any(|w| crate::resign::Reason::of(w).is_some()) {
-            let sv = save_with(c, Some(&r.id), &d, &why, true, true, None)?;
-            !sv.draft && sv.pending.iter().all(|p| p == POST)
-        } else {
-            presign_now(c, &r.id, r.version, &d, &bytes, &rec)?
+        let one = (|| -> Result<bool, Fault> {
+            let mut d = load(c.data, c.me, &r.id)?;
+            if let Ok(t) = eravon_terms::doc::terms(&bytes) {
+                d.open_window = Some(t.open_window);
+                d.buyer_may_open = Some(t.buyer_may_open);
+            }
+            if why.iter().any(|w| crate::resign::Reason::of(w).is_some()) {
+                let sv = save_with(c, Some(&r.id), &d, &why, true, true, None)?;
+                Ok(!sv.draft && sv.pending.iter().all(|p| p == POST))
+            } else {
+                presign_now(c, &r.id, r.version, &d, &bytes, &rec)
+            }
+        })();
+        let done = match one {
+            Ok(done) => {
+                super::relist::keep_fault(c, &r.id, None)?;
+                done
+            }
+            Err(e) => {
+                super::relist::keep_fault(c, &r.id, Some(&e.said()))?;
+                false
+            }
         };
         out.push((r.id.clone(), why, done));
     }
@@ -791,7 +843,7 @@ pub fn note_fund(data: &str, writer: &str, me: &str, now: u64) -> Result<usize, 
 
 fn note_due(data: &str, writer: &str, me: &str, now: u64, reason: crate::resign::Reason) -> Result<usize, Fault> {
     let mut n = 0;
-    for r in list(data, me, "")?.into_iter().filter(|r| !r.draft) {
+    for r in list(data, me, "")?.into_iter().filter(super::view::row_on_sale) {
         let s = eravon_vault::store::open_read(data)?;
         let owner = super::view::owner_in(&s, data, me, &r.id)?;
         let rec = s.get(&owner, Box_::Products, &r.id)?;

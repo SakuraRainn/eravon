@@ -67,7 +67,8 @@ fn lack_child() {
     let tx = format!("0x{}", "ab".repeat(32));
     eravon_chain::trace::find(&t, &table, &tx, "0xaa", "0x11111111").expect("追踪");
     let n = |port: u16| t.asked.lock().unwrap().iter().filter(|(p, m)| *p == port && (m == "debug_traceTransaction" || m == "trace_transaction")).count();
-    println!("traced {} {}", n(TRACES), n(LIMITED));
+    let able = t.asked.lock().unwrap().iter().filter(|(p, m)| *p == TRACES && m == "debug_traceTransaction").count();
+    println!("traced {able} {}", n(LIMITED));
 }
 
 #[test]
@@ -92,7 +93,7 @@ fn a_node_limited_on_tracing_in_two_processes_is_asked_by_the_third_as_by_the_fi
     note("trace_lack", format!("ASKED trace by process (traces, limited): {first:?} {second:?} {third:?}"));
     assert!(first.1 > 0 && second.1 > 0, "头两个进程都问了限流的那家");
     assert_eq!(third.1, first.1, "限流不算缺方法:第三个进程照第一个进程那样问那一家");
-    assert_eq!((first.0, second.0, third.0), (1, 1, 1), "供追踪的那家每个进程第一问就答");
+    assert_eq!((first.0, second.0, third.0), (1, 1, 1), "哪一种答得了随这一家记在盘上:后头的进程一问就答;victim: one exporting a statement whose every command finds out anew which tracing the node answers");
     let _ = std::fs::remove_file(&file);
 }
 

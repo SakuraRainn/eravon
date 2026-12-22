@@ -81,8 +81,12 @@ pub fn card_held(shell: &Shell) -> bool {
     shell.desk.door_held.iter().any(|h| h.open_until.is_some())
 }
 
+fn busy(shell: &Shell) -> bool {
+    shell.door_doing.is_some() || shell.desk.door_local.is_some() || shell.tasks.in_flight(crate::task::Kind::Door)
+}
+
 pub fn holding(shell: &Shell) -> bool {
-    card_held(shell) || shell.desk.door_local.is_some()
+    card_held(shell) || busy(shell)
 }
 
 fn front(shell: &Shell) -> Option<usize> {
@@ -117,7 +121,7 @@ pub fn approve(shell: &mut Shell) {
 }
 
 fn run_approved(shell: &mut Shell) {
-    if !shell.unlocked() || shell.door_doing.is_some() || shell.tasks.in_flight(crate::task::Kind::Door) {
+    if !shell.unlocked() || busy(shell) {
         return;
     }
     let Some(i) = shell.desk.door_held.iter().position(|h| h.approved) else { return };

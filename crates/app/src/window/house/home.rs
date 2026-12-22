@@ -217,7 +217,7 @@ impl Win {
                 }
             }
             Err(e) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
-            Err(e) => states::err_box(ui, "home-activity", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+            Err(e) => states::err_box(ui, "home-activity", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
         });
         if let Ok(all) = &h.activity {
             self.acts_sheet(ui.ctx(), all);
@@ -251,7 +251,7 @@ impl Win {
                 }
                 Err(e) => states::err_box(ui, "home-acts-said", &crate::house::refusal::line(lang, &e.name, &e.detail), "", &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
             }
-        }, |ui, _| key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked());
+        }, |ui, _| foot_leave(ui, &t(crate::house::i18n::Key::ToastClose), true));
         if open.is_some() {
             self.shell.desk.act_open = open;
         }
@@ -276,7 +276,7 @@ impl Win {
             rows.push((&hash, kv::Val::Mono(tx.clone())));
             kv::kv(ui, &rows);
         }, |ui, _| {
-            let close = key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked();
+            let close = foot_leave(ui, &t(crate::house::i18n::Key::ToastClose), true);
             if key::key(ui, &t(crate::house::i18n::Key::WlCopyHash), Role::Secondary, true).clicked() {
                 ui.ctx().copy_text(tx.clone());
                 tell_copied(ui.ctx(), Some(tx.clone()));
@@ -318,7 +318,7 @@ impl Win {
                 jump = j_;
             }
             Err(e) if super::unread(&e.name) => super::unread_block(ui, syncing, &[eravon_ui::house::SKEL_LONG, eravon_ui::house::SKEL_MID]),
-            Err(e) => states::err_box(ui, "alerts", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
+            Err(e) => states::err_box(ui, "alerts", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::sync::unsynced_next(e)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&e.name, &e.detail)),
         });
         eravon_ui::motion::stagger(ui, egui::Id::new(("eravon-stagger", 1)), since.to_bits(), 1, |ui| self.activity_card(ui, &h));
         match jump {
@@ -334,6 +334,7 @@ impl Win {
     pub(super) fn note_jump(&mut self, g: NoteGo) {
         match g {
             NoteGo::Goods => self.house_go(Some(crate::house::seller::Page::Goods)),
+            NoteGo::Relist(reason, cand) => self.step(Step::RelistOpen, &[("reason", &reason), ("cand", &cand.unwrap_or_default())]),
             NoteGo::Identity(id) => {
                 let now = self.hx.page_at.1;
                 if !matches!(self.act(crate::action::Action::SwitchIdentity { id }, now), crate::action::Applied::IdentityKept { .. }) {

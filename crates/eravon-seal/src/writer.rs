@@ -79,15 +79,28 @@ pub struct Taken {
     pub took: Took,
 }
 
-pub fn take(home: &Path, machine_dir: &Path) -> Result<Taken, Trouble> {
-    let path = lock_path(home);
+fn opened(path: &Path) -> Result<eravon_os::LockFile, Trouble> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| Trouble::io(&e, &parent.display().to_string()))?;
     }
     let mut o = eravon_os::Options::new();
     o.create(true).read(true).write(true);
     eravon_os::owner_only(&mut o);
-    let held = eravon_os::LockFile::open(&o, &path).map_err(|e| Trouble::io(&e, &path.display().to_string()))?;
+    eravon_os::LockFile::open(&o, path).map_err(|e| Trouble::io(&e, &path.display().to_string()))
+}
+
+pub fn stamp(held: &eravon_os::LockFile) {
+    use std::io::{Seek, Write};
+    let mut h = held.file();
+    let _ = h.set_len(0);
+    let _ = h.rewind();
+    let _ = h.write_all(format!("pid {}", std::process::id()).as_bytes());
+    let _ = h.flush();
+}
+
+pub fn take(home: &Path, machine_dir: &Path) -> Result<Taken, Trouble> {
+    let path = lock_path(home);
+    let held = opened(&path)?;
     if !lock_now(held.file()) {
         let holder = std::fs::read_to_string(&path).unwrap_or_default();
         return Ok(Taken { held, took: Took::Busy { holder } });
@@ -99,12 +112,7 @@ pub fn take(home: &Path, machine_dir: &Path) -> Result<Taken, Trouble> {
         Mark::None => write_mark(home, machine_dir)?,
         Mark::Unread(t) => return Ok(Taken { held, took: Took::Unread(t) }),
     }
-    use std::io::{Seek, Write};
-    let mut h = held.file();
-    let _ = h.set_len(0);
-    let _ = h.rewind();
-    let _ = h.write_all(format!("pid {}", std::process::id()).as_bytes());
-    let _ = h.flush();
+    stamp(&held);
     Ok(Taken { held, took: Took::Writer })
 }
 

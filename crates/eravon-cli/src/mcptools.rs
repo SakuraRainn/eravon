@@ -65,13 +65,15 @@ const WITHHELD: [&str; 42] = [
 const HELD: [&str; 4] = ["passcode", "writer", "proxy", "roots"];
 
 
-const HELD_BARE: [&str; 2] = ["proxy", "roots"];
+const HELD_UNLOCK: [&str; 3] = ["passcode", "proxy", "roots"];
+
 
 const WRITES_TOO: [&str; 1] = ["terms-export"];
 
-const READS: [(&str, &[&str]); 11] = [
+const READS: [(&str, &[&str]); 12] = [
     ("contract", &[]),
-    ("terms-export", &HELD_BARE),
+    ("terms-export", &HELD_UNLOCK),
+    ("order-link-read", &[]),
     ("seller-vault-list", &HELD),
     ("seller-home-stand", &HELD),
     ("seller-terms-hash", &HELD),
@@ -83,7 +85,8 @@ const READS: [(&str, &[&str]); 11] = [
     ("buyer-choose", &HELD),
 ];
 
-const DOOR_READS: [&str; 51] = [
+const DOOR_READS: [&str; 52] = [
+    "seller-product-updates",
     "seller-wallet-quote",
     "buyer-wallet-quote",
     "seller-vault-derive",
@@ -159,7 +162,8 @@ const PATHS: [(&str, &str); 19] = [
     ("", "terms"),
 ];
 
-const SENDS: [&str; 49] = [
+const SENDS: [&str; 51] = [
+    "seller-product-refresh",
     "seller-watch",
     "seller-pending-bump",
     "seller-deploy",
@@ -190,6 +194,7 @@ const SENDS: [&str; 49] = [
     "buyer-redraw",
     "buyer-sweep",
     "buyer-withdraw-to",
+    "buyer-link-pay",
     "buyer-wallet-send",
     "buyer-wallet-former-move",
     "buyer-expire",
@@ -214,6 +219,7 @@ const SENDS: [&str; 49] = [
 fn told(tool: &str) -> &'static str {
     let (zh, en) = match tool {
         "terms-export" => ("导出条款文件:按订单或条款哈希从公告板取原文,核过哈希再写入", "Export a terms file: fetch the text from the board by order or by terms hash, check its hash, then write it"),
+        "order-link-read" => ("读订单链接:拆出订单地址、链号、席位与页签", "Read an order link: the order address, chain, seat and tab it names"),
         "seller-terms-build" => ("生成条款文件", "Build a terms document"),
         "seller-offer-sign" => ("签一份要约", "Sign an offer"),
         "seller-receipt-paste" => ("收下买家回执,记下订单;金库开着(口令或凭据)即当场轮一趟,见款自动开案开着就开", "Take a buyer's receipt and record the order; with the vault open (passcode or credential) it polls the order once and opens it when the product opens on payment"),
@@ -235,6 +241,9 @@ fn told(tool: &str) -> &'static str {
         "seller-product-edit" => ("编辑商品", "Edit a product"),
         "seller-product-save" => ("保存商品", "Save a product"),
         "seller-product-publish" => ("发布商品", "Publish a product"),
+        "seller-product-import" => ("导入商品包", "Import a product bundle"),
+        "seller-product-updates" => ("列出上一次清点得出的待更新商品:按原因(判官或行会换了约法、快到期、收款地址变了、押金地址变了)列出牵到哪几件、费用变没变、开没开全自动,按链核算 gas,并答上一次清点的时刻(尚未清点即为空)", "List products waiting for an update as the last check found them, by reason (a judge or guild changed its covenant, expiring, payout or deposit address changed): which products, whether fees changed, whether they update by themselves, the gas per chain, and when that check ran (empty when none has)"),
+        "seller-product-refresh" => ("先清点在售商品(会重签约法有变的),再把待更新的商品上板、留后继并撤下旧版;不带 --send 清点后只答要更新哪几件与 gas 合计,费用变了的要带上一问答出的 --fees-seen", "Check the products on sale again (re-signing those whose terms moved), then post, leave a successor record and take down old versions of the products waiting for an update; without --send it checks and answers which products and the gas; fees that changed need the --fees-seen digest the read gave"),
         "seller-product-left" => ("改一件商品的剩余下单次数", "Change a product's orders left"),
         "seller-product-link" => ("生成商品的挂牌", "Build a product's listing"),
         "seller-product-qr" => ("生成商品二维码", "Make a product's QR code"),
@@ -270,6 +279,7 @@ fn told(tool: &str) -> &'static str {
         "seller-update-install" | "buyer-update-install" => ("打开已下载并核验的安装包", "Open the downloaded and verified installer"),
         "seller-settings-update-check" | "buyer-settings-update-check" => ("开关自动检查更新", "Turn automatic update checks on or off"),
         "seller-settings-update-fetch" | "buyer-settings-update-fetch" => ("开关自动下载更新", "Turn automatic update downloads on or off"),
+        "seller-settings-update-small" | "buyer-settings-update-small" => ("开关接收小版本", "Turn receiving interim releases on or off"),
         "seller-settings-proxy" | "buyer-settings-proxy" => ("设置代理", "Set the proxy"),
         "seller-settings-token-add" | "buyer-settings-token-add" => ("添加代币", "Add a token"),
         "seller-settings-token-remove" | "buyer-settings-token-remove" => ("移除代币", "Remove a token"),
@@ -304,6 +314,7 @@ fn told(tool: &str) -> &'static str {
         "buyer-redraw" => ("行会重抽", "Guild redraw"),
         "buyer-sweep" => ("取回结案后到账的代币", "Sweep tokens that arrived after the case ended"),
         "buyer-withdraw-to" => ("从买家钥转出结算代币", "Withdraw the settlement token from the buyer key"),
+        "buyer-link-pay" => ("按付款链接付款", "Pay a payment link"),
         "buyer-wallet-send" => ("从钱包转账", "Send from the wallet"),
         "buyer-wallet-former-move" => ("把前任钥上的钱转到当前钥", "Move what a former key holds to the current key"),
         "seller-wallet-send" => ("从卖家钱包转出;--to-again 照抄一遍 --to 即过,转去地址簿或本机席位的地址可不给", "Send from the seller wallet; repeat --to as --to-again, not needed for an address in the address book or a seat on this machine"),
@@ -343,8 +354,8 @@ fn told(tool: &str) -> &'static str {
         "seller-wallet-tx" => ("读钱包的交易,或 --tx 那一笔", "Read the wallet's transactions, or the one --tx names"),
         "seller-note-list" | "buyer-note-list" => ("列出首页的提醒", "List the home page's reminders"),
         "seller-wallet-flows" | "buyer-wallet-flows" => ("列出在途的搬钱;--scan true 另从链上找回本钥还在途的存入,答里写扫了多远;--tx 与 --from-chain 按交易号找回一笔,答里 found 是它的流号", "List money moves in flight; --scan true also finds this key's deposits still in flight on chain and says how far it scanned; --tx with --from-chain finds one move by its transaction and answers its flow id in found"),
-        "seller-wallet-bridge" | "buyer-wallet-bridge" => ("跨链转到本钥:不给 --token 是 ETH 从主网存入 OP、Base 或 Arbitrum;--token 给 USDC 走 Circle CCTP,给主网 USDT 走 OP 官方桥,都要 --from-chain 与 --to-chain;--send true 才发", "Move to this same key on another chain: without --token, ETH from Ethereum to OP, Base or Arbitrum; --token USDC goes by Circle CCTP and Ethereum USDT by the OP bridge, both with --from-chain and --to-chain; sends only with --send true"),
-        "seller-wallet-bridge-next" | "buyer-wallet-bridge-next" => ("按 --flow 那一条在途记录的态做下一步:证明出了即在去链领取,已授权未销毁或未存入即发末一笔;没到时答 nextAt;--send true 才发", "Take the next step of the --flow record: claim on the destination once the attestation is out, or send the last leg after an approval; not yet answers nextAt; sends only with --send true"),
+        "seller-wallet-bridge" | "buyer-wallet-bridge" => ("跨链转到本钥:不给 --token 是 ETH 从主网存入 OP、Base 或 Arbitrum;--token 给 USDC 走 Circle CCTP,给主网 USDT 走 OP 或 Base 官方桥,都要 --from-chain 与 --to-chain;--from-chain 10 或 8453 加 --to-chain 1 是经官方桥提取回主网(ETH,或给 --token 该链经官方桥铸的 USDT),主网要够付证明与领取两笔;--send true 才发", "Move to this same key on another chain: without --token, ETH from Ethereum to OP, Base or Arbitrum; --token USDC goes by Circle CCTP and Ethereum USDT by the OP or Base bridge, both with --from-chain and --to-chain; --from-chain 10 or 8453 with --to-chain 1 withdraws to Ethereum over the official bridge (ETH, or with --token the USDT that chain's bridge minted), and Ethereum must pay for the proof and the claim; sends only with --send true"),
+        "seller-wallet-bridge-next" | "buyer-wallet-bridge-next" => ("按 --flow 那一条在途记录的态做下一步:证明出了即在去链领取,已授权未销毁或未存入即发末一笔;提取一路答 state(await-game 未可证明、provable 可证明、proven 挑战期中且 nextAt 为可领取时刻、finalizable 可领取、reprove 证明作废要重证),可证明即在主网发证明,可领取即发领取;没到时答 nextAt;--send true 才发", "Take the next step of the --flow record: claim on the destination once the attestation is out, or send the last leg after an approval; a withdrawal answers state (await-game not provable yet, provable, proven in its challenge period with nextAt when the claim opens, finalizable, reprove when the proof was voided) and sends the proof, then the claim, on Ethereum; not yet answers nextAt; sends only with --send true"),
         "seller-wallet-quote" | "buyer-wallet-quote" => ("问一笔兑换的价:各费档取收到最多的那一档,答里有最少收到、授权与手续费;币只收地址,ETH 写 eth;--gasless true 问第三方 CoW Protocol 的免 Gas 价(只 USDC 换 ETH,以太坊与 Base)", "Quote a swap: the fee tier that gives the most, with the minimum received, the approval and the fee; coins are addresses, ETH is eth; --gasless true asks the third-party CoW Protocol for a gas-free price (USDC to ETH only, on Ethereum and Base)"),
         "seller-wallet-swap" | "buyer-wallet-swap" => ("在 Uniswap 兑换;发的那一刻重问价,只授权这一笔;主网只交 MEV Blocker,没有那一行给 --via table;--gasless true 改为签一张免 Gas 单交第三方 CoW Protocol 成交;--send true 才发", "Swap on Uniswap; quotes again when sending and approves only this amount; on Ethereum it goes only to MEV Blocker, or give --via table without it; --gasless true signs a gas-free order for the third-party CoW Protocol to fill instead; sends only with --send true"),
         "seller-wallet-wrap" | "buyer-wallet-wrap" => ("把 ETH 包成 WETH,一笔;--send true 才发", "Wrap ETH to WETH in one transaction; sends only with --send true"),

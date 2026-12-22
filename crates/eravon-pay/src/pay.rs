@@ -18,6 +18,7 @@ pub struct PayIn<'a> {
     pub stop: &'a dyn Fn() -> bool,
     pub at: &'a dyn Fn(u8),
     pub taken: Option<&'a Taken>,
+    pub back: Option<&'a str>,
 }
 
 #[derive(Clone, Debug)]
@@ -92,7 +93,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
     }
     let o = eravon_cli::shared::order_of(terms, n as u64, &buyer_key, i.payout, open_by, &prev)?;
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
-    let gate = eravon_cli::buyer::pay_gate(&sw, &o);
+    let (gate, seat) = eravon_cli::buyer::pay_gate_seat(&sw, &o);
     let unsigned = |stop: Stop| -> R<Paid> {
         let d = o.derive(c.w.chain_id, &p.logic)?;
         Ok(Paid { buyer_key: buyer_key.clone(), bumped, instance: d.instance.clone(), case_id: eravon_cli::answer::hex(&d.salt), sig: String::new(), id: String::new(), stop })
@@ -119,10 +120,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
             let deploy_call = bare.then(|| a1::call::deploy_instance(&d.salt, &p.logic)).transpose()?;
             let init = a1::call::Call { to: d.instance.clone(), data: a1::sol::INIT.selector().to_vec() };
             let mut legs: Vec<Leg<'_>> = transfer.iter().map(Leg::Call).collect();
-            legs.extend(deploy_call.iter().map(Leg::Call));
-            if opens {
-                legs.push(Leg::Capped(&init, eravon_literals::constants::OPEN_GAS));
-            }
+            legs.extend(open_legs(deploy_call.as_ref(), opens.then_some(&init), open_work(seat.as_ref())));
             let plan = eravon_cli::send::plan(&c.w, &me, &legs, &eravon_cli::send::Opts::default()).map_err(Fault::from)?;
             pinned = Pinned::of(&plan, transfer.is_some(), deploy_call.is_some(), opens);
             if let Err(f) = fees_afford(c, &plan) {
@@ -160,7 +158,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
             let sd = signed?;
             let decimals = a1::chain::erc20_decimals(&c.w.t, &c.w.table, &p.token);
             let store = eravon_vault::store::open_write(i.s.data(), i.writer, c.now)?;
-            eravon_cli::buyer::keep_order(&store, &me, &sd.case_id[2..18], &sd, decimals, c.now)?;
+            eravon_cli::buyer::keep_order(&store, &me, &sd.case_id[2..18], &sd, decimals, c.now, i.back)?;
             drop(store);
             sd
         }
@@ -207,7 +205,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
     if !owe.is_zero() && !sent.is_empty() {
         match eravon_chain::sending::receipt(&c.w.t, &c.w.table, &sent) {
             Ok(None) => return Ok(paid(Stop::Unsure(Fault::new(UNCONFIRMED, format!("{sent} 还在路上,等它落定;不发第二笔"))))),
-            Ok(Some(_)) => {}
+            Ok(Some(r)) => eravon_cli::send::landed(&c.w, r.block),
             Err(f) => return Ok(paid(Stop::Unsure(f.into()))),
         }
     }
@@ -217,7 +215,6 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
     if (i.stop)() {
         return Ok(paid(Stop::Locked { pay_tx: String::new(), funded: owe.is_zero() }));
     }
-    let pay_note = |tx: &str| if tx.is_empty() { "已足额转入".to_string() } else { tx.to_string() };
     (i.at)(2);
     let pay_tx = if owe.is_zero() {
         String::new()
@@ -254,10 +251,7 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
     let open_tx = match deploy(i, &buyer_key, &sd.sig, open_by, &prev, &pinned) {
         Ok(tx) => tx,
         Err(f) if f.token == eravon_cli::seller::E_OPEN_OPENED => String::new(),
-        Err(f) => {
-            let fault = Fault::new(f.token, format!("已转账到 {}({}),开案那一笔没发:{}", sd.instance, pay_note(&pay_tx), f.detail));
-            return Ok(paid(Stop::OpenMissed { pay_tx, fault }));
-        }
+        Err(f) => return Ok(paid(missed(&sd.instance, &pay_tx, f))),
     };
     Ok(paid(Stop::Opened { pay_tx, open_tx }))
 }
@@ -265,6 +259,97 @@ pub fn pay(i: &PayIn<'_>, took: &mut Option<Taken>) -> R<Paid> {
 const UNCONFIRMED: &str = "E_V_UNCONFIRMED";
 
 pub const E_CANDIDATE: &str = "E_P3_QUOTE";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Afford {
+    pub each: k2::u256::U256,
+    pub have: k2::u256::U256,
+    pub decimals: Option<u64>,
+    pub fee_each: k2::u256::U256,
+    pub native: k2::u256::U256,
+    pub by_token: u64,
+    pub by_fee: u64,
+}
+
+impl Afford {
+    pub fn covers(&self) -> u64 {
+        self.by_token.min(self.by_fee)
+    }
+}
+
+
+fn fits(each: &k2::u256::U256, have: &k2::u256::U256, n: u64) -> u64 {
+    if each.is_zero() {
+        return n;
+    }
+    let mut sum = k2::u256::U256::ZERO;
+    for k in 0..n {
+        let (next, over) = sum.overflowing_add(each);
+        if over || next.cmp_u(have) == std::cmp::Ordering::Greater {
+            return k;
+        }
+        sum = next;
+    }
+    n
+}
+
+pub fn times(each: &k2::u256::U256, n: u64) -> k2::u256::U256 {
+    (0..n).fold(k2::u256::U256::ZERO, |s, _| s.overflowing_add(each).0)
+}
+
+pub fn afford(i: &PayIn<'_>, n: u64) -> R<Afford> {
+    let (c, p) = (i.c, i.p);
+    let me = c.buyer.clone();
+    let open_by = eravon_cli::shared::open_by_at(p.order.expiry, p.order.open_window, c.now)?;
+    let prev = eravon_cli::buyer::series_prev(i.s.data(), &me, &me, p, &eravon_cli::buyer::live_on(&c.w, c.now))?;
+    let pick = eravon_cli::buyer::key_pick(i.s, &me, &c.w, p, i.candidate, i.payout, open_by, Some(c.now), &prev)?;
+    let o = eravon_cli::shared::order_of(p.terms_text.as_bytes(), i.candidate as u64, &pick.address, i.payout, pick.open_by, &prev)?;
+    let d = o.derive(c.w.chain_id, &p.logic)?;
+    let each = p.order.amount;
+    let bal = check::balance(c, &p.token)?;
+    use eravon_cli::send::Leg;
+    let transfer = a1::call::erc20_transfer(&p.token, &d.instance, &each.to_be())?;
+    let opens = p.order.buyer_may_open;
+    let work = if opens && i.candidate >= p.judges.len() {
+        let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
+        eravon_watch::act::check(&sw, &o).map_or_else(|_| eravon_cands::gas::open_cost(0, true), |x| open_work(Some(&x.seat)))
+    } else {
+        open_work(None)
+    };
+    let deploy_call = opens.then(|| a1::call::deploy_instance(&d.salt, &p.logic)).transpose()?;
+    let init = a1::call::Call { to: d.instance.clone(), data: a1::sol::INIT.selector().to_vec() };
+    let mut legs: Vec<Leg<'_>> = vec![transfer_leg(&transfer, &each, &bal.have)];
+    legs.extend(open_legs(deploy_call.as_ref(), opens.then_some(&init), work));
+    let plan = eravon_cli::send::plan(&c.w, &me, &legs, &eravon_cli::send::Opts::default()).map_err(Fault::from)?;
+    let fee_each = k2::u256::U256::from_dec(&plan.cost.need).unwrap_or(k2::u256::U256::ZERO);
+    let native = k2::u256::U256::from_dec(&plan.cost.balance).unwrap_or(k2::u256::U256::ZERO);
+    Ok(Afford { by_token: fits(&each, &bal.have, n), by_fee: fits(&fee_each, &native, n), each, have: bal.have, decimals: bal.decimals, fee_each, native })
+}
+
+fn open_work(seat: Option<&eravon_cands::act::Seat>) -> u64 {
+    match seat {
+        Some(eravon_cands::act::Seat::Guild { pool, routed, .. }) => eravon_cands::gas::open_cost(*pool as u64, *routed),
+        _ => eravon_cands::gas::open_cost(1, false),
+    }
+}
+
+fn open_legs<'a>(deploy: Option<&'a a1::call::Call>, init: Option<&'a a1::call::Call>, work: u64) -> Vec<eravon_cli::send::Leg<'a>> {
+    use eravon_cli::send::Leg;
+    deploy.map(Leg::Call).into_iter().chain(init.map(|c| Leg::Later(c, work))).collect()
+}
+
+fn missed(instance: &str, pay_tx: &str, f: Fault) -> Stop {
+    let note = if pay_tx.is_empty() { "已足额转入" } else { pay_tx };
+    let fault = Fault::new(f.token, format!("已转账到 {instance}({note}),开案那一笔没发:{}", f.detail));
+    Stop::OpenMissed { pay_tx: pay_tx.to_string(), fault }
+}
+
+fn transfer_leg<'a>(transfer: &'a a1::call::Call, each: &k2::u256::U256, have: &k2::u256::U256) -> eravon_cli::send::Leg<'a> {
+    match check::gap(each, have) {
+        Some(_) => eravon_cli::send::Leg::Capped(transfer, eravon_literals::constants::TOKEN_TRANSFER_GAS),
+        None => eravon_cli::send::Leg::Call(transfer),
+    }
+}
 
 pub fn taken_of(pk: &k3::pack::Pack, bytes: &[u8]) -> R<Taken> {
     let rc = &pk.receipt;
@@ -290,6 +375,14 @@ fn still_mine(have: &Offer, want: &Offer, open_by: u64, now: u64) -> bool {
 }
 
 pub fn held(c: &Chain, p: &k3::listing::Listing) -> R<Option<Taken>> {
+    Ok(open_orders(c, p)?.into_iter().find(|(_, full)| !full).map(|(t, _)| t))
+}
+
+pub fn unsettled(c: &Chain, p: &k3::listing::Listing) -> R<Option<(Taken, bool)>> {
+    Ok(open_orders(c, p)?.into_iter().next())
+}
+
+fn open_orders(c: &Chain, p: &k3::listing::Listing) -> R<Vec<(Taken, bool)>> {
     let s = eravon_vault::store::open_read(&c.data)?;
     let want = Offer { terms: &p.terms_hash, chain: p.chain_id, seller: &p.order.seller_key, buyer: &c.buyer };
     let mut found: Vec<Taken> = Vec::new();
@@ -312,16 +405,16 @@ pub fn held(c: &Chain, p: &k3::listing::Listing) -> R<Option<Taken>> {
     }
     found.sort_by(|a, b| b.open_by.cmp(&a.open_by));
     let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
+    let mut out = Vec::new();
     for t in found {
         if !matches!(eravon_cli::buyer::case_at(&sw, &t.signed.instance)?, eravon_cli::buyer::Case::Unopened) {
             continue;
         }
         let at = k2::u256::U256::from_be(&a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, &t.signed.instance)?.value);
-        if at.cmp_u(&p.order.amount) == std::cmp::Ordering::Less {
-            return Ok(Some(t));
-        }
+        let full = at.cmp_u(&p.order.amount) != std::cmp::Ordering::Less;
+        out.push((t, full));
     }
-    Ok(None)
+    Ok(out)
 }
 
 fn owed(c: &Chain, p: &k3::listing::Listing, instance: &str) -> R<(k2::u256::U256, check::Balance)> {
@@ -488,5 +581,201 @@ mod again_tests {
         let h = format!("0x{}", "1f".repeat(32));
         assert_eq!(sent_hash(&format!("{h} 发出去了而说不出成败:超时;别再发这一笔,先在链上核实")), h);
         assert_eq!(sent_hash("节点不通"), "", "no hash said: nothing to check before paying again");
+    }
+}
+
+#[cfg(test)]
+mod afford_tests {
+    use super::{missed, open_legs, transfer_leg, Pinned, Stop};
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    const TOKEN: &str = "0x00000000000000000000000000000000000000c0";
+    const INSTANCE: &str = "0x00000000000000000000000000000000000000d1";
+    const BUYER: &str = "0x00000000000000000000000000000000000000b0";
+    const FACTORY: &str = "0x00000000000000000000000000000000000000f1";
+    const KEY: [u8; 32] = [0x11; 32];
+
+    #[derive(Clone)]
+    struct Script {
+        balance: u128,
+        opens_at: Option<u64>,
+        sent: Vec<String>,
+    }
+
+    fn node() -> (String, Arc<Mutex<Vec<String>>>) {
+        node_by(|_, _| None)
+    }
+
+    fn node_by(over: impl Fn(&str, &str) -> Option<Result<String, String>> + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+        let over = Arc::new(over);
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let at = format!("http://{}", l.local_addr().expect("addr"));
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let (log, over) = (log.clone(), over.clone());
+                std::thread::spawn(move || {
+                    let mut s = s;
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let body = loop {
+                        match s.read(&mut buf) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => raw.extend_from_slice(&buf[..n]),
+                        }
+                        let text = String::from_utf8_lossy(&raw).to_string();
+                        if let Some(i) = text.find("\r\n\r\n") {
+                            let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                            if raw.len() >= i + 4 + len {
+                                break text[i + 4..].to_string();
+                            }
+                        }
+                    };
+                    let id = body.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("1").trim().to_string();
+                    let method = body.split("\"method\":\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("").to_string();
+                    log.lock().unwrap_or_else(|e| e.into_inner()).push(method.clone());
+                    let ok = |v: &str| format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",\"result\":{v}}}");
+                    let err = |data: &str| format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",\"error\":{{\"code\":3,\"message\":\"execution reverted\",\"data\":\"{data}\"}}}}");
+                    let scripted = over(&method, &body.to_ascii_lowercase());
+                    let said = match method.as_str() {
+                        _ if scripted.is_some() => scripted.map_or_else(String::new, |x| x.map_or_else(|e| err(&e), |v| ok(&v))),
+                        "eth_chainId" => ok("\"0x7a69\""),
+                        "eth_blockNumber" => ok("\"0x20\""),
+                        "eth_getBlockByNumber" => ok("{\"number\":\"0x20\",\"baseFeePerGas\":\"0x1\"}"),
+                        "eth_feeHistory" => ok("{\"reward\":[[\"0x1\"]]}"),
+                        "eth_getBalance" => ok("\"0xde0b6b3a7640000\""),
+                        "eth_getCode" | "eth_call" => ok("\"0x\""),
+                        "eth_estimateGas" => format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",\"error\":{{\"code\":3,\"message\":\"execution reverted\",\"data\":\"0x\"}}}}"),
+                        _ => ok("null"),
+                    };
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}", said.len()).as_bytes());
+                });
+            }
+        });
+        (at, asked)
+    }
+
+    fn wire(at: &str) -> eravon_cli::shared::Wire {
+        eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let t = eravon_chain::transport::Auto::web_roots().expect("a transport").with_timeout(std::time::Duration::from_secs(5));
+        eravon_cli::shared::Wire { t, table: eravon_chain::endpoints::Table::new(31337, vec![at.to_string()]).expect("a table"), source: eravon_cli::home::Source::Inline, chain_id: 31337, logic: String::new(), registries: Vec::new() }
+    }
+
+    fn scripted(balance: u128, opens_at: Option<u64>) -> (String, Arc<Mutex<Script>>) {
+        let st = Arc::new(Mutex::new(Script { balance, opens_at, sent: Vec::new() }));
+        let held = st.clone();
+        let (at, _) = node_by(move |m, body| {
+            let s = held.lock().unwrap_or_else(|e| e.into_inner());
+            let init = body.contains(&INSTANCE[2..]) && !body.contains(&TOKEN[2..]) && !body.contains(&FACTORY[2..]);
+            match m {
+                "eth_getBalance" => Some(Ok(format!("\"0x{:x}\"", s.balance))),
+                "eth_estimateGas" if init && s.sent.len() < 2 => Some(Err("0x".into())),
+                "eth_estimateGas" if init => Some(s.opens_at.map(|g| format!("\"0x{g:x}\"")).ok_or_else(|| "0x".to_string())),
+                "eth_estimateGas" => Some(Ok("\"0x5208\"".into())),
+                "eth_getTransactionCount" => Some(Ok(format!("\"0x{:x}\"", s.sent.len()))),
+                "eth_sendRawTransaction" => Some(Ok(format!("\"{}\"", s.sent.last().cloned().unwrap_or_default()))),
+                _ => None,
+            }
+        });
+        (at, st)
+    }
+
+    type Went = Result<u64, eravon_cli::fault::Fault>;
+
+    fn send(w: &eravon_cli::shared::Wire, st: &Arc<Mutex<Script>>, call: &super::a1::call::Call, o: &eravon_cli::send::Opts) -> Went {
+        let who = eravon_cli::shared::address_of(&KEY).expect("an address");
+        let mut gas = 0;
+        let o = eravon_cli::send::Opts { wait: Some(0), ..o.clone() };
+        eravon_cli::send::deliver_key_landed(&|| Ok(KEY), &o, w, &who, call, "0", &mut |_, tx, b| {
+            let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
+            s.sent.push(tx.to_string());
+            s.balance -= u128::from(b.gas_limit) * b.max_fee.parse::<u128>().expect("a fee");
+            gas = b.gas_limit;
+            Ok(())
+        })
+        .map(|_| gas)
+    }
+
+    fn calls() -> [super::a1::call::Call; 3] {
+        let transfer = super::a1::call::erc20_transfer(TOKEN, INSTANCE, &amount("1000").to_be()).expect("a transfer");
+        [transfer, super::a1::call::Call { to: FACTORY.into(), data: vec![0xcd; 4] }, super::a1::call::Call { to: INSTANCE.into(), data: vec![0xab; 4] }]
+    }
+
+    fn planned(w: &eravon_cli::shared::Wire, work: u64) -> (eravon_cli::send::Plan, Pinned) {
+        let [transfer, deploy, init] = calls();
+        let mut legs = vec![eravon_cli::send::Leg::Call(&transfer)];
+        legs.extend(open_legs(Some(&deploy), Some(&init), work));
+        let who = eravon_cli::shared::address_of(&KEY).expect("an address");
+        let plan = eravon_cli::send::plan(w, &who, &legs, &eravon_cli::send::Opts::default()).expect("planned while no contract stands there");
+        let pinned = Pinned::of(&plan, true, true, true);
+        (plan, pinned)
+    }
+
+    const WORK: u64 = eravon_literals::constants::OPEN_GAS;
+
+    #[test]
+    fn the_opening_of_an_order_whose_contract_was_not_there_goes_out_with_what_the_chain_then_asks() {
+        let (at, st) = scripted(u128::MAX / 4, Some(2_400_000));
+        let w = wire(&at);
+        let (_, p) = planned(&w, WORK);
+        let [transfer, deploy, init] = calls();
+        let went: Vec<u64> = [(&transfer, &p.transfer), (&deploy, &p.deploy), (&init, &p.init)].into_iter().map(|(c, o)| send(&w, &st, c, o).expect("sent")).collect();
+        assert_eq!(went, vec![31_500, 31_500, 3_600_000], "victim: a buyer who paid, deployed, and whose opening rolls back for a limit fixed before the contract stood");
+    }
+
+    #[test]
+    fn an_opening_the_balance_no_longer_covers_is_not_sent_says_what_is_missing_and_goes_out_once_topped_up() {
+        let (at, st) = scripted(u128::MAX / 4, Some(9_000_000));
+        let w = wire(&at);
+        let (plan, p) = planned(&w, WORK);
+        st.lock().expect("the script").balance = plan.cost.need.parse().expect("a sum");
+        let [transfer, deploy, init] = calls();
+        assert!(send(&w, &st, &transfer, &p.transfer).is_ok() && send(&w, &st, &deploy, &p.deploy).is_ok());
+        let f: super::Fault = send(&w, &st, &init, &p.init).expect_err("the chain asks more than is left").into();
+        assert_eq!(st.lock().expect("the script").sent.len(), 2, "victim: a buyer whose opening is sent short and burns its fee");
+        let Stop::OpenMissed { pay_tx, fault } = missed(INSTANCE, "0xaa", f) else { panic!("paid and still to open") };
+        let gap = eravon_cli::send::fee_gap(&fault.detail).expect("how much is missing");
+        assert!(pay_tx == "0xaa" && gap.wei.parse::<u128>().is_ok_and(|x| x > 0), "{fault:?}");
+        st.lock().expect("the script").balance = u128::MAX / 4;
+        assert_eq!(send(&w, &st, &init, &eravon_cli::send::Opts::default()).expect("sent"), 13_500_000, "carried on, with what the chain asks now");
+    }
+
+    #[test]
+    fn an_opening_the_chain_would_roll_back_is_not_sent_and_says_why() {
+        let (at, st) = scripted(u128::MAX / 4, None);
+        let w = wire(&at);
+        let (_, p) = planned(&w, WORK);
+        let [transfer, deploy, init] = calls();
+        assert!(send(&w, &st, &transfer, &p.transfer).is_ok() && send(&w, &st, &deploy, &p.deploy).is_ok());
+        let f = send(&w, &st, &init, &p.init).expect_err("refused before it is sent");
+        assert!(f.detail().contains("reverted") || f.detail().contains("E_CHAIN_EXECUTION"), "{} {}", f.name(), f.detail());
+        assert_eq!(st.lock().expect("the script").sent.len(), 2, "victim: a buyer who pays for an opening the node already said would fail");
+    }
+
+    fn amount(s: &str) -> super::k2::u256::U256 {
+        super::k2::u256::U256::from_dec(s).expect("an amount")
+    }
+
+    #[test]
+    fn a_buyer_short_of_one_order_is_quoted_the_fee_without_simulating_the_transfer_that_would_revert() {
+        let (at, asked) = node();
+        let w = wire(&at);
+        let each = amount("100000000000000");
+        let transfer = super::a1::call::erc20_transfer(TOKEN, INSTANCE, &each.to_be()).expect("a transfer");
+        for have in ["0", "5000000000000", "99999999999999"] {
+            asked.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            let plan = eravon_cli::send::plan(&w, BUYER, &[transfer_leg(&transfer, &each, &amount(have))], &eravon_cli::send::Opts::default());
+            let plan = plan.unwrap_or_else(|e| panic!("victim: a buyer holding {have} of {} for one order, asked how many orders the balance covers and refused by a transfer the chain reverts: {e:?}", each.to_dec()));
+            assert!(plan.cost.gas_limit >= eravon_literals::constants::TOKEN_TRANSFER_GAS, "the transfer is counted at its fixed cap: {}", plan.cost.gas_limit);
+            assert!(!asked.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|m| m == "eth_estimateGas"), "holding {have}: nothing is simulated");
+        }
+        for have in ["100000000000000", "300000000000000"] {
+            asked.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            let plan = eravon_cli::send::plan(&w, BUYER, &[transfer_leg(&transfer, &each, &amount(have))], &eravon_cli::send::Opts::default());
+            assert!(plan.is_err(), "holding {have}: the transfer is simulated as before and this node's revert is said");
+            assert!(asked.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|m| m == "eth_estimateGas"), "holding {have}: the fee comes from the simulated transfer, as before");
+        }
     }
 }

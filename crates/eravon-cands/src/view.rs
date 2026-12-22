@@ -270,7 +270,11 @@ fn detail_over(data: &str, me: &str, address: &str, wire: impl FnOnce() -> Resul
 }
 
 pub fn seen_now(route: &Result<(eravon_chain::transport::Auto, eravon_chain::endpoints::Table), (String, String)>, side: Side, address: &str, registries: &[String], now: u64) -> String {
-    let row = Candidate { kind: side.word().to_string(), address: address.to_string(), label: String::new(), added_at: now, seen: String::new() };
+    seen_read(route, side, address, registries, now).unwrap_or_default()
+}
+
+pub fn seen_read(route: &Result<(eravon_chain::transport::Auto, eravon_chain::endpoints::Table), (String, String)>, side: Side, address: &str, registries: &[String], now: u64) -> Result<String, Absent> {
+    let row = Candidate { kind: side.word().to_string(), address: address.to_string(), label: String::new(), added_at: now, seen: String::new(), from: None };
     Wire::on(route, registries, now)
         .and_then(|w| {
             let logs = registry::logs_of(&w, std::slice::from_ref(&row.address))?;
@@ -279,7 +283,6 @@ pub fn seen_now(route: &Result<(eravon_chain::transport::Auto, eravon_chain::end
                 Side::Guild => read_one(&w, &logs, &row).map(|d| word_of(&d).to_string()),
             }
         })
-        .unwrap_or_default()
 }
 
 fn baseline(data: &str, writer: &str, now: u64, me: &str, row: &Candidate, d: &Detail) -> Option<String> {
@@ -292,7 +295,7 @@ fn baseline(data: &str, writer: &str, now: u64, me: &str, row: &Candidate, d: &D
 }
 
 pub fn peek(data: &str, me: &str, address: &str, registries: &[String], now: u64) -> (Candidate, Result<Detail, Absent>, Option<u64>) {
-    let row = Candidate { kind: Side::Judge.word().to_string(), address: address.to_ascii_lowercase(), label: String::new(), added_at: 0, seen: String::new() };
+    let row = Candidate { kind: Side::Judge.word().to_string(), address: address.to_ascii_lowercase(), label: String::new(), added_at: 0, seen: String::new(), from: None };
     let read = |w: Result<Wire, Absent>| w.and_then(|w| registry::logs_of(&w, std::slice::from_ref(&row.address)).and_then(|logs| read_one(&w, &logs, &row)));
     let chains = table::home_chains(data, me).unwrap_or_default();
     if chains.is_empty() {
@@ -341,7 +344,7 @@ mod chain_tests {
     use crate::fault::Absent;
 
     fn row(address: &str) -> eravon_store::record::Candidate {
-        eravon_store::record::Candidate { kind: "judge".into(), address: address.into(), label: String::new(), added_at: 0, seen: String::new() }
+        eravon_store::record::Candidate { kind: "judge".into(), address: address.into(), label: String::new(), added_at: 0, seen: String::new(), from: None }
     }
 
     fn read(address: &str, state: Result<Summary, Absent>) -> Brief {

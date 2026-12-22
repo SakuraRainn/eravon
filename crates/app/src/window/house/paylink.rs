@@ -132,6 +132,12 @@ impl Win {
         if pl.back.as_ref().is_some_and(|b| b.to.is_err()) {
             states::note_box(ui, &t(crate::house::i18n::Key::PlBackRefused));
         }
+        if let Some(line) = crate::house::shown::pay::followed_line(&o, lang) {
+            states::banner(ui, states::Banner::Note, &line, |_| ());
+        }
+        if let Some((n, full)) = &pl.old_held {
+            states::banner(ui, states::Banner::Warn, &crate::house::i18n::filln(if *full { crate::house::i18n::Key::PlOldPaidFull } else { crate::house::i18n::Key::PlOldHeld }, &[n]), |_| ());
+        }
         let summary = crate::house::shown::pay::steps_summary(&o, lang);
         card::section(ui, "", "", |ui| {
             card::form(ui, |ui, f| {
@@ -156,10 +162,21 @@ impl Win {
         let mut history_of: Option<String> = None;
         let mut seller_copied = None;
         let money = |v: &str| crate::house::coin::amount(o.chain_id, lang, v, o.decimals, &o.token, crate::house::coin::Form::Full);
+        let one_only = pl.one_only(self.shell.desk.now());
+        let count = pl.count_now();
+        let mut count_to: Option<u64> = None;
+        if pl.count_bad {
+            states::note_box(ui, &t(crate::house::i18n::Key::PlCountBad));
+        }
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
                 f.info(ui, &t(crate::house::i18n::Key::PlTitle), card::Show::Text(&o.title));
                 f.info(ui, &t(crate::house::i18n::Key::OrdersAmount), card::Show::Text(&money(&o.amount)));
+                if one_only.is_some() {
+                    f.info(ui, &t(crate::house::i18n::Key::PlQuantity), card::Show::Text(&t(crate::house::i18n::Key::ErrEPAYCOUNTSTAGED)));
+                } else {
+                    count_to = count_line(ui, f, &t(crate::house::i18n::Key::PlQuantity), count, (&t(crate::house::i18n::Key::PlDecrease), &t(crate::house::i18n::Key::PlIncrease)));
+                }
                 let _ = f.row(ui, &t(crate::house::i18n::Key::GoodsT1), "", card::Value::Text(&span_text(o.t1)));
                 f.info(ui, &t(crate::house::i18n::Key::GoodsT2), card::Show::Text(&span_text(o.t2)));
                 f.info(ui, &t(crate::house::i18n::Key::PlSource), card::Show::Short(&o.source));
@@ -180,7 +197,10 @@ impl Win {
         if let Some(a) = history_of {
             self.step(Step::PlHistory, &[("a", &a)]);
         }
-        if let Some(g) = &o.gap {
+        if let Some(n) = count_to {
+            self.step(Step::PlCount, &[("v", &n.to_string())]);
+        }
+        if let Some(g) = &pl.gap_now(&o, self.shell.desk.now()) {
             states::banner(ui, states::Banner::Warn, &crate::house::shown::pay::gap_line(&o, lang, g, o.chain_id, &eravon_orders::table::short(&o.source)), |_| ());
         }
         let goods = pl.segment(true);
@@ -307,7 +327,85 @@ impl Win {
         let mut back_press = false;
         let mut go_order: Option<String> = None;
         let mut way: Option<crate::house::flows::KeyView> = None;
+        let paying = self.shell.key_busy(crate::task::Kind::PayLink, Step::PlPay);
+        let running = paying && one_only.is_none() && pl.count_now() > 1;
+        let batch = pl.batch.clone().filter(|b| b.n > 1 && !running);
+        let (mut stop_press, mut more, mut copy_all) = (false, None, None);
+        if running {
+            card::card(ui, |ui| {
+                let k = self.shell.desk.pay_order.load(std::sync::atomic::Ordering::SeqCst) + 1;
+                states::okline(ui, mark::Mark::Busy, &crate::house::i18n::filln(crate::house::i18n::Key::PlOrderKN, &[&k.to_string(), &pl.count_now().to_string()]));
+                if self.shell.desk.pay_halt.load(std::sync::atomic::Ordering::SeqCst) {
+                    states::hint(ui, &t(crate::house::i18n::Key::PlStopping));
+                } else {
+                    stop_press = card_keys(ui, |ui| key::key(ui, &t(crate::house::i18n::Key::PlStop), Role::Secondary, true).clicked());
+                }
+            });
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        if let Some(b) = &batch {
+            card::card(ui, |ui| {
+                if let Some(sh) = &b.short {
+                    let (head, line) = if sh.fee { (crate::house::i18n::Key::PlShortFee, crate::house::i18n::Key::PlShortFeeN) } else { (crate::house::i18n::Key::PlShortBalance, crate::house::i18n::Key::PlShortBalanceN) };
+                    states::hint_ex(ui, &t(head), true);
+                    states::hint(ui, &crate::house::i18n::filln(line, &[&b.n.to_string(), &sh.need, &sh.gap]));
+                    states::hint(ui, &crate::house::i18n::filln(crate::house::i18n::Key::PlCoversN, &[&sh.covers.to_string()]));
+                    return;
+                }
+                if paying {
+                    let k = (b.placed() + self.shell.desk.pay_order.load(std::sync::atomic::Ordering::SeqCst) + 1).min(b.n);
+                    states::okline(ui, mark::Mark::Busy, &crate::house::i18n::filln(crate::house::i18n::Key::PlOrderKN, &[&k.to_string(), &b.n.to_string()]));
+                    if b.stopping {
+                        states::hint(ui, &t(crate::house::i18n::Key::PlStopping));
+                    } else {
+                        stop_press = card_keys(ui, |ui| key::key(ui, &t(crate::house::i18n::Key::PlStop), Role::Secondary, true).clicked());
+                    }
+                    return;
+                }
+                let (placed, left) = (b.placed(), b.left());
+                if b.done() {
+                    states::okline(ui, mark::Mark::Ok, &crate::house::i18n::filln(crate::house::i18n::Key::PlAllPaidN, &[&b.n.to_string()]));
+                } else {
+                    states::okline(ui, mark::Mark::Warn, &crate::house::i18n::filln(crate::house::i18n::Key::PlPlacedN, &[&placed.to_string(), &b.n.to_string()]));
+                    if let Some(s) = &b.stopped {
+                        let why = if s.name == "stopped" { t(crate::house::i18n::Key::PlBatchStopped) } else { crate::house::refusal::line(lang, &s.name, &s.detail) };
+                        states::hint(ui, &why);
+                    }
+                }
+                for r in &b.rows {
+                    states::hint(ui, &format!("{} · {}", eravon_orders::table::short(&r.instance), crate::house::shown::pay::row_word(r, lang)));
+                }
+                let receipts = b.receipts();
+                if pl.back_sent.as_ref().is_some_and(|x| x.url.is_empty()) {
+                    states::hint_ex(ui, &t(crate::house::i18n::Key::PlBackTooLong), true);
+                    states::hint(ui, &t(crate::house::i18n::Key::PlBackTooLongNext));
+                }
+                card_keys(ui, |ui| {
+                    if left > 0 && one_only.is_none() && key::key(ui, &crate::house::i18n::filln(crate::house::i18n::Key::PlMoreN, &[&left.to_string()]), Role::Primary, true).clicked() {
+                        more = Some(left);
+                    }
+                    if let Some(rc) = &receipts {
+                        if (pl.back_sent.is_none() || pl.back_sent.as_ref().is_some_and(|x| x.url.is_empty())) && key::key(ui, &t(crate::house::i18n::Key::PlCopyAll), Role::Secondary, true).clicked() {
+                            copy_all = Some(rc.clone());
+                        }
+                    }
+                    false
+                });
+            });
+        }
+        if stop_press {
+            self.step(Step::PlStop, &[]);
+        }
+        if let Some(n) = more {
+            self.step(Step::PlCount, &[("v", &n.to_string())]);
+            self.shell.desk.pl_confirm = true;
+        }
+        if let Some(rc) = copy_all {
+            ui.ctx().copy_text(rc.clone());
+            tell_copied(ui.ctx(), Some(rc));
+        }
         let landed = ui.scope(|ui| match &pl.paid {
+            Some(Ok(_)) if batch.is_some() => {}
             Some(Ok(p)) => card::card(ui, |ui| {
                 use crate::house::shown::pay::Paid;
                 match crate::house::shown::pay::paid_line(p, &o, lang) {
@@ -349,7 +447,7 @@ impl Win {
         let mut seek_next = false;
         eravon_ui::formparts::page_bar(ui, |ui| {
             let lit = key.is_ok() && can && !self.shell.key_busy(crate::task::Kind::PayLink, Step::PlPay);
-            let r = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::PlTabPay), Role::Primary).enabled(lit && !again).phase(self.shell.key_phase(crate::task::Kind::PayLink, Step::PlPay)).why(&why));
+            let r = key::show(ui, key::Key::new(&t(crate::house::shown::pay::pay_word(pl)), Role::Primary).enabled(lit && !again).phase(self.shell.key_phase(crate::task::Kind::PayLink, Step::PlPay)).why(&why));
             go = r.clicked();
             seek_next = !lit && pl.pick.is_none() && ui.input(|i| i.pointer.primary_released() && i.pointer.interact_pos().is_some_and(|p| r.rect.contains(p)));
         });
@@ -367,7 +465,7 @@ impl Win {
             self.step(Step::HomeOrder, &[("i", &i)]);
         }
         let back_to = pl.back.as_ref().and_then(|b| b.to.as_ref().ok()).map(|b| b.shown.clone());
-        if self.shell.desk.pl_confirm && self.pay_card(ui.ctx(), &o, &t(crate::house::i18n::Key::PlTabPay), back_to.as_deref()) {
+        if self.shell.desk.pl_confirm && self.pay_card(ui.ctx(), &o, &t(crate::house::shown::pay::pay_word(pl)), back_to.as_deref()) {
             self.step(Step::PlPay, &[]);
         }
     }
@@ -537,6 +635,7 @@ impl Win {
         let money_tip = |v: &str| crate::house::coin::amount_tip(o.chain_id, lang, v, o.decimals, &o.token);
         let full = crate::house::coin::amount(o.chain_id, lang, &o.amount, o.decimals, &o.token, crate::house::coin::Form::Full);
         let pl = self.shell.desk.sh.paylink.clone().unwrap_or_default();
+        let n = if pl.one_only(self.shell.desk.now()).is_some() { pl.count_now().min(1) } else { pl.count_now() };
         let chosen = crate::house::shown::pay::chosen(&pl, o);
         let missing = crate::house::shown::pay::missing_segments(&pl, o, lang);
         let pick = chosen.as_ref().map(|c| crate::house::shown::pay::cand_who(&self.shell.desk.cand_names.2, lang, c)).unwrap_or_default();
@@ -548,21 +647,37 @@ impl Win {
                 .map(|(i, (k, (shown, whole)))| (k, if c.lf.is_empty() && i == 1 { kv::Val::Text(shown) } else { kv::Val::Amount(eravon_ui::layer::Amount::new(shown, whole)) }))
                 .collect()
         });
+        let (t_title, t_t1, t_pick, t_lapse, t_source) = (t(crate::house::i18n::Key::PlTitle), t(crate::house::i18n::Key::GoodsT1), t(crate::house::i18n::Key::PlPickedCand), t(crate::house::i18n::Key::CandsQLapse), t(crate::house::i18n::Key::PlSource));
         let (_, go, back) = Self::sheet_with(ctx, "pl-pay-card", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, go_word, "");
             ui.add_space(eravon_ui::metrics::CARD_GAP);
-            kv::kv(ui, &[
-                (&t(crate::house::i18n::Key::PlTitle), kv::Val::Text(o.title.clone())),
-                (&t(crate::house::i18n::Key::OrdersAmount), kv::Val::Amount(money_tip(&o.amount))),
-                (&t(crate::house::i18n::Key::GoodsT1), kv::Val::Text(crate::house::shown::pay::term_line(o, lang))),
-                (&t(crate::house::i18n::Key::PlPickedCand), kv::Val::Text(pick.clone())),
-                (&t(crate::house::i18n::Key::CandsQLapse), kv::Val::Text(lapse.clone())),
-                (&t(crate::house::i18n::Key::PlSource), kv::Val::Text(eravon_orders::table::short(&o.source))),
+            let amount_word = t(crate::house::i18n::Key::OrdersAmount);
+            let (q_word, per_word, total_word) = (t(crate::house::i18n::Key::PlQuantity), t(crate::house::i18n::Key::PlPerOrder), t(crate::house::i18n::Key::TrTotal));
+            let total = eravon_pay::pay::times(&eravon_terms::u256::U256::from_dec(&o.amount).unwrap_or(eravon_terms::u256::U256::ZERO), n).to_dec();
+            let mut head: Vec<(&str, kv::Val)> = vec![(&t_title, kv::Val::Text(o.title.clone()))];
+            if n > 1 {
+                head.push((&q_word, kv::Val::Text(n.to_string())));
+                head.push((&per_word, kv::Val::Amount(money_tip(&o.amount))));
+                head.push((&total_word, kv::Val::Amount(money_tip(&total))));
+            } else {
+                head.push((&amount_word, kv::Val::Amount(money_tip(&total))));
+            }
+            head.extend([
+                (t_t1.as_str(), kv::Val::Text(crate::house::shown::pay::term_line(o, lang))),
+                (t_pick.as_str(), kv::Val::Text(pick.clone())),
+                (t_lapse.as_str(), kv::Val::Text(lapse.clone())),
+                (t_source.as_str(), kv::Val::Text(eravon_orders::table::short(&o.source))),
             ]);
+            kv::kv(ui, &head);
+            let per = t(crate::house::i18n::Key::PlPerOrder);
+            let fees: Vec<(String, kv::Val)> = fees.iter().map(|(k, v)| (if n > 1 { format!("{k} · {per}") } else { k.clone() }, v.clone())).collect();
             let refs: Vec<(&str, kv::Val)> = fees.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
             kv::kv(ui, &refs);
             if let Some(to) = back_to {
-                kv::kv(ui, &[(&t(crate::house::i18n::Key::PlBackRow), kv::Val::Text(to.to_string()))]);
+                kv::kv(ui, &[(&t(if n > 1 { crate::house::i18n::Key::PlBackAll } else { crate::house::i18n::Key::PlBackRow }), kv::Val::Text(to.to_string()))]);
+            }
+            if n > 1 {
+                states::note_box(ui, &crate::house::i18n::filln(crate::house::i18n::Key::PlSeparateN, &[&n.to_string()]));
             }
             for name in &missing {
                 states::note_box(ui, &crate::house::i18n::filln(crate::house::i18n::Key::PlSegWithout, &[name]));
@@ -582,6 +697,64 @@ impl Win {
     }
 }
 
+fn count_line(ui: &mut egui::Ui, f: &mut card::Form, title: &str, count: u64, tips: (&str, &str)) -> Option<u64> {
+    controls_line(ui, f, title, |ui| {
+        let from_right = ui.layout().prefer_right_to_left();
+        let less = |ui: &mut egui::Ui| eravon_ui::layer::tip(key::key(ui, "−", Role::Secondary, count > 1), tips.0).clicked();
+        let more = |ui: &mut egui::Ui| eravon_ui::layer::tip(key::key(ui, "+", Role::Secondary, count < eravon_literals::literals::COUNT_MAX), tips.1).clicked();
+        let (down, up) = if from_right {
+            let up = more(ui);
+            ui.label(egui::RichText::new(count.to_string()).monospace());
+            (less(ui), up)
+        } else {
+            let down = less(ui);
+            ui.label(egui::RichText::new(count.to_string()).monospace());
+            (down, more(ui))
+        };
+        match (down, up) {
+            (true, _) => Some(count - 1),
+            (_, true) => Some(count + 1),
+            _ => None,
+        }
+    })
+}
+
+#[cfg(test)]
+mod count_line_tests {
+    use super::*;
+
+    #[test]
+    fn the_count_and_its_keys_sit_on_the_line_of_their_name_and_inside_its_row() {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::window::W, crate::window::H));
+        let mut out = None;
+        let mut bottoms = (0.0_f32, 0.0_f32);
+        for _ in 0..2 {
+            out = Some(ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |root| {
+                egui::CentralPanel::default().show_inside(root, |ui| {
+                    card::form(ui, |ui, f| {
+                        f.info(ui, "Amount", card::Show::Text("10 USDC"));
+                        let top = ui.cursor().min.y;
+                        let _ = count_line(ui, f, "Quantity", 7, ("less", "more"));
+                        bottoms = (top, ui.cursor().min.y);
+                        f.info(ui, "Term", card::Show::Text("14 days"));
+                    });
+                });
+            }));
+        }
+        let texts = crate::window::faces::texts_of(&out.expect("a frame was drawn"));
+        let at = |w: &str| texts.iter().find(|d| d.text == w).unwrap_or_else(|| panic!("{w} is drawn: {:?}", texts.iter().map(|d| (&d.text, d.rect)).collect::<Vec<_>>())).rect;
+        let name = at("Quantity");
+        let slack = eravon_ui::tokens::Type::Note.line() - eravon_ui::tokens::Type::Small.line();
+        for w in ["7", "−", "+"] {
+            let r = at(w);
+            assert!((r.center().y - name.center().y).abs() <= slack, "victim: a buyer who reads the count a step below its name ({w}: {r:?} against {name:?})");
+            assert!(r.top() >= bottoms.0 && r.bottom() <= bottoms.1, "{w} stays inside its row ({r:?} in {bottoms:?})");
+        }
+        assert!(at("Term").top() >= bottoms.1, "the next row starts below the keys");
+    }
+}
 
 #[cfg(test)]
 mod refund_cell {
@@ -689,7 +862,7 @@ mod refund_cell {
 }
 
 impl Win {
-    pub(super) fn open_add_chain(&mut self, chain: u64, now: f64) {
+    pub(in crate::window) fn open_add_chain(&mut self, chain: u64, now: f64) {
         self.go(crate::nav::Place::Settings(crate::nav::Section::Network), now);
         let mut cells = eravon_vault::chains::blank_cells();
         if let Some(c) = cells.get_mut(eravon_vault::chains::CELL_CHAIN) {

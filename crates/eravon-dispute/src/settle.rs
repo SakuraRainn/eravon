@@ -76,7 +76,8 @@ pub fn post_call(case_id: &[u8; 32], bytes: &[u8]) -> Result<a1::call::Call, Why
 
 pub fn posted(w: &Wire<'_>, tx: &str, case_id: &[u8; 32], bytes: &[u8]) -> Result<(), Why> {
     let seen = eravon_scan::board::by_tx(w.t, w.table, tx, &k1::hash::sha256(bytes)).map_err(|e| why(&e.name(), e.detail()))?;
-    if seen.iter().any(|p| p.key == *case_id) {
+    if let Some(p) = seen.iter().find(|p| p.key == *case_id) {
+        eravon_scan::floor::landed_here(w.chain_id, p.block, w.table);
         Ok(())
     } else {
         Err(why("E_DISPUTE_POST_UNSEEN", format!("交易 {tx} 的回执里读不到这份和解要约(公告板码、hash 与 caseId 三样)")))
@@ -263,7 +264,7 @@ pub fn parties(w: &Wire<'_>, instance: &str) -> Result<(String, String), Why> {
 }
 
 pub fn opened(w: &Wire<'_>, instance: &str) -> Result<(String, String, String, u64), Why> {
-    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, 0, eravon_chain::seam::Upto::Latest))
+    let (rows, _) = eravon_chain::read::logs_asked(w.t, w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::Deployed::Look, 0, eravon_chain::seam::Upto::Latest))
         .map_err(|e| why(e.name(), e.detail()))?;
     let t0 = a1::sol::OPENED.topic0();
     for row in &rows {

@@ -26,7 +26,7 @@ pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, cra
         };
         let u = u.trim().to_string();
         if !u.is_empty() {
-            crate::chainx::typed(one).map_err(|said| Fault::known(Known::SettingsShape, said))?;
+            crate::house::settings::node_typed(one).map_err(|said| Fault::known(Known::SettingsShape, said))?;
             if !named[at].1.contains(&u) {
                 named[at].1.push(u);
             }
@@ -99,7 +99,7 @@ pub(super) fn remove_log_index(shell: &mut Shell, chain: &str, url: &str) -> Res
     let said = eravon_net::sayable(&url);
     let ours = |u: &String| *u == url || eravon_net::sayable(u) == said;
     if !shell.settings.chain(c).is_some_and(|x| x.log_indexes.iter().any(ours)) {
-        return Err(crate::fault::Fault::known(crate::fault::Known::SettingsShape, said));
+        return Err(crate::fault::Fault::known(crate::fault::Known::NotInList, said));
     }
     shell.commit_settings(|s| {
         if let Some(x) = s.chain_mut(c) {

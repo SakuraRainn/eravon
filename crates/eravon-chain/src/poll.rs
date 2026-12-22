@@ -53,7 +53,7 @@ fn run<T: Transport>(
             return Ok(());
         }
         if with_logs {
-            let (rows, _) = read::logs_asked(t, table, &read::LogAsk::instance(addr, seen + 1, seam::Upto::Block(height)))?;
+            let (rows, _) = read::logs_asked(t, table, &read::LogAsk::instance(addr, read::Deployed::Known, seen + 1, seam::Upto::Block(height)))?;
             if !rows.is_empty() {
                 let _ = tx.send(Outcome::Item(Tick::Logs {
                     block: height,
@@ -108,7 +108,7 @@ fn once<T: Transport>(
     if with_logs {
         if let Some(from) = since {
             if height > from {
-                let (rows, _) = read::logs_asked(t, table, &read::LogAsk::instance(addr, from + 1, seam::Upto::Block(height)))?;
+                let (rows, _) = read::logs_asked(t, table, &read::LogAsk::instance(addr, read::Deployed::Known, from + 1, seam::Upto::Block(height)))?;
                 if !rows.is_empty() {
                     let _ = tx.send(Outcome::Item(Tick::Logs {
                         block: height,

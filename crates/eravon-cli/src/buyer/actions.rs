@@ -321,19 +321,23 @@ fn commit_built(c: &Ctx, f: &Flags, case_id: [u8; 32]) -> R<Out> {
     let (_, _, buyer_key, _) = eravon_dispute::settle::opened(&dw, &instance).map_err(p6)?;
     let case = a1::order::hex_of(&case_id);
     let ev = shared::evidence_built(c, f, &who, &buyer_key, &instance, &case, &w)?.ok_or_else(|| Fault::Arg("要 --manifest-dir 或 --kit".into()))?;
-    let Out::O(mut m) = act_with(c, f, a1::call::Action::Commit { case_id, manifest: ev.manifest }, Some(&ev.bytes))? else { unreachable!("an answer is an object") };
+    shared::evidence_commit(c, f, &w, &shared::Lodge { who: &who, instance: &instance, case_id, ev: &ev, messages: 0 }, shared::Via::Cli)
+}
+
+pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lodge<'_>, held: eravon_dispute::seal::Held) -> R<Out> {
+    let case = a1::order::hex_of(&l.case_id);
+    let Out::O(mut m) = act_with(c, f, a1::call::Action::Commit { case_id: l.case_id, manifest: l.ev.manifest }, Some(&l.ev.bytes))? else { unreachable!("an answer is an object") };
     let tx = m.iter().find_map(|(k, v)| match v {
         Out::S(s) if *k == "txHash" => Some(s.clone()),
         _ => None,
     });
     if let (Some(tx), None) = (tx, exporting(f)) {
-        let name = format!("evidence-{}.json", &tx.trim_start_matches("0x")[..8.min(tx.len().saturating_sub(2))]);
-        let kept = super::case::keep_evidence(c, &who, &instance, &case, &name, ev.bytes.clone());
-        eravon_watch::send::after_send(tx, kept.map_err(|e| (e.name().to_string(), e.detail()))).map_err(p6)?;
-        m.extend(shared::evidence_staged(c, f, &who, &instance, w.chain_id, &case, &ev));
+        let kept = super::case::keep_evidence(c, l.who, l.instance, &case, &shared::evidence_kept_name(&tx), l.ev.bytes.clone());
+        let tx = eravon_watch::send::after_send(tx, kept.map_err(|e| (e.name().to_string(), e.detail()))).map_err(p6)?;
+        m.push(shared::evidence_staged(c, f, w, l, Some(&tx), &Ok(held)));
     }
-    m.extend(shared::evidence_rows(&ev));
-    Ok(Out::O(m))
+    m.extend(shared::evidence_rows(l.ev));
+    Ok(shared::staged_answer("P6", m))
 }
 
 pub(super) fn advance(c: &Ctx, f: &Flags) -> R<Out> {
@@ -387,12 +391,12 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
     if let Some(t) = f.one("--token") {
         let t = h2::payout::accept(t.trim()).map_err(home::down)?;
         let held = k2::u256::U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &t, &from)?.value).to_dec();
-        if shared::former_movable(&w, &who, Some(&t), &Ok::<_, Fault>(held.clone())) {
+        if shared::former_movable(&w, Some(&t), &Ok::<_, Fault>(held.clone())) {
             coins.push((t, held));
         }
     }
     let (native, _) = eravon_chain::read::balance(&w.t, &w.table, &from, "latest")?;
-    if coins.is_empty() && !shared::former_movable(&w, &who, None, &Ok::<_, Fault>(native.clone())) {
+    if coins.is_empty() && !shared::former_movable(&w, None, &Ok::<_, Fault>(native.clone())) {
         return Err(former::p7(former::AMOUNT, format!("{from} 上没有可转到 {who} 的")));
     }
     let eth = native != "0";

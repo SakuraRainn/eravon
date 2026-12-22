@@ -101,6 +101,7 @@ pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Op
         return Ctx { _reads: None, data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(None), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new(), trade: Vec::new() };
     }
     let reads = eravon_chain::action::open(eravon_chain::action::keeper());
+    eravon_scan::floor::seed_here();
     let mut s = h2::session::Session::locked(&data);
     let unlock_err = match passcode {
         Some(p) => {
@@ -119,7 +120,7 @@ pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Op
             e
         }
         None if crate::sealed::by_credential(now, |_, pass| Ok::<bool, eravon_seal::Trouble>(pass.is_some())).unwrap_or(false) => {
-            let at = machine_of(&data).map(|m| m.display().to_string()).unwrap_or_default();
+            let at = machine_of(&data).map_or_else(|e| crate::sealed::unfound(&e), |m| m.display().to_string());
             crate::named::credential(&eravon_seal::Trouble::new(eravon_seal::Code::CredentialMissing, at))
         }
         None => None,
@@ -130,6 +131,10 @@ pub fn open_ctx(data: String, now: u64, writer: String, seat: Seat, passcode: Op
         crate::out::emit(crate::verbwire::answer_of(&crate::answer::refuse(&f)));
     }
     Ctx { _reads: Some(reads), data, now, writer, seat, sess: std::cell::RefCell::new(s), unlock_err: std::cell::RefCell::new(unlock_err), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new(), trade: Vec::new() }
+}
+
+pub fn session_ctx(data: String, now: u64, writer: String, seat: Seat, session: h2::session::Session) -> Ctx {
+    Ctx { _reads: None, data, now, writer, seat, sess: std::cell::RefCell::new(session), unlock_err: std::cell::RefCell::new(None), chain: DEFAULT_CHAIN, nodes_on: DEFAULT_CHAIN, asked: None, chains: Vec::new(), trade: Vec::new() }
 }
 
 const DEFAULT_CHAIN: u64 = eravon_literals::constants::default_network().chain_id;
@@ -313,7 +318,7 @@ pub const FILE_BOUND: u64 = 16 * 1024 * 1024;
 pub fn landing_of(data: &str, was: Option<&str>, asked: Option<u64>, test: Option<bool>) -> Result<h2::onboard::Landing, (&'static str, String)> {
     use h2::onboard::Unlanded;
     h2::onboard::landing_of(data, was, asked, test).map_err(|u| match u {
-        Unlanded::OutsideTestSet(c) => (crate::deskops::chain::E_TEST_MODE_FIXED, format!("测试模式的家只在 Sepolia 与 OP Sepolia 上,链 {c} 不在其中")),
+        Unlanded::OutsideTestSet(c) => (crate::deskops::chain::E_TEST_MODE_FIXED, format!("测试模式的家只建在预置的测试网上,链 {c} 不是预置的测试网")),
         Unlanded::Wallet(c) => (crate::deskops::chain::E_WALLET_CHAIN, format!("链 {c} 是钱包链,不能单独建家")),
         Unlanded::Unknown(c) => (crate::deskops::network::NETWORK_UNKNOWN, format!("链 {c} 既不是已知的网,也不在这个家")),
     })

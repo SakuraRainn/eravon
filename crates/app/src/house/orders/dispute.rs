@@ -193,7 +193,7 @@ impl Orders {
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         m.sheet = Some(
             items
-                .and_then(|(v, source)| evidence::sheet_of(v, source, self.open.co.as_deref().unwrap_or(addr), &o, chain_id, logic, note).map_err(said))
+                .and_then(|(v, origins)| evidence::sheet_of(v, origins, self.open.co.as_deref().unwrap_or(addr), &o, chain_id, logic, note).map_err(said))
                 .map(|e| (eravon_standard::order::hex_of(&e.manifest), e.files)),
         );
     }
@@ -229,7 +229,7 @@ impl Orders {
             }
         };
         if co.is_some() {
-            self.open.seal_next = self.evidence_sealable(&ev.bytes);
+            self.open.seal_next = Some(crate::house::judge_card::Sealable::of(&ev));
             if self.company_export(data, addr, now, &o.id, eravon_dispute::company::commit(&sw(&w), &o, &ev), crate::house::ask::Post::None) {
                 self.open.evidence = None;
             }
@@ -239,24 +239,27 @@ impl Orders {
             self.said = Some(locked());
             return;
         };
-        let r = evidence::commit(data, seam::WRITER, now, addr, &sw(&w), &o, &ev, &mut p);
-        self.said = Some(why_said(&r, "commit"));
-        if r.is_ok() {
-            self.open.sealable = self.evidence_sealable(&ev.bytes);
-            if let Some(bad) = crate::house::post::evidence::stage_after(data, addr, now, &o.instance, eravon_watch::poll::order_chain(data, addr, &o), &o.case_id, &ev.manifest, &ev.bytes, self.open.sealable.as_ref().map(|s| &s.origins), self.open.judge.as_ref().and_then(|j| j.as_ref().ok()).and_then(|c| c.pick()).map(|p| vec![p]), messages) {
-                self.said = Some(bad);
+        let r = (|| -> Result<(String, Option<String>), eravon_watch::Why> {
+            let chain = eravon_watch::poll::order_chain(data, addr, &o);
+            let case_id = eravon_standard::order::b32_of("案号", &o.case_id).map_err(|e| (e.name().to_string(), e.detail()))?;
+            let mut ctx = eravon_cli::home::session_ctx(data.to_string(), now, seam::WRITER.to_string(), eravon_store::vault::Seat::Seller, eravon_vault::session::Session::locked(data));
+            ctx.settle_chain(Some(chain), false, Some(addr));
+            let flags = crate::house::post::evidence::flags_of(&o.instance, &o.case_id, chain, addr, false, &[]).map_err(|e| e.split_once(": ").map(|(n, d)| (n.to_string(), d.to_string())).unwrap_or((e.clone(), String::new())))?;
+            let mut send = |call: &eravon_standard::call::Call| eravon_watch::send::Post::post(&mut p, call);
+            let lodge = eravon_cli::shared::Lodge { who: addr, instance: &o.instance, case_id, ev: &ev, messages };
+            let out = eravon_cli::shared::evidence_commit(&ctx, &flags, &w, &lodge, eravon_cli::shared::Via::Given(&mut send)).map_err(|f| crate::house::post::evidence::named(&f))?;
+            Ok((crate::house::post::rows::text(&out, "txHash"), crate::house::post::rows::refused_in(&out, "outbox")))
+        })();
+        self.said = Some(why_said(&r.as_ref().map(|(tx, _)| tx.clone()).map_err(Clone::clone), "commit"));
+        if let Ok((_, unstaged)) = &r {
+            self.open.sealable = Some(crate::house::judge_card::Sealable::of(&ev));
+            if let Some(n) = unstaged {
+                self.said = Some(Said::bad(n, crate::house::i18n::t(crate::house::i18n::Key::MsgOutboxFailed)));
             }
             self.open.sealed = None;
             self.open.evidence = None;
             self.open_one(data, addr, now, &o.id);
         }
-    }
-
-    fn evidence_sealable(&self, manifest: &[u8]) -> Option<crate::house::judge_card::Sealable> {
-        self.open.evidence.as_ref().and_then(|m| {
-            let drop = (!m.path.is_empty()).then_some(m.path.as_str());
-            eravon_dispute::seal::origins(&m.home, Some(&m.manual), m.kit.as_deref(), drop).ok()
-        }).map(|origins| crate::house::judge_card::Sealable { origins, manifest: manifest.to_vec() })
     }
 
     pub fn evidence_close(&mut self) {

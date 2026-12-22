@@ -1917,6 +1917,16 @@ fn the_post_landing_test_hook_is_set_only_by_test_code() {
 }
 
 #[test]
+fn the_read_of_the_places_that_fixes_none_is_left_to_the_bench() {
+    for (path, text) in shipped_crate_files() {
+        let code = code_only(&text);
+        let name = path.display().to_string();
+        let calls = if path.ends_with("eravon-vault/src/places.rs") { code.matches("peek(").count() - code.matches("fn peek(").count() } else { code.matches("places::peek(").count() };
+        assert_eq!(calls, 0, "{name} reads the places without fixing them; victim: a reader of the product that finds no place where the product would take its own");
+    }
+}
+
+#[test]
 fn what_the_node_said_is_dispatched_in_one_place() {
     let sender: Vec<(&str, String)> = ["lib.rs", "node.rs", "batch.rs", "sent.rs"]
         .into_iter()
@@ -2623,7 +2633,12 @@ fn the_file_dialog_does_not_hold_the_frame_and_answers_the_place_that_asked() {
     let mut asks = 0;
     for (name, text) in shipped() {
         let code = code_only(&text);
-        assert!(!code.contains("runModal"), "{name}: a modal dialog holds the frame");
+        let modal = if name == "platform.rs" { 1 } else { 0 };
+        assert_eq!(code.matches("runModal").count(), modal, "{name}: a modal dialog holds the frame");
+        if modal == 1 {
+            let alert = &code[code.find("unsafe fn alert(").expect("the no-window alert")..];
+            assert!(alert.contains("runModal") && code.matches("alert(crate::app_name::APP_NAME").count() == 1, "the one modal is the alert said when no window opens");
+        }
         let allowed = if name == "window.rs" { 1 } else { 0 };
         if name != "platform.rs" {
             assert_eq!(code.matches("platform::ask_path").count(), allowed, "{name} opens the dialog itself");

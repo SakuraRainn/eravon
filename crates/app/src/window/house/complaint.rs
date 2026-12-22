@@ -109,7 +109,7 @@ impl Win {
             if let Some(p) = &written {
                 ui.add_space(eravon_ui::metrics::CARD_GAP);
                 states::banner(ui, states::Banner::Ok, &crate::house::complaint::written_say(p), |_| ());
-                Self::sheet_keys(keys, &t(K::WizFinish), None);
+                Self::sheet_keys_done(keys, &t(K::WizFinish), None);
                 return;
             }
             if list.is_empty() {

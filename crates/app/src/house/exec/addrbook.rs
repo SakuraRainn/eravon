@@ -45,11 +45,14 @@ fn side(sh: &Shell) -> Side {
 }
 
 fn list(sh: &mut Shell, a: &Act) -> Said {
-    sh.desk.book_q = a.opt("q").unwrap_or_default().to_string();
-    if sh.desk.sh.seller.page() != Some(crate::house::seller::Page::Addrbook) || sh.desk.sh.addrbook.is_none() {
+    let q = a.opt("q").unwrap_or_default().to_string();
+    if sh.desk.slip.is_none() {
+        sh.desk.book_q = q.clone();
+    }
+    if sh.desk.sh.seller.page() != Some(crate::house::seller::Page::Addrbook) || sh.desk.sh.addrbook.is_none() || sh.desk.slip.is_some() {
         sh.load_book();
     }
-    sh.desk.tr.push(a.step, eravon_literals::trace::Feature::H6, sh.desk.book_q.clone());
+    sh.desk.tr.push(a.step, eravon_literals::trace::Feature::H6, q);
     Ok(t(Key::NavAddrbook))
 }
 
@@ -122,6 +125,8 @@ fn write(sh: &mut Shell, a: &Act, c: Change<'_>) -> Said {
             sh.desk.book_bad = None;
             sh.desk.book_form = None;
             sh.desk.book_wrote = writes.last().cloned();
+            let wrote = sh.desk.book_wrote.clone();
+            sh.desk.hand(|a| crate::cli_local::wrote_out(wrote.as_ref(), a));
             relabel(sh, &writes);
             let kept = writes.last().is_some_and(|(_, l)| !l.is_empty());
             let head = t(if kept { Key::BookSaved } else { Key::BookRemoved });

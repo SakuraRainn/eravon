@@ -31,6 +31,7 @@ pub struct RegRead {
     pub state: Registration,
     pub endpoints: usize,
     pub why: String,
+    pub unread: bool,
 }
 
 pub fn ahead_registered<T: Transport>(t: &T, table: &Table, logic: &str, who: &str, digests: &[[u8; 32]]) {
@@ -54,11 +55,11 @@ pub fn registered<T: Transport>(
     let n = table.len();
     let who_addr = match order::addr_of("登记人", who) {
         Ok(a) => a,
-        Err(f) => return RegRead { state: Registration::Unverified, endpoints: n, why: f.detail() },
+        Err(f) => return RegRead { state: Registration::Unverified, endpoints: n, why: f.detail(), unread: false },
     };
     let data = match crate::call::with(sol::CONSENTED, &[Val::Addr(who_addr), Val::B32(*digest)]) {
         Ok(d) => d,
-        Err(f) => return RegRead { state: Registration::Unverified, endpoints: n, why: f.detail() },
+        Err(f) => return RegRead { state: Registration::Unverified, endpoints: n, why: f.detail(), unread: false },
     };
     let read = a2::read::call(t, table, logic, &order::hex_of(&data), a2::seam::TAG_LATEST);
     let (hex, reading) = match read {
@@ -68,6 +69,7 @@ pub fn registered<T: Transport>(
                 state: Registration::Unverified,
                 endpoints: n,
                 why: format!("端点之间答得不一样:{d}"),
+                unread: true,
             };
         }
         Err(f) => {
@@ -75,6 +77,7 @@ pub fn registered<T: Transport>(
                 state: Registration::Unverified,
                 endpoints: n,
                 why: format!("有端点读不到登记簿:{}", f.detail()),
+                unread: true,
             };
         }
     };
@@ -86,6 +89,7 @@ pub fn registered<T: Transport>(
                     state: Registration::Unverified,
                     endpoints: n,
                     why: format!("登记簿答的不是一枚布尔:{hex}"),
+                    unread: false,
                 };
             }
         },
@@ -94,6 +98,7 @@ pub fn registered<T: Transport>(
                 state: Registration::Unverified,
                 endpoints: n,
                 why: format!("登记簿的答读不成(逻辑地址上也许没有码):{}", f.detail()),
+                unread: false,
             };
         }
     };
@@ -103,7 +108,7 @@ pub fn registered<T: Transport>(
         Registration::NotHeld => "登记簿上没有这一枚".to_string(),
         Registration::Unverified => "只问到一个端点:单源的持有不算持有".to_string(),
     };
-    RegRead { state, endpoints: reading.endpoints, why }
+    RegRead { state, endpoints: reading.endpoints, why, unread: false }
 }
 
 fn judge(held: bool, agreement: a2::read::Agreement) -> Registration {

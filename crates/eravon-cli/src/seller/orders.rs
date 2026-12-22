@@ -71,7 +71,13 @@ pub(super) fn order_show(c: &Ctx, f: &Flags) -> R<Out> {
     let ov = &det.overview;
     let hist = det.record.clone().map_err(|e| s2((e.name, e.detail)))?;
     let fee = &det.fee;
-    let (st, _) = a1::chain::status_and_fee(&w.t, &w.table, &instance)?;
+    let (agreement, status) = if eravon_orders::table::opened(r) {
+        let (st, _) = a1::chain::status_and_fee(&w.t, &w.table, &instance)?;
+        (Out::S(st.agreement.to_string()), crate::buyer::status_row(&st.value))
+    } else {
+        r.status.clone().map_err(s2)?;
+        (Out::Null, Out::Null)
+    };
     let book = eravon_vault::tokens::list(&c.data);
     let d = eravon_vault::tokens::decimals_of(&book, r.chain_id, &r.token, r.decimals);
     let terms = match &ov.terms {
@@ -81,7 +87,7 @@ pub(super) fn order_show(c: &Ctx, f: &Flags) -> R<Out> {
         eravon_orders::detail::Terms::Mismatch(..) => "mismatch".to_string(),
     };
     let mut rows = vec![
-        ("agreement", Out::S(st.agreement.to_string())),
+        ("agreement", agreement),
         (
             "fee",
             Out::O({
@@ -116,9 +122,12 @@ pub(super) fn order_show(c: &Ctx, f: &Flags) -> R<Out> {
         ("instance", Out::S(instance)),
         ("moments", Out::N(hist.len() as u64)),
         ("order", order_row(f, &book, r)),
-        ("status", crate::buyer::status_row(&st.value)),
+        ("status", status),
         ("terms", Out::S(terms)),
     ];
+    if let Some(p) = o.as_ref().and_then(pending_out) {
+        rows.push(("pending", p));
+    }
     if let Some(h) = det.delivery.hand_over.clone() {
         rows.push(("handOver", super::actions::hand_over_row(h)));
     }
@@ -128,6 +137,16 @@ pub(super) fn order_show(c: &Ctx, f: &Flags) -> R<Out> {
     }
     rows.extend(w.rows());
     Ok(ok(rows))
+}
+
+fn pending_out(o: &eravon_watch::order::Order) -> Option<Out> {
+    let (what, tx) = o.pending()?;
+    let mut m = vec![("tx", Out::S(tx)), ("what", Out::S(what))];
+    if let Some(at) = o.pending_at() {
+        m.extend([("gasLimit", Out::N(at.gas_limit)), ("maxFee", Out::S(at.max_fee)), ("nonce", Out::N(at.nonce)), ("priorityFee", Out::S(at.priority_fee))]);
+    }
+    m.sort_by(|a, b| a.0.cmp(b.0));
+    Some(Out::O(m))
 }
 
 #[cfg(test)]

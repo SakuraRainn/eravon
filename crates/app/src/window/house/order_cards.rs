@@ -184,7 +184,7 @@ impl Win {
                     if let Ok(l) = &v.preview {
                         kv::kv(ui, &[(t(crate::house::i18n::Key::OrdersSettleLink).as_str(), kv::Val::Mono(l.clone()))]);
                     }
-                    Self::sheet_keys_n(keys, "", &[(&t(crate::house::i18n::Key::ToastClose), Role::Primary, true), (&t(crate::house::i18n::Key::GoodsCopyLink), Role::Secondary, can_look)]);
+                    Self::sheet_keys(keys, &t(crate::house::i18n::Key::ToastClose), Some((&t(crate::house::i18n::Key::GoodsCopyLink), Role::Secondary, can_look)));
                     true
                 }
                 other => {
@@ -217,7 +217,7 @@ impl Win {
                 }
             }
         });
-        let (make, look, close) = if offered { (false, hit == Some(1), hit == Some(0) || back) } else { (hit == Some(0), false, back) };
+        let (make, look, close) = if offered { (false, hit == Some(0), back) } else { (hit == Some(0), false, back) };
         let bps = pct_to_bps(&pct).unwrap_or_default();
         let days = seg.map_or_else(|| free.trim().to_string(), |i| SETTLE_DAYS[i].to_string());
         self.shell.desk.settle_form = Some((pct, seg, free));

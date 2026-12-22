@@ -5,7 +5,7 @@
 pub(crate) mod stand;
 
 use super::ops::{self, CaseRef, Home};
-use eravon_casepost::host::{Host, Keys, Said, Set, Shelf, Store};
+use eravon_casepost::host::{Fact, Host, Keys, Known, Said, Set, Shelf, Store, Want};
 use eravon_casepost::letter::{Case, Line, Type};
 use eravon_casepost::member::{self, Members, Reading, SeatRead};
 use eravon_casepost::outbox::{File, Outbox, Staged};
@@ -18,10 +18,10 @@ use std::path::PathBuf;
 pub(crate) const NOW: u64 = 1_765_000_000;
 pub(crate) const INSTANCE: &str = "0x00000000000000000000000000000000000000aa";
 pub(crate) const CASE_ID: &str = "0x7";
-const PIN: &str = "27618394";
+pub(crate) const PIN: &str = "27618394";
 const BUYER: [u8; 32] = [0x51; 32];
-const SELLER: [u8; 32] = [0x52; 32];
-const JUDGE: [u8; 32] = [0x61; 32];
+pub(crate) const SELLER: [u8; 32] = [0x52; 32];
+pub(crate) const JUDGE: [u8; 32] = [0x61; 32];
 
 pub(crate) fn alone(name: &str, flag: &str) -> bool {
     if std::env::var(flag).is_ok() {
@@ -38,13 +38,15 @@ pub(crate) fn address(k: &[u8; 32]) -> String {
 }
 
 pub(crate) struct Chain {
+    pub parties: RefCell<Vec<String>>,
     pub judge: String,
     pub committed: RefCell<Vec<(String, String)>>,
+    pub phase: RefCell<u64>,
 }
 
 impl Chain {
     pub fn reading(&self) -> Reading {
-        Reading { case: case(), roles: "buyer,seller".into(), parties: vec![address(&BUYER), address(&SELLER)], seats: vec![SeatRead { judge: self.judge.clone(), state: member::SEATED }], current: vec![] }
+        Reading { case: case(), roles: "buyer,seller".into(), parties: self.parties.borrow().clone(), seats: vec![SeatRead { judge: self.judge.clone(), state: member::SEATED }], current: vec![] }
     }
 
     pub fn members(&self) -> Members {
@@ -120,13 +122,15 @@ impl Host for Peer {
         Some(self.set.clone())
     }
 
-    fn members(&self, _owner: &str, _case: &Case) -> Result<Members, Said> {
-        Ok(self.chain.members())
+    fn facts(&self, _owner: &str, _case: &Case, _since: u64) -> Known<Fact<Members>> {
+        Known::Is(Fact { value: self.chain.members(), block: 1, read: u64::MAX })
     }
 
-    fn current(&self, owner: &str, _chain: u64) -> Result<String, Said> {
-        Ok(owner.to_string())
+    fn current(&self, owner: &str, _chain: u64, _since: u64) -> Known<Fact<String>> {
+        Known::Is(Fact { value: owner.to_string(), block: 1, read: u64::MAX })
     }
+
+    fn ask(&self, _owner: &str, _want: &Want) {}
 
     fn locals(&self) -> Vec<(String, String)> {
         vec![(self.me.clone(), "seller".to_string())]
@@ -138,6 +142,10 @@ impl Host for Peer {
 
     fn now(&self) -> u64 {
         NOW
+    }
+
+    fn stamp(&self) -> u64 {
+        NOW * 1000
     }
 }
 
@@ -161,6 +169,7 @@ pub(crate) struct Bench {
     pub seller: Peer,
     pub age: galeed::cryptox::AgeIdentity,
     pub refuse: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    pub picked: RefCell<Option<Result<Pick, Said>>>,
 }
 
 pub(crate) struct Here<'a> {
@@ -170,7 +179,7 @@ pub(crate) struct Here<'a> {
 
 impl Here<'_> {
     fn home(&self) -> Home<'_> {
-        Home { s: Some(&self.b.session), data: &self.b.data, now: self.at }
+        Home { s: Some(&self.b.session), now: self.at, ..Home::of(&self.b.data) }
     }
 }
 
@@ -215,13 +224,15 @@ impl Host for Here<'_> {
         self.home().set()
     }
 
-    fn members(&self, _owner: &str, _case: &Case) -> Result<Members, Said> {
-        Ok(self.b.chain.members())
+    fn facts(&self, _owner: &str, _case: &Case, _since: u64) -> Known<Fact<Members>> {
+        Known::Is(Fact { value: self.b.chain.members(), block: 1, read: u64::MAX })
     }
 
-    fn current(&self, owner: &str, _chain: u64) -> Result<String, Said> {
-        Ok(owner.to_string())
+    fn current(&self, owner: &str, _chain: u64, _since: u64) -> Known<Fact<String>> {
+        Known::Is(Fact { value: owner.to_string(), block: 1, read: u64::MAX })
     }
+
+    fn ask(&self, _owner: &str, _want: &Want) {}
 
     fn locals(&self) -> Vec<(String, String)> {
         self.home().locals()
@@ -234,27 +245,31 @@ impl Host for Here<'_> {
     fn now(&self) -> u64 {
         self.at
     }
+
+    fn stamp(&self) -> u64 {
+        self.at * 1000
+    }
 }
 
 impl Outbox for Here<'_> {
-    fn phase(&self, _owner: &str, _s: &Staged) -> Result<u64, Said> {
-        Ok(3)
+    fn phase(&self, _owner: &str, _s: &Staged) -> Known<u64> {
+        Known::Is(*self.b.chain.phase.borrow())
     }
 
-    fn committed(&self, _owner: &str, s: &Staged, mine: &[String]) -> Result<bool, Said> {
-        Ok(self.b.chain.committed.borrow().iter().any(|(m, by)| m.eq_ignore_ascii_case(&s.manifest) && mine.iter().any(|x| x.eq_ignore_ascii_case(by))))
+    fn committed(&self, _owner: &str, s: &Staged, mine: &[String]) -> Known<bool> {
+        Known::Is(self.b.chain.committed.borrow().iter().any(|(m, by)| m.eq_ignore_ascii_case(&s.manifest) && mine.iter().any(|x| x.eq_ignore_ascii_case(by))))
     }
 
-    fn reading(&self, _owner: &str, _s: &Staged) -> Result<Option<(Members, String)>, Said> {
-        Ok(Some((self.b.chain.members(), self.b.chain.judge.clone())))
+    fn reading(&self, _owner: &str, _s: &Staged) -> Known<(Members, String)> {
+        Known::Is((self.b.chain.members(), self.b.chain.judge.clone()))
     }
 
     fn originals(&self, s: &Staged) -> Option<Vec<File>> {
         eravon_dispute::seal::originals(&eravon_dispute::outbox::origins_of(&s.origins), &s.manifest_bytes).ok()
     }
 
-    fn seal(&self, _owner: &str, s: &Staged, files: &[File], _judge: &str) -> Option<Vec<(String, Vec<u8>)>> {
-        eravon_dispute::seal::seal_bytes(&s.manifest_bytes, files, &[self.b.pick()]).ok()
+    fn seal(&self, _owner: &str, s: &Staged, files: &[File], _judge: &str) -> eravon_dispute::outbox::Sealed {
+        eravon_dispute::seal::seal_for(&s.manifest_bytes, files, self.b.picked.borrow().clone().unwrap_or_else(|| Ok(self.b.pick())))
     }
 
     fn mine(&self, _owner: &str) -> Vec<String> {
@@ -322,10 +337,10 @@ impl Bench {
             Ok(())
         })
         .expect("messages are set up here");
-        let chain = std::rc::Rc::new(Chain { judge: address(&JUDGE), committed: RefCell::new(Vec::new()) });
+        let chain = std::rc::Rc::new(Chain { parties: RefCell::new(vec![address(&BUYER), address(&SELLER)]), judge: address(&JUDGE), committed: RefCell::new(Vec::new()), phase: RefCell::new(3) });
         let set = Set { on: true, inbox: vec![stand.relay.clone()], files: vec![stand.files.clone()] };
         let seller = Peer { key: SELLER, me: address(&SELLER), set, chain: chain.clone(), kept: RefCell::new(BTreeMap::new()) };
-        let b = Bench { stand, root, data, me, session, chain, seller, age: galeed::cryptox::AgeIdentity::generate(), refuse };
+        let b = Bench { stand, root, data, me, session, chain, seller, age: galeed::cryptox::AgeIdentity::generate(), refuse, picked: RefCell::new(None) };
         let published = post::publish(&b.here(), &b.me, &b.here().set().expect("set up here"), true);
         assert!(!published.is_empty() && published.iter().all(|(_, ok)| *ok), "this home publishes its binding: {published:?}");
         let published = post::publish(&b.seller, &b.seller.me, &b.seller.set, true);

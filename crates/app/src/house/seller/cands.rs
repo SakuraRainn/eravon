@@ -258,7 +258,7 @@ mod tests {
     use super::*;
 
     fn page_of(state: Result<eravon_cands::view::Summary, eravon_cands::fault::Absent>, unread: bool, drawn: bool) -> Cands {
-        let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0x00000000000000000000000000000000000000b1".into(), label: "壬".into(), added_at: 0, seen: String::new() };
+        let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0x00000000000000000000000000000000000000b1".into(), label: "壬".into(), added_at: 0, seen: String::new(), from: None };
         Cands { tab: Side::Judge, rows: Ok(vec![Brief { row, state, warn: None, flaw: None, on: Vec::new() }]), detail: None, dtab: 0, said: None, me: "0xaa".into(), codes: Vec::new(), lapse: None, unread, drawn, chains: vec![1, 11_155_111] }
     }
 

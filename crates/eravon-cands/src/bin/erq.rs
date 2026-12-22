@@ -16,6 +16,7 @@ fn main() -> ExitCode {
         return misuse(&Misuse::not_text());
     };
     eravon_literals::misuse::keep_arguments(&args);
+    eravon_chain::ask::asks_out();
     eravon_literals::trace::entry("erq", eravon_cands::mark::FEATURE, args.first().map(String::as_str).unwrap_or(""));
     match eravon_chain::task::entry(|| {
         eravon_scan::bare::keep_reads_in(eravon_scan::bare::machine_if_there());
@@ -65,8 +66,8 @@ mod register {
     const C_ACT: &str = "eravon-cands act · 行为时核闭集(E_ACT_* · E_POOL_* · E_QUOTE_FORM · E_A1_PRECHECK 各门)";
     const C_POOL: &str = "eravon-roster pool · 池读法闭集(E_POOL_*)";
     pub const ALL: &[Verb] = &[
-        Verb::new("act", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--chain", T_INT), Arg::need("--logic", T_STR), Arg::need("--order", T_PATH), Arg::need("--registry", T_ARR)], &["E_ACT_FORM"], &[C_CHAIN, C_ACT]),
-        Verb::new("pool", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--chain", T_INT), Arg::need("--logic", T_STR), Arg::need("--registry", T_ARR), Arg::need("--pointer", T_STR), Arg::need("--guild-terms-file", T_PATH), Arg::need("--token", T_STR), Arg::opt("--party", T_ARR)], &[], &[C_CHAIN, C_POOL]),
+        Verb::new("act", &[Arg::need("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--chain", T_INT), Arg::need("--logic", T_STR), Arg::need("--order", T_PATH), Arg::need("--registry", T_ARR)], &["E_ACT_FORM"], &[C_CHAIN, C_ACT]),
+        Verb::new("pool", &[Arg::need("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--chain", T_INT), Arg::need("--logic", T_STR), Arg::need("--registry", T_ARR), Arg::need("--pointer", T_STR), Arg::need("--guild-terms-file", T_PATH), Arg::need("--token", T_STR), Arg::opt("--party", T_ARR)], &[], &[C_CHAIN, C_POOL]),
         Verb::plain("schema", &[]),
     ];
 }
@@ -111,8 +112,9 @@ fn pool_verb(f: &Flags) -> Result<Out, Misuse> {
     }
     let registries: Vec<String> = f.many("--registry").into_iter().map(|r| r.to_ascii_lowercase()).collect();
     let chain_fault = |e: a2::fault::Fault| refused("chain", &e.name(), &e.detail());
+    let indexes = f.many("--log-index");
     let table = match Table::new(chain, nodes) {
-        Ok(t) => t,
+        Ok(t) => t.and_indexes(eravon_chain::table::Indexes::written(chain, &indexes.iter().map(String::as_str).collect::<Vec<_>>())),
         Err(e) => return Ok(chain_fault(e)),
     };
     let t = match Auto::for_flags(f.one("--ca-file"), f.one("--proxy")) {
@@ -172,8 +174,9 @@ fn act_verb(f: &Flags) -> Result<Out, Misuse> {
         Ok(o) => o,
         Err(e) => return Ok(refused("form", "E_ACT_FORM", &e.detail())),
     };
+    let indexes = f.many("--log-index");
     let table = match Table::new(chain, nodes) {
-        Ok(t) => t,
+        Ok(t) => t.and_indexes(eravon_chain::table::Indexes::written(chain, &indexes.iter().map(String::as_str).collect::<Vec<_>>())),
         Err(e) => return Ok(chain_fault(e)),
     };
     let t = match Auto::for_flags(f.one("--ca-file"), f.one("--proxy")) {

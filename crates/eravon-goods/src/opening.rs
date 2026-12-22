@@ -7,6 +7,7 @@ use crate::goods::{Fault, PART_DRAFT, PART_EDIT};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opening {
     pub auto_open: bool,
+    pub auto_relist: bool,
     pub buyer_may_open: bool,
     pub open_window: u64,
 }
@@ -14,6 +15,7 @@ pub struct Opening {
 pub fn of(d: Option<&Draft>, home: &eravon_payways::ways::Ways) -> Opening {
     Opening {
         auto_open: d.and_then(|d| d.auto_open).unwrap_or(home.auto_open),
+        auto_relist: home.auto_relist,
         buyer_may_open: !limited(d) && d.and_then(|d| d.buyer_may_open).unwrap_or(home.buyer_may_open),
         open_window: d.and_then(|d| d.open_window).unwrap_or(home.open_window),
     }
@@ -56,7 +58,28 @@ pub fn auto_open_for(data: &str, me: &str, terms_hash: &str) -> Option<bool> {
     }
 }
 
+pub fn auto_relist_for(data: &str, me: &str, id: &str) -> bool {
+    let own = crate::goods::load(data, me, id).ok().and_then(|d| d.auto_relist);
+    own.unwrap_or_else(|| home(data, me).map_or(eravon_payways::ways::AUTO_RELIST_DEFAULT, |w| w.auto_relist))
+}
+
+pub fn set_auto_relist(data: &str, writer: &str, me: &str, now: u64, id: &str, on: Option<bool>) -> Result<usize, Fault> {
+    set_own(data, writer, me, now, id, &|d| {
+        let was = d.auto_relist;
+        d.auto_relist = on;
+        was != on
+    })
+}
+
 pub fn set_auto_open(data: &str, writer: &str, me: &str, now: u64, id: &str, on: Option<bool>) -> Result<usize, Fault> {
+    set_own(data, writer, me, now, id, &|d| {
+        let was = d.auto_open;
+        d.auto_open = on;
+        was != on
+    })
+}
+
+fn set_own(data: &str, writer: &str, me: &str, now: u64, id: &str, turn: &dyn Fn(&mut Draft) -> bool) -> Result<usize, Fault> {
     let pieces = crate::goods::pieces_of(data, me, id)?;
     let s = eravon_vault::store::open_write(data, writer, now)?;
     let owners = eravon_vault::store::archive_of(data, me)?;
@@ -71,8 +94,7 @@ pub fn set_auto_open(data: &str, writer: &str, me: &str, now: u64, id: &str, on:
             }
             let b = s.part(&owner, Box_::Products, &p.id, name)?;
             let mut d = Draft::open(&b, chain).ok_or_else(|| Fault::Form(p.id.clone()))?;
-            if d.auto_open != on {
-                d.auto_open = on;
+            if turn(&mut d) {
                 parts.push((name.to_string(), d.seal()));
             }
         }
@@ -97,19 +119,19 @@ mod tests {
     fn a_product_takes_its_own_cells_and_the_home_ones_where_it_has_none() {
         let home = home_of(false, true, 7_200);
         let mut d = Draft::default();
-        assert_eq!(of(Some(&d), &home), Opening { auto_open: false, buyer_may_open: true, open_window: 7_200 }, "victim: a seller whose old goods have no cells of their own");
+        assert_eq!(of(Some(&d), &home), Opening { auto_open: false, auto_relist: true, buyer_may_open: true, open_window: 7_200 }, "victim: a seller whose old goods have no cells of their own");
         assert_eq!(of(None, &home), of(Some(&d), &home), "an order no product matches takes the home cells");
         d.auto_open = Some(true);
         d.buyer_may_open = Some(false);
         d.open_window = Some(3_600);
-        assert_eq!(of(Some(&d), &home), Opening { auto_open: true, buyer_may_open: false, open_window: 3_600 }, "victim: a seller who set one product apart from the rest");
+        assert_eq!(of(Some(&d), &home), Opening { auto_open: true, auto_relist: true, buyer_may_open: false, open_window: 3_600 }, "victim: a seller who set one product apart from the rest");
         let f = factory();
-        assert_eq!(of(None, &f), Opening { auto_open: eravon_payways::ways::AUTO_OPEN_DEFAULT, buyer_may_open: eravon_payways::ways::BUYER_MAY_OPEN_DEFAULT, open_window: eravon_payways::ways::OPEN_WINDOW_DEFAULT }, "no home cells: the factory ones");
+        assert_eq!(of(None, &f), Opening { auto_open: eravon_payways::ways::AUTO_OPEN_DEFAULT, auto_relist: eravon_payways::ways::AUTO_RELIST_DEFAULT, buyer_may_open: eravon_payways::ways::BUYER_MAY_OPEN_DEFAULT, open_window: eravon_payways::ways::OPEN_WINDOW_DEFAULT }, "no home cells: the factory ones");
     }
 
     #[test]
     fn a_later_stage_of_a_series_bars_the_buyer_and_takes_the_longer_window() {
-        let own = Opening { auto_open: true, buyer_may_open: true, open_window: 3_600 };
+        let own = Opening { auto_open: true, auto_relist: true, buyer_may_open: true, open_window: 3_600 };
         assert_eq!(staged(own, None), (3_600, true), "a product on its own keeps its cells");
         assert_eq!(staged(own, Some(7_200)), (7_200, false), "victim: a buyer let to open a later stage whose window the earlier one has not closed");
         assert_eq!(staged(Opening { open_window: 86_400, ..own }, Some(7_200)), (86_400, false), "the longer of the two");

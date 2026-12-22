@@ -29,7 +29,7 @@ fn drive_and_page_frames_take_one_scene() {
     let reg = format!("0x{}", "5a".repeat(20));
     let out = Command::new(env!("CARGO_BIN_EXE_eravon-app"))
         .args(["page-frames", "--data", &data.display().to_string(), "--script", &script.display().to_string(), "--page", "here", "--now", "1758412800", "--registry", &reg, "--home", &home.display().to_string()])
-        .env("HOME", &home)
+        .env(eravon_os::HOME_VAR, &home)
         .output()
         .expect("the binary runs");
     assert_ne!(out.status.code(), Some(2), "a registry is no misuse of page-frames: {}", String::from_utf8_lossy(&out.stderr));

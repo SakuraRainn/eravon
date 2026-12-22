@@ -20,6 +20,7 @@ fn main() -> ExitCode {
         return misuse(&Misuse::not_text());
     };
     eravon_literals::misuse::keep_arguments(&args);
+    eravon_chain::ask::asks_out();
     eravon_literals::trace::entry("erx", eravon_scan::mark::FEATURE, args.first().map(String::as_str).unwrap_or(""));
     match eravon_chain::task::entry(|| {
         eravon_scan::bare::keep_reads_in(eravon_scan::bare::machine_if_there());
@@ -120,13 +121,13 @@ fn chain_of(f: &Flags) -> u64 {
 fn table(f: &Flags) -> Result<Result<Table, a2::fault::Fault>, Misuse> {
     if let Some(path) = f.one("--table") {
         let bytes = std::fs::read(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
-        return Ok(Table::open(chain_of(f), &bytes));
+        return Ok(Table::open(chain_of(f), &bytes).map(|t| t.and_indexes(eravon_chain::table::Indexes::written(chain_of(f), &f.many("--log-index")))));
     }
     let inline = f.many("--endpoint");
     if inline.is_empty() {
         return Err(Misuse::args(eravon_literals::misuse::NEED_ENDPOINTS));
     }
-    Ok(Table::new(chain_of(f), inline.iter().map(|x| (*x).to_string()).collect()))
+    Ok(Table::new(chain_of(f), inline.iter().map(|x| (*x).to_string()).collect()).map(|t| t.and_indexes(eravon_chain::table::Indexes::written(chain_of(f), &f.many("--log-index")))))
 }
 
 fn wire(f: &Flags) -> a2::fault::R<Auto> {
@@ -152,12 +153,12 @@ mod register {
     const C_LAW: &str = "eravon.terms/1 · 订单派生闭集(E_ORDER_*)";
     const C_K1: &str = "galeed/1 · 证据包与审计(§9.6 reason · §8.7 label)";
     pub const ALL: &[Verb] = &[
-        Verb::new("opened", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--logic", T_STR), Arg::need("--key", T_STR), Arg::need("--side", T_STR), Arg::opt("--from", T_INT), Arg::opt("--to", T_INT)], &["E_A3_FORM"], &[C_CHAIN]),
-        Verb::new("rebuild", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--logic", T_STR), Arg::need("--tx", T_STR), Arg::need("--case-id", T_STR), Arg::opt("--judge", T_ARR), Arg::opt("--guild", T_ARR), Arg::opt("--seq", T_INT)], &["E_A3_FORM", "E_A3_REBUILD"], &[C_CHAIN, C_A1, C_LAW]),
-        Verb::new("history", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--logic", T_STR), Arg::need("--instance", T_STR), Arg::opt("--from", T_INT), Arg::opt("--to", T_INT)], &["E_A3_FORM"], &[C_CHAIN, C_A1]),
-        Verb::new("ledger", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--root", T_STR), Arg::need("--basis-file", T_PATH)], &["E_A3_FORM"], &[C_CHAIN, C_K1]),
-        Verb::new("board-key", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--key", T_STR), Arg::opt("--from", T_INT)], &["E_A3_FORM"], &[C_CHAIN]),
-        Verb::new("board-tx", &[Arg::need("--endpoint", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--tx", T_STR), Arg::need("--hash", T_STR)], &["E_A3_FORM"], &[C_CHAIN]),
+        Verb::new("opened", &[Arg::need("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--logic", T_STR), Arg::need("--key", T_STR), Arg::need("--side", T_STR), Arg::opt("--from", T_INT), Arg::opt("--to", T_INT)], &["E_A3_FORM"], &[C_CHAIN]),
+        Verb::new("rebuild", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--logic", T_STR), Arg::need("--tx", T_STR), Arg::need("--case-id", T_STR), Arg::opt("--judge", T_ARR), Arg::opt("--guild", T_ARR), Arg::opt("--seq", T_INT)], &["E_A3_FORM", "E_A3_REBUILD"], &[C_CHAIN, C_A1, C_LAW]),
+        Verb::new("history", &[Arg::need("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::opt("--logic", T_STR), Arg::need("--instance", T_STR), Arg::opt("--from", T_INT), Arg::opt("--to", T_INT)], &["E_A3_FORM"], &[C_CHAIN, C_A1]),
+        Verb::new("ledger", &[Arg::need("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--root", T_STR), Arg::need("--basis-file", T_PATH)], &["E_A3_FORM"], &[C_CHAIN, C_K1]),
+        Verb::new("board-key", &[Arg::need("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--key", T_STR), Arg::opt("--from", T_INT)], &["E_A3_FORM"], &[C_CHAIN]),
+        Verb::new("board-tx", &[Arg::need("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--tx", T_STR), Arg::need("--hash", T_STR)], &["E_A3_FORM"], &[C_CHAIN]),
         Verb::plain("schema", &[]),
     ];
 }
@@ -283,7 +284,7 @@ fn history(f: &Flags) -> Result<Out, Misuse> {
         let t = t?;
         let w = wire(f)?;
         a2::read::chain_guard(&w, &t, chain)?;
-        let rows = scan::history(&w, &t, chain, &logic, &instance, from, to)?;
+        let rows = scan::history(&w, &t, chain, &logic, &instance, eravon_chain::read::Deployed::Look, from, to)?;
         Ok(ok(vec![
             ("count", Out::N(rows.len() as u64)),
             (

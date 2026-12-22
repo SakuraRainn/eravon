@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 351] = [
+pub const NAMES: [&str; 381] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -68,6 +68,7 @@ pub const NAMES: [&str; 351] = [
     "E_CHAIN_UNREAD",
     "E_CHAIN_ECHO",
     "E_CHAIN_OVER_ASKS",
+    "E_CHAIN_LOG_INDEX",
     "E_V_IO",
     "E_V_MISSING",
     "E_V_EXISTS",
@@ -118,6 +119,8 @@ pub const NAMES: [&str; 351] = [
     "E_P6_PAST_LACKS",
     "E_POOL_GAS",
     "E_GOODS_KEY_HANDED_ON",
+    "E_GOODS_FEES_MOVED",
+    "E_GOODS_FEES_UNSEEN",
     "E_WATCH_SERIES",
     "E_WATCH_ARCHIVE",
     "E_P3_SERIES_PREV",
@@ -213,6 +216,7 @@ pub const NAMES: [&str; 351] = [
     "E_MSG_KEY",
     "E_MSG_TOO_LONG",
     "E_MSG_TOO_LARGE",
+    "E_MSG_FILES_TOO_LARGE",
     "E_MSG_FILES_MEDIA",
     "E_MSG_FILES_REFUSED",
     "E_MSG_FILES_DOWN",
@@ -305,6 +309,7 @@ pub const NAMES: [&str; 351] = [
     "E_ACT_JUDGE_LINEAGE",
     "E_ACT_LEDGER_UNDECIDED",
     "E_ACT_AMANAH_DISCARDED",
+    "E_ACT_GUILD_TRACK",
     "E_ACT_JUDGE_NONE",
     "E_ACT_JUDGE_MISMATCH",
     "E_ACT_NO_QUOTE",
@@ -352,6 +357,31 @@ pub const NAMES: [&str; 351] = [
     "E_FLOW_FIND_PENDING",
     "E_TX_NOT_LANDED",
     "E_TX_NO_CALL",
+    "E_BUNDLE_SHAPE",
+    "E_P3_EXPIRED",
+    "E_RELIST_GAS",
+    "E_RELIST_FEES_UNSEEN",
+    "E_RELIST_PREV_STAGE",
+    "E_RELIST_NONE",
+    "E_BUNDLE_IMPORTED",
+    "E_GOODS_NEXT_UNSEEN",
+    "E_FOLLOW_UNREAD",
+    "E_BUNDLE_MEMBER",
+    "E_BUNDLE_FILE",
+    "E_BUNDLE_IMAGE",
+    "E_BUNDLE_REFS",
+    "E_BUNDLE_DRAFT",
+    "E_BUNDLE_NO_CHAIN",
+    "E_BUNDLE_CR",
+    "E_BUNDLE_TOO_LARGE",
+    "E_BUNDLE_CANDS_FULL",
+    "E_BUNDLE_CANDS_UNREAD",
+    "E_BUNDLE_PREV_STAGE",
+    "E_RECEIPTS_FORM",
+    "E_PAY_COUNT_STAGED",
+    "E_PAY_COUNT_SHORT",
+    "E_PAY_COUNT_WAIT",
+    "E_COUNT_FORM",
 ];
 
 const TOKENS: [(&str, &str); 2] = [("eravon-terms", include_str!("../../../eravon-terms/src/token.rs")), ("eravon-link", include_str!("../../../eravon-link/src/token.rs"))];
@@ -566,7 +596,7 @@ mod tests {
             while let Some(i) = rest.find(pat) {
                 let tail = &rest[i + pat.find('E').unwrap_or(0)..];
                 let name: String = tail.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
-                if !given.contains(&name) {
+                if !name.ends_with('_') && !given.contains(&name) {
                     given.push(name);
                 }
                 rest = &rest[i + pat.len()..];

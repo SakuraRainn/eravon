@@ -11,3 +11,4 @@ GALEED_DESK_TRACE_CAP_BYTES = "8388608"
 # `env!`; its value is the snapshot's own `.cargo/config.toml`.
 ZIKARON_TRACE_CAP_BYTES = "8388608"
 ERAVON_DATA = { value = "", force = true }
+ERAVON_LOOPBACK_ONLY = "1"

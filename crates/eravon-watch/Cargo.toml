@@ -20,4 +20,5 @@ eravon-roster = { path = "../eravon-roster" }
 eravon-cands = { path = "../eravon-cands" }
 eravon-goods = { path = "../eravon-goods" }
 
-[features]
+[dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }

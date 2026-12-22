@@ -18,25 +18,28 @@ pub fn check(w: &Wire<'_>, o: &Order) -> Result<Passed, Refused> {
 }
 
 pub fn check_seated(w: &Wire<'_>, o: &Order) -> (Vec<u64>, Result<Passed, Refused>) {
+    judged(w, o).unwrap_or_else(|(name, why)| (Vec::new(), Err(read_refused(&name, why))))
+}
+
+pub fn judged(w: &Wire<'_>, o: &Order) -> Result<(Vec<u64>, Result<Passed, Refused>), crate::Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let ready = (|| -> Result<(eravon_roster::adapter::Logs, u64, u64), Refused> {
-        let regs = registries_of(w.registries)?;
-        eravon_standard::chain::ahead_act(w.t, w.table, o, w.logic);
-        let (head, _) = eravon_chain::read::height(w.t, w.table).map_err(|e| read_refused(e.name(), e.detail()))?;
-        let now = eravon_scan::scan::block_stamp(w.t, w.table, head).map_err(|e| read_refused(&e.name(), e.detail()))?;
-        let zero = |a: &str| a.trim_start_matches("0x").bytes().all(|b| b == b'0');
-        let asked: Vec<String> = [o.offer.judge.clone(), o.offer.guild.clone()].into_iter().filter(|a| !zero(a)).collect();
-        let logs = eravon_cands::registry::logs_over(w.t, w.table, &regs, &asked).map_err(|a| read_refused(a.name(), a.detail()))?;
-        Ok((logs, head, now))
-    })();
-    let (logs, head, now) = match ready {
-        Ok(x) => x,
-        Err(r) => return (Vec::new(), Err(r)),
-    };
+    let regs = registries_of(w.registries).map_err(|r| (r.name, r.why))?;
+    eravon_standard::chain::ahead_act(w.t, w.table, o, w.logic);
+    let (head, _) = eravon_chain::read::height(w.t, w.table).map_err(|e| (e.name().to_string(), e.detail()))?;
+    let now = eravon_scan::scan::block_stamp(w.t, w.table, head).map_err(|e| (e.name(), e.detail()))?;
+    let zero = |a: &str| a.trim_start_matches("0x").bytes().all(|b| b == b'0');
+    let asked: Vec<String> = [o.offer.judge.clone(), o.offer.guild.clone()].into_iter().filter(|a| !zero(a)).collect();
+    let logs = eravon_cands::registry::logs_over(w.t, w.table, &regs, &asked).map_err(|a| (a.name().to_string(), a.detail()))?;
     let ev = eravon_scan::evidence::OnChain { t: w.t, table: w.table };
     let book = eravon_cands::book::ChainBook { t: w.t, table: w.table, logic: w.logic };
-    act::check_seated(&Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now }, o, w.logic)
+    Ok(act::check_seated(&Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now }, o, w.logic))
 }
+
+pub fn unread(name: &str) -> bool {
+    name.starts_with(CHAIN_FAULT) && name != eravon_chain::fault::Fault::Execution(String::new()).name()
+}
+
+const CHAIN_FAULT: &str = "E_CHAIN_";
 
 pub fn priced(w: &Wire<'_>, o: &Order) -> Result<eravon_standard::precheck::Priced, Refused> {
     crate::mark::mark(crate::mark::FEATURE);
@@ -75,7 +78,7 @@ pub fn why_of(r: &Refused) -> crate::Why {
 
 pub fn quote(w: &Wire<'_>, c: &eravon_cands::act::Candidate, quote_hash: &str) -> Result<eravon_terms::quote::Quote, crate::Why> {
     let bytes = quote_bytes(w, c, quote_hash)?;
-    eravon_terms::quote::decode(&bytes).map_err(|f| ("E_ACT_QUOTE".to_string(), format!("报价读不成:{:?}", f.token)))
+    eravon_terms::quote::decode(&bytes).map_err(|f| (E_QUOTE.to_string(), format!("报价读不成:{:?}", f.token)))
 }
 
 pub fn quote_bytes(w: &Wire<'_>, c: &eravon_cands::act::Candidate, quote_hash: &str) -> Result<Vec<u8>, crate::Why> {
@@ -90,7 +93,9 @@ pub fn quote_bytes(w: &Wire<'_>, c: &eravon_cands::act::Candidate, quote_hash: &
     let a = act::Act { t: w.t, table: w.table, logs: &logs, book: &book, ev: &ev, chain_id: w.chain_id, head, now };
     let (bytes, _) = act::seat(&a, c).map_err(|r| why_of(&r))?;
     if !eravon_standard::order::hex_of(&eravon_terms::derive::keccak(&bytes)).eq_ignore_ascii_case(quote_hash) {
-        return Err(("E_ACT_QUOTE".to_string(), "候选现读出的报价与文书的 quoteHash 不合:报价已变更".to_string()));
+        return Err((E_QUOTE.to_string(), "候选现读出的报价与文书的 quoteHash 不合:报价已变更".to_string()));
     }
     Ok(bytes)
 }
+
+pub const E_QUOTE: &str = "E_ACT_QUOTE";

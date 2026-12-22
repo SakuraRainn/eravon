@@ -119,6 +119,7 @@ pub enum Action {
     AddLogIndex { chain: String, url: String },
     RemoveLogIndex { chain: String, url: String },
     House(crate::house::act::Act),
+    SetUpdateSmall { on: bool },
 }
 
 }
@@ -224,6 +225,7 @@ impl Action {
             | Action::SetCliDesktop { .. }
             | Action::SetUpdateCheck { .. }
             | Action::SetUpdateFetch { .. }
+            | Action::SetUpdateSmall { .. }
             | Action::SetCliAlone { .. }
             | Action::CliAloneOff
             | Action::CliPassAdd { .. }
@@ -320,7 +322,7 @@ impl Action {
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H5,
             Action::SetCliAnchor { .. } => Feature::S4,
             Action::SetAppearance { .. } => Feature::H0,
-            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::CheckPhoneUpdate { .. } | Action::PhoneUpdate { .. } => Feature::H1,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::SetUpdateSmall { .. } | Action::CheckPhoneUpdate { .. } | Action::PhoneUpdate { .. } => Feature::H1,
             Action::House(_) => Feature::H1,
         }
     }
@@ -599,9 +601,9 @@ fn update_check(shell: &mut Shell) -> Applied {
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.fresh_stop());
+    let (src, here, takes_small, stop) = (crate::update::source(), crate::update::here(), shell.machine.takes_small(), shell.update.fresh_stop());
     match shell.tasks.spawn(Kind::UpdateCheck, move || {
-        let got = crate::update::check(&src, here, &stop, &crate::update::name_here);
+        let got = crate::update::check(&src, here, takes_small, &stop, &crate::update::name_here);
         let at = crate::when::wall_secs();
         crate::update::note_checked(&dir, at);
         Ok(Done::Updated(Box::new(crate::update::Landed::Checked { at, got })))
@@ -645,16 +647,19 @@ fn update_fetch(shell: &mut Shell) -> Applied {
 }
 
 fn update_open(shell: &mut Shell) -> Applied {
-    let crate::update::Phase::Ready(r) = shell.update.phase.clone() else { return Applied::Update(crate::update::Did::Nothing) };
-    let did = crate::update::open_checked(&r, &crate::update::opener());
+    let (path, did) = match shell.update.phase.clone() {
+        crate::update::Phase::Ready(r) => (r.path.clone(), crate::update::open_checked(&r, &crate::update::opener())),
+        crate::update::Phase::Summed(r) => (r.path.clone(), crate::update::open_summed(&r, &crate::update::opener())),
+        _ => return Applied::Update(crate::update::Did::Nothing),
+    };
     match &did {
         crate::update::Did::Unmatched(_) => {
-            if let Some(dir) = r.path.parent() {
+            if let Some(dir) = path.parent() {
                 crate::update::clear(dir);
             }
             shell.update.phase = crate::update::Phase::Unknown;
         }
-        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(r.path.display().to_string())),
+        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(path.display().to_string())),
         _ => {}
     }
     Applied::Update(did)
@@ -902,7 +907,12 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         },
         Action::MigrateHome { to } => migrate_begin(shell, &to),
         Action::TakeWriter => match take_writer(shell) {
-            Ok((root, mode)) => Applied::Homed { root, mode },
+            Ok((root, mode)) => {
+                if crate::house::post::listen::relistens_on(&Action::TakeWriter) && mode.writable() {
+                    shell.post_relisten();
+                }
+                Applied::Homed { root, mode }
+            }
             Err(f) => shell.trouble(f),
         },
         Action::SetEndpoints { specs } => match set_endpoints(shell, &specs) {
@@ -991,8 +1001,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             if shell.tasks.in_flight(Kind::UpdateFetch) {
                 Applied::Refused(Kind::UpdateCheck)
             } else if crate::update_phone::wanted(shell, auto) {
-                let (src, stop) = (crate::update::source(), shell.update.fresh_stop());
-                let got = shell.tasks.spawn(Kind::UpdateCheck, move || Ok(Done::PhoneUpdate(crate::update_phone::check(&src, code, &stop), crate::when::wall_secs())));
+                let (src, takes_small, stop) = (crate::update::source(), shell.machine.takes_small(), shell.update.fresh_stop());
+                let got = shell.tasks.spawn(Kind::UpdateCheck, move || Ok(Done::PhoneUpdate(crate::update_phone::check(&src, code, takes_small, &stop), crate::when::wall_secs())));
                 crate::update_phone::began(shell, got, auto)
             } else {
                 Applied::Update(crate::update::Did::Nothing)
@@ -1020,6 +1030,22 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             }
             Err(f) => shell.trouble(f),
         },
+        Action::SetUpdateSmall { on } => {
+            let was = shell.machine.takes_small();
+            match crate::machine::update(|m| m.update_small = Some(on)) {
+                Ok(m) => {
+                    shell.machine = m;
+                    if was != on {
+                        let checking = shell.tasks.in_flight(Kind::UpdateCheck);
+                        shell.update.relined(on, checking);
+                        shell.sweep_update();
+                        crate::update_phone::relined(shell, on);
+                    }
+                    Applied::Update(crate::update::Did::SmallSet(on))
+                }
+                Err(f) => shell.trouble(f),
+            }
+        }
         Action::SetCliAlone { lasts, .. } => match cli_alone_on(shell, lasts) {
             Ok(expires) => Applied::CliAloneSet(Some(expires)),
             Err(f) => shell.trouble(f),

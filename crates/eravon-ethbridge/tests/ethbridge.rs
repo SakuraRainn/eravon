@@ -392,8 +392,8 @@ impl eravon_ethbridge::withdraw::Proves for Portal {
     fn l2_header(&self, _n: u64) -> Result<(Vec<(String, String)>, [u8; 32]), Said> {
         Err(("E_CHAIN_UNREAD".into(), "no header".into()))
     }
-    fn l2_proof(&self, _addr: &str, _slot: &[u8; 32], _n: u64) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Said> {
-        Err(("E_CHAIN_UNREAD".into(), "no proof".into()))
+    fn l2_proof(&self, node: usize, _addr: &str, _slot: &[u8; 32], _n: u64) -> Option<(String, Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Said>)> {
+        (node == 0).then(|| ("portal".to_string(), Err(("E_CHAIN_UNREAD".into(), "no proof".into()))))
     }
     fn l1_cost(&self, gas: u64) -> Result<u128, Said> {
         Ok(2 * u128::from(gas))
@@ -425,7 +425,7 @@ fn a_withdrawal_is_judged_from_its_start_to_claimable_and_taken_back_when_its_st
         fn l1_now(&self) -> Result<u64, Said> { self.0.l1_now() }
         fn l2_head(&self) -> Result<u64, Said> { self.0.l2_head() }
         fn l2_header(&self, n: u64) -> Result<(Vec<(String, String)>, [u8; 32]), Said> { self.0.l2_header(n) }
-        fn l2_proof(&self, a: &str, s: &[u8; 32], n: u64) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Said> { self.0.l2_proof(a, s, n) }
+        fn l2_proof(&self, i: usize, a: &str, s: &[u8; 32], n: u64) -> Option<(String, Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Said>)> { self.0.l2_proof(i, a, s, n) }
         fn l1_cost(&self, g: u64) -> Result<u128, Said> { self.0.l1_cost(g) }
         fn l1_balance(&self, _who: &str) -> Result<u128, Said> { Ok(1_999_999) }
         fn l1_code(&self, who: &str) -> Result<bool, Said> { self.0.l1_code(who) }

@@ -21,6 +21,8 @@ eravon-chain = { path = "../eravon-chain" }
 eravon-scan = { path = "../eravon-scan" }
 eravon-qr = { path = "../eravon-qr" }
 png = "0.18"
+miniz_oxide = "0.8"
+crc32fast = "1"
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }

@@ -35,3 +35,6 @@ testing = []
 [[bin]]
 name = "ers"
 path = "src/bin/ers.rs"
+
+[dev-dependencies]
+eravon-vault = { path = ".", features = ["testing"] }

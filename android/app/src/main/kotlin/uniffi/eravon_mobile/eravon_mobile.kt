@@ -781,9 +781,13 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_eravon_mobile_checksum_func_chain_cells(
     ): Int
+    external fun uniffi_eravon_mobile_checksum_func_chain_typed(
+    ): Int
     external fun uniffi_eravon_mobile_checksum_func_day_range(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_is_pay_link(
+    ): Int
+    external fun uniffi_eravon_mobile_checksum_func_order_link_tab(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_pages(
     ): Int
@@ -975,10 +979,14 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_chain_cells(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_chain_typed(`cells`: RustBuffer.ByValue,`at`: Int,`value`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_day_range(`lang`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_is_pay_link(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_eravon_mobile_fn_func_order_link_tab(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_pages(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_pin_trouble(`pin`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1133,10 +1141,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_eravon_mobile_checksum_func_chain_cells() and 0xFFFF) != 33966) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_eravon_mobile_checksum_func_chain_typed() and 0xFFFF) != 42340) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_eravon_mobile_checksum_func_day_range() and 0xFFFF) != 48225) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_is_pay_link() and 0xFFFF) != 49952) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_order_link_tab() and 0xFFFF) != 36388) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_pages() and 0xFFFF) != 42103) {
@@ -2784,6 +2798,8 @@ data class ChainCells (
     , 
     var `nodes`: kotlin.UInt
     , 
+    var `indexes`: kotlin.UInt
+    , 
     var `token`: kotlin.UInt
     
 ){
@@ -2807,6 +2823,7 @@ public object FfiConverterTypeChainCells: FfiConverterRustBuffer<ChainCells> {
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -2816,6 +2833,7 @@ public object FfiConverterTypeChainCells: FfiConverterRustBuffer<ChainCells> {
             FfiConverterUInt.allocationSize(value.`chain`) +
             FfiConverterUInt.allocationSize(value.`from`) +
             FfiConverterUInt.allocationSize(value.`nodes`) +
+            FfiConverterUInt.allocationSize(value.`indexes`) +
             FfiConverterUInt.allocationSize(value.`token`)
     )
 
@@ -2825,6 +2843,7 @@ public object FfiConverterTypeChainCells: FfiConverterRustBuffer<ChainCells> {
             FfiConverterUInt.write(value.`chain`, buf)
             FfiConverterUInt.write(value.`from`, buf)
             FfiConverterUInt.write(value.`nodes`, buf)
+            FfiConverterUInt.write(value.`indexes`, buf)
             FfiConverterUInt.write(value.`token`, buf)
     }
 }
@@ -3254,6 +3273,19 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
     )
     }
     
+ fun `chainTyped`(`cells`: List<kotlin.String>, `at`: kotlin.UInt, `value`: kotlin.String): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_chain_typed(
+    
+        
+        FfiConverterSequenceString.lower(`cells`),
+        FfiConverterUInt.lower(`at`),
+        FfiConverterString.lower(`value`),_status)
+}
+    )
+    }
+    
 
     @Throws(MobileException::class) fun `dayRange`(`lang`: kotlin.String, `from`: kotlin.String, `to`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
@@ -3272,6 +3304,17 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_eravon_mobile_fn_func_is_pay_link(
+    
+        
+        FfiConverterString.lower(`text`),_status)
+}
+    )
+    }
+    
+ fun `orderLinkTab`(`text`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_order_link_tab(
     
         
         FfiConverterString.lower(`text`),_status)

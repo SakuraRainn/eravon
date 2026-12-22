@@ -2,6 +2,91 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.6
+
+### Reading mainnet
+
+- **Mainnet is read from the block this product's contracts were deployed in**: orders, the board and the registers are read on Ethereum mainnet from the block the succession book landed in, as on the other chains. Before, the reads started at block 0, the log index refused them, and the factory nodes could not read the whole range in pieces, so orders did not load.
+- **Log index**: `erc`, `erk`, `erx`, `erq` and `terms-export` take `--log-index` and ask it for logs first; the verbs the desktop runs itself (settings, chain, wallet, message and address book) refuse `--log-index` by name (add one to the settings with `settings-log-index-add`). A log the log index gives counts on a public node only where that node's receipt of its transaction holds it, and a log checked on a node is not checked there again; for a read with a contract address, a node whose receipt does not hold it reads that range itself, and the reading's `left` names the transaction. A read by event alone (no contract address: the order list, the board, successor records) asks only the log index on a chain that has one: when it fails, gives a log a node does not hold, or is behind the range read, the public nodes are not asked; the read fails with `E_CHAIN_LOG_INDEX`, naming the log index node and what it said, and the window and the command line say to try again later or add another log index node. A chain with no log index node asks the public nodes as before. In the per-question file `lane` says the way the question went: `index` for logs asked of a log index node, `node` for a public node (the receipts checking those logs included), and a batch line read ahead gives each question's block range.
+
+### Products update themselves
+
+- **Relisted when a judge changes the covenant**: on the seller seat's timed refresh (with or without the Products page open), while products are on sale, the client checks whether the chosen judges and guilds changed their covenant or quote, whether payment links are about to expire, and whether the payout or deposit address changed; any of these re-signs the product. Notifications show one line per reason, such as "Judge A updated the covenant · 2 products to update", and open the Update products page.
+- **Update products page**: lists the products on sale each reason touches and their state; where fees changed, the previous and new fees are side by side. "Update and publish N" first adds up the gas per chain (for N products on one chain, 2N+1 transactions: posting, taking the old version down, and one successor record) and sends nothing when it is short; cancelling on the confirmation sends nothing; when one product fails, the others stay done and you can continue. Company products still go through a proposal.
+- **Automatic**: next to "Open on payment" on the product edit page there is a switch, "Re-sign and relist automatically", one per product and on by default (the seat's default is set with `seller-payways-set --auto-relist`). With it on and the fees unchanged, the timed refresh posts the new version, leaves a successor record and takes the old version down, and the notification reads "N updated automatically". This spends gas; turn the switch off to stop it. A product whose fees changed is never updated by itself: review the new fees on the page first.
+- **Old links lead to the latest version**: each republish with the product unchanged leaves a successor record for the previous version on the board. When a buyer opens an old link whose version is taken down, expired, or whose judge changed the covenant, the client finds the seller's latest version and shows it, with "Old link · Updated by the seller N times with the product unchanged; this is the latest version" at the top. Only successor records the seller's key posted count, and a version whose price, windows, refund ladder or descriptions differ is not followed. A link that can still be paid reads nothing more.
+- **Old versions are taken down with the update**: after the new version is posted and the successor record is sent, the old version is taken down; while an order paid into the old version is not yet opened, that version stays up this round.
+- **Changing the payout or deposit address**: once saved, when products on sale need re-signing and some are not set to update automatically, a dialog asks whether to "Update and publish"; pressing it first waits for that sweep to finish (the page says **Reading products**), then lists the products to update and checks gas; the automatic ones update by themselves.
+- **Expiry on the pay page**: the pay page checks on opening whether the version has expired and says so on the page.
+- **Command line**: new verbs `seller-product-updates` (products waiting for an update as the last check found them, the lines by reason, gas per chain, the fees digest and when that check ran, `sweptAt`) and `seller-product-refresh` (it checks the products on sale first; without `--send true` it then only previews; changed fees need the `--fees-seen` digest the read gave); `seller-product-save` takes `--auto-open` and `--auto-relist`; `seller-payout-set` and `seller-payways-set --fund` answer which products they touch; `buyer-open` and `buyer-order-sign` answer `followed` when they follow to a newer version and `followUnsought` when no newer version was looked for; `seller-watch --scan true --send true` also runs the automatic updates.
+- **The only candidate is picked for you**: when, after the checks, only one judge or guild can be chosen on the pay page, it is picked; you still press pay. `buyer-link-pay` without `--candidate` does the same.
+- **Old links end with a key rotation**: an old link follows the latest version under the same seller key only; after a key rotation every product link sent out before it no longer works: publish again and share the new links.
+
+### Product bundles
+
+- **Import a product bundle**: the Products page's main key is now **Import product bundle** (with **New product** beside it), and a bundle can be dropped on the page. A preview comes first: the site it came from, its fingerprint, each product's price, deadlines, ladder, images and description, each judge's fees and the deposit on each chain, and the judges added to the candidate table only by this import (marked "Added by a bundle"). Anything missing (payout address, deposit, node, settlement token, a fee or a judge that cannot be read) is listed with where to fix it. The preview changes neither the candidate table nor the products; **Keep as drafts** saves drafts, and **Publish to N chains** signs and lists each product on each chain, installments in order, an installment whose previous one did not publish left out. A bundle partly published shows "Published k/n" and **Publish the rest**. Importing the same bundle again asks first: open the imported products, or import another copy.
+- **Where a judge came from**: a judge added from a product bundle shows on the candidate table which site it came from, with the fingerprint on hover; `seller-candidate-list` answers the same as `from`.
+- **Only the fees on screen are signed**: publishing signs the fees the page showed; if a judge changed the quote after the page opened, nothing is signed, the page says the fees changed and shows the old fee, and **Publish with the new fees** signs the new ones.
+- **Command line**: new verb `seller-product-import` (`--dry-run true` previews only); `seller-product-publish --bundle <fingerprint>` publishes a whole bundle.
+
+### Buying several at once
+
+- **Quantity**: the pay page adds **Quantity** (1 to 10), and an app's call can carry a quantity. Above 1, that many separate orders are placed one after another, each signed, paid, opened or left for the seller to open, and confirmed on its own; the confirmation card shows the quantity, the amount per order and the total. Before paying, the balance and fees are checked for the whole quantity; if short, no order is signed and the page says how much is missing and how many the balance covers. **Stop** while paying ends after the current order; orders already placed stay, and **Place N more** continues. A series, company mode and an offer whose opening deadline is pinned take 1 order at a time.
+- **Back to the app**: it returns once, after all are paid, with the quantity and every order's address; orders left for the seller to open share one batch receipt. When the receipts are too long for the system to open the return address in full, it does not return and offers **Copy all receipts**. A seller pastes the batch receipt once, on the Orders page or with `seller-receipt-paste`, and each order is recorded.
+- **Command line**: new verb `buyer-link-pay` with `--count`; without `--send true` it answers the total and whether the balance covers it.
+
+### Orders
+
+- **Return to source page**: an order paid through another app's call gets **Return to the source page** in its details, opening the original return address (checked again before opening).
+
+### Case messages
+
+- **Sending at once**: pressing send signs the message and keeps it on this machine at once, showing "Sending message", then delivers it to every recipient in parallel, a tick as each one gets it; after closing the window, restarting or locking, the next open or unlock finishes it. Before it goes out it checks that you are still the seat's current key, and if not it is not sent and says "No longer the current key · Not sent". **Resend** seals anew with each member's current key, so one who set up later or changed keys gets it.
+- **Receiving at once**: while unlocked the app keeps a live connection to each relay and shows a new message as it arrives, with no timed polling; a dropped connection reconnects and catches up, and each relay's state shows in Settings › Messages and notifications. A chain read that fails no longer holds messages up: a letter that arrives while the chain cannot be read waits and is judged again once it can.
+- **When the judge cannot be reached**: when sealing for the judge fails, it says whether the judge's document cannot be found, the judge's ledger cannot be read right now, the ledger has a gap or a fork, the judge's receiving key cannot be used, or the judge has none; the command line also gives the refusal underneath. When the judge changes, what the new judge has not received goes to the new judge, and what the old judge received is sent too; originals that moved are asked to be chosen again.
+- **Deliverables**: the deliverable card on the judge line says "Waiting · Sent to the judge once a dispute opens"; an order that ends with no dispute says "Not delivered · The order has ended", and the originals kept here for it are cleared.
+- **Motion**: your own message springs from the lower right, others' slide in from the left; the delivery tick pops, evidence cards and the new-message line fade in, the unread count bumps, and **Back to bottom** scrolls smoothly. With reduced motion set in the system, only fades remain.
+- **Files too large**: a file over 16 MiB is refused before it is read, naming the limit; a file server refusing a file for its size is named on its own, with a suggestion to choose another file server.
+- **Receiving again after taking over**: after taking over writing from another machine, the app reconnects to the relays at once, so messages sent before the takeover arrive as usual.
+- **Closing and reopening receiving**: only the seat's current key closes or reopens an order's receiving; a key no longer current is told so and the switch stays as it was. When the switch changes but no other member got the notice, it says **No relay took the message**.
+- **A resend that reaches no one is refused**: `message-resend` on the command line and MCP answers `E_MSG_UNSENT` when no member it went to (or the one named by `--to`) got it, judged as a send is.
+
+### Back to mainnet
+
+- **From Base to Ethereum**: ETH on Base and the USDT minted by Base's official bridge can be withdrawn to Ethereum over the official bridge (start, prove, claim; proving and claiming are sent on Ethereum), and Ethereum's USDT can be deposited to Base over the same bridge. When a withdrawal can be claimed is the later of its game's own resolution and the portal's proof wait, and the sheet and reminders say so. Withdrawing with another chain's token address on a chain is refused by name, nothing sent.
+- **A proof from the next node**: when withdrawing to mainnet, a proof from the first node that does not match its block is passed over for the next node; it stops only when none matches, saying what each node answered.
+
+### Evidence and orders
+
+- **Evidence from the command line**: `message-evidence` without `--send true` only quotes (the manifest, each file's hash, the fee and the transaction it would send) and writes and sends nothing; with it, it commits, keeps the originals in the data folder and records the delivery to the judge; the same messages again send nothing.
+- **Refused means refused**: sending, writing candidates, exporting, paying, company opening, importing an order file, fund moves, moving a former key's coins and transfers done through the drive door, the command line or MCP answer refused when refused before sending, never done.
+- **The orders page no longer hangs**: a read voided while in flight no longer leaves the orders page loading; opening an order from a message still lands on that order after a void.
+- **Products whose opening deadline is fixed**: paying the same link again says the link pays one order at a time, instead of answering paid while nothing was paid.
+
+### Other
+
+- **Each node question in a file**: with `ERAVON_ASKS_OUT=<file>` set, the command line, the desktop and its window, MCP and the peer programs that read a chain add one line to that file for each question to a node or a message station (when, the process, the sha256 of where the node is, the method, the block range, how long, how it ended); no address in the clear; unset, nothing is written, and answers and exits stay the same.
+- Go keys (such as **Go to Settings › Tokens**, **Go to Settings › Network**) open that section of Settings.
+- Publishing from the edit page before it ever showed the fees first stops and shows them; pressing again signs.
+- A home the command line wrote, copied to another machine, opens that seat read-only instead of falling into the first run.
+- With a program key set and this machine's data folder not found, the answer says the folder cannot be found, with why and the path.
+- A refused `vault-init` and a command with a mistyped `--data` no longer leave an empty lock file there, nor make the mistyped folder.
+- A node address written as `https://host?apikey=…` (no slash after the host) is refused when added, saying a `/` must follow the host; one kept from before no longer shows its key in errors or on screen.
+- A judge whose covenant entry says it is a copy of a guild's covenant has no personal covenant: the candidate table, publishing and paying refuse it by name and it cannot be chosen.
+- Key names in hints come from the keys themselves (such as **Export sealed package**), matching the keys.
+- On Android, the first-start banner sits at the foot of the page and no longer covers the content.
+- A factory node entered another way (a trailing slash, the host in capitals, the default port `:443` written out) still counts as the factory node: the network page marks the preset log index node as it is used, and a newer version's preset log index nodes are added as before.
+- **Test mode on three chains**: a home in test mode stands on Ethereum Sepolia, OP Sepolia and Base Sepolia, one for each of an ordinary home's Ethereum mainnet, OP Mainnet and Base; an existing test home takes Base Sepolia when it is opened. USDC and ETH on Base Sepolia are valued from the official price feeds, and ETH can be deposited to it from Ethereum Sepolia through the official bridge.
+- **Test mode adds custom networks**: a home in test mode can add a custom network in Settings › Network, with `chain-add` and on the phone, read and removed like a chain added in an ordinary home; a main network still cannot be added, the preset test networks still cannot be removed and the home chain still stays.
+- A message sent after the other side has closed case messages shows that member as **Receiving closed**, not as delivered; each send asks the directory whether the other side receives, and when the directory cannot be reached the send fails and can be resent.
+- Removing a REST row or log index node no longer in the list answers that the item named is not in the list, not that the settings are malformed.
+- In a read that names a block, a node that answers only that the block is not there yet is waited for as a node a block behind, not passed over for a single-source reading.
+
+### Upgrading from 0.1.5
+
+- Install over it; existing data is used as it is, with nothing to do by hand. On opening old data, the settings' records start block for Ethereum mainnet is rewritten from 0 to the block the succession book was deployed in on mainnet (the column in `chain-list` changes with it).
+- "Re-sign and relist automatically" is on by default: after a judge updates the covenant, a link expires, or the payout or deposit address changes, products on sale whose fees did not change relist themselves and spend gas. To stop it, turn the switch off on the product edit page, or set the seat's default with `seller-payways-set --auto-relist false`.
+
 ## 0.1.5
 
 In this release every order has messages: one group for the buyer, the seller and the judge, and a private line from each of buyer and seller to the judge; messages are signed and files travel encrypted through file servers. Once evidence is submitted, the originals reach the judge on the private line by themselves. The wallet can swap USDC to ETH gas-free (on Ethereum mainnet and Base) and move ETH from OP back to Ethereum mainnet. A trade chain can be set as the home chain, and test mode lives on two chains, Ethereum Sepolia and OP Sepolia. Android downloads, verifies and installs new versions inside the app; the Windows installer speaks Chinese and English; and there are new command-line packages for Linux servers.

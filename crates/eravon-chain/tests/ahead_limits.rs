@@ -173,8 +173,8 @@ fn the_same_log_query_read_twice_in_one_action_asks_each_node_once() {
     let t = Two::new(31751, Limit::None);
     let tb = table(31751);
     let _a = eravon_chain::action::open(Some(std::sync::Arc::new(Keeper::default())));
-    let first = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(1), 100, eravon_chain::seam::Upto::Latest)).expect("头一遍").0;
-    let second = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(1), 100, eravon_chain::seam::Upto::Latest)).expect("第二遍").0;
+    let first = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(1), eravon_chain::read::Deployed::Known, 100, eravon_chain::seam::Upto::Latest)).expect("头一遍").0;
+    let second = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(1), eravon_chain::read::Deployed::Known, 100, eravon_chain::seam::Upto::Latest)).expect("第二遍").0;
     let asked: usize = t.posts.lock().unwrap().iter().map(|(_, _, m)| m.iter().filter(|x| *x == "eth_getLogs").count()).sum();
     println!("ASKED one log query read twice in one action: eth_getLogs={asked}");
     assert_eq!(first, second);

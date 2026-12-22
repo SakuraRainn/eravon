@@ -19,6 +19,7 @@ fn main() -> ExitCode {
         return misuse(&Misuse::not_text());
     };
     eravon_literals::misuse::keep_arguments(&args);
+    eravon_chain::ask::asks_out();
     eravon_literals::trace::entry("ers", eravon_store::mark::FEATURE, args.first().map(String::as_str).unwrap_or(""));
     match eravon_chain::task::entry(|| run(&args)) {
         Ok(v) => {

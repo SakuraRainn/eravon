@@ -29,7 +29,7 @@ impl Win {
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
         let me = self.shell.desk.addr.clone();
-        if self.shell.desk.bo_opening.is_some() {
+        if self.shell.bo_waiting() {
             Self::home_skeleton(ui, 0);
             return;
         }
@@ -46,11 +46,11 @@ impl Win {
             return;
         }
         if let (Some(Ok(_)), Some(u)) = (&b.rows, &b.unscanned) {
-            states::err_box(ui, "bo-unscanned", &t(crate::house::i18n::Key::OrdersScanRefused), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&u.name, &u.detail));
+            states::err_box(ui, "bo-unscanned", &t(crate::house::i18n::Key::OrdersScanRefused), &t(crate::house::sync::unsynced_next(u)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&u.name, &u.detail));
         }
         match &b.rows {
             None => Self::home_skeleton(ui, 0),
-            Some(Err(s)) => states::err_box(ui, "bo-list", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
+            Some(Err(s)) => states::err_box(ui, "bo-list", &t(crate::house::i18n::Key::BoListFailed), &t(crate::house::sync::unsynced_next(s)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
             Some(Ok(_)) => {
                 let (mut q, mut from, mut to) = (b.q.clone(), b.from.clone(), b.to.clone());
                 let w = ui.available_width();
@@ -395,13 +395,12 @@ impl Win {
         }
         if self.shell.desk.bo_sheet == Some("receipt") {
             if let Some(Some(rc)) = row.as_ref().map(|r| &r.receipt) {
-                let words = [crate::house::i18n::Key::BoReceiptQr, crate::house::i18n::Key::BoReceiptSend, crate::house::i18n::Key::PlCopyReceipt, crate::house::i18n::Key::CfBack].map(t);
-                let (hit, back) = Self::receipt_sheet(&ctx, rc, &words);
+                let (hit, back) = Self::receipt_sheet(&ctx, rc, lang);
                 if hit == Some(0) {
                     ctx.copy_text(rc.clone());
                     tell_copied(&ctx, Some(rc.clone()));
                 }
-                if back || hit == Some(1) {
+                if back {
                     close = Some("timeout");
                 }
             }
@@ -575,6 +574,8 @@ impl Win {
         let (mut party, mut browse) = (false, false);
         let explorer = eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance);
         let mut seller_copied = None;
+        let back_host = crate::house::shown::bo::back_host(&self.shell.desk.data, r, d);
+        let mut back_go = false;
         card::section(ui, &t(crate::house::i18n::Key::GoodsBasics), "", |ui| {
             card::form(ui, |ui, f| {
                 seller_copied = f.info(ui, &t(crate::house::i18n::Key::OrdersColNo), card::Show::CopyAs(&r.row.number, &r.row.instance));
@@ -605,8 +606,14 @@ impl Win {
                     receipt_copy = f.go(ui, &t(crate::house::i18n::Key::PlCopyReceipt), "", true, "").clicked();
                     receipt_qr = f.go(ui, &t(crate::house::i18n::Key::BoReceiptQr), "", true, "").clicked();
                 }
+                if let Some(host) = &back_host {
+                    back_go = f.go(ui, &t(crate::house::i18n::Key::BoBackPage), host, true, "").clicked();
+                }
             });
         });
+        if back_go {
+            self.step(Step::BoBackPage, &[]);
+        }
         tell_copied(ui.ctx(), seller_copied);
         if party {
             self.party_open(&r.seller, &r.row.label);
@@ -666,7 +673,9 @@ impl Win {
         hit
     }
 
-    fn receipt_sheet(ctx: &egui::Context, rc: &str, [title, sub, copy, cancel]: &[String; 4]) -> (Option<usize>, bool) {
+    fn receipt_sheet(ctx: &egui::Context, rc: &str, lang: crate::lang::Lang) -> (Option<usize>, bool) {
+        let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
+        let (title, sub, copy) = (&t(crate::house::i18n::Key::BoReceiptQr), &t(crate::house::i18n::Key::BoReceiptSend), &t(crate::house::i18n::Key::PlCopyReceipt));
         let gap = tk::S5;
         let line = ctx.fonts_mut(|f| f.layout_no_wrap(sub.clone(), Type::Note.font(), egui::Color32::BLACK).size().x).ceil();
         let spec = eravon_ui::sheet::Spec::new("bo-receipt", qr_plate_w().max(line) + 2.0 * tk::SHEET_SIDE).keys_above(gap);
@@ -676,7 +685,7 @@ impl Win {
             let have = ui.cursor().top() - said.rect.bottom() + below_ink(ui, sub);
             ui.add_space(gap - have);
             ui.vertical_centered(|ui| qr_plate(ui, rc));
-            Self::sheet_keys_sides(keys, "", &[(copy, Role::Primary, true)], &[(cancel, Role::Secondary, true)]);
+            Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((copy, Role::Primary, true)));
         });
         (hit, back)
     }
@@ -833,7 +842,7 @@ mod tests {
     }
 
     fn laid(lang: Lang) -> Laid {
-        let words = [Key::BoReceiptQr, Key::BoReceiptSend, Key::PlCopyReceipt, Key::CfBack].map(|k| get(lang, k).0);
+        let words = [Key::BoReceiptQr, Key::BoReceiptSend, Key::PlCopyReceipt].map(|k| get(lang, k).0);
         let receipt = format!("eravon-receipt:{}", "A".repeat(240));
         let ctx = egui::Context::default();
         let _ = eravon_ui::skin::dress(&ctx);
@@ -842,7 +851,7 @@ mod tests {
         for i in 0..12 {
             eravon_ui::probe::begin(&ctx);
             out = Some(ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(f64::from(i) * 0.5), ..Default::default() }, |_| {
-                let _ = Win::receipt_sheet(&ctx, &receipt, &words);
+                let _ = Win::receipt_sheet(&ctx, &receipt, lang);
             }));
         }
         let out = out.expect("a frame was drawn");

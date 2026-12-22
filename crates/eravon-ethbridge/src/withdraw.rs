@@ -3,7 +3,7 @@ use eravon_chain::rlp;
 
 use crate::abi::{self, Call, Ev, Fun};
 use crate::host::{Log, Said};
-use crate::table::WithdrawLane;
+use crate::table::{GameShape, WithdrawLane};
 
 pub const INITIATE: Fun = Fun { name: "initiateWithdrawal", sig: "initiateWithdrawal(address,uint256,bytes)" };
 pub const L2_WITHDRAW: Fun = Fun { name: "withdraw", sig: "withdraw(address,uint256,uint32,bytes)" };
@@ -30,6 +30,7 @@ pub const ROOT: Fun = Fun { name: "rootClaim", sig: "rootClaim()" };
 pub const L2_SEQUENCE: Fun = Fun { name: "l2SequenceNumber", sig: "l2SequenceNumber()" };
 pub const ROOT_OF_CHAIN: Fun = Fun { name: "rootClaimByChainId", sig: "rootClaimByChainId(uint256)" };
 pub const CREATED: Fun = Fun { name: "createdAt", sig: "createdAt()" };
+pub const ENDS: Fun = Fun { name: "expectedResolution", sig: "expectedResolution()" };
 pub const PROPER: Fun = Fun { name: "isGameProper", sig: "isGameProper(address)" };
 pub const RESPECTED: Fun = Fun { name: "isGameRespected", sig: "isGameRespected(address)" };
 
@@ -300,7 +301,7 @@ pub trait Proves {
     fn l1_now(&self) -> Result<u64, Said>;
     fn l2_head(&self) -> Result<u64, Said>;
     fn l2_header(&self, n: u64) -> Result<(Vec<(String, String)>, [u8; 32]), Said>;
-    fn l2_proof(&self, addr: &str, slot: &[u8; 32], n: u64) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Said>;
+    fn l2_proof(&self, node: usize, addr: &str, slot: &[u8; 32], n: u64) -> Option<(String, Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Said>)>;
     fn l1_cost(&self, gas: u64) -> Result<u128, Said>;
     fn l1_balance(&self, who: &str) -> Result<u128, Said>;
     fn l1_code(&self, who: &str) -> Result<bool, Said>;
@@ -352,23 +353,53 @@ pub struct Game {
     pub reach: Reach,
     pub root: [u8; 32],
     pub created: u64,
+    pub ends: Option<u64>,
 }
 
 fn answered(p: &dyn Proves, at: &str, data: &[u8]) -> Result<Option<[u8; 32]>, Said> {
     Ok(p.l1_answer(at, data)?.and_then(|b| word(&b, 0)))
 }
 
+pub fn game_end(p: &dyn Proves, game: &str) -> Result<Option<u64>, Said> {
+    Ok(answered(p, game, &ask(ENDS, &[]))?.and_then(|w| small(&w)))
+}
+
 pub fn game_at(p: &dyn Proves, facts: &Facts, chain: u64, i: u64) -> Result<Option<Game>, Said> {
     let b = p.l1_call(&facts.factory, &ask(GAME_AT, &[word_u(i)]))?;
-    let (Some(c), Some(g)) = (word(&b, 1), word(&b, 2)) else { return Ok(None) };
+    let (Some(t), Some(c), Some(g)) = (word(&b, 0), word(&b, 1), word(&b, 2)) else { return Ok(None) };
     let address = addr_word(&g);
+    let Some(shape) = shape_of(p, &address, &t)? else { return Ok(None) };
     let created = small(&c).unwrap_or(u64::MAX);
-    if let Some(n) = answered(p, &address, &ask(L2_BLOCK, &[]))? {
-        let root = read_word(p, &address, &ask(ROOT, &[]))?;
-        return Ok(Some(Game { index: i, address, reach: Reach::Block(small(&n).unwrap_or(0)), root, created }));
+    let at = |f: Fun, args: &[[u8; 32]]| answered(p, &address, &ask(f, args));
+    let (reach, root, ends) = match shape {
+        GameShape::Block => (at(L2_BLOCK, &[])?.map(|n| Reach::Block(small(&n).unwrap_or(0))), at(ROOT, &[])?, None),
+        GameShape::SuperTime => (at(L2_SEQUENCE, &[])?.map(|t| Reach::Time(small(&t).unwrap_or(0))), at(ROOT_OF_CHAIN, &[word_u(chain)])?, None),
+        GameShape::SequenceBlock => (at(L2_SEQUENCE, &[])?.map(|n| Reach::Block(small(&n).unwrap_or(0))), at(ROOT, &[])?, game_end(p, &address)?),
+    };
+    let (Some(reach), Some(root)) = (reach, root) else { return Ok(None) };
+    Ok(Some(Game { index: i, address, reach, root, created, ends }))
+}
+
+fn shape_of(_p: &dyn Proves, _game: &str, t: &[u8; 32]) -> Result<Option<GameShape>, Said> {
+    Ok(small(t).and_then(|t| u32::try_from(t).ok()).and_then(crate::table::game_shape))
+}
+
+
+
+fn ends_of(game: &Game) -> Option<u64> {
+    game.ends
+}
+
+pub fn claim_wait(facts: &Facts, game: &Game) -> u64 {
+    match ends_of(game) {
+        Some(e) => facts.maturity.max(e.saturating_sub(game.created).saturating_add(facts.finality)),
+        None => facts.maturity.saturating_add(facts.finality),
     }
-    let (Some(t), Some(root)) = (answered(p, &address, &ask(L2_SEQUENCE, &[]))?, answered(p, &address, &ask(ROOT_OF_CHAIN, &[word_u(chain)]))?) else { return Ok(None) };
-    Ok(Some(Game { index: i, address, reach: Reach::Time(small(&t).unwrap_or(0)), root, created }))
+}
+
+pub fn claim_at(facts: &Facts, proven: u64, ends: Option<u64>) -> u64 {
+    let after_proof = proven.saturating_add(facts.maturity);
+    ends.map_or(after_proof, |e| after_proof.max(e.saturating_add(facts.finality)))
 }
 
 pub fn sound(p: &dyn Proves, facts: &Facts, game: &str) -> Result<bool, Said> {
@@ -474,18 +505,43 @@ pub fn proof_at(p: &dyn Proves, lane: &WithdrawLane, n: u64, hash: &[u8; 32], se
     let w = eravon_chain::wire::W::of(eravon_chain::wire::Body::Obj(fields.into_iter().map(|(k, v)| (k, eravon_chain::wire::W::of(eravon_chain::wire::Body::Str(v)))).collect()));
     let header = eravon_chain::ahead::header_of(&w, &block_hash).map_err(|_| bad("the block header does not hash to the block's hash"))?;
     let key = slot(hash);
-    let (account, storage) = p.l2_proof(lane.passer, &key, n)?;
     let who = addr(lane.passer).map_err(|e| bad(&e))?;
-    let acct = walk(&header.state_root, &keccak(&who), &account).map_err(|()| bad("the account proof does not walk to the state root"))?.ok_or_else(|| bad("the message passer is not in the state"))?;
-    let item = rlp::decode_all(&acct).ok_or_else(|| bad("the account is not RLP"))?;
-    let storage_root: [u8; 32] = item.list().filter(|l| l.len() == 4).and_then(|l| l[2].bytes()).and_then(|b| b.try_into().ok()).ok_or_else(|| bad("the account has no storage root"))?;
-    if sent {
-        let held = walk(&storage_root, &keccak(&key), &storage).map_err(|()| bad("the storage proof does not walk to the storage root"))?;
-        if held.and_then(|v| rlp::decode_all(&v)).and_then(|i| i.bytes().map(<[u8]>::to_vec)) != Some(vec![1u8]) {
-            return Err(bad("the withdrawal is not marked sent in the message passer"));
+    let (mut said, mut proved) = (Vec::new(), false);
+    for i in 0.. {
+        let Some((node, got)) = p.l2_proof(i, lane.passer, &key, n) else { break };
+        let (account, storage) = match got {
+            Ok(x) => x,
+            Err((_, why)) => {
+                said.push(format!("{node}: {why}"));
+                continue;
+            }
+        };
+        match checked(&header.state_root, &who, &key, &account, &storage, sent) {
+            Ok(storage_root) => return Ok((OutputProof { state_root: header.state_root, storage_root, block_hash }, storage)),
+            Err(why) => {
+                proved = true;
+                said.push(format!("{node}: {why}"));
+            }
         }
     }
-    Ok((OutputProof { state_root: header.state_root, storage_root, block_hash }, storage))
+    let all = said.join("; ");
+    if proved {
+        return Err(bad(&format!("no node gave a proof for block {n} that checks against the block ({all})")));
+    }
+    Err((E_FLOW_PROOF_UNREAD.to_string(), format!("no node gave a proof for block {n} ({all}); a node that keeps proofs this old is needed")))
+}
+
+fn checked(state_root: &[u8; 32], who: &[u8; 20], key: &[u8; 32], account: &[Vec<u8>], storage: &[Vec<u8>], sent: bool) -> Result<[u8; 32], &'static str> {
+    let acct = walk(state_root, &keccak(who), account).map_err(|()| "the account proof does not walk to the state root")?.ok_or("the message passer is not in the state")?;
+    let item = rlp::decode_all(&acct).ok_or("the account is not RLP")?;
+    let storage_root: [u8; 32] = item.list().filter(|l| l.len() == 4).and_then(|l| l[2].bytes()).and_then(|b| b.try_into().ok()).ok_or("the account has no storage root")?;
+    if sent {
+        let held = walk(&storage_root, &keccak(key), storage).map_err(|()| "the storage proof does not walk to the storage root")?;
+        if held.and_then(|v| rlp::decode_all(&v)).and_then(|i| i.bytes().map(<[u8]>::to_vec)) != Some(vec![1u8]) {
+            return Err("the withdrawal is not marked sent in the message passer");
+        }
+    }
+    Ok(storage_root)
 }
 
 fn claims(out: &OutputProof, g: &Game) -> bool {
@@ -518,7 +574,7 @@ pub fn pick(p: &dyn Proves, lane: &WithdrawLane, facts: &Facts, s: Option<&Sent>
         return Ok(Some(Picked { game: g, l2_block: n, out, proof }));
     }
     if known == 0 && shapeless > 0 {
-        return Err((E_FLOW_GAME_TYPE.to_string(), format!("the portal's games (type {}) answer neither a block number nor a per-chain root this version reads", facts.game_type)));
+        return Err((E_FLOW_GAME_TYPE.to_string(), format!("the portal's games (type {}) are of no kind this version reads, or do not answer as their kind does", facts.game_type)));
     }
     if unlike > 0 {
         return Err((E_FLOW_PROOF_BAD.to_string(), format!("{unlike} games cover this withdrawal and none claims the output root this node proves")));

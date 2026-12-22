@@ -79,6 +79,7 @@ pub fn wire_parts(
         .with_kin(eravon_vault::store::kin(data, me))
         .with_indexes(eravon_vault::store::indexes(data, me));
     let t = eravon_chain::transport::Auto::web_roots().map_err(|e| why(e.name(), e.detail()))?;
+    eravon_scan::floor::seed_here();
     Ok((t, table))
 }
 

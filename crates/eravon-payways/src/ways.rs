@@ -11,12 +11,15 @@ pub enum Crypto {
 pub const AUTO_OPEN_DEFAULT: bool = true;
 pub const OPEN_WINDOW_DEFAULT: u64 = 2 * 86_400;
 pub const BUYER_MAY_OPEN_DEFAULT: bool = false;
+pub const AUTO_RELIST_DEFAULT: bool = true;
 
 const K_AUTO: &str = "openAuto";
 const K_WINDOW: &str = "openWindow";
 const K_BUYER: &str = "buyerMayOpen";
 const K_FUND: &str = "sellerFund";
 const K_OWN: &str = "fundOwn";
+const K_RELIST: &str = "relistAuto";
+const K_SWEPT: &str = "relistSweptAt";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ways {
@@ -27,6 +30,8 @@ pub struct Ways {
     pub fund: String,
     pub kept: String,
     pub own: bool,
+    pub auto_relist: bool,
+    pub swept_at: Option<u64>,
 }
 
 fn member<'a>(t: &'a Identity, k: &str) -> Option<&'a In> {
@@ -51,7 +56,10 @@ pub fn view(t: &Identity, addr: &str) -> Ways {
         _ => kept.is_empty() || kept.eq_ignore_ascii_case(addr),
     };
     let fund = if own { addr.to_ascii_lowercase() } else { kept.clone() };
-    Ways { crypto: Crypto::Always, auto_open: flag(K_AUTO, AUTO_OPEN_DEFAULT), open_window, buyer_may_open: flag(K_BUYER, BUYER_MAY_OPEN_DEFAULT), fund, kept, own }
+    Ways { crypto: Crypto::Always, auto_open: flag(K_AUTO, AUTO_OPEN_DEFAULT), open_window, buyer_may_open: flag(K_BUYER, BUYER_MAY_OPEN_DEFAULT), fund, kept, own, auto_relist: flag(K_RELIST, AUTO_RELIST_DEFAULT), swept_at: match member(t, K_SWEPT) {
+        Some(In::Int(n)) if *n > 0 => Some(*n as u64),
+        _ => None,
+    } }
 }
 
 pub fn read(data: &str, addr: &str) -> R<Ways> {
@@ -81,6 +89,7 @@ pub struct Edit {
     pub buyer_may_open: Option<bool>,
     pub fund: Option<String>,
     pub own: Option<bool>,
+    pub auto_relist: Option<bool>,
 }
 
 pub fn save(data: &str, writer: &str, now: u64, addr: &str, e: &Edit) -> R<Ways> {
@@ -110,6 +119,19 @@ fn judge_into(t: &mut Identity, e: &Edit) -> R<()> {
 }
 
 
+pub fn mark_swept(data: &str, writer: &str, now: u64, addr: &str) -> R<()> {
+    let s = eravon_vault::store::open_write(data, writer, now)?;
+    let missing_as_new = |d: &str, a: &str| match eravon_vault::store::read_identity(d, a) {
+        Err(eravon_store::fault::Fault::Missing(_)) => Ok(Identity::default()),
+        other => other,
+    };
+    eravon_vault::store::identity_turn(s.data(), addr, missing_as_new, |t| {
+        put(t, K_SWEPT, In::Int(i64::try_from(now).unwrap_or(i64::MAX)));
+        (true, Ok(()))
+    })?;
+    Ok(())
+}
+
 pub fn open_window(secs: u64) -> R<u64> {
     if secs == 0 || secs > u64::from(u32::MAX) {
         return Err(Fault::OpenWindow(secs.to_string()));
@@ -132,6 +154,7 @@ fn judge(e: &Edit) -> R<Edit> {
         buyer_may_open: e.buyer_may_open,
         fund: e.fund.as_deref().map(fund).transpose()?,
         own: e.own,
+        auto_relist: e.auto_relist,
     })
 }
 
@@ -159,12 +182,16 @@ fn apply(t: &mut Identity, j: Edit) {
     if let Some(b) = j.own {
         put(t, K_OWN, In::Bool(b));
     }
+    if let Some(b) = j.auto_relist {
+        put(t, K_RELIST, In::Bool(b));
+    }
 }
 
 pub fn rows(w: &Ways) -> Vec<(&'static str, eravon_literals::json::Out)> {
     use eravon_literals::json::Out;
     vec![
         ("autoOpen", Out::B(w.auto_open)),
+        ("autoRelist", Out::B(w.auto_relist)),
         ("buyerMayOpen", Out::B(w.buyer_may_open)),
         ("crypto", Out::S("always".to_string())),
         ("fund", Out::S(w.kept.clone())),
@@ -177,6 +204,15 @@ pub fn rows(w: &Ways) -> Vec<(&'static str, eravon_literals::json::Out)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_sweep_reads_back_and_none_before_any() {
+        let me = "0x00000000000000000000000000000000000000e1";
+        let mut t = Identity::default();
+        assert_eq!(view(&t, me).swept_at, None, "victim: a seller told products were swept that never were");
+        put(&mut t, K_SWEPT, In::Int(1_758_412_800));
+        assert_eq!(view(&t, me).swept_at, Some(1_758_412_800));
+    }
 
     #[test]
     fn the_opening_window_is_a_uint32_and_the_vault_a_nonzero_address() {
@@ -195,12 +231,12 @@ mod tests {
         assert_eq!(judge_into(&mut t, &e).unwrap_err().name(), "E_PAYWAYS_OPEN_WINDOW");
         assert_eq!(t, Identity::default(), "一项不过,整份一处也没动");
         let me = "0x00000000000000000000000000000000000000e1";
-        assert_eq!(view(&t, me), Ways { crypto: Crypto::Always, auto_open: true, open_window: OPEN_WINDOW_DEFAULT, buyer_may_open: false, fund: me.to_string(), kept: String::new(), own: true });
+        assert_eq!(view(&t, me), Ways { crypto: Crypto::Always, auto_open: true, open_window: OPEN_WINDOW_DEFAULT, buyer_may_open: false, fund: me.to_string(), kept: String::new(), own: true, auto_relist: true, swept_at: None });
         let fund_at = "0x00000000000000000000000000000000000000F1";
-        let e = Edit { auto_open: Some(false), open_window: Some(u64::from(u32::MAX)), buyer_may_open: Some(true), fund: Some(fund_at.into()), own: None };
+        let e = Edit { auto_open: Some(false), open_window: Some(u64::from(u32::MAX)), buyer_may_open: Some(true), fund: Some(fund_at.into()), own: None, auto_relist: Some(false) };
         judge_into(&mut t, &e).expect("全过");
         let w = view(&t, me);
-        assert_eq!((w.auto_open, w.open_window, w.buyer_may_open, w.fund.as_str(), w.own), (false, u64::from(u32::MAX), true, "0x00000000000000000000000000000000000000f1", false));
+        assert_eq!((w.auto_open, w.open_window, w.buyer_may_open, w.fund.as_str(), w.own, w.auto_relist), (false, u64::from(u32::MAX), true, "0x00000000000000000000000000000000000000f1", false, false), "victim: a seller whose switch to stop updating products by itself does not hold");
         assert_eq!(Identity::open(&t.seal()).map(|x| view(&x, me)).ok(), Some(w), "写回再读一字不差");
         assert!(open_window(1).is_ok() && open_window(u64::from(u32::MAX) + 1).is_err());
         for bad in ["", "0x", "0x0000000000000000000000000000000000000000", "0xzz00000000000000000000000000000000000000", "0x00000000000000000000000000000000000000f"] {

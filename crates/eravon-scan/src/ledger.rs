@@ -26,7 +26,15 @@ pub struct Window {
 
 impl Window {
     pub fn to_head(chain_id: u64, floor: u64, head: u64, registries: Vec<Emitter>, senders: Vec<String>) -> Window {
-        Window { chain_id, from: a2::read::records_from(floor, head), to: head, registries, senders }
+        Window { chain_id, from: declared_from(chain_id, floor, head), to: head, registries, senders }
+    }
+}
+
+pub fn declared_from(chain_id: u64, floor: u64, head: u64) -> u64 {
+    if chain_id == eravon_literals::constants::NETWORK_MAINNET.chain_id {
+        0
+    } else {
+        a2::read::records_from(floor, head)
     }
 }
 

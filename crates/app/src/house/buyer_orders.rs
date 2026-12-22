@@ -165,7 +165,7 @@ impl BOrders {
             let got = crate::house::sync::by_chain(
                 chains,
                 |chain| match crate::house::orders::wire_on(data, me, chain) {
-                    Ok(w) => page_words(|p| eravon_cli::deskops::buyerpage::rows_of(s, data, me, &w, p, &mut owners)),
+                    Ok(w) => page_words(|p| eravon_cli::deskops::buyerpage::rows_of(s, data, me, &w, p, &mut owners)).inspect(|t| crate::house::post::facts::noted_table(data, me, &w, t.rows.iter().map(|r| &r.row))),
                     Err(why) if why.name == eravon_watch::E_NO_ENDPOINT => page_words(|p| eravon_cli::deskops::buyerpage::rows_unread(s, data, me, chain, (why.name.clone(), why.detail.clone()), p, &mut owners)),
                     Err(why) => Err(why),
                 },
@@ -277,6 +277,14 @@ impl BOrders {
         self.open_at(data, me, instance, tab, true);
     }
 
+    pub fn open_row_on(&mut self, data: &str, me: &str, instance: &str, chain: u64, tab: Tab) {
+        if !self.find(instance).is_some_and(|r| crate::house::link::same_order(instance, chain, &r.row.instance, r.row.chain_id)) {
+            self.tell(Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersNotInTable)));
+            return;
+        }
+        self.open_row(data, me, instance, tab);
+    }
+
     fn open_at(&mut self, data: &str, me: &str, instance: &str, tab: Tab, sweep: bool) {
         if self.said_on.as_deref().is_some_and(|s| !s.eq_ignore_ascii_case(instance)) {
             self.leave();
@@ -286,6 +294,7 @@ impl BOrders {
             return;
         };
         let keep = self.open.take().filter(|o| o.instance.eq_ignore_ascii_case(instance));
+        crate::house::post::facts::noted_row(data, me, &r.row);
         let wire = crate::house::orders::wire_on(data, me, r.row.chain_id);
         let w = wire.as_ref().ok();
         let detail = w.map(|w| detail_rows(data, &r, w, &self.owners));

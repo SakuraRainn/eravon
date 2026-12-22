@@ -23,7 +23,7 @@ fn drive(h: &Home, steps: &str) -> eravon::json::Value {
     std::fs::write(&script, format!("{{\"steps\":[{steps}]}}")).expect("script");
     let out = Command::new(env!("CARGO_BIN_EXE_eravon-app"))
         .args(["drive", "--data", h.data_s(), "--script", &script.display().to_string(), "--now", NOW, "--passcode", PIN, "--budget-ms", "30000"])
-        .env("HOME", &h.home)
+        .env(eravon_os::HOME_VAR, &h.home)
         .output()
         .expect("the binary runs");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();

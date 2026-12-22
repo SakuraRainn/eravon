@@ -1,5 +1,6 @@
 use crate::event::{self, Event};
 use crate::json::{self, Value};
+use crate::observe::{self, Role};
 use crate::refuse::{self, Refusal, R};
 use crate::ws::{self, Client, Stop};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ pub struct Relay {
     authed: Vec<[u8; 32]>,
     pub refused_keys: Vec<[u8; 32]>,
     sub: u32,
+    role: Role,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +66,17 @@ pub enum Put {
 
 impl Relay {
     pub fn open(url: &str) -> R<Relay> {
+        Relay::open_as(url, Role::Inbox)
+    }
+
+    pub fn open_as(url: &str, role: Role) -> R<Relay> {
+        let asked = observe::ask(url, role, observe::OPEN);
+        let r = Relay::opened(url, role);
+        observe::done(asked, &r);
+        r
+    }
+
+    fn opened(url: &str, role: Role) -> R<Relay> {
         if crate::halt::on() {
             return Err(down(url, "the program is locking"));
         }
@@ -74,7 +87,7 @@ impl Relay {
             f => down(url, format!("{f:?}")),
         })?;
         let client = ws::handshake(line, &t.authority(), &t.path, OPEN_WITHIN).map_err(|w| down(url, w))?;
-        Ok(Relay { url: url.to_string(), client, challenge: None, authed: Vec::new(), refused_keys: Vec::new(), sub: 0 })
+        Ok(Relay { url: url.to_string(), client, challenge: None, authed: Vec::new(), refused_keys: Vec::new(), sub: 0, role })
     }
 
     fn send(&mut self, v: &Value) -> R<()> {
@@ -86,6 +99,10 @@ impl Relay {
     }
 
     fn hear(&mut self, wait: Duration) -> R<Option<Said>> {
+        self.hear_wire(wait)
+    }
+
+    fn hear_wire(&mut self, wait: Duration) -> R<Option<Said>> {
         match self.client.recv(wait) {
             Ok(Some(t)) => {
                 let s = said(&t);
@@ -101,6 +118,16 @@ impl Relay {
     }
 
     pub fn auth(&mut self, sk: &[u8; 32], now: u64) -> R<bool> {
+        let asked = observe::ask(&self.url, self.role, observe::AUTH);
+        let r = self.authed_by(sk, now);
+        match (&r, asked) {
+            (Ok(false), Some(a)) => observe::said(a, observe::REFUSED, Some(refuse::AUTH_REFUSED)),
+            (_, a) => observe::done(a, &r),
+        }
+        r
+    }
+
+    fn authed_by(&mut self, sk: &[u8; 32], now: u64) -> R<bool> {
         let me = event::xonly(sk)?;
         if self.authed.contains(&me) {
             return Ok(true);
@@ -136,6 +163,16 @@ impl Relay {
     }
 
     pub fn publish(&mut self, e: &Event, auth: Option<&[u8; 32]>, now: u64) -> R<Put> {
+        let asked = observe::ask(&self.url, self.role, observe::PUBLISH);
+        let r = self.published(e, auth, now);
+        match (&r, asked) {
+            (Ok(Put::Refused(_)), Some(a)) => observe::said(a, observe::REFUSED, Some(refuse::RELAY_REFUSED)),
+            (_, a) => observe::done(a, &r),
+        }
+        r
+    }
+
+    fn published(&mut self, e: &Event, auth: Option<&[u8; 32]>, now: u64) -> R<Put> {
         let mut tried_auth = false;
         loop {
             self.send(&Value::Arr(vec![Value::s("EVENT"), e.value()]))?;
@@ -167,6 +204,13 @@ impl Relay {
     }
 
     pub fn query(&mut self, filter: Value, keys: &[[u8; 32]], now: u64, wait: Duration) -> R<(Vec<Event>, bool)> {
+        let asked = observe::ask(&self.url, self.role, observe::QUERY);
+        let r = self.queried(filter, keys, now, wait);
+        observe::done(asked, &r);
+        r
+    }
+
+    fn queried(&mut self, filter: Value, keys: &[[u8; 32]], now: u64, wait: Duration) -> R<(Vec<Event>, bool)> {
         let mut tried_auth = false;
         loop {
             self.sub += 1;
@@ -211,8 +255,77 @@ impl Relay {
         }
     }
 
+    pub fn subscribe(&mut self, filter: &Value) -> R<String> {
+        let asked = observe::ask(&self.url, self.role, observe::SUBSCRIBE);
+        self.sub += 1;
+        let id = format!("s{}", self.sub);
+        let r = self.send(&Value::Arr(vec![Value::s("REQ"), Value::s(&id), filter.clone()])).map(|()| id);
+        observe::done(asked, &r);
+        r
+    }
+
     pub fn close(self) {
         self.client.close();
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Wrap(Event),
+    CaughtUp,
+}
+
+pub struct Live {
+    pub relay: Relay,
+    filter: Value,
+    keys: Vec<[u8; 32]>,
+    sub: String,
+    tried_auth: bool,
+    now: u64,
+}
+
+impl Live {
+    pub fn open(url: &str, filter: Value, keys: Vec<[u8; 32]>, now: u64) -> R<Live> {
+        let mut relay = Relay::open_as(url, Role::Inbox)?;
+        let sub = relay.subscribe(&filter)?;
+        Ok(Live { relay, filter, keys, sub, tried_auth: false, now })
+    }
+
+    pub fn take(&mut self, wait: Duration) -> R<Vec<Heard>> {
+        let mut out = Vec::new();
+        let until = Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let heard = self.relay.hear_wire(if out.is_empty() { left } else { Duration::ZERO })?;
+            match heard {
+                Some(Said::Event(s, e)) if s == self.sub => out.push(Heard::Wrap(e)),
+                Some(Said::Eose(s)) if s == self.sub => out.push(Heard::CaughtUp),
+                Some(Said::Closed(s, why)) if s == self.sub => {
+                    if why.starts_with("auth-required:") && !self.tried_auth && !self.keys.is_empty() {
+                        self.tried_auth = true;
+                        let mut any = false;
+                        for k in self.keys.clone() {
+                            any |= self.relay.auth(&k, self.now)?;
+                        }
+                        if any {
+                            self.sub = self.relay.subscribe(&self.filter)?;
+                            continue;
+                        }
+                    }
+                    let name = if why.starts_with("restricted:") || why.starts_with("auth-required:") { refuse::AUTH_REFUSED } else { refuse::RELAY_REFUSED };
+                    return Err(Refusal::new(name, format!("{}: {why}", self.relay.url)));
+                }
+                Some(_) => {}
+                None => return Ok(out),
+            }
+            if Instant::now() >= until && !out.is_empty() {
+                return Ok(out);
+            }
+        }
+    }
+
+    pub fn close(self) {
+        self.relay.close();
     }
 }
 

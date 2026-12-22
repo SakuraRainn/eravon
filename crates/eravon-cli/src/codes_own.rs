@@ -165,7 +165,7 @@ impl Reason {
     }
 }
 
-pub const DESK: [(&str, &str); 303] = [
+pub const DESK: [(&str, &str); 304] = [
     ("FONT_MISSING", "E_FONT_MISSING"),
     ("E_APP_FILE_MISSING", "E_APP_FILE_MISSING"),
     ("E_APP_DENIED", "E_APP_DENIED"),
@@ -460,6 +460,7 @@ pub const DESK: [(&str, &str); 303] = [
     ("CREDENTIAL_ROW_GONE", "E_CREDENTIAL_ROW_GONE"),
     ("CREDENTIAL_RECLAIMED", "E_CREDENTIAL_RECLAIMED"),
     ("CHAIN_NOT_ADDED", "E_CHAIN_NOT_ADDED"),
+    ("NOT_IN_LIST", "E_NOT_IN_LIST"),
     ("TEST_MODE_FIXED", "E_TEST_MODE_FIXED"),
     ("CHAIN_KEPT", "E_CHAIN_KEPT"),
     ("CONTRACT_CHECK", "E_CONTRACT_CHECK"),
@@ -517,7 +518,7 @@ pub fn lower_names() -> Vec<&'static str> {
     v
 }
 
-pub const DOWN: [&str; 527] = [
+pub const DOWN: [&str; 561] = [
     "E_A1_PAST_CONTRACT",
     "E_A1_PAST_LISTING",
     "E_A1_READ",
@@ -532,6 +533,7 @@ pub const DOWN: [&str; 527] = [
     "E_ACT_FORM",
     "E_ACT_GAS",
     "E_ACT_GUILD_AMANAH",
+    "E_ACT_GUILD_TRACK",
     "E_ACT_JUDGE_AMANAH",
     "E_ACT_JUDGE_LINEAGE",
     "E_ACT_JUDGE_MISMATCH",
@@ -589,6 +591,19 @@ pub const DOWN: [&str; 527] = [
     "E_BOOK_NAMED",
     "E_BOOK_NOT_IN",
     "E_BOOK_NO_ORDER",
+    "E_BUNDLE_CANDS_FULL",
+    "E_BUNDLE_CANDS_UNREAD",
+    "E_BUNDLE_CR",
+    "E_BUNDLE_DRAFT",
+    "E_BUNDLE_FILE",
+    "E_BUNDLE_IMAGE",
+    "E_BUNDLE_IMPORTED",
+    "E_BUNDLE_MEMBER",
+    "E_BUNDLE_NO_CHAIN",
+    "E_BUNDLE_PREV_STAGE",
+    "E_BUNDLE_REFS",
+    "E_BUNDLE_SHAPE",
+    "E_BUNDLE_TOO_LARGE",
     "E_CALL_TO",
     "E_CANCEL_OPENED",
     "E_CASE_COVENANT_ABSENT",
@@ -612,6 +627,7 @@ pub const DOWN: [&str; 527] = [
     "E_CONSTANTS_BEARER",
     "E_CONSTANTS_INCOMPLETE",
     "E_CONSTANTS_LADDER",
+    "E_COUNT_FORM",
     "E_CREDENTIAL_DESKTOP_HOLDS",
     "E_DELIVER_COMPANY",
     "E_DELIVER_LATE",
@@ -690,6 +706,7 @@ pub const DOWN: [&str; 527] = [
     "E_FLOW_UNREAD",
     "E_FLOW_UNSAVED",
     "E_FLOW_USDT0",
+    "E_FOLLOW_UNREAD",
     "E_FOREIGN_EMPTY",
     "E_FOREIGN_ENTRY_FORM",
     "E_FOREIGN_MANY_BLOCKS",
@@ -729,6 +746,7 @@ pub const DOWN: [&str; 527] = [
     "E_GOODS_DRAFT",
     "E_GOODS_EMPTY",
     "E_GOODS_FEES_CHANGED",
+    "E_GOODS_FEES_MOVED",
     "E_GOODS_FEES_UNSEEN",
     "E_GOODS_FORM",
     "E_GOODS_FUND",
@@ -744,6 +762,7 @@ pub const DOWN: [&str; 527] = [
     "E_GOODS_LEDGER_UNREAD",
     "E_GOODS_LINK",
     "E_GOODS_LINK_UNPOSTED",
+    "E_GOODS_NEXT_UNSEEN",
     "E_GOODS_NOT_ACCEPTING",
     "E_GOODS_NOT_IN_TABLE",
     "E_GOODS_NO_CANDIDATE",
@@ -821,6 +840,7 @@ pub const DOWN: [&str; 527] = [
     "E_LEG_KECCAK",
     "E_LEG_SHA256",
     "E_LEG_SIGN",
+    "E_LINK_IS_ORDER",
     "E_LINK_OTHER_CHAIN",
     "E_LINK_UNPOSTED",
     "E_LOCAL_AFTER_SEND",
@@ -834,6 +854,7 @@ pub const DOWN: [&str; 527] = [
     "E_MSG_FILES_DOWN",
     "E_MSG_FILES_MEDIA",
     "E_MSG_FILES_REFUSED",
+    "E_MSG_FILES_TOO_LARGE",
     "E_MSG_FILE_GONE",
     "E_MSG_FILE_HASH",
     "E_MSG_FILE_NAME",
@@ -868,6 +889,7 @@ pub const DOWN: [&str; 527] = [
     "E_NAME_NOT_A_TARGET",
     "E_NAME_NOT_IN_LEDGER",
     "E_NAME_SHAPE",
+    "E_NONCE_GAP",
     "E_NOTE_KEEPS",
     "E_NOT_A_DIRECTORY",
     "E_NOT_A_FILE",
@@ -887,11 +909,14 @@ pub const DOWN: [&str; 527] = [
     "E_ORDERS_SELLER_KEY",
     "E_ORDERS_SELLER_UNKNOWN",
     "E_ORDERS_STATE",
+    "E_ORDER_LINK_CHAIN",
+    "E_ORDER_LINK_FORM",
     "E_ORDER_OPENBY_BYCALL",
     "E_P1_NOT_LISTING",
     "E_P3_COMPANY_FORM",
     "E_P3_COMPANY_OFF",
     "E_P3_COMPANY_SHUT",
+    "E_P3_EXPIRED",
     "E_P3_EXPORT_DIR",
     "E_P3_JUDGE_PARTY",
     "E_P3_NOT_LINK",
@@ -925,6 +950,9 @@ pub const DOWN: [&str; 527] = [
     "E_PASTE_NO_OFFER",
     "E_PASTE_SIGNER",
     "E_PAYOUT_OWN_SEAT",
+    "E_PAY_COUNT_SHORT",
+    "E_PAY_COUNT_STAGED",
+    "E_PAY_COUNT_WAIT",
     "E_PL_SEGMENT_HASH",
     "E_PL_SEGMENT_READ",
     "E_POOL_BOOK_UNREAD",
@@ -949,11 +977,16 @@ pub const DOWN: [&str; 527] = [
     "E_R2_LISTING",
     "E_R2_NO_COMPLIANCE",
     "E_R2_RECEIPT",
+    "E_RECEIPTS_FORM",
     "E_RECIPIENT",
     "E_REGISTRY_CROSS_ROLE",
     "E_REGISTRY_DUPLICATE",
     "E_REGISTRY_EMPTY",
     "E_REGISTRY_NO_SOURCE",
+    "E_RELIST_FEES_UNSEEN",
+    "E_RELIST_GAS",
+    "E_RELIST_NONE",
+    "E_RELIST_PREV_STAGE",
     "E_RETRACT_NOT_A_WORK",
     "E_RETRACT_NOT_IN_LEDGER",
     "E_RETRACT_REPEATED",
@@ -988,6 +1021,7 @@ pub const DOWN: [&str; 527] = [
     "E_SEGMENT_HASH",
     "E_SEGMENT_INLINE",
     "E_SEQ",
+    "E_SOME_UNDONE",
     "E_SPEC",
     "E_SWAP_IN_FLIGHT",
     "E_SWAP_MOVED",
@@ -1025,6 +1059,7 @@ pub const DOWN: [&str; 527] = [
     "E_V_ROTATE_NOT_LANDED",
     "E_V_ROTATE_NO_CHAIN",
     "E_V_ROTATE_RECORD",
+    "E_V_ROTATE_UNUSED",
     "E_V_ROTATE_WORDS_GONE",
     "E_WALLET_CHAIN",
     "E_WALLET_NO_TX",
@@ -2089,6 +2124,11 @@ pub fn credential(t: &eravon_seal::Trouble) -> Option<crate::fault::Fault> {
     };
     let token = crate::sealed::word(t.code);
     let (reason, _) = crate::codes_own::desk_reason(&token)?;
+    if let (C::CredentialMissing, Some(rest)) = (t.code, t.tail.strip_prefix(crate::sealed::UNFOUND)) {
+        let (unread, detail) = rest.split_once('\u{0}').unwrap_or((rest, ""));
+        let unread = ["NO_HOME", "NOT_ABSOLUTE", "POINTER_SHAPE", "POINTER_UNREAD"].into_iter().find(|w| *w == unread).unwrap_or("NO_HOME");
+        return Some(crate::fault::Fault::Named { name: reason.as_str(), why: format!("{}({token} {unread} {detail})", crate::out::Said::NoMachine.text()) });
+    }
     Some(crate::fault::Fault::Named { name: reason.as_str(), why: format!("{}({token} {})", said.text(), t.tail) })
 }
 

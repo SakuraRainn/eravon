@@ -55,6 +55,39 @@ pub fn qr_file(dir: &str, id: &str, version: u64) -> String {
 
 pub const QR_SAVE_NO_PATH: &str = "pd-qr-save needs path: the folder is the person's choice";
 
+pub const D_EVIDENCE: &str = "evidence";
+
+pub fn evidence_mark(manifest: &str) -> String {
+    let m = manifest.trim_start_matches("0x").to_ascii_lowercase();
+    m.get(..16).unwrap_or(&m).to_string()
+}
+
+fn evidence_head(chain: u64, instance: &str) -> String {
+    format!("{chain}-{}-", instance.to_ascii_lowercase())
+}
+
+pub fn evidence_dir(data: &str, chain: u64, instance: &str, manifest: &str) -> String {
+    std::path::Path::new(data).join(D_EVIDENCE).join(format!("{}{}", evidence_head(chain, instance), evidence_mark(manifest))).display().to_string()
+}
+
+pub fn evidence_dirs(data: &str, chain: u64, instance: &str) -> std::io::Result<Vec<(String, String)>> {
+    let listed = match std::fs::read_dir(std::path::Path::new(data).join(D_EVIDENCE)) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let head = evidence_head(chain, instance);
+    let mut out = Vec::new();
+    for e in listed {
+        let e = e?;
+        if let Some(mark) = e.file_name().to_string_lossy().strip_prefix(&head) {
+            out.push((mark.to_string(), e.path().display().to_string()));
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 pub fn trace_dir(data: &str) -> String {
     eravon_store::seam::trace_dir(data)
 }
@@ -73,6 +106,7 @@ pub const MODE_SHEET: &str = "sheet";
 pub const LINK_OPEN: &str = "open";
 
 pub const LINK_UNKNOWN: &str = "unknown";
+pub const LINK_ORDER: &str = "order";
 
 pub const CARD_NONE: &str = "none";
 pub const CARD_PASSCODE: &str = "passcode";
@@ -183,6 +217,15 @@ pub const STEP_PE_SAVE: &str = "pe-save";
 pub const STEP_PE_PUBLISH: &str = "pe-publish";
 pub const STEP_PE_PUBLISH_ASK: &str = "pe-publish-ask";
 pub const STEP_PE_IMPORT: &str = "pe-import";
+pub const STEP_PE_BUNDLE_IMPORT: &str = "pe-bundle-import";
+pub const STEP_PE_BUNDLE_OPEN: &str = "pe-bundle-open";
+pub const STEP_PE_BUNDLE_PUBLISH: &str = "pe-bundle-publish";
+pub const STEP_PE_BUNDLE_LEAVE: &str = "pe-bundle-leave";
+pub const STEP_RELIST_OPEN: &str = "relist-open";
+pub const STEP_RELIST_ASK: &str = "relist-ask";
+pub const STEP_RELIST_SEND: &str = "relist-send";
+pub const STEP_RELIST_CLOSE: &str = "relist-close";
+pub const STEP_RELIST_AUTO: &str = "relist-auto";
 pub const STEP_PE_LEAVE: &str = "pe-leave";
 pub const STEP_PE_ASK: &str = "pe-ask";
 
@@ -294,6 +337,7 @@ pub const STEP_UPDATE_CANCEL: &str = "update-cancel";
 pub const STEP_UPDATE_INSTALL: &str = "update-install";
 pub const STEP_SET_UPDATE_CHECK: &str = "set-update-check";
 pub const STEP_SET_UPDATE_FETCH: &str = "set-update-fetch";
+pub const STEP_SET_UPDATE_SMALL: &str = "set-update-small";
 pub const STEP_SET_CLI_ALONE: &str = "set-cli-alone";
 pub const STEP_SET_CLI_ANCHOR: &str = "set-cli-anchor";
 pub const STEP_SET_CLI_PASS_ADD: &str = "set-cli-pass-add";
@@ -433,6 +477,7 @@ pub const STEP_BO_EVIDENCE_JUDGE: &str = "bo-evidence-judge";
 
 pub const STEP_BO_EVIDENCE_JUDGE_CLOSE: &str = "bo-evidence-judge-close";
 pub const STEP_BO_HISTORY: &str = "bo-history";
+pub const STEP_BO_BACK_PAGE: &str = "bo-back-page";
 
 pub const STEP_BO_EVIDENCE_SEAL: &str = "bo-evidence-seal";
 
@@ -613,6 +658,8 @@ pub const STEP_PL_HISTORY: &str = "pl-history";
 pub const STEP_PL_PAYOUT: &str = "pl-payout";
 pub const STEP_PL_PAY: &str = "pl-pay";
 pub const STEP_PL_BACK: &str = "pl-back";
+pub const STEP_PL_COUNT: &str = "pl-count";
+pub const STEP_PL_STOP: &str = "pl-stop";
 pub const STEP_PL_FORM: &str = "pl-form";
 pub const STEP_PL_COMPANY_OPEN: &str = "pl-company-open";
 

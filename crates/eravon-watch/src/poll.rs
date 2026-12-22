@@ -268,13 +268,40 @@ pub fn read(w: &Wire<'_>, o: &Order, d: &Deal, now: u64) -> Result<Reading, Why>
     let (phase, seats) = phase(w, &o.instance)?;
     let expired = expired(open_until(&d.o), now);
     let revoked = a1::chain::revoked(w.t, w.table, &d.logic, &d.o.offer.seller_key, &d.o.offer.terms_hash).map_err(a1w)?.value;
-    let consent = (o.verdict == "RECEIPT_BY_CALL").then(|| a1::consent::registered(w.t, w.table, &d.logic, &o.buyer_key, &d.derived.order_digest));
+    let consent = (o.verdict == "RECEIPT_BY_CALL").then(|| a1::consent::registered(w.t, w.table, &d.logic, &o.buyer_key, &d.derived.order_digest)).map(read_consent).transpose()?;
     let need = U256::from_dec(&o.need).unwrap_or(U256::MAX);
     let open = phase == 0 && !expired && !revoked && bal.cmp_u(&need) != core::cmp::Ordering::Less;
-    let prev = (open && !d.o.prev.eq_ignore_ascii_case(a1::order::NO_PREV)).then(|| (d.o.prev.clone(), a1::chain::stage(w.t, w.table, &d.o.prev).map(|r| r.value).map_err(a1w)));
+    let prev = match open && !d.o.prev.eq_ignore_ascii_case(a1::order::NO_PREV) {
+        true => Some((d.o.prev.clone(), read_stage(a1::chain::stage(w.t, w.table, &d.o.prev).map(|r| r.value))?)),
+        false => None,
+    };
     let prev_lapsed = prev.is_some() && d.prev_until.is_some_and(|u| self::expired(u, now));
-    let act = open.then(|| crate::act::check(w, &d.o));
+    let act = match open {
+        true => Some(read_act(crate::act::judged(w, &d.o)?.1)?),
+        false => None,
+    };
     Ok(Reading { balance: bal, phase, seats, expired, revoked, consent, act, prev, prev_lapsed })
+}
+
+pub fn read_consent(r: a1::consent::RegRead) -> Result<a1::consent::RegRead, Why> {
+    match r.unread {
+        true => Err(why(eravon_chain::fault::Fault::Unread(String::new()).name(), r.why)),
+        false => Ok(r),
+    }
+}
+
+pub fn read_stage(r: a1::fault::R<a1::chain::Stage>) -> Result<Result<a1::chain::Stage, Why>, Why> {
+    match r {
+        Err(f) if crate::act::unread(&f.name()) => Err(a1w(f)),
+        r => Ok(r.map_err(a1w)),
+    }
+}
+
+pub fn read_act(r: Result<eravon_cands::act::Passed, eravon_cands::act::Refused>) -> Result<Result<eravon_cands::act::Passed, eravon_cands::act::Refused>, Why> {
+    match r {
+        Err(f) if crate::act::unread(&f.name) => Err((f.name, f.why)),
+        r => Ok(r),
+    }
 }
 
 pub const REFUNDED: u64 = 4;
@@ -394,6 +421,7 @@ mod tests {
                 state,
                 endpoints: 2,
                 why: String::new(),
+                unread: false,
             }),
             act: refused.map(|gate| Err(eravon_cands::act::Refused { gate, name: "E_X".into(), why: "旧".into() })),
             prev: None,
@@ -425,6 +453,32 @@ mod tests {
         let mut r0 = r("100", None, None);
         r0.prev = at(Ok(st(false, 0)));
         assert_eq!(decide(&o("100", "RECEIPT_BOUND"), &r0).expect("答").0, State::AwaitPrev);
+    }
+
+    #[test]
+    fn a_read_that_did_not_complete_is_no_judgement_and_never_becomes_the_orders_state() {
+        let refused = |name: &str| Err(eravon_cands::act::Refused { gate: "standard", name: name.into(), why: "x".into() });
+        for name in ["E_CHAIN_TRANSPORT", "E_CHAIN_ENDPOINT", "E_CHAIN_DISAGREE", "E_CHAIN_LOG_INDEX", "E_CHAIN_UNREAD"] {
+            assert_eq!(read_act(refused(name)).map(|_| ()), Err((name.to_string(), "x".to_string())), "victim: a seller told the check before opening failed while a node did not answer: {name}");
+        }
+        for name in ["E_CHAIN_EXECUTION", "E_ACT_JUDGE_NONE", "E_A1_PRECHECK"] {
+            assert!(read_act(refused(name)).is_ok_and(|r| r.is_err()), "the chain answered: a judgement, {name}");
+        }
+        let unread = a1::fault::Fault::Chain { token: "E_CHAIN_ENDPOINT".into(), detail: "down".into() };
+        assert_eq!(read_stage(Err(unread)).map(|_| ()), Err(("E_CHAIN_ENDPOINT".to_string(), "down".to_string())), "the stage before unread: no state, not even a lapse");
+        let not_opened = a1::fault::Fault::Precheck { gate: a1::precheck::GATE_STAGE, why: "not opened".into() };
+        assert!(read_stage(Err(not_opened)).is_ok_and(|r| r.is_err()), "the stage before not opened: a judgement the wait reads");
+        let reg = |unread| a1::consent::RegRead { state: a1::consent::Registration::Unverified, endpoints: 2, why: "w".into(), unread };
+        assert_eq!(read_consent(reg(true)).map(|_| ()), Err(("E_CHAIN_UNREAD".to_string(), "w".to_string())), "victim: a seller told the buyer has not agreed while the registry was not read");
+        assert!(read_consent(reg(false)).is_ok(), "a single node's answer stays the consent's own judgement");
+    }
+
+    #[test]
+    fn an_order_once_marked_blocked_is_judged_again_from_what_is_read_now() {
+        let mut blocked = o("100", "RECEIPT_BOUND");
+        blocked.state = State::Blocked;
+        blocked.note = "开案前核不过:chain:E_CHAIN_LOG_INDEX:x".into();
+        assert_eq!(decide(&blocked, &r("100", None, None)).expect("答").0, State::Ready, "victim: an order blocked by a read that failed once stays blocked after the read succeeds");
     }
 
     #[test]

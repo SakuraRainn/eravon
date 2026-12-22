@@ -4,7 +4,7 @@ use crate::house::action::Action as Step;
 use crate::shell::Shell;
 
 pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
-    if !matches!(a.step, Step::Fund | Step::OpenWindow | Step::OpenAuto | Step::OpenBuyer | Step::OpeningSave | Step::SetPayout) {
+    if !matches!(a.step, Step::Fund | Step::OpenWindow | Step::OpenAuto | Step::OpenBuyer | Step::OpeningSave | Step::SetPayout | Step::RelistAuto) {
         return None;
     }
     Some(step(sh, a))
@@ -31,6 +31,10 @@ fn step(sh: &mut Shell, a: &Act) -> Said {
             pay.auto_open = a.arg("v")?;
             ("见款自动开案那一格".to_string(), eravon_payways::mark::FEATURE)
         }
+        Step::RelistAuto => {
+            pay.auto_relist = a.arg("v")?;
+            ("自动重签并重新上架那一格".to_string(), eravon_payways::mark::FEATURE)
+        }
         Step::OpenBuyer => {
             pay.buyer_may_open = a.arg("v")?;
             ("允许买家自付 Gas 开案那一格".to_string(), eravon_payways::mark::FEATURE)
@@ -56,6 +60,29 @@ fn step(sh: &mut Shell, a: &Act) -> Said {
             (said_of(&pay.said), eravon_literals::trace::Feature::S9)
         }
     };
+    let moved = match a.step {
+        Step::SetPayout => Some(eravon_goods::resign::Reason::Payout),
+        Step::OpeningSave => Some(eravon_goods::resign::Reason::Fund),
+        _ => None,
+    };
+    if let Some(reason) = moved {
+        moved_after(sh, reason);
+    }
     sh.desk.tr.push(a.step, feature, say.clone());
     Ok(say)
+}
+
+pub(super) fn moved_after(sh: &mut Shell, reason: eravon_goods::resign::Reason) {
+    let landed = sh.desk.sh.seller.pay.as_ref().and_then(|p| p.said.as_ref()).is_some_and(|s| s.tone == crate::house::seller::Tone::Ok);
+    if !landed {
+        return;
+    }
+    let (data, addr, now) = (sh.desk.data.clone(), sh.desk.addr.clone(), sh.desk.now());
+    let m = eravon_cli::deskops::relist::moved_by(&data, &addr, reason, now);
+    if !m.auto.is_empty() || !m.manual.is_empty() {
+        sh.desk.swept_at = 0;
+    }
+    if let Some(p) = sh.desk.sh.seller.pay.as_mut() {
+        p.relist_moved = (!m.manual.is_empty()).then_some(m);
+    }
 }

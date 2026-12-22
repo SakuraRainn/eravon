@@ -303,7 +303,7 @@ impl BOrders {
             let (p, n) = (&pk.listing, taken.candidate);
             let c = eravon_pay::check::Chain::of(data, me, p.chain_id, registries, now).map_err(|f| Said::bad(&f.token, f.detail))?;
             let mut took = Some(taken.clone());
-            let paid = eravon_pay::pay::pay(&eravon_pay::pay::PayIn { c: &c, s, link: &[], listing: &[], p, candidate: n, payout: &taken.payout, writer: crate::house::seam::WRITER, attachments: &[], stop: &stop, at: &|_| {}, taken: Some(&taken) }, &mut took).map_err(|f| Said::bad(&f.token, f.detail))?;
+            let paid = eravon_pay::pay::pay(&eravon_pay::pay::PayIn { c: &c, s, link: &[], listing: &[], p, candidate: n, payout: &taken.payout, writer: crate::house::seam::WRITER, attachments: &[], stop: &stop, at: &|_| {}, taken: Some(&taken), back: None }, &mut took).map_err(|f| Said::bad(&f.token, f.detail))?;
             let mut v = crate::house::paylink::paid_view(paid);
             v.receipt = r.receipt.clone().unwrap_or_default();
             Ok((paid_said(&v, &r), crate::house::paylink::receipt_pops(&v, false)))
@@ -451,36 +451,58 @@ impl BOrders {
                 return;
             }
         };
-        let kit = if linked { kit } else { None };
+        let kit = match kit_linked(linked, kit) {
+            Ok(k) => k,
+            Err(e) => {
+                self.said = Some(e);
+                return;
+            }
+        };
         let t = self.ticket.clone();
-        let got = self.with_open(data, me, |w, r| -> eravon_after::fault::R<(String, Vec<u8>, BRow)> {
-            let (items, source) = eravon_dispute::evidence::items(home, Some(&manual), kit, drop)?;
+        let got = self.with_open(data, me, |w, r| -> Result<(crate::house::judge_card::Sealable, Option<String>), Said> {
+            eravon_after::mark::mark(eravon_after::mark::FEATURE);
+            let c = r.case();
+            eravon_after::act::guard(&c).and_then(|_| eravon_after::act::chain(&c).map(|_| ())).map_err(|f| Said::bad(&f.token, f.detail))?;
+            let (items, origins) = eravon_dispute::evidence::items(home, Some(&manual), kit, drop).map_err(|(n, d)| Said::bad(&n, d))?;
+            let ev = eravon_dispute::evidence::sheet_for(items, origins, &c.buyer_key, &c.instance, &c.case_id, w.chain_id, &w.logic, (!note.trim().is_empty()).then(|| note.to_string())).map_err(|(n, d)| Said::bad(&n, d))?;
+            let case_id = eravon_standard::order::b32_of("案号", &c.case_id).map_err(|f| Said::bad(&f.name(), f.detail()))?;
+            let fail = |e: String| {
+                let (n, d) = e.split_once(": ").unwrap_or((e.as_str(), ""));
+                Said::bad(n, d.to_string())
+            };
+            let ctx = crate::house::post::evidence::ctx_of(s, data, now, eravon_store::vault::Seat::Buyer, me, r.row.chain_id).map_err(fail)?;
+            let flags = crate::house::post::evidence::flags_of(&c.instance, &c.case_id, r.row.chain_id, me, false, &[]).map_err(fail)?;
+            let k = eravon_wallet::tx::Keep { data, writer: crate::house::seam::WRITER, owner: me };
+            let key = || s.own_key(me, me).map_err(|e| eravon_cli::fault::Fault::Arg(format!("{}:{}", e.name(), e.detail())));
+            let tag = eravon_wallet::tx::Tag::of(eravon_wallet::tx::Kind::Commit, &c.instance);
+            let opts = eravon_cli::send::Opts::default();
             let still = || t.live();
-            let (tx, ev) = act::commit(w, &act::By { s, me, writer: crate::house::seam::WRITER, still: &still }, &r.case(), items, source, (!note.trim().is_empty()).then(|| note.to_string()))?;
-            Ok((tx, ev.bytes, r.clone()))
+            let mut send = crate::house::post::evidence::buyer_sender(&k, w, me, &key, &opts, &tag, &still);
+            let lodge = eravon_cli::shared::Lodge { who: me, instance: &c.instance, case_id, ev: &ev, messages };
+            let out = eravon_cli::shared::evidence_commit(&ctx, &flags, w, &lodge, eravon_cli::shared::Via::Given(&mut send)).map_err(|f| {
+                let (n, d) = crate::house::post::evidence::named(&f);
+                if n == eravon_cli::shared::E_LOCAL_AFTER_SEND {
+                    let tx = d.split_whitespace().next().unwrap_or_default().to_string();
+                    return Said::bad(&n, crate::fill!(crate::house::i18n::Key::BoEvidenceNotKept; tx, d));
+                }
+                Said::bad(&n, d)
+            })?;
+            Ok((crate::house::judge_card::Sealable::of(&ev), crate::house::post::rows::refused_in(&out, "outbox")))
         });
         match got {
-            Some(Ok((tx, bytes, r))) => {
-                let sealable = sealable_of(home, &manual, kit, drop, &bytes);
-                let digest = eravon_casepost::file::sha256(&bytes);
-                let picks = self.open.as_ref().and_then(|o| o.judge.as_ref()).and_then(|j| j.as_ref().ok()).and_then(|c| c.pick()).map(|p| vec![p]);
-                let unstaged = crate::house::post::evidence::stage_after(data, me, now, &r.row.instance, r.row.chain_id, &r.row.case_id, &digest, &bytes, sealable.as_ref().map(|s| &s.origins), picks, messages);
-                let kept = keep_part(data, &r, &format!("evidence-{}.json", &tx.trim_start_matches("0x")[..8.min(tx.len().saturating_sub(2))]), bytes, now);
-                self.said = Some(match kept {
-                    Ok(_) => Said::ok(crate::house::i18n::t(crate::house::i18n::Key::OrdersSentCommit)),
-                    Err(e) => Said::bad(e.name(), crate::fill!(crate::house::i18n::Key::BoEvidenceNotKept; tx, e.detail())),
+            Some(Ok((sealable, unstaged))) => {
+                self.said = Some(match unstaged {
+                    None => Said::ok(crate::house::i18n::t(crate::house::i18n::Key::OrdersSentCommit)),
+                    Some(n) => Said::bad(&n, crate::house::i18n::t(crate::house::i18n::Key::MsgOutboxFailed)),
                 });
-                if let Some(bad) = unstaged {
-                    self.said = Some(bad);
-                }
                 self.sent_close();
                 self.reread_open(data, me);
                 if let Some(o) = self.open.as_mut() {
-                    o.sealable = sealable;
+                    o.sealable = Some(sealable);
                     o.sealed = None;
                 }
             }
-            Some(Err(f)) => self.said = Some(bad(f)),
+            Some(Err(e)) => self.said = Some(e),
             None => {}
         }
     }
@@ -635,21 +657,29 @@ impl BOrders {
         }
     }
 
-    pub fn co_evidence(&self, data: &str, me: &str, home: &str, drop: Option<&str>, kit: Option<&str>, note: &str) -> Result<(eravon_dispute::evidence::Evidence, Option<crate::house::judge_card::Sealable>), Said> {
+    pub fn co_evidence(&self, data: &str, me: &str, home: &str, drop: Option<&str>, kit: Option<&str>, note: &str) -> Result<eravon_dispute::evidence::Evidence, Said> {
         let (linked, manual) = zk_of(data, me)?;
-        let kit = if linked { kit } else { None };
+        let kit = kit_linked(linked, kit)?;
         let o = self.open.as_ref().ok_or_else(|| Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::BoOpenThatFirst)))?;
         let r = self.find(&o.instance).ok_or_else(|| Said::bad("E_ORDERS_NONE", crate::house::i18n::t(crate::house::i18n::Key::OrdersNotInTable)))?;
         let w = crate::house::orders::wire_on(data, me, r.row.chain_id)?;
-        let (items, source) = eravon_dispute::evidence::items(home, Some(&manual), kit, drop).map_err(|(n, d)| Said::bad(&n, d))?;
-        let ev = eravon_dispute::evidence::sheet_for(items, source, &r.row.buyer, &r.row.instance, &r.row.case_id, w.chain_id, &w.logic, (!note.trim().is_empty()).then(|| note.to_string())).map_err(|(n, d)| Said::bad(&n, d))?;
-        let sealable = sealable_of(home, &manual, kit, drop, &ev.bytes);
-        Ok((ev, sealable))
+        let (items, origins) = eravon_dispute::evidence::items(home, Some(&manual), kit, drop).map_err(|(n, d)| Said::bad(&n, d))?;
+        eravon_dispute::evidence::sheet_for(items, origins, &r.row.buyer, &r.row.instance, &r.row.case_id, w.chain_id, &w.logic, (!note.trim().is_empty()).then(|| note.to_string())).map_err(|(n, d)| Said::bad(&n, d))
     }
 }
 
-fn sealable_of(home: &str, manual: &str, kit: Option<&str>, drop: Option<&str>, manifest: &[u8]) -> Option<crate::house::judge_card::Sealable> {
-    eravon_dispute::seal::origins(home, Some(manual), kit, drop).ok().map(|origins| crate::house::judge_card::Sealable { origins, manifest: manifest.to_vec() })
+fn kit_linked(linked: bool, kit: Option<&str>) -> Result<Option<&str>, Said> {
+    if kit.is_some() && !linked { Err(Said::bad(crate::house::orders::ZK_OFF, crate::house::i18n::t(crate::house::i18n::Key::SetZkAbsentES9ZKOFF))) } else { Ok(kit) }
+}
+
+#[cfg(test)]
+mod kit_tests {
+    #[test]
+    fn a_record_package_asked_for_with_the_link_off_is_refused_not_left_out() {
+        assert_eq!(super::kit_linked(false, Some("0x01")).map_err(|s| s.name), Err(crate::house::orders::ZK_OFF.to_string()), "victim: a buyer whose evidence goes on chain without the package he chose");
+        assert_eq!(super::kit_linked(true, Some("0x01")).ok(), Some(Some("0x01")));
+        assert_eq!(super::kit_linked(false, None).ok(), Some(None));
+    }
 }
 
 fn act_of(a: &str) -> &str {

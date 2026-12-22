@@ -331,13 +331,25 @@ pub fn phone_word(key: Key, phone: bool) -> Key {
     PHONE_WORDS.iter().find(|(d, _)| *d == key).map_or(key, |(_, p)| *p)
 }
 
-pub fn get(lang: Lang, key: Key) -> (String, bool) {
+pub const CITED: [(&str, Key); 1] = [("SealExportKey", Key::SealExportKey)];
+
+fn raw(lang: Lang, key: Key) -> &'static str {
     let (zh, en) = crate::lang::both(phone_word(key, PHONE.load(std::sync::atomic::Ordering::SeqCst)));
-    (match lang {
+    match lang {
         Lang::Zh => zh,
         Lang::En => en,
     }
-    .to_string(), true)
+}
+
+pub fn cited(lang: Lang, text: &str) -> String {
+    if !text.contains('⟦') {
+        return text.to_string();
+    }
+    CITED.iter().fold(text.to_string(), |s, (name, key)| s.replace(&format!("⟦{name}⟧"), raw(lang, *key)))
+}
+
+pub fn get(lang: Lang, key: Key) -> (String, bool) {
+    (cited(lang, raw(lang, key)), true)
 }
 
 pub fn get_named(lang: Lang, key: &str) -> (String, bool) {
@@ -345,7 +357,7 @@ pub fn get_named(lang: Lang, key: &str) -> (String, bool) {
         return w;
     }
     match word_of(key) {
-        Some(w) => (pick(w, lang).to_string(), true),
+        Some(w) => (cited(lang, pick(w, lang)), true),
         None => (format!("⟦{key}⟧"), false),
     }
 }
@@ -459,6 +471,30 @@ pub const FEATURE: eravon_literals::trace::Feature = eravon_literals::trace::Fea
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sentence_that_names_a_key_takes_the_name_from_the_key_itself() {
+        let tokens = |t: &str| t.match_indices('⟦').map(|(i, _)| t[i + '⟦'.len_utf8()..].split('⟧').next().unwrap_or_default().to_string()).collect::<Vec<_>>();
+        for k in crate::lang::Key::ALL {
+            let (zh, en) = (super::raw(super::Lang::Zh, k), super::raw(super::Lang::En, k));
+            assert_eq!(tokens(zh), tokens(en), "{k:?} cites different keys in its two languages");
+            for t in tokens(zh) {
+                assert!(super::CITED.iter().any(|(n, _)| *n == t), "{k:?} cites {t}, which is not in the cited table");
+            }
+            for (_, cited) in super::CITED {
+                if k == cited {
+                    continue;
+                }
+                let quoted = format!("「{}」", super::raw(super::Lang::Zh, cited));
+                assert!(!zh.contains(&quoted), "victim: one told to press a key by a name the key does not show; {k:?} writes {quoted} itself");
+                assert!(!en.contains(super::raw(super::Lang::En, cited)), "victim: one reading English hints who cannot find the key they are told to press; {k:?} writes the key's name itself");
+            }
+        }
+        for lang in [super::Lang::Zh, super::Lang::En] {
+            let said = super::get(lang, Key::MsgCompanySub).0;
+            assert!(said.contains(&super::get(lang, Key::SealExportKey).0) && !said.contains("{="), "{said}");
+        }
+    }
+
     use super::*;
 
     #[test]

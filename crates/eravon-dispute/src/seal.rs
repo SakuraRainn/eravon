@@ -10,7 +10,7 @@ pub type Refused = k6::recipients::Refused;
 
 pub const E_SEAL_SEATS: &str = "E_EVIDENCE_SEATS";
 pub const E_SEAL_RECIPIENT: &str = "E_EVIDENCE_NO_RECIPIENT";
-pub const E_SEAL_CHANGED: &str = "E_EVIDENCE_CHANGED";
+pub const E_SEAL_CHANGED: &str = a4::origins::CHANGED;
 pub const E_SEAL_NAME: &str = "E_EVIDENCE_NAME_TAKEN";
 pub const E_SEAL_WRITE: &str = "E_EVIDENCE_WRITE";
 pub const E_SEAL_EXISTS: &str = "E_EVIDENCE_EXISTS";
@@ -19,11 +19,7 @@ pub const MANIFEST_NAME: &str = "manifest.json";
 pub const MANIFEST_MEDIA: &str = "application/json";
 pub const SEALED_SUFFIX: &str = ".age";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Origins {
-    pub kit_root: Option<String>,
-    pub drop: Option<String>,
-}
+pub use a4::origins::{held, Held, Origins};
 
 pub fn origins(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option<&str>) -> Result<Origins, Why> {
     let kit_root = match kit {
@@ -94,6 +90,38 @@ fn recipient_usable(b: &k6::recipients::Binding) -> Result<(), Refused> {
 }
 
 
+
+pub fn sealing_why(got: &Result<Pick, Why>) -> Option<(&'static str, String)> {
+    use eravon_casepost::outbox as ob;
+    match got {
+        Err((n, _)) => Some((
+            match n.as_str() {
+                "E_CANDS_NO_DOCUMENT" | "E_CANDS_SUCCEEDED" | "E_CANDS_RETIRED" => ob::WHY_JUDGE_NO_DOCUMENT,
+                _ => ob::WHY_JUDGE_LEDGER_UNREAD,
+            },
+            n.clone(),
+        )),
+        Ok(Pick::Unread) => Some((ob::WHY_JUDGE_LEDGER_UNREAD, E_SEAL_RECIPIENT.to_string())),
+        Ok(Pick::None) => Some((ob::WHY_NO_RECEIVE_KEY, E_SEAL_RECIPIENT.to_string())),
+        Ok(Pick::Candidates { .. }) => Some((ob::WHY_JUDGE_LEDGER_HOLES, E_SEAL_RECIPIENT.to_string())),
+        Ok(p @ Pick::One(_)) => match usable(p) {
+            Some(Err(_)) => Some((ob::WHY_JUDGE_KEY_UNUSABLE, E_SEAL_RECIPIENT.to_string())),
+            _ => None,
+        },
+    }
+}
+
+pub fn seal_for(manifest: &[u8], files: &[crate::outbox::File], got: Result<Pick, Why>) -> eravon_casepost::outbox::Sealed {
+    if let Some((why, name)) = sealing_why(&got) {
+        return eravon_casepost::outbox::Sealed::No { why, name };
+    }
+    let Ok(p) = got else { return eravon_casepost::outbox::Sealed::NotYet };
+    match seal_bytes(manifest, files, &[p]) {
+        Ok(parts) => eravon_casepost::outbox::Sealed::Parts(parts),
+        Err((n, _)) => eravon_casepost::outbox::Sealed::No { why: eravon_casepost::outbox::WHY_JUDGE_KEY_UNUSABLE, name: n },
+    }
+}
+
 pub fn said(p: &Pick) -> String {
     match p {
         Pick::One(b) => format!("{} · {}", Pick::ONE, b.recipient()),
@@ -115,20 +143,12 @@ pub fn export(o: &Origins, manifest: &[u8], seats: &[Pick], dir: &str) -> Result
     let m = k6::sheet::check(manifest).map_err(|e| why("E_DISPUTE_LIST", format!("清单读不成:{e:?}")))?;
     let target = Path::new(dir);
     let under = |root: &Path, name: &str| eravon_literals::seam::named_under(root, name).map_err(|w| why(E_SEAL_CHANGED, w));
-    let kit = o.kit_root.as_deref().map(a4::pack::tree).transpose().map_err(|e| why(e.name(), e.detail()))?;
-    let o = &Origins { kit_root: kit.as_ref().map(|t| t.root().to_string_lossy().to_string()), drop: o.drop.clone() };
+    if m.files.iter().any(|f| f.name() == MANIFEST_NAME) {
+        return Err(why(E_SEAL_NAME, format!("清单里有一件也叫 {MANIFEST_NAME}:与清单本身的密文同名")));
+    }
     let mut ready: Vec<(std::path::PathBuf, String, String, Vec<u8>)> = Vec::new();
-    for f in &m.files {
-        if f.name() == MANIFEST_NAME {
-            return Err(why(E_SEAL_NAME, format!("清单里有一件也叫 {MANIFEST_NAME}:与清单本身的密文同名")));
-        }
-        let from = original(o, f.name(), &under)?;
-        let b = std::fs::read(&from).map_err(|e| why(E_SEAL_CHANGED, format!("读不到原件 {}:{e}", from.display())))?;
-        let (len, sha) = k6::sheet::file_view(&b);
-        if len != f.bytes() || !eravon_galeed::hash::hex_encode(&sha).eq_ignore_ascii_case(f.sha256()) {
-            return Err(why(E_SEAL_CHANGED, format!("{} 已不是清单所列的那一份(列的是 {} 字节)", f.name(), f.bytes())));
-        }
-        ready.push((under(target, &format!("{}{SEALED_SUFFIX}", f.name()))?, f.name().to_string(), f.media_type().to_string(), b));
+    for (name, media, b) in originals(o, manifest)? {
+        ready.push((under(target, &format!("{name}{SEALED_SUFFIX}"))?, name, media, b));
     }
     ready.push((under(target, &format!("{MANIFEST_NAME}{SEALED_SUFFIX}"))?, MANIFEST_NAME.to_string(), MANIFEST_MEDIA.to_string(), manifest.to_vec()));
     let mut sealed: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::with_capacity(ready.len());
@@ -251,18 +271,6 @@ thread_local! {
     static FAIL_AFTER: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
-fn original(o: &Origins, name: &str, under: &dyn Fn(&Path, &str) -> Result<std::path::PathBuf, Why>) -> Result<std::path::PathBuf, Why> {
-    if let (Some(rest), Some(root)) = (name.strip_prefix(a4::seam::kit_prefix()), o.kit_root.as_deref()) {
-        return under(Path::new(root), rest);
-    }
-    let Some(drop) = o.drop.as_deref() else { return Err(why(E_SEAL_CHANGED, format!("找不到 {name} 的原件所在"))) };
-    let p = Path::new(drop);
-    if p.is_file() {
-        return if p.file_name().and_then(|n| n.to_str()) == Some(name) { Ok(p.to_path_buf()) } else { Err(why(E_SEAL_CHANGED, format!("找不到 {name} 的原件所在"))) };
-    }
-    under(p, name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,7 +297,7 @@ mod tests {
         items.extend(k6::listing::items_from_tree(&kit, a4::seam::kit_prefix(), "application/octet-stream").expect("披露包那一半"));
         items.sort_by(|a, b| a.name().as_bytes().cmp(b.name().as_bytes()));
         let me = format!("0x{}", "a1".repeat(20));
-        let ev = crate::evidence::sheet_for(items, String::new(), &me, &format!("0x{}", "c2".repeat(20)), &format!("0x{}", "d4".repeat(32)), 1, &format!("0x{}", "ee".repeat(20)), None).expect("清单");
+        let ev = crate::evidence::sheet_for(items, Origins::default(), &me, &format!("0x{}", "c2".repeat(20)), &format!("0x{}", "d4".repeat(32)), 1, &format!("0x{}", "ee".repeat(20)), None).expect("清单");
         (Origins { kit_root: Some(kit.to_string_lossy().to_string()), drop: Some(drop.to_string_lossy().to_string()) }, ev.bytes)
     }
 
@@ -381,23 +389,31 @@ mod tests {
             why: String::new(),
             judge: "0xj1".into(),
             letter: "ab".into(),
-            hold: false,
+            from: crate::outbox::FROM_EVIDENCE.into(),
             at: 0,
             messages: 0,
+            why_name: String::new(),
+            was_judge: String::new(),
         };
         let to_second = |_: &str| Ok(one(&second.recipient()));
-        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj2", &to_second), Ok(()));
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj2", &to_second), Ok(true));
         let last = s.sealed.last().expect("清单那一份").1.clone();
         assert_eq!(galeed_evidence::decrypt(&second, &last), Some(manifest.clone()), "victim: a judge seated after a change who gets a copy sealed to the one before and cannot open it");
         assert!(galeed_evidence::decrypt(&first, &last).is_none());
-        let no_key = |_: &str| Err(("E_EVIDENCE_NO_RECIPIENT".to_string(), String::new()));
-        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &no_key), Err(crate::outbox::WHY_NO_RECEIVE_KEY));
+        let no_key = |_: &str| Ok(Pick::None);
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &no_key), Err((crate::outbox::WHY_NO_RECEIVE_KEY, E_SEAL_RECIPIENT.to_string())));
         assert!(s.sealed.is_empty() && !s.plain.is_empty(), "no key: the plain copy is kept, nothing sealed to the wrong judge is left to send");
-        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &to_second), Ok(()), "a later read of the key seals the kept copy");
+        let unread = |_: &str| Err(("E_CANDS_UNREACHABLE".to_string(), String::new()));
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &unread), Err((crate::outbox::WHY_JUDGE_LEDGER_UNREAD, "E_CANDS_UNREACHABLE".to_string())), "victim: a party told the judge has no key when the judge's ledger simply could not be read");
+        let missing = |_: &str| Err(("E_CANDS_NO_DOCUMENT".to_string(), String::new()));
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &missing), Err((crate::outbox::WHY_JUDGE_NO_DOCUMENT, "E_CANDS_NO_DOCUMENT".to_string())));
+        let holes = |_: &str| Ok(Pick::Candidates { reason: galeed_evidence::Reason::Gap, list: vec![], holes: vec![] });
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &holes).map_err(|(w, _)| w), Err(crate::outbox::WHY_JUDGE_LEDGER_HOLES));
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj3", &to_second), Ok(true), "a later read of the key seals the kept copy");
         s.plain.clear();
         s.sealed.clear();
         std::fs::remove_dir_all(root.join("drop")).expect("原件挪走");
-        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj4", &to_second), Err(crate::outbox::WHY_RESELECT), "originals gone: the outbox asks for them by name and sends no old copy");
+        assert_eq!(crate::outbox::sealed_for_judge(&mut s, "0xj4", &to_second), Err((crate::outbox::WHY_RESELECT, String::new())), "originals gone: the outbox asks for them by name and sends no old copy");
     }
 
     #[test]
@@ -522,7 +538,7 @@ mod tests {
         let mut items = k6::listing::items_from_tree(&folder, a4::seam::kit_prefix(), "application/octet-stream").expect("披露包的清单项");
         items.sort_by(|a, b| a.name().as_bytes().cmp(b.name().as_bytes()));
         let me = format!("0x{}", "a1".repeat(20));
-        let manifest = crate::evidence::sheet_for(items, String::new(), &me, &format!("0x{}", "c2".repeat(20)), &format!("0x{}", "d4".repeat(32)), 1, &format!("0x{}", "ee".repeat(20)), None).expect("清单").bytes;
+        let manifest = crate::evidence::sheet_for(items, Origins::default(), &me, &format!("0x{}", "c2".repeat(20)), &format!("0x{}", "d4".repeat(32)), 1, &format!("0x{}", "ee".repeat(20)), None).expect("清单").bytes;
         let judge = galeed::cryptox::AgeIdentity::generate();
         let before = reader_folders();
         let mut names = Vec::new();
@@ -628,20 +644,6 @@ pub fn seal_bytes(manifest: &[u8], files: &[(String, String, Vec<u8>)], seats: &
     Ok(out)
 }
 
-pub fn originals(o: &Origins, manifest: &[u8]) -> Result<Vec<(String, String, Vec<u8>)>, Why> {
-    let m = k6::sheet::check(manifest).map_err(|e| why("E_DISPUTE_LIST", format!("清单读不成:{e:?}")))?;
-    let under = |root: &Path, name: &str| eravon_literals::seam::named_under(root, name).map_err(|w| why(E_SEAL_CHANGED, w));
-    let kit = o.kit_root.as_deref().map(a4::pack::tree).transpose().map_err(|e| why(e.name(), e.detail()))?;
-    let o = &Origins { kit_root: kit.as_ref().map(|t| t.root().to_string_lossy().to_string()), drop: o.drop.clone() };
-    let mut out = Vec::new();
-    for f in &m.files {
-        let from = original(o, f.name(), &under)?;
-        let b = std::fs::read(&from).map_err(|e| why(E_SEAL_CHANGED, format!("读不到原件 {}:{e}", from.display())))?;
-        let (len, sha) = k6::sheet::file_view(&b);
-        if len != f.bytes() || !eravon_galeed::hash::hex_encode(&sha).eq_ignore_ascii_case(f.sha256()) {
-            return Err(why(E_SEAL_CHANGED, format!("{} 已不是清单所列的那一份(列的是 {} 字节)", f.name(), f.bytes())));
-        }
-        out.push((f.name().to_string(), f.media_type().to_string(), b));
-    }
-    Ok(out)
+pub fn originals(o: &Origins, manifest: &[u8]) -> Result<Vec<a4::origins::File>, Why> {
+    held(o, manifest).map(Held::into_files)
 }

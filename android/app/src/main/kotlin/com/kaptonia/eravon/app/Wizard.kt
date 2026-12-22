@@ -303,8 +303,8 @@ private fun Frame.NetworkStep(host: Host) {
         Title(w("SetNetwork"))
         if (z.custom) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                for ((label, at, hint) in listOf(Triple("GoodsName", layout.name, null), Triple("SetChainId", layout.chain, null), Triple("BasisFrom", layout.from, null), Triple("NetRpcTitle", layout.nodes, "https://…"), Triple("ContractToken", layout.token, "0x…"))) {
-                    Line(w(label), z.cells[at.toInt()], { typed -> z.cells = z.cells.toMutableList().also { it[at.toInt()] = typed } }, hint = hint, enabled = !busy)
+                for ((label, at, hint) in listOf(Triple("GoodsName", layout.name, null), Triple("SetChainId", layout.chain, null), Triple("BasisFrom", layout.from, null), Triple("NetRpcTitle", layout.nodes, "https://…"), Triple("NetLogIndexTitle", layout.indexes, null), Triple("ContractToken", layout.token, "0x…"))) {
+                    Line(w(label), z.cells[at.toInt()], { typed -> z.cells = uniffi.eravon_mobile.chainTyped(z.cells, at, typed) }, hint = hint, enabled = !busy)
                 }
             }
             net.text("checkSaid")?.takeIf { z.customAsked && !net.optBoolean("checking") }?.let { Trouble(it, inset = false) }

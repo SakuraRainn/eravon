@@ -192,6 +192,9 @@ pub fn status<T: Transport>(t: &T, table: &Table, instance: &str) -> R<Read<Vec<
 }
 
 pub fn status_of(out: &[u8]) -> R<Vec<Val>> {
+    if out.is_empty() {
+        return Err(Fault::CodeHash { want: order::hex_of(&k2::derive::runtime(k7::STANDARD_TABLE.logic)), got: order::hex_of(out) });
+    }
     if out.len() == 32 * TRIAL_STATUS_WORDS {
         return trial_status_of(out);
     }
@@ -602,7 +605,7 @@ pub fn stage<T: Transport>(t: &T, table: &Table, instance: &str) -> R<Read<Stage
 fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable) -> R<Read<Stage>> {
     let opened = sol::OPENED;
     let topic = order::hex_of(&opened.topic0());
-    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, row.first_block, a2::seam::Upto::Latest) })?;
+    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Known, row.first_block, a2::seam::Upto::Latest) })?;
     let not = |why: &str| Fault::Precheck { gate: crate::precheck::GATE_STAGE, why: format!("{instance}(往代实例){why}") };
     let first = logs.first().ok_or_else(|| not("没有 Opened"))?;
     let topics: Vec<String> = first
@@ -634,7 +637,7 @@ fn past_stage<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::Stan
 
 pub fn past_panel<T: Transport>(t: &T, table: &Table, instance: &str, row: &k7::StandardTable, index: u64, panel_hash: &[u8; 32]) -> R<(Vec<String>, Vec<[u8; 32]>)> {
     let frozen = order::hex_of(&sol::TRIAL_PANEL_FROZEN.topic0());
-    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![frozen]], ..a2::read::LogAsk::instance(instance, row.first_block, a2::seam::Upto::Latest) })?;
+    let (logs, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk { topics: vec![vec![frozen]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Known, row.first_block, a2::seam::Upto::Latest) })?;
     let guild_topic = logs
         .first()
         .and_then(|l| l.get("topics").and_then(|v| v.as_arr()).and_then(|a| a.get(1)).and_then(|x| x.as_str()).map(str::to_string))

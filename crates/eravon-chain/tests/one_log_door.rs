@@ -88,7 +88,7 @@ fn every_log_read_outside_the_chain_crate_goes_through_the_one_door_that_names_i
 
 #[test]
 fn a_log_read_whose_subject_is_empty_is_refused_before_any_question() {
-    use eravon_chain::read::{LogAsk, Subject};
+    use eravon_chain::read::{Deployed, LogAsk, Subject};
     use eravon_chain::seam::Upto;
     let t0 = format!("0x{}", "ab".repeat(32));
     let who = format!("0x{}{}", "0".repeat(24), "cd".repeat(20));
@@ -97,7 +97,7 @@ fn a_log_read_whose_subject_is_empty_is_refused_before_any_question() {
     for (topics, at) in [(vec![vec![t0.clone()]], 1), (vec![vec![t0.clone()], Vec::new()], 1), (vec![vec![t0.clone()], vec![String::new()]], 1), (vec![vec![t0.clone()], vec![who.clone()]], 0), (vec![vec![t0.clone()], vec![who.clone()]], 2)] {
         assert_eq!(named(topics.clone(), at).map_err(|e| e.name().to_string()), Err("E_CHAIN_USAGE".to_string()), "victim: anyone on a slow link; a read naming no subject at {at} is refused: {topics:?}");
     }
-    let bare = LogAsk { addrs: Vec::new(), topics: vec![vec![t0.clone()]], subject: Subject::Instance, from: 0, to: Upto::Latest };
+    let bare = LogAsk { addrs: Vec::new(), topics: vec![vec![t0.clone()]], subject: Subject::Instance(Deployed::Look), from: 0, to: Upto::Latest };
     assert_eq!(bare.rest().map_err(|e| e.name().to_string()), Err("E_CHAIN_USAGE".to_string()), "an instance read names its instance");
-    assert!(LogAsk::instance("0x00000000000000000000000000000000000000c1", 0, Upto::Latest).rest().is_ok());
+    assert!(LogAsk::instance("0x00000000000000000000000000000000000000c1", Deployed::Look, 0, Upto::Latest).rest().is_ok());
 }

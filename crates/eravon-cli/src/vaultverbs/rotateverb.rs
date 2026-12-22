@@ -180,7 +180,8 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     let left_on = if leave && keep { rotate::held_on(&i) } else { Vec::new() };
     let none: [String; 0] = [];
     let i = if leave { rotate::In { coins: Some(&none), ..i } } else { i };
-    let d = if keep { rotate::continue_on(&i, &c.writer)? } else { rotate::fresh(&i, &c.writer)? };
+    let mut d = if keep { rotate::continue_on(&i, &c.writer)? } else { rotate::fresh(&i, &c.writer)? };
+    rotate::unused_named(&let_expire.iter().chain(revoke.iter()).cloned().collect::<Vec<_>>(), &mut d);
     let mut rows = vec![
         ("backupAgain", Out::B(d.backup_again)),
         ("chains", chains(&d.chains)),
@@ -202,7 +203,21 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     if !left_on.is_empty() {
         rows.push(("leftOn", Out::A(left_on.into_iter().map(Out::S).collect())));
     }
-    Ok(ok(rows))
+    Ok(sent_answer(&d.left, rows))
+}
+
+fn sent_answer(left: &[rotate::Left], rows: Vec<(&'static str, Out)>) -> Out {
+    if left.is_empty() {
+        return ok(rows);
+    }
+    crate::answer::undone("rotate", &left.iter().map(undone_of).collect::<Vec<_>>(), rows)
+}
+
+fn undone_of(l: &rotate::Left) -> (String, String, String) {
+    match crate::fault::down_of(&l.detail) {
+        Some((_, token, why)) => (l.what.clone(), token.to_string(), why.to_string()),
+        None => (l.what.clone(), l.name.clone(), l.detail.clone()),
+    }
 }
 
 fn company(c: &Ctx, f: &Flags, who: &str, dir: &str) -> R<Out> {
@@ -229,4 +244,40 @@ fn company(c: &Ctx, f: &Flags, who: &str, dir: &str) -> R<Out> {
     };
     let rows = vec![("accede", one(&new, accede, "accede.json")?), ("declare", one(&old, declare, "declare.json")?), ("new", Out::S(new.address.clone())), ("old", Out::S(old.address.to_ascii_lowercase())), ("state", Out::S(seg.word().to_string()))];
     Ok(ok(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rotate::{unused_named, Done, Left};
+    use eravon_literals::json::Out;
+
+    fn said(v: &Out) -> String {
+        String::from_utf8(eravon_literals::json::write(v)).unwrap_or_default()
+    }
+
+    fn left(what: &str, f: &crate::fault::Fault) -> Left {
+        Left { what: what.into(), chain: Some(1), name: f.name().to_string(), detail: f.detail() }
+    }
+
+    #[test]
+    fn a_rotation_that_leaves_a_chain_not_handed_over_is_refused_with_left_kept() {
+        let rows = || vec![("left", Out::A(vec![Out::S("kept".into())])), ("new", Out::S("0xn".into()))];
+        assert!(said(&super::sent_answer(&[], rows())).contains(r#""ok":true"#), "a run that handed everything over is answered ok");
+        let one = [left("0xold", &crate::fault::Fault::Down { layer: "rotate", token: super::rotate::E_ROTATE_NOT_LANDED.into(), why: "chain 1".into() })];
+        let v = super::sent_answer(&one, rows());
+        let s = said(&v);
+        assert!(s.contains(r#""ok":false"#) && s.contains(r#""downToken":"E_V_ROTATE_NOT_LANDED""#) && s.contains(r#""left":["kept"]"#) && s.contains(r#""new":"0xn""#), "victim: a seller told the rotation went through while a chain still holds the old key: {s}");
+        assert_eq!(eravon_literals::schema::exit_of(&v), 1);
+        let two = [one[0].clone(), left("p9", &crate::fault::Fault::State("not recorded".into()))];
+        let s = said(&super::sent_answer(&two, rows()));
+        assert!(s.contains(r#""downToken":"E_SOME_UNDONE""#) && s.contains("0xold:E_V_ROTATE_NOT_LANDED") && s.contains("p9:E_V_STATE"), "{s}");
+    }
+
+    #[test]
+    fn every_item_named_to_revoke_or_let_expire_is_used_or_refused_by_name() {
+        let mut d = Done { used: vec!["a".into()], left: vec![Left { what: "c".into(), chain: Some(1), name: super::rotate::E_ROTATE_DECIDED.into(), detail: String::new() }], ..Done::default() };
+        unused_named(&["a".to_string(), "b".to_string(), "c".to_string()], &mut d);
+        let named: Vec<(&str, &str)> = d.left.iter().map(|l| (l.what.as_str(), l.name.as_str())).collect();
+        assert_eq!(named, vec![("c", super::rotate::E_ROTATE_DECIDED), ("b", super::rotate::E_ROTATE_UNUSED)], "victim: a seller who named a product to take down while rotating and was told nothing when it was not");
+    }
 }

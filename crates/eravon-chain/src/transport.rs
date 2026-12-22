@@ -600,10 +600,18 @@ mod bare_query {
     #[test]
     fn a_bare_query_reaches_no_transport_sentence() {
         const KEY: &str = "k3yBareQuery";
-        let url = crate::seam::parse_url(&format!("https://node.example?apikey={KEY}")).expect("reads");
-        assert!(!url.host.contains(KEY) && !url.authority().contains(KEY), "{url:?}");
+        let has = |s: &str| s.to_ascii_lowercase().contains(&KEY.to_ascii_lowercase());
+        for written in [format!("https://node.example?apikey={KEY}"), format!("https://node.example#{KEY}"), format!("https://node.example:8545?apikey={KEY}")] {
+            let f = crate::seam::parse_url(&written).expect_err("a query right after the host is refused at entry");
+            assert!(!has(&f.detail()) && f.detail().contains(&format!("({} 字节)", written.len())), "victim: one whose node key shows in the refusal: {}", f.detail());
+            let said = crate::seam::NodeAt::new(written.clone()).said();
+            assert!(!has(&said), "victim: one whose node key shows wherever a node kept from before is named: {said}");
+        }
+        let raw = eravon_net::read_address(&format!("https://node.example?apikey={KEY}")).expect("reads");
+        assert!(!has(&raw.host) && has(&raw.path), "the transport's own read of the bare form ends the host before the query and keeps the key on the path side: {raw:?}");
+        let url = crate::seam::parse_url(&format!("https://node.example/?apikey={KEY}")).expect("the rooted form reads");
         let f = transport_fault(&url, &eravon_net::Fail::Name(url.host.clone()));
-        assert!(f.name() == "E_CHAIN_TRANSPORT" && !f.detail().contains(KEY), "{}", f.detail());
+        assert!(f.name() == "E_CHAIN_TRANSPORT" && !has(&f.detail()), "{}", f.detail());
     }
 }
 

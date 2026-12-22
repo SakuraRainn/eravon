@@ -78,7 +78,7 @@ pub fn statement<T: Transport>(t: &T, table: &Table, index: &[u8], listing: &[u8
         .collect();
     let split = kv(&v, "terminal").map(|t| [s_of(t, "buyerPaid"), s_of(t, "sellerPaid"), s_of(t, "judgePaid"), s_of(t, "bondToBuyer")]);
     let opened = rows.iter().find(|r| r.0 == "init").map_or(0, |r| eravon_chain::read::instance_from(table, r.2));
-    let evs = read::instance_events(t, table, &idx.instance, opened).map_err(|e| why(&e.name(), e.detail()))?;
+    let evs = read::instance_events(t, table, &idx.instance, eravon_chain::read::Deployed::by(opened), opened).map_err(|e| why(&e.name(), e.detail()))?;
     let (lf, lf_source) = match evs.iter().find(|e| e.ev.name == "Priced") {
         Some(e) => (word(e, 1)?, "Priced"),
         None => match a1::chain::fee_quoted(t, table, &idx.instance) {

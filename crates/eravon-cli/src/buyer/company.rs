@@ -30,7 +30,7 @@ pub(super) fn order_export(c: &Ctx, f: &Flags, who: &str, path: &str) -> R<Out> 
     let l = linked(c, f)?;
     let p = &l.s;
     let candidate = f.int("--candidate").map_err(|_| Fault::Arg("要 --candidate".into()))?;
-    must_pass(&gate_of(c, f, p), candidate)?;
+    must_pass(&gate_of(c, f, p), candidate).map_err(|e| super::order::unread_first(&l, e))?;
     let terms = p.terms_text.as_bytes().to_vec();
     let seq = pool_seq(c, f, p, candidate)?;
     let mut draft: Option<CoDraft> = None;
@@ -122,7 +122,7 @@ pub fn co_draft(i: &CoOrder<'_>) -> R<CoDraft> {
     let o = shared::order_of(p.terms_text.as_bytes(), i.candidate, i.buyer, i.payout, i.open_by, i.prev)?;
     super::standing::must_pay(i.w, &o)?;
     let d = o.derive(p.chain_id, &p.logic)?;
-    if occupied(i.w.t, i.w.table, &d.instance, &p.logic)? {
+    if occupied(i.w.t, i.w.table, &d.instance, &p.logic, &p.token, &|_| false)? {
         return Err(Fault::Down { layer: "P3", token: E_COMPANY_TAKEN.into(), why: format!("地址 {} 已有订单", d.instance) });
     }
     let case_id = hex(&d.salt);

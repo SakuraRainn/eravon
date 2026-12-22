@@ -196,7 +196,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     m.push(("short", opt(super::home::chains_short(sh, &e.short))));
     match &e.picks {
         Some(Ok(p)) if p.is_empty() => m.push(("picks", obj(vec![("empty", s(w(lang, Key::ExNoOrders)))]))),
-        Some(Err(x)) => m.push(("picks", obj(vec![("box", super::face::err_box(lang, Key::SyncNever, Key::HomeUnsyncedNext, x))]))),
+        Some(Err(x)) => m.push(("picks", obj(vec![("box", super::face::err_box(lang, Key::SyncNever, crate::house::sync::unsynced_next(x), x))]))),
         None => m.push(("picks", obj(vec![("loading", Out::B(true))]))),
         Some(Ok(picks)) => {
             let kept = e.shown.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_else(|| (0..picks.len()).collect());

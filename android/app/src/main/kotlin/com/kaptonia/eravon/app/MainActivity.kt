@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.delay
 
-data class Picked(val name: String, val file: File)
+data class Picked(val name: String, val file: File, val bytes: Long = file.length(), val over: Boolean = false)
 
 private const val OCTETS = "application/octet-stream"
 
@@ -45,7 +45,9 @@ class MainActivity : ComponentActivity() {
     private val openDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val done = host.picking
         host.picking = null
-        val got = uri?.let { copyIn(it) }
+        val cap = host.pickCap
+        host.pickCap = null
+        val got = uri?.let { copyIn(it, cap) }
         if (uri != null && got == null) host.ui.say(w("MsgPickFailed"), bad = true)
         done?.invoke(got)
     }
@@ -133,6 +135,11 @@ class MainActivity : ComponentActivity() {
     fun pick(done: (Picked?) -> Unit) {
         host.picking = done
         openDoc.launch(arrayOf("*/*"))
+    }
+
+    fun pickUpTo(cap: Long, done: (Picked?) -> Unit) {
+        host.pickCap = cap
+        pick(done)
     }
 
     fun store(file: File, done: (Boolean?) -> Unit) {
@@ -278,9 +285,10 @@ class MainActivity : ComponentActivity() {
         return contentResolver.openOutputStream(made)?.use { out -> f.inputStream().use { it.copyTo(out) }; true } ?: false
     }
 
-    private fun copyIn(uri: Uri): Picked? = runCatching {
-        val shown = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    private fun copyIn(uri: Uri, cap: Long? = null): Picked? = runCatching {
+        val (shown, size) = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) to (if (c.isNull(1)) -1L else c.getLong(1)) else null to -1L } ?: (null to -1L)
         val name = (shown ?: uri.lastPathSegment ?: "file").substringAfterLast('/').ifEmpty { "file" }
+        if (cap != null && size > cap) return@runCatching Picked(name, File(name), size, over = true)
         val into = File(host.dirs.fresh(host.dirs.inbox), name)
         contentResolver.openInputStream(uri)?.use { input -> into.outputStream().use { input.copyTo(it) } } ?: return null
         Picked(name, into)
@@ -332,11 +340,17 @@ fun Root(host: Host, act: MainActivity) {
         when {
             fatal != null -> Text(fatal, color = MaterialTheme.colorScheme.error, modifier = Modifier.safeDrawingPadding().padding(24.dp))
             !ui.fresh || ui.vault == null -> {}
-            ui.card != "none" -> GateScreen(host, act)
-            step != null -> WizardScreen(host, act, step)
+            ui.card != "none" -> Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) { GateScreen(host, act) }
+                Said(ui, Modifier)
+            }
+            step != null -> Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) { WizardScreen(host, act, step) }
+                Said(ui, Modifier)
+            }
             else -> MainScreen(host, act)
         }
-        if (!(fatal == null && ui.fresh && ui.vault != null && ui.card == "none" && step == null)) Said(ui, Modifier.align(Alignment.BottomCenter))
+        if (fatal != null || !ui.fresh || ui.vault == null) Said(ui, Modifier.align(Alignment.BottomCenter))
         }
     }
 }

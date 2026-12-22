@@ -163,6 +163,7 @@ kinds!(
         CandsRename = Cands: CandRename => "cands-rename",
         CandsRemove = Cands: CandRemove => "cands-remove",
         ExportRun = Export: ExRun => "export-run",
+        PostSend = Post: MsgSend | MsgSendFile => "post-send",
         PayLinkOpen = PayLink: PlOpen => "paylink-open",
         PayLinkPay = PayLink: PlPay => "paylink-pay",
         PayLinkCompany = PayLink: PlCompanyOpen => "paylink-company",
@@ -357,7 +358,7 @@ impl Kind {
             Kind::Flows => K::DoingFlows,
             Kind::UpdateCheck => K::DoingUpdateCheck,
             Kind::UpdateFetch => K::DoingUpdateFetch,
-            Kind::Post => K::DoingReadHome,
+            Kind::Post | Kind::PostSend => K::DoingReadHome,
             Kind::Migrate => K::DoingMigrate,
             Kind::GoodsSave => K::DoingSaveDraft,
             Kind::GoodsPublish | Kind::GoodsPost => K::DoingPublish,
@@ -441,7 +442,7 @@ mod tests {
         assert!(acts.len() > 80, "{}", acts.len());
         for k in &acts {
             let page = k.page_of();
-            assert!(page.act_page().is_none() && page.read_of().is_some() || matches!(page, Kind::PayLink | Kind::First), "{k:?} sits on a page: {page:?}");
+            assert!(page.act_page().is_none() && page.read_of().is_some() || matches!(page, Kind::PayLink | Kind::First | Kind::Post), "{k:?} sits on a page: {page:?}");
             assert_eq!(k.read_of(), None, "{k:?}");
             assert_eq!((k.writes_local(), k.waited_at_quit(), k.follows_source(), k.keeps_reads()), (page.writes_local(), page.waited_at_quit(), page.follows_source(), page.keeps_reads()), "{k:?} keeps its page's ways");
         }

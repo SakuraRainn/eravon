@@ -63,8 +63,8 @@ pub fn events(logs: &[Log], addr: &str) -> Vec<Event> {
         .collect()
 }
 
-pub fn instance_events<T: Transport>(t: &T, table: &Table, instance: &str, from: u64) -> R<Vec<Event>> {
-    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instance(instance, from.max(1), a2::seam::Upto::of_range(0, None, None)?))?;
+pub fn instance_events<T: Transport>(t: &T, table: &Table, instance: &str, deployed: a2::read::Deployed, from: u64) -> R<Vec<Event>> {
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instance(instance, deployed, from.max(1), a2::seam::Upto::of_range(0, None, None)?))?;
     let mut logs = Vec::new();
     for r in &rows {
         logs.push(Log::read(r)?);

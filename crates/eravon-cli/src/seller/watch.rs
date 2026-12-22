@@ -22,16 +22,19 @@ impl eravon_watch::send::Post for CliPost<'_> {
         Some(self.who.to_string())
     }
     fn post(&mut self, call: &a1::call::Call) -> Result<String, eravon_watch::Why> {
-        self.send(call, None, None)
+        self.send(call, At::New, None)
     }
     fn resend(&mut self, call: &a1::call::Call, at: &eravon_watch::order::Broadcast) -> Result<String, eravon_watch::Why> {
-        self.send(call, Some(at), None)
+        self.send(call, At::Replace(at), None)
     }
     fn post_landed(&mut self, call: &a1::call::Call, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
-        self.send(call, None, Some(land))
+        self.send(call, At::New, Some(land))
     }
     fn resend_landed(&mut self, call: &a1::call::Call, at: &eravon_watch::order::Broadcast, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
-        self.send(call, Some(at), Some(land))
+        self.send(call, At::Replace(at), Some(land))
+    }
+    fn again_landed(&mut self, call: &a1::call::Call, at: &eravon_watch::order::Broadcast, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
+        self.send(call, At::Lost(at), Some(land))
     }
     fn broadcast(&self) -> Option<(String, eravon_watch::order::Broadcast)> {
         self.sent.clone()
@@ -82,23 +85,26 @@ impl eravon_watch::send::Post for ActPost<'_> {
         Some(self.who.to_string())
     }
     fn post(&mut self, call: &a1::call::Call) -> Result<String, eravon_watch::Why> {
-        self.send(call, None, None)
+        self.send(call, At::New, None)
     }
     fn resend(&mut self, call: &a1::call::Call, at: &eravon_watch::order::Broadcast) -> Result<String, eravon_watch::Why> {
-        self.send(call, Some(at), None)
+        self.send(call, At::Replace(at), None)
     }
     fn post_landed(&mut self, call: &a1::call::Call, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
-        self.send(call, None, Some(land))
+        self.send(call, At::New, Some(land))
     }
     fn resend_landed(&mut self, call: &a1::call::Call, at: &eravon_watch::order::Broadcast, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
-        self.send(call, Some(at), Some(land))
+        self.send(call, At::Replace(at), Some(land))
+    }
+    fn again_landed(&mut self, call: &a1::call::Call, at: &eravon_watch::order::Broadcast, land: eravon_watch::send::Land<'_>) -> Result<String, eravon_watch::Why> {
+        self.send(call, At::Lost(at), Some(land))
     }
     fn broadcast(&self) -> Option<(String, eravon_watch::order::Broadcast)> {
         self.carried.clone().filter(|_| !self.tx.is_empty()).map(|b| (self.tx.clone(), b))
     }
 }
 
-pub(super) fn order_at(c: &Ctx, who: &str, instance: &str, id: Option<String>, case_id: &str) -> R<eravon_watch::order::Order> {
+pub(crate) fn order_at(c: &Ctx, who: &str, instance: &str, id: Option<String>, case_id: &str) -> R<eravon_watch::order::Order> {
     if !eravon_chain::seam::address_ok(instance) {
         return Err(Fault::Arg(format!("--instance 要 0x 加四十位十六进制,给的是 {instance:?}")));
     }
@@ -180,11 +186,13 @@ impl eravon_watch::limit::Senders for CliTake<'_> {
     }
 }
 
-fn taken_down(c: &Ctx, f: &Flags, who: &str, txs: &mut Vec<Out>) -> Vec<(&'static str, Out)> {
+type Undone = Vec<(String, String, String)>;
+
+fn taken_down(c: &Ctx, f: &Flags, who: &str, txs: &mut Vec<Out>) -> (Vec<(&'static str, Out)>, Undone) {
     let mut s = CliTake { c, f, who, rows: Vec::new() };
-    let taken = eravon_watch::limit::round(&c.data, &c.writer, who, c.now, &mut s);
+    let (taken, missed) = eravon_watch::limit::round_all(&c.data, &c.writer, who, c.now, &mut s);
     txs.extend(s.rows);
-    taken_rows(&taken)
+    (taken_rows(&taken), missed.into_iter().map(|m| (m.id, m.name, m.detail)).collect())
 }
 
 fn taken_rows(taken: &[eravon_watch::limit::Taken]) -> Vec<(&'static str, Out)> {
@@ -194,13 +202,8 @@ fn taken_rows(taken: &[eravon_watch::limit::Taken]) -> Vec<(&'static str, Out)> 
     vec![("takenDown", Out::A(taken.iter().map(|t| Out::O(vec![("chainId", Out::N(t.chain)), ("id", Out::S(t.id.clone())), ("tx", Out::S(t.tx.clone()))])).collect()))]
 }
 
-pub(super) fn not_sent(mut rows: Vec<(&'static str, Out)>, (token, detail): &eravon_watch::Why) -> Out {
-    rows.retain(|(k, _)| !matches!(*k, "ok" | "token" | "detail"));
-    rows.push(("ok", Out::B(false)));
-    rows.push(("token", Out::S(token.clone())));
-    rows.push(("detail", Out::S(detail.clone())));
-    rows.sort_by(|a, b| a.0.cmp(b.0));
-    Out::O(rows)
+pub(super) fn not_sent(rows: Vec<(&'static str, Out)>, why: &eravon_watch::Why) -> Out {
+    crate::answer::refuse_with(&s4(why.clone()), rows)
 }
 
 pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
@@ -221,14 +224,21 @@ pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     .map_err(s4)?;
     let mut txs = post.rows;
     let mut rows = order_rows(&t.order);
-    rows.extend(taken_down(c, f, &who, &mut txs));
+    let (taken, missed) = taken_down(c, f, &who, &mut txs);
+    rows.extend(taken);
     rows.push(("sent", Out::S(t.sent.as_ref().map(|s| s.0.to_string()).unwrap_or_default())));
     rows.push(("txs", Out::A(txs)));
     rows.extend(w.rows());
-    match (&t.sent, &t.refused) {
-        (None, Some(e)) if t.tried && crate::send::asked(f) => Ok(not_sent(rows, e)),
-        _ => Ok(ok(rows)),
+    Ok(tick_answer(id, t.sent.is_some(), t.refused.as_ref(), missed, crate::send::asked(f), rows))
+}
+
+pub(super) fn tick_answer(id: &str, sent: bool, refused: Option<&eravon_watch::Why>, missed: Undone, asked: bool, rows: Vec<(&'static str, Out)>) -> Out {
+    let mut undone: Undone = refused.filter(|_| !sent).map(|(n, d)| (id.to_string(), n.clone(), d.clone())).into_iter().collect();
+    undone.extend(missed);
+    if asked && !undone.is_empty() {
+        return crate::answer::undone("S4", &undone, rows);
     }
+    ok(rows)
 }
 
 pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
@@ -250,7 +260,11 @@ pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
     )
     .map_err(s4)?;
     let mut txs = post.rows;
-    let taken = taken_down(c, f, &who, &mut txs);
+    let (taken, missed) = taken_down(c, f, &who, &mut txs);
+    let relisted = if crate::send::asked(f) { super::relist::watch_round(c, f, &who) } else { None };
+    let mut undone: Vec<(String, String, String)> = s.failed.iter().map(|(id, (n, d))| (id.clone(), n.clone(), d.clone())).collect();
+    undone.extend(relisted.as_ref().map(|(_, u)| u.clone()).unwrap_or_default());
+    undone.extend(missed);
     let mut rows = vec![
         ("enrolled", strs(&s.enrolled)),
         ("foreign", Out::N(s.foreign)),
@@ -275,11 +289,14 @@ pub(super) fn watch_scan(c: &Ctx, f: &Flags) -> R<Out> {
         ("txs", Out::A(txs)),
     ];
     rows.extend(taken);
-    rows.extend(w.rows());
-    match s.unsent.first() {
-        Some((id, (n, d))) if crate::send::asked(f) => Ok(not_sent(rows, &(n.clone(), format!("{id}:{d}")))),
-        _ => Ok(ok(rows)),
+    if let Some((r, _)) = relisted {
+        rows.push(("relisted", r));
     }
+    rows.extend(w.rows());
+    if crate::send::asked(f) && !undone.is_empty() {
+        return Ok(crate::answer::undone("S4", &undone, rows));
+    }
+    Ok(ok(rows))
 }
 
 pub(super) fn price_rows(c: &Ctx, f: &Flags, w: &shared::Wire) -> R<Vec<(&'static str, Out)>> {
@@ -543,7 +560,19 @@ pub(super) fn gates(w: &shared::Wire, o: &a1::order::Order, instance: &str, sig_
 }
 
 
-fn one_send(c: &Ctx, f: &Flags, w: &crate::shared::Wire, who: &str, call: &a1::call::Call, at: Option<&eravon_watch::order::Broadcast>, land: Option<eravon_watch::send::Land<'_>>) -> (Option<(String, eravon_watch::order::Broadcast)>, R<crate::send::Delivered>) {
+#[derive(Clone, Copy)]
+enum At<'b> {
+    New,
+    Replace(&'b eravon_watch::order::Broadcast),
+    Lost(&'b eravon_watch::order::Broadcast),
+}
+
+fn one_send(c: &Ctx, f: &Flags, w: &crate::shared::Wire, who: &str, call: &a1::call::Call, at: At<'_>, land: Option<eravon_watch::send::Land<'_>>) -> (Option<(String, eravon_watch::order::Broadcast)>, R<crate::send::Delivered>) {
+    let go = |land: Option<crate::send::Land<'_>>| match at {
+        At::Replace(b) => crate::send::deliver_again(c, f, w, who, call, &crate::send::pending_of(b), land),
+        At::Lost(b) => crate::send::deliver_lost(c, f, w, who, call, &crate::send::pending_of(b), land),
+        At::New => crate::send::deliver_with(c, f, w, who, call, "0", land),
+    };
     let mut landed = None;
     let got = match land {
         Some(l) => {
@@ -552,22 +581,16 @@ fn one_send(c: &Ctx, f: &Flags, w: &crate::shared::Wire, who: &str, call: &a1::c
                 landed = Some((tx.to_string(), b.clone()));
                 Ok(())
             };
-            match at {
-                Some(at) => crate::send::deliver_again(c, f, w, who, call, &crate::send::pending_of(at), Some(&mut keep)),
-                None => crate::send::deliver_with(c, f, w, who, call, "0", Some(&mut keep)),
-            }
+            go(Some(&mut keep))
         }
-        None => match at {
-            Some(at) => crate::send::deliver_again(c, f, w, who, call, &crate::send::pending_of(at), None),
-            None => crate::send::deliver_with(c, f, w, who, call, "0", None),
-        },
+        None => go(None),
     };
     let handed = landed.or_else(|| got.as_ref().ok().map(|d| (d.tx_hash.clone(), d.broadcast())));
     (handed, got)
 }
 
 impl CliPost<'_> {
-    fn send(&mut self, call: &a1::call::Call, at: Option<&eravon_watch::order::Broadcast>, land: Option<eravon_watch::send::Land<'_>>) -> Result<String, eravon_watch::Why> {
+    fn send(&mut self, call: &a1::call::Call, at: At<'_>, land: Option<eravon_watch::send::Land<'_>>) -> Result<String, eravon_watch::Why> {
         self.sent = None;
         let (handed, got) = one_send(self.c, self.f, self.w, self.who, call, at, land);
         self.sent = handed;
@@ -578,7 +601,7 @@ impl CliPost<'_> {
 }
 
 impl ActPost<'_> {
-    fn send(&mut self, call: &a1::call::Call, at: Option<&eravon_watch::order::Broadcast>, land: Option<eravon_watch::send::Land<'_>>) -> Result<String, eravon_watch::Why> {
+    fn send(&mut self, call: &a1::call::Call, at: At<'_>, land: Option<eravon_watch::send::Land<'_>>) -> Result<String, eravon_watch::Why> {
         self.call = Some(call.clone());
         self.tx.clear();
         self.carried = None;
@@ -603,5 +626,42 @@ mod tests {
         let t = [eravon_watch::limit::Taken { chain: 1, id: "p1".into(), tx: "0xaa".into() }, eravon_watch::limit::Taken { chain: 2, id: "p2".into(), tx: "0xbb".into() }];
         let got = String::from_utf8(eravon_literals::json::write(&eravon_literals::json::Out::O(super::taken_rows(&t)))).unwrap_or_default();
         assert_eq!(got, r#"{"takenDown":[{"chainId":1,"id":"p1","tx":"0xaa"},{"chainId":2,"id":"p2","tx":"0xbb"}]}"#, "victim: a seller watching from the command line who cannot tell the item filled and was taken down");
+    }
+
+    fn said(v: &eravon_literals::json::Out) -> String {
+        String::from_utf8(eravon_literals::json::write(v)).unwrap_or_default()
+    }
+
+    #[test]
+    fn an_order_a_check_stopped_under_send_is_refused_with_that_checks_reason_and_its_state_kept() {
+        use eravon_literals::json::Out;
+        let rows = || vec![("id", Out::S("o1".into())), ("state", Out::S("blocked".into()))];
+        let stop = ("E_ACT_JUDGE_QUOTE".to_string(), "judge:the quote moved".to_string());
+        let v = super::tick_answer("o1", false, Some(&stop), Vec::new(), true, rows());
+        let s = said(&v);
+        assert!(s.contains(r#""ok":false"#) && s.contains(r#""token":"E_V_DOWN""#) && s.contains(r#""downToken":"E_ACT_JUDGE_QUOTE""#) && s.contains(r#""layer":"S4""#) && s.contains(r#""state":"blocked""#), "victim: a timer or an agent watching with --send that reads ok and takes a stopped order for opened: {s}");
+        assert_eq!(eravon_literals::schema::exit_of(&v), 1);
+        assert!(said(&super::tick_answer("o1", false, None, Vec::new(), true, rows())).contains(r#""ok":true"#), "an order still waiting for its money is answered ok");
+        assert!(said(&super::tick_answer("o1", false, Some(&stop), Vec::new(), false, rows())).contains(r#""ok":true"#), "a read without --send is answered ok");
+        assert!(said(&super::tick_answer("o1", true, Some(&stop), Vec::new(), true, rows())).contains(r#""ok":true"#), "an order sent is answered ok");
+        let missed = vec![("p1".to_string(), "E_CHAIN_TRANSPORT".to_string(), "down".to_string())];
+        let s = said(&super::tick_answer("o1", false, None, missed, true, rows()));
+        assert!(s.contains(r#""downToken":"E_CHAIN_TRANSPORT""#) && s.contains(r#""ok":false"#), "victim: a seller told a filled limit product was dealt with while its take-down was never sent: {s}");
+    }
+
+    #[test]
+    fn a_scan_under_send_with_one_or_more_orders_not_done_is_refused_and_names_each() {
+        use eravon_literals::json::Out;
+        let one = vec![("o1".to_string(), "E_ACT_JUDGE_QUOTE".to_string(), "judge:the quote moved".to_string())];
+        let s = said(&crate::answer::undone("S4", &one, vec![("ticked", Out::A(Vec::new()))]));
+        assert!(s.contains(r#""downToken":"E_ACT_JUDGE_QUOTE""#) && s.contains(r#""ok":false"#) && s.contains(r#""ticked":[]"#), "{s}");
+        let two = vec![one[0].clone(), ("o2".to_string(), "E_CHAIN_TRANSPORT".to_string(), "down".to_string())];
+        let v = crate::answer::undone("S4", &two, Vec::new());
+        let s = said(&v);
+        assert!(s.contains(r#""downToken":"E_SOME_UNDONE""#) && s.contains("o1:E_ACT_JUDGE_QUOTE") && s.contains("o2:E_CHAIN_TRANSPORT"), "victim: a timer that reads ok after a pass in which two orders were not done: {s}");
+        assert_eq!(eravon_literals::schema::exit_of(&v), 1);
+        let same = vec![one[0].clone(), ("o2".to_string(), "E_ACT_JUDGE_QUOTE".to_string(), "judge:moved too".to_string())];
+        let s = said(&crate::answer::undone("S4", &same, Vec::new()));
+        assert!(s.contains(r#""downToken":"E_ACT_JUDGE_QUOTE""#) && s.contains("o1:judge:the quote moved") && s.contains("o2:judge:moved too"), "victim: a script that reads another code, and another exit, only because two orders were stopped by the same check instead of one: {s}");
     }
 }

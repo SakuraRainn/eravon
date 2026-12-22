@@ -150,6 +150,15 @@ pub const BOTH_SEATS: [Seat; 2] = [Seat::Buyer, Seat::Seller];
 pub const E_ROTATE_MOVED: &str = "E_V_ROTATE_MOVED";
 pub const E_ROTATE_ENTERED: &str = "E_V_ROTATE_ENTERED";
 pub const E_ROTATE_NOT_LANDED: &str = "E_V_ROTATE_NOT_LANDED";
+pub const E_ROTATE_UNUSED: &str = "E_V_ROTATE_UNUSED";
+
+pub fn unused_named(named: &[String], done: &mut Done) {
+    for id in named {
+        if !done.used.contains(id) && !done.left.iter().any(|l| &l.what == id) {
+            done.left.push(Left { what: id.clone(), chain: None, name: E_ROTATE_UNUSED.to_string(), detail: format!("{id} 点名了,但不在这一趟还要换的链上(那条链已换完,或家里没有这一件),这一趟没有用上;撤下商品请用新钥走 seller-product-revoke") });
+        }
+    }
+}
 pub const E_ROTATE_NO_CHAIN: &str = "E_V_ROTATE_NO_CHAIN";
 pub const E_ROTATE_RECORD: &str = "E_V_ROTATE_RECORD";
 pub const E_ROTATE_DECIDED: &str = "E_V_ROTATE_DECIDED";
@@ -396,7 +405,7 @@ pub(super) fn named(token: &str, why: impl Into<String>) -> Fault {
 
 pub fn wire_on(r: &Reach, data: &str, addr: &str, chain: u64) -> R<Option<Wire>> {
     let (table, source) = match &r.given {
-        Some((c, t, src)) if *c == chain => (t.clone(), *src),
+        Some((c, t, src)) if *c == chain => (t.clone().with_indexes(eravon_vault::store::indexes(data, addr)), *src),
         _ => {
             let (nodes, facts) = eravon_vault::store::reach(data, addr, chain).map_err(|e| Fault::State(e.detail()))?;
             if nodes.is_empty() {
@@ -724,6 +733,7 @@ pub struct Done {
     pub owed: Vec<eravon_store::settings::HandOn>,
     pub owed_other: usize,
     pub unswept: Vec<u64>,
+    pub used: Vec<String>,
     pub backup_again: bool,
 }
 
@@ -1868,6 +1878,7 @@ fn plan_on(w: &Wire, i: &In<'_>, list: &Checklist, new: &str, done: &mut Done) -
             hand_on::OFFER | hand_on::TERMS if chosen(i.revoke, &h.id) => hand_on::REVOKE,
             _ => continue,
         };
+        done.used.push(h.id.clone());
         if h.how != asked && !done.left.iter().any(|l| l.what == h.id && l.name == E_ROTATE_DECIDED) {
             done.left.push(Left { what: h.id.clone(), chain: Some(h.chain), name: E_ROTATE_DECIDED.to_string(), detail: format!("上一趟已定为 {},照记录办", h.how) });
         }
@@ -1876,10 +1887,14 @@ fn plan_on(w: &Wire, i: &In<'_>, list: &Checklist, new: &str, done: &mut Done) -
     let item = |kind: &str, id: &str, digest: &[u8; 32], logic: &str, how: &str| HandOn { chain: w.chain_id, from: from.clone(), kind: kind.into(), id: id.into(), digest: a1::order::hex_of(digest), logic: logic.to_ascii_lowercase(), how: how.into(), landed: how == hand_on::EXPIRE };
     let mut plan: Vec<HandOn> = Vec::new();
     for (id, _, d, _) in list.orders.iter().filter(|(id, c, ..)| *c == w.chain_id && !decided(hand_on::ORDER, id)) {
+        if chosen(i.let_expire, id) {
+            done.used.push(id.clone());
+        }
         plan.push(item(hand_on::ORDER, id, d, "", if chosen(i.let_expire, id) { hand_on::EXPIRE } else { hand_on::REGISTER }));
     }
     let product_decided = |id: &str| decided(hand_on::TERMS, id) || decided(hand_on::OFFER, id);
     for (id, _, h, logic, _) in list.terms.iter().filter(|(id, c, ..)| *c == w.chain_id && chosen(i.revoke, id) && !product_decided(id)) {
+        done.used.push(id.clone());
         plan.push(item(hand_on::TERMS, id, h, logic, hand_on::REVOKE));
     }
     for (id, _, d, _) in list.offers.iter().filter(|(id, c, ..)| *c == w.chain_id && !chosen(i.revoke, id) && !product_decided(id)) {

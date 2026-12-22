@@ -199,10 +199,11 @@ pub fn dispute_keyed(data: &str, me: &str, keys: &[String], w: &Wire<'_>, r: &Ro
     };
     let is_judge = |by: &str| by.eq_ignore_ascii_case(&v.judge) || roll.as_ref().is_some_and(|p| p.seats.iter().any(|(j, _)| j.eq_ignore_ascii_case(by)));
     let i_buy = keys.iter().any(|k| k.eq_ignore_ascii_case(&r.buyer));
+    let handed = eravon_dispute::view::handed_over(&v.events);
     let evidence = v
         .events
         .iter()
-        .filter(|e| e.name == "Committed" || e.name == "DeliveryClaimed")
+        .filter(|e| (e.name == "Committed" && !handed(e)) || e.name == "DeliveryClaimed")
         .map(|e| {
             let delivery = e.name == "DeliveryClaimed";
             let (by, manifest) = if delivery { (String::new(), e.args.first().cloned().unwrap_or_default()) } else { (e.args.get(1).cloned().unwrap_or_default(), e.args.get(2).cloned().unwrap_or_default()) };
@@ -246,7 +247,7 @@ fn moments(w: &Wire<'_>, r: &Row, o: Option<&Order>) -> Result<Vec<a3::Moment>, 
         return Ok(Vec::new());
     }
     let opened = r.block.or_else(|| o.map(|o| o.opened)).unwrap_or(0);
-    a3::history(w.t, w.table, w.chain_id, r.wire(w).logic, &r.instance, eravon_chain::read::instance_from(w.table, opened), eravon_chain::seam::Upto::Latest).map_err(a3w)
+    a3::history(w.t, w.table, w.chain_id, r.wire(w).logic, &r.instance, eravon_chain::read::Deployed::by(opened), eravon_chain::read::instance_from(w.table, opened), eravon_chain::seam::Upto::Latest).map_err(a3w)
 }
 
 

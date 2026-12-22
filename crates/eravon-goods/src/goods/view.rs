@@ -356,7 +356,7 @@ pub(super) fn edit_part() -> &'static str {
 }
 
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Row {
     pub id: String,
     pub name: String,
@@ -466,6 +466,10 @@ pub fn record(data: &str, me: &str, id: &str) -> Result<eravon_store::record::Re
     Ok(s.get(&owner, Box_::Products, id)?)
 }
 
+pub fn on_disk(data: &str, me: &str, id: &str) -> bool {
+    record(data, me, id).is_ok()
+}
+
 pub fn terms_of(data: &str, me: &str, id: &str) -> Result<Option<Vec<u8>>, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let owner = owner_in(&s, data, me, id)?;
@@ -518,6 +522,11 @@ pub fn selling_on(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, F
     }
     Ok(n)
 }
+
+pub fn row_on_sale(r: &Row) -> bool {
+    !r.draft && r.listed && !r.revoked
+}
+
 
 fn on_sale(r: &eravon_store::record::Record) -> bool {
     r.field(field::DRAFT) == Some("false") && r.field(field::LISTED) != Some("false") && r.field(field::REVOKED).is_none()

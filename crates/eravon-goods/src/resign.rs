@@ -77,6 +77,32 @@ impl Read {
     }
 }
 
+fn moved_in(t: &eravon_terms::doc::Terms, read: &Read) -> Vec<String> {
+    let source = |i: usize| t.block.get("judges").and_then(|a| a.as_arr()).and_then(|a| a.get(i)).and_then(|j| j.get("source")).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string);
+    let judges = t.judges.iter().enumerate().filter(|(_, j)| read.judge(&j.judge, &j.amanah_hash).is_some_and(|word| eravon_cands::judge::resign_due(&j.amanah_hash, word))).map(|(i, j)| source(i).unwrap_or_else(|| j.judge.clone()));
+    let guilds = t.guilds.iter().filter(|g| {
+        read.guild(&g.address).is_some_and(|(terms, quotes)| {
+            let now = quotes.iter().find(|(tok, _)| tok.eq_ignore_ascii_case(&t.token)).map(|(_, h)| h.as_str());
+            terms.as_ref().is_some_and(|sha| eravon_cands::guild::guild_due(&g.amanah_hash, &g.quote_hash, sha, now))
+        })
+    });
+    let mut out: Vec<String> = Vec::new();
+    for a in judges.chain(guilds.map(|g| g.address.clone())) {
+        let a = a.to_ascii_lowercase();
+        if !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+pub fn moved_cands(terms_bytes: &[u8], chain: Option<&Read>) -> Vec<String> {
+    match (eravon_terms::doc::terms(terms_bytes), chain) {
+        (Ok(t), Some(read)) => moved_in(&t, read),
+        _ => Vec::new(),
+    }
+}
+
 pub fn due_with(data: &str, me: &str, terms_bytes: &[u8], now: u64, chain: Option<&Read>) -> Vec<Reason> {
     let Ok(t) = eravon_terms::doc::terms(terms_bytes) else { return Vec::new() };
     let mut out = Vec::new();
@@ -84,17 +110,8 @@ pub fn due_with(data: &str, me: &str, terms_bytes: &[u8], now: u64, chain: Optio
     if t.expiry.saturating_sub(lead) <= now {
         out.push(Reason::Expiry);
     }
-    if let Some(read) = chain {
-        let fresh = t.judges.iter().any(|j| read.judge(&j.judge, &j.amanah_hash).is_some_and(|word| eravon_cands::judge::resign_due(&j.amanah_hash, word)));
-        let fresh_guild = t.guilds.iter().any(|g| {
-            read.guild(&g.address).is_some_and(|(terms, quotes)| {
-                let now = quotes.iter().find(|(tok, _)| tok.eq_ignore_ascii_case(&t.token)).map(|(_, h)| h.as_str());
-                terms.as_ref().is_some_and(|sha| eravon_cands::guild::guild_due(&g.amanah_hash, &g.quote_hash, sha, now))
-            })
-        });
-        if fresh || fresh_guild {
-            out.push(Reason::Candidate);
-        }
+    if chain.is_some_and(|read| !moved_in(&t, read).is_empty()) {
+        out.push(Reason::Candidate);
     }
     if payout_moved(data, me, &t.seller_key, &t.seller_payout) {
         out.push(Reason::Payout);

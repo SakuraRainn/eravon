@@ -93,6 +93,12 @@ pub struct Sealable {
     pub manifest: Vec<u8>,
 }
 
+impl Sealable {
+    pub fn of(ev: &eravon_dispute::evidence::Evidence) -> Sealable {
+        Sealable { origins: ev.origins.clone(), manifest: ev.bytes.clone() }
+    }
+}
+
 pub fn export(card: &Card, s: &Sealable, dir: &str) -> Result<eravon_dispute::seal::Sealed, Said> {
     let pick = match card.pick() {
         Some(p) => p,

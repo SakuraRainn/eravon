@@ -6,6 +6,8 @@ use eravon_standard as a1;
 use eravon_store::seam::Box_;
 use eravon_watch::order::Order;
 use eravon_watch::send::Post;
+use eravon_zikaron as a4;
+use eravon_zikaron::origins::{Held, Origins};
 
 use crate::{Why, Wire, a1w, why};
 
@@ -76,6 +78,7 @@ pub struct Sheet {
     pub bytes: Vec<u8>,
     pub manifest: [u8; 32],
     pub files: Vec<(String, u64)>,
+    pub origins: Origins,
 }
 
 fn list_why(e: k6::listing::ListError) -> Why {
@@ -98,13 +101,24 @@ pub fn sheet(
     logic: &str,
     note: Option<String>,
 ) -> Result<Sheet, Why> {
-    sheet_of(items(path)?, me, o, chain_id, logic, note)
+    sheet_of(items(path, None)?, me, o, chain_id, logic, note)
 }
 
-pub type Items = Vec<k6::sheet::FileItem>;
+pub type Items = (Vec<k6::sheet::FileItem>, Origins);
 
-pub fn items(path: &str) -> Result<Items, Why> {
+pub fn items(path: &str, kit: Option<a4::pack::Packed>) -> Result<Items, Why> {
     crate::mark::mark(crate::mark::FEATURE);
+    let mut all = folder_items(path)?;
+    let drop = (!path.trim().is_empty()).then(|| path.to_string());
+    let kit_root = kit.map(|k| {
+        all.extend(k.items);
+        k.root
+    });
+    all.sort_by(|a, b| a.name().as_bytes().cmp(b.name().as_bytes()));
+    Ok((all, Origins { kit_root, drop }))
+}
+
+fn folder_items(path: &str) -> Result<Vec<k6::sheet::FileItem>, Why> {
     if path.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -133,7 +147,7 @@ pub fn items(path: &str) -> Result<Items, Why> {
 }
 
 pub fn sheet_of(
-    items: Items,
+    (items, origins): Items,
     me: &str,
     o: &Order,
     chain_id: u64,
@@ -161,12 +175,15 @@ pub fn sheet_of(
         manifest: k6::listing::claim_parameter(&m).map_err(|t| why(t.name(), "文件清单无效"))?,
         bytes,
         files,
+        origins,
     })
 }
 
 fn manifest_of(part: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<u8> {
     part(MANIFEST_PART).or_else(|| part(MANIFEST_PART_BEFORE)).unwrap_or_default()
 }
+
+const FIELD_KIT: &str = "kit";
 
 pub fn record_id(o: &Order) -> String {
     format!("{}-delivery", o.id)
@@ -182,7 +199,6 @@ fn record(
     s: &Sheet,
     method: &str,
     note: &str,
-    source: &str,
     tx: &str,
 ) -> Result<(), Why> {
     let st = eravon_vault::store::open_write(data, writer, now)
@@ -197,7 +213,8 @@ fn record(
             ("method".into(), method.to_string()),
             ("note".into(), note.to_string()),
             ("order".into(), o.id.clone()),
-            ("source".into(), source.to_string()),
+            ("source".into(), s.origins.drop.clone().unwrap_or_default()),
+            (FIELD_KIT.into(), s.origins.kit_root.clone().unwrap_or_default()),
             ("tx".into(), tx.to_string()),
         ],
         &[(MANIFEST_PART.into(), s.bytes.clone())],
@@ -207,6 +224,12 @@ fn record(
     Ok(())
 }
 
+
+#[derive(Clone, Debug)]
+pub struct Claimed {
+    pub tx: String,
+    pub held: Held,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn claim(
@@ -219,10 +242,10 @@ pub fn claim(
     s: &Sheet,
     method: &str,
     note: &str,
-    source: &str,
     post: &mut dyn Post,
-) -> Result<String, Why> {
+) -> Result<Claimed, Why> {
     crate::mark::mark(crate::mark::FEATURE);
+    let held = a4::origins::held(&s.origins, &s.bytes)?;
     gate(&stand(w, &o.instance, &o.case_id)?)?;
     a1::chain::code_matches(w.t, w.table, &o.instance, w.logic).map_err(a1w)?;
     let tx = post.post(
@@ -230,8 +253,8 @@ pub fn claim(
             .call(&o.instance)
             .map_err(a1w)?,
     )?;
-    let local = record(data, writer, now, me, o, s, method, note, source, &tx);
-    eravon_watch::send::after_send(tx, local)
+    let local = record(data, writer, now, me, o, s, method, note, &tx);
+    Ok(Claimed { tx: eravon_watch::send::after_send(tx, local)?, held })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +275,7 @@ pub fn hand_over(w: &Wire<'_>, tx: &str) -> Result<HandOver, Why> {
         return Err(why("E_DELIVER_READ", format!("申报交易 {tx} 的回执还读不到")));
     }
     let claimed = num(&r.value, "申报交易的回执")?;
+    eravon_scan::floor::landed_here(w.chain_id, claimed, w.table);
     let f = eravon_chain::read::read_agreed(w.t, w.table, eravon_chain::seam::M_GET_BLOCK, vec![eravon_literals::json::Out::S(eravon_chain::seam::TAG_FINALIZED.into()), eravon_literals::json::Out::B(false)]).map_err(chain)?;
     let fin = f.value.get("number").and_then(|x| x.as_str()).map(eravon_chain::seam::read_quantity).transpose().map_err(chain)?.unwrap_or(0);
     Ok(HandOver { claim_block: claimed, finalized: fin, ready: fin >= claimed })
@@ -262,7 +286,7 @@ pub struct Delivered {
     pub manifest: String,
     pub method: String,
     pub note: String,
-    pub source: String,
+    pub origins: Origins,
     pub tx: String,
     pub at: u64,
     pub bytes: Vec<u8>,
@@ -280,7 +304,7 @@ pub fn delivery(data: &str, me: &str, o: &Order) -> Option<Delivered> {
         manifest: get("manifest"),
         method: get("method"),
         note: get("note"),
-        source: get("source"),
+        origins: Origins { kit_root: Some(get(FIELD_KIT)).filter(|x| !x.is_empty()), drop: Some(get("source")).filter(|x| !x.is_empty()) },
         tx: get("tx"),
         at: r.updated,
         bytes,
@@ -297,18 +321,17 @@ fn files_of(bytes: &[u8]) -> Result<Vec<(String, u64, String)>, Why> {
 
 pub fn save_originals(d: &Delivered, dir: &str) -> Result<Vec<String>, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    if d.source.is_empty() {
+    if d.origins.is_empty() {
         return Err(why("E_DELIVER_ORIGINAL", "该订单不是在本机交付的"));
     }
     let files = d.files.as_ref().map_err(Clone::clone)?;
-    let src = std::path::Path::new(&d.source);
-    let single = src.is_file();
+    let open = d.origins.open().map_err(|(n, e)| why("E_DELIVER_ORIGINAL", format!("{n}:{e}")))?;
     let target = std::path::Path::new(dir);
     let under = |root: &std::path::Path, name: &str| eravon_literals::seam::named_under(root, name).map_err(|w| why("E_DELIVER_ORIGINAL", w));
     let mut ready: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
     for (name, _, sha) in files {
         let to = under(target, name)?;
-        let from = if single { src.to_path_buf() } else { under(src, name)? };
+        let from = open.place(name).map_err(|w| why("E_DELIVER_ORIGINAL", w))?;
         let b = std::fs::read(&from).map_err(|e| why("E_DELIVER_ORIGINAL", format!("无法获取原件 {}:{e}", from.display())))?;
         let (_, h) = k6::sheet::file_view(&b);
         if !a1::order::hex_of(&h).eq_ignore_ascii_case(sha) {
@@ -362,7 +385,7 @@ mod tests {
         std::fs::write(w.join("secret.txt"), b"x").unwrap();
         let (_, h) = k6::sheet::file_view(b"x");
         for name in ["../secret.txt", "..\\secret.txt", "/etc/hosts", "a//b"] {
-            let d = Delivered { source: src.display().to_string(), files: Ok(vec![(name.to_string(), 1, a1::order::hex_of(&h))]), manifest: String::new(), method: String::new(), note: String::new(), tx: String::new(), at: 0, bytes: Vec::new() };
+            let d = Delivered { origins: Origins { kit_root: None, drop: Some(src.display().to_string()) }, files: Ok(vec![(name.to_string(), 1, a1::order::hex_of(&h))]), manifest: String::new(), method: String::new(), note: String::new(), tx: String::new(), at: 0, bytes: Vec::new() };
             let got = save_originals(&d, &dir.display().to_string());
             assert!(got.is_err(), "{name:?} 该拒");
             assert!(!dir.exists(), "{name:?} 拒了却建了目标目录");
@@ -461,6 +484,86 @@ mod tests {
         }
     }
 
+    struct Counted(usize);
+
+    impl Post for Counted {
+        fn from(&self) -> Option<String> {
+            None
+        }
+        fn post(&mut self, _call: &a1::call::Call) -> Result<String, Why> {
+            self.0 += 1;
+            Ok(format!("0x{}", "ab".repeat(32)))
+        }
+        fn broadcast(&self) -> Option<(String, eravon_watch::order::Broadcast)> {
+            None
+        }
+        fn resend(&mut self, call: &a1::call::Call, _at: &eravon_watch::order::Broadcast) -> Result<String, Why> {
+            self.post(call)
+        }
+    }
+
+    fn two_places(tag: &str) -> (std::path::PathBuf, Sheet, Order) {
+        let w = std::env::temp_dir().join(format!("eravon-deliver-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&w);
+        std::fs::create_dir_all(w.join("kit/entries")).unwrap();
+        std::fs::create_dir_all(w.join("drop")).unwrap();
+        std::fs::write(w.join("kit/entries/e.zk1"), b"entry").unwrap();
+        std::fs::write(w.join("drop/a.txt"), b"file").unwrap();
+        let kit = a4::pack::Packed { items: k6::listing::items_from_tree(&w.join("kit"), a4::seam::kit_prefix(), MEDIA).unwrap(), root: w.join("kit").display().to_string() };
+        let o = bare_order();
+        let s = sheet_of(items(&w.join("drop").display().to_string(), Some(kit)).unwrap(), &format!("0x{}", "55".repeat(20)), &o, 31_337, &format!("0x{}", "44".repeat(20)), None).unwrap();
+        (w, s, o)
+    }
+
+    #[test]
+    fn an_original_gone_or_changed_since_it_was_listed_refuses_before_anything_is_posted() {
+        let t = eravon_chain::transport::Auto::web_roots().unwrap();
+        let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
+        let wire = Wire { t: &t, table: &table, chain_id: 31337, logic: "0x0000000000000000000000000000000000000001", registries: &[] };
+        type Spoil = fn(&std::path::Path);
+        let spoils: [(&str, Spoil); 4] = [
+            ("kit-gone", |w| std::fs::remove_file(w.join("kit/entries/e.zk1")).unwrap()),
+            ("kit-changed", |w| std::fs::write(w.join("kit/entries/e.zk1"), b"other").unwrap()),
+            ("drop-gone", |w| std::fs::remove_file(w.join("drop/a.txt")).unwrap()),
+            ("drop-changed", |w| std::fs::write(w.join("drop/a.txt"), b"other").unwrap()),
+        ];
+        for (tag, spoil) in spoils {
+            let (w, s, o) = two_places(tag);
+            spoil(&w);
+            let mut post = Counted(0);
+            let got = claim("", "t", 1, "0x0000000000000000000000000000000000000055", &wire, &o, &s, "", "", &mut post);
+            assert_eq!((got.map(|_| ()).map_err(|e| e.0), post.0), (Err(a4::origins::CHANGED.to_string()), 0), "{tag}: victim: a seller whose delivery is on chain while the judge can never be given its originals");
+            let _ = std::fs::remove_dir_all(&w);
+        }
+    }
+
+    #[test]
+    fn a_delivery_record_names_both_places_and_its_files_are_saved_back_from_each() {
+        let data = eravon_vault::testing::fresh();
+        let now = 1_790_000_000;
+        let mut v = eravon_vault::vault::create("48261537", eravon_store::vault::Seat::Seller, "主钥", None, now).expect("建得出库");
+        v.write(&data).expect("落得下盘");
+        let mut session = eravon_vault::session::Session::locked(&data);
+        session.unlock("48261537").expect("开得了");
+        let me = v.address.clone();
+        let st = eravon_vault::store::open_write(&data, "eravon-test", now).expect("可写");
+        st.init(&eravon_store::settings::Global::default()).expect("铺得下");
+        st.init_identity(&me, now).expect("登记身份");
+        drop(st);
+        let (w, s, o) = two_places("saved-back");
+        record(&data, "eravon-test", now, &me, &o, &s, "", "", "0xab").expect("the record is kept");
+        let d = delivery(&data, &me, &o).expect("the record reads back");
+        assert_eq!(d.origins, s.origins);
+        let out = w.join("out");
+        let saved = save_originals(&d, &out.display().to_string()).expect("victim: a seller who delivered a record package and cannot get its files back");
+        assert_eq!(saved.len(), 2);
+        assert_eq!((std::fs::read(out.join("a.txt")).unwrap(), std::fs::read(out.join("zikaron-kit/entries/e.zk1")).unwrap()), (b"file".to_vec(), b"entry".to_vec()));
+        let alone = Sheet { origins: Origins { drop: None, ..s.origins.clone() }, ..s.clone() };
+        record(&data, "eravon-test", now + 1, &me, &o, &alone, "", "", "0xab").expect("kept");
+        assert!(!delivery(&data, &me, &o).expect("reads back").origins.is_empty(), "a package alone is a delivery made here");
+        let _ = std::fs::remove_dir_all(&w);
+    }
+
     #[test]
     fn a_note_alone_is_a_delivery_and_nothing_at_all_is_one_too() {
         let (me, logic) = (format!("0x{}", "55".repeat(20)), format!("0x{}", "44".repeat(20)));
@@ -468,7 +571,7 @@ mod tests {
         let w = std::env::temp_dir().join(format!("eravon-deliver-note-{}", std::process::id()));
         std::fs::create_dir_all(&w).unwrap();
         let empty = w.display().to_string();
-        assert_eq!(items("").map(|v| v.len()), Ok(0));
+        assert_eq!(items("", None).map(|v| (v.0.len(), v.1.is_empty())), Ok((0, true)));
         for path in ["", empty.as_str()] {
             let one = sheet(path, &me, &o, 31_337, &logic, Some("顺丰 SF1234567890".into())).expect("只有备注也成清单");
             assert!(one.files.is_empty());

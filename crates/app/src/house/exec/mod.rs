@@ -103,6 +103,18 @@ mod gate_on_chain_tests {
     }
 
     #[test]
+    fn a_write_in_one_command_line_act_asks_no_window_table_and_the_lock_still_holds() {
+        let mut sh = two_chains(Table::Unread, Table::Bad);
+        sh.desk.sh.paylink = Some(crate::house::paylink::PayLink { chain: Some(1), ..Default::default() });
+        assert_eq!(sh.write_cause(sh.pay_write()), Some("write.unread"), "the window still holds a payment on a chain it has not read");
+        sh.desk.one_act = true;
+        assert_eq!(sh.write_cause(sh.pay_write()), None, "victim: a buyer paying a link from the command line told to refresh, a step it has none of, while the payment's own reads name the node");
+        assert_eq!(sh.write_cause(Write::Chain(SECOND)), None, "every step asking this gate takes the same rule: posting, orders, money moving");
+        sh.vault = crate::shell::Vault::Read(crate::keybox::State::LockedOut);
+        assert_eq!(sh.write_cause(sh.pay_write()), Some("write.locked"), "the lock still holds a write from the command line");
+    }
+
+    #[test]
     fn a_send_through_the_door_that_carries_its_own_nodes_is_not_held_by_the_windows_table() {
         let mut sh = two_chains(Table::Unset, Table::Ready);
         assert_eq!(sh.send_why_reached(1), None, "victim: a sender through the door who gave --endpoint, told to add nodes in Settings first while the same command without a window sends");
@@ -129,9 +141,9 @@ mod gate_on_chain_tests {
     fn moving_a_former_keys_coins_asks_the_gate_for_the_chain_it_sends_on() {
         let mut sh = two_chains(Table::Unread, Table::Ready);
         sh.desk.sh.wallet = Some(crate::house::wallet::Wallet::default());
-        let on = |sh: &mut crate::shell::Shell, chain: &str| super::wallet::run(sh, &Act::with(Step::WlFormerMove, &[("a", "0x00000000000000000000000000000000000000b2"), ("chain", chain)])).expect("a step").expect("answered");
-        assert!(on(&mut sh, "1").contains("E_APP_WRITE"), "the chain not read is held");
-        assert!(!on(&mut sh, &SECOND.to_string()).contains("E_APP_WRITE"), "victim: a user moving a former key's coins on the second chain held by the first");
+        let on = |sh: &mut crate::shell::Shell, chain: &str| super::wallet::run(sh, &Act::with(Step::WlFormerMove, &[("a", "0x00000000000000000000000000000000000000b2"), ("chain", chain)])).expect("a step");
+        assert!(on(&mut sh, "1").is_err_and(|e| e.contains("E_APP_WRITE")), "the chain not read is held and answered refused");
+        assert!(!on(&mut sh, &SECOND.to_string()).is_err_and(|e| e.contains("E_APP_WRITE")), "victim: a user moving a former key's coins on the second chain held by the first");
     }
 
     #[test]

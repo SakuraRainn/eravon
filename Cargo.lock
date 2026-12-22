@@ -1290,6 +1290,7 @@ dependencies = [
  "eravon-terms",
  "eravon-vault",
  "eravon-watch",
+ "eravon-zikaron",
 ]
 
 [[package]]
@@ -1402,6 +1403,7 @@ dependencies = [
 name = "eravon-goods"
 version = "0.1.5"
 dependencies = [
+ "crc32fast",
  "eravon-cands",
  "eravon-chain",
  "eravon-galeed",
@@ -1415,6 +1417,7 @@ dependencies = [
  "eravon-store",
  "eravon-terms",
  "eravon-vault",
+ "miniz_oxide 0.8.9",
  "png",
 ]
 
@@ -1599,6 +1602,7 @@ dependencies = [
  "eravon-seal",
  "eravon-send",
  "eravon-standard",
+ "eravon-store",
  "eravon-terms",
  "galeed",
 ]
@@ -1710,6 +1714,7 @@ dependencies = [
  "eravon-seal",
  "eravon-send",
  "eravon-store",
+ "eravon-vault",
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "k256",

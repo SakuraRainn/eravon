@@ -53,9 +53,32 @@ pub fn send_raw<T: Transport>(t: &T, table: &Table, raw: &[u8]) -> R<Sent> {
 
 
 pub fn pending_nonce<T: Transport>(t: &T, table: &Table, who: &str) -> R<(u64, Reading)> {
+    next_nonce(t, table, who, &[])
+}
+
+pub fn next_nonce<T: Transport>(t: &T, table: &Table, who: &str, ours: &[(u64, String)]) -> R<(u64, Reading)> {
     seam::need_address(who)?;
     let r = read::read_agreed(t, table, seam::M_GET_TX_COUNT, vec![Out::S(who.to_string()), Out::S("pending".to_string())])?;
-    Ok((seam::read_quantity(&read::as_str(&r)?)?, r))
+    let most = seam::read_quantity(&read::as_str(&r)?)?;
+    let nodes = table.nodes();
+    if read::places(nodes.iter()) < 2 {
+        return Ok((most, r));
+    }
+    let (done, _) = settled_nonce(t, table, who, seam::TAG_LATEST)?;
+    if most <= done {
+        return Ok((most, r));
+    }
+    let counts: Vec<(NodeAt, u64)> = nodes.iter().filter_map(|n| next_nonce_at(t, n, who, "pending").ok().map(|p| (n.clone(), p))).collect();
+    let mut next = done;
+    while next < most {
+        let vouched = read::places(counts.iter().filter(|(_, p)| *p > next).map(|(n, _)| n)) >= 2;
+        let held = ours.iter().any(|(at, tx)| *at == next && nodes.iter().any(|n| holds(t, n, tx)));
+        if !(vouched || held) {
+            break;
+        }
+        next += 1;
+    }
+    Ok((next, r))
 }
 
 fn holds<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> bool {
@@ -80,10 +103,7 @@ fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Ha
             Err(tr) => tr,
         };
         if crate::said::says_rate_limited(&tr) && waited < crate::said::RATE_BACKOFF.len() {
-            let pause = crate::patience::waited(crate::said::RATE_BACKOFF[waited]);
-            if !pause.is_zero() {
-                std::thread::sleep(pause);
-            }
+            crate::action::step_aside(crate::patience::waited(crate::said::RATE_BACKOFF[waited]));
             waited += 1;
             continue;
         }
@@ -98,7 +118,7 @@ fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Ha
         if ask && holds(t, endpoint, tx_hash) {
             return Handed::Took;
         }
-        return Handed::Next(f, outright);
+        return Handed::Next(f, outright || matches!(r, Some(crate::said::Refusal::NonceUsed)));
     }
 }
 
@@ -516,11 +536,53 @@ mod tests {
         }
     }
 
+    #[derive(Clone)]
+    struct Counts {
+        latest: [u64; 3],
+        pending: [u64; 3],
+        holds: [bool; 3],
+    }
+
+    impl Counts {
+        fn answer_one(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            let b = String::from_utf8_lossy(body);
+            let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+            let at = usize::from(url.port).saturating_sub(1).min(2);
+            let result = if b.contains(seam::M_GET_TX_COUNT) {
+                format!("\"0x{:x}\"", if b.contains("\"pending\"") { self.pending[at] } else { self.latest[at] })
+            } else if b.contains(seam::M_GET_TX) {
+                if self.holds[at] { format!("{{\"hash\":\"{HASH}\",\"blockNumber\":null}}") } else { "null".to_string() }
+            } else if b.contains(seam::M_CHAIN_ID) {
+                "\"0x1\"".to_string()
+            } else {
+                "\"0x10\"".to_string()
+            };
+            Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
+        }
+    }
+
+    impl Transport for Counts {
+        fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            crate::ask::each_question(body, |b| self.answer_one(url, b))
+        }
+    }
+
     #[test]
-    fn the_nonce_is_the_largest_any_endpoint_gives() {
-        let t = bench(|p, m| if m == seam::M_GET_TX_COUNT { Ok(if p == 1 { "\"0x5\"" } else { "\"0x7\"" }) } else { Ok("null") });
-        let (n, r) = pending_nonce(&t, &two(), "0x0000000000000000000000000000000000000001").expect("读得到");
-        assert_eq!((n, r.endpoints), (7, 2));
+    fn the_nonce_is_the_largest_when_every_place_counts_up_to_it() {
+        let who = "0x0000000000000000000000000000000000000001";
+        let three = Table::new(1, vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into(), "http://127.0.0.1:3".into()]).unwrap();
+        let got = |c: Counts, table: &Table, ours: &[(u64, String)]| next_nonce(&c, table, who, ours).expect("读得到").0;
+        let even = Counts { latest: [5, 5, 5], pending: [7, 7, 7], holds: [false; 3] };
+        assert_eq!(got(even, &three, &[]), 7, "every place counts the sends up to 7: the largest");
+        let one_counts = Counts { latest: [5, 5, 5], pending: [7, 5, 5], holds: [false; 3] };
+        assert_eq!(got(one_counts.clone(), &three, &[]), 5, "victim: an account whose empty nonce 5 is stepped over because one place counts sends behind it");
+        let two_count = Counts { latest: [5, 5, 5], pending: [7, 6, 5], holds: [false; 3] };
+        assert_eq!(got(two_count, &three, &[]), 6, "two places count 5, one counts 6: up to 6");
+        let ours_held = Counts { latest: [5, 5, 5], pending: [6, 5, 5], holds: [true, false, false] };
+        assert_eq!(got(ours_held.clone(), &three, &[(5, HASH.to_string())]), 6, "a send of ours at 5 that a node holds keeps 5");
+        assert_eq!(got(ours_held, &three, &[]), 5, "a send at 5 not ours and held by one place alone does not");
+        let one = Table::new(1, vec!["http://127.0.0.1:1".into()]).unwrap();
+        assert_eq!(got(one_counts, &one, &[]), 7, "one place has no second to check it by: its count stands");
     }
 
     static ROUND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

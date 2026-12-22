@@ -22,4 +22,5 @@ eravon-evidence = { path = "../eravon-evidence" }
 eravon-wallet = { path = "../eravon-wallet" }
 eravon-scan = { path = "../eravon-scan" }
 
-[features]
+[dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }

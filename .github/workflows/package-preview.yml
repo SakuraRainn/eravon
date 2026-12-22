@@ -1,0 +1,233 @@
+# Package a preview release. Started by a tag of a four-part version (v0.2.4.2; a release's three-part tag starts
+# nothing here) or by hand, for a trial. It builds and uploads artifacts only: the token may read the repository and
+# nothing else, no secret is used, no release page is made, and a pull request cannot start it. Whoever publishes
+# takes the artifacts, checks their sums, and makes the release page.
+#
+# Jobs:
+#   version  the version the packaging tool says is the one the tag (or the hand-given version) names, else red
+#   linux    the .deb and the AppImage (glibc 2.31) and the two server archives, cross-built with zig as on any
+#            other machine; then unpacked, scanned, installed and started (packaging/linux/check-packages.sh)
+#   macos    the app for Apple silicon, built and laid out but not signed, in one tar, which keeps its programs
+#            executable. No certificate comes here: whoever publishes compares the tar with the sum in this job's
+#            log and signs and packages it on their own machine (packaging/macos/build.sh --from-app)
+#   windows  the package folder and the installer, installed and removed: package-windows.yml as it stands
+#   android  the phone package, not signed: its release signature is made by hand on another machine
+#   source   the source archive of the commit, and that what it unpacks to is that commit's files
+#
+# Every action is GitHub's own, pinned by commit; zig is pinned by its SHA-256, cargo-zigbuild by its version and
+# lock file, the AppImage runtime by its SHA-256 in the packaging crate. The dates in the packages are the commit's.
+# Another product takes this file as it is and changes the three names under `env` and the app's name in `macos`.
+name: package-preview
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version this commit must say it is, for example 0.2.4.2 (empty to take what it says)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PRODUCT: eravon
+  PACK: eravon-pack
+  ARTIFACT: ERAVON
+  ZIG_VERSION: 0.17.0
+  ZIG_SHA256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+  ZIGBUILD_VERSION: 0.23.4
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.said.outputs.version }}
+      epoch: ${{ steps.said.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: the version said is the version asked for
+        id: said
+        env:
+          ASKED: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+        run: |
+          cargo build --release --locked -p "$PACK"
+          said="$("target/release/$PACK" version)"
+          asked="${ASKED#v}"
+          echo "asked for: ${asked:-(nothing)}; this commit says: $said"
+          if [ -n "$asked" ] && [ "$asked" != "$said" ]; then
+            echo "::error::this commit is version $said, not $asked"
+            exit 1
+          fi
+          epoch="$(git log -1 --format=%ct)"
+          echo "version=$said" >> "$GITHUB_OUTPUT"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.version.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: squashfs tools
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+      # Laid outside the runner's home, so no path of the runner is in anything zig writes of itself.
+      - name: zig
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+          echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          sudo mkdir -p /opt/zig
+          sudo tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C /opt/zig --strip-components=1
+          echo /opt/zig >> "$GITHUB_PATH"
+          /opt/zig/zig version
+      - name: cargo-zigbuild
+        run: cargo install --locked cargo-zigbuild --version "$ZIGBUILD_VERSION"
+      - name: .deb and AppImage
+        run: packaging/linux/cross-build.sh
+      - name: server archives
+        run: packaging/linux/build-server.sh
+      - name: unpack, scan, install and start
+        run: packaging/linux/check-packages.sh --start dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT }}-${{ needs.version.outputs.version }}-linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.version.outputs.epoch }}
+      VERSION: ${{ needs.version.outputs.version }}
+      APP: Eravon.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: the app, not signed
+        run: packaging/macos/build.sh --app-only
+      # The owner, the group and this machine's attributes stay out of the tar.
+      - name: one tar, and the sums to compare with
+        run: |
+          cd dist
+          tar="$ARTIFACT-$VERSION-macos-$(uname -m)-app.tar"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname '' --gname '' -cf "$tar" "$APP"
+          mkdir "$RUNNER_TEMP/upload"
+          shasum -a 256 "$tar" | tee "$RUNNER_TEMP/upload/SHA256SUMS-macos-app.txt"
+          shasum -a 256 "$APP"/Contents/MacOS/*
+          mv "$tar" "$RUNNER_TEMP/upload/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT }}-${{ needs.version.outputs.version }}-macos
+          path: ${{ runner.temp }}/upload/
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/package-windows.yml
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ANDROID_NDK_VERSION: 27.2.12479018
+      SOURCE_DATE_EPOCH: ${{ needs.version.outputs.epoch }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: android sdk and ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - name: rust android target
+        run: rustup target add aarch64-linux-android
+      - name: dependencies of the phone library and the packaging tool
+        run: |
+          cargo fetch --locked --manifest-path android/rust/Cargo.toml
+          cargo fetch --locked --manifest-path android/rust/uniffi-bindgen/Cargo.toml
+          cargo fetch --locked
+      - name: release package, not signed
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+      # Its version is the one asked for, it carries no path of this runner, and nobody has signed it: the release
+      # signature is made by hand, on another machine.
+      - name: what it is
+        run: |
+          mkdir dist
+          apk="dist/$ARTIFACT-$VERSION-android-arm64-unsigned.apk"
+          cp android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          head -1 "$RUNNER_TEMP/badging"
+          grep -q "versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          if "$tools/apksigner" verify "$apk" > /dev/null 2>&1; then echo "::error::it is signed"; exit 1; fi
+          cargo build --release --locked -p "$PACK"
+          mkdir "$RUNNER_TEMP/apk"
+          unzip -q "$apk" -d "$RUNNER_TEMP/apk"
+          find "$RUNNER_TEMP/apk" -type f -print0 | xargs -0 "target/release/$PACK" no-paths
+          ( cd dist && sha256sum "$(basename "$apk")" | tee SHA256SUMS-android.txt )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT }}-${{ needs.version.outputs.version }}-android
+          path: dist/
+          if-no-files-found: error
+
+  source:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: source archive
+        run: |
+          mkdir dist
+          git archive --format=tar --prefix="$PRODUCT-$VERSION/" HEAD | gzip -n -9 > "dist/$PRODUCT-$VERSION-src.tar.gz"
+          ( cd dist && sha256sum "$PRODUCT-$VERSION-src.tar.gz" | tee SHA256SUMS-source.txt )
+      # The sources name such paths in their own tests, so a scan for them says nothing here; that the archive is
+      # the commit, file for file, does.
+      - name: what it unpacks to is this commit
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "dist/$PRODUCT-$VERSION-src.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          at="$RUNNER_TEMP/unpacked/$PRODUCT-$VERSION"
+          git --work-tree="$at" diff --exit-code --stat HEAD --
+          held="$(find "$at" \( -type f -o -type l \) | wc -l)"
+          listed="$(git ls-tree -r --name-only HEAD | wc -l)"
+          echo "files: $held unpacked, $listed in the commit"
+          [ "$held" -eq "$listed" ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT }}-${{ needs.version.outputs.version }}-source
+          path: dist/
+          if-no-files-found: error

@@ -28,8 +28,23 @@ pub struct Indexes {
 }
 
 impl Indexes {
-    pub fn given(chain: u64, urls: &[String]) -> Indexes {
-        Indexes { nodes: urls.iter().map(|u| (chain, u.clone())).collect(), seeded: Vec::new() }
+    pub fn written(chain: u64, given: &[&str]) -> Indexes {
+        let mut nodes: Vec<(u64, String)> = Vec::new();
+        for g in given {
+            let (c, url) = match g.split_once('=') {
+                Some((c, u)) if c.trim().parse::<u64>().is_ok() => (c.trim().parse::<u64>().unwrap_or(chain), u.trim()),
+                _ => (chain, g.trim()),
+            };
+            if c == chain && !url.is_empty() && !nodes.iter().any(|(_, u)| u == url) {
+                nodes.push((c, url.to_string()));
+            }
+        }
+        Indexes { nodes, seeded: Vec::new() }
+    }
+
+    pub fn preset(chain: u64) -> Indexes {
+        let rows: Vec<(u64, String)> = crate::deploy::log_indexes_of(chain).iter().map(|u| (chain, u.to_string())).collect();
+        Indexes { nodes: rows.clone(), seeded: rows }
     }
 
     pub fn and(mut self, more: Indexes) -> Indexes {
@@ -97,7 +112,7 @@ impl Table {
                 kept.push(e);
             }
         }
-        Ok(Table { list: kept, trace: Vec::new(), chain: std::sync::OnceLock::new(), on, facts: eravon_literals::constants::Facts::known(on), kin: Kin::default(), indexes: Indexes::default() })
+        Ok(Table { list: kept, trace: Vec::new(), chain: std::sync::OnceLock::new(), on, facts: eravon_literals::constants::Facts::known(on), kin: Kin::default(), indexes: Indexes::preset(on) })
     }
 
     pub fn with_facts(self, facts: eravon_literals::constants::Facts) -> Table {
@@ -109,6 +124,11 @@ impl Table {
     }
 
     pub fn with_indexes(self, indexes: Indexes) -> Table {
+        Table { indexes, ..self }
+    }
+
+    pub fn and_indexes(self, more: Indexes) -> Table {
+        let indexes = self.indexes.clone().and(more);
         Table { indexes, ..self }
     }
 

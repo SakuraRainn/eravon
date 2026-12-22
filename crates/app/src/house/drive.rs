@@ -165,17 +165,18 @@ fn run_steps(script: &[u8], r: &Run<'_>, own: Own<'_>) -> Result<Driven, String>
 
 pub(crate) fn booted(r: &Run<'_>) -> Result<Shell, String> {
     eravon_vault::records::bind(r.data).map_err(|f| format!("{} · {}", f.said(), f.tail()))?;
-    boot(r, false)
+    boot(r, false, None)
 }
 
-pub(crate) fn booted_one(r: &Run<'_>) -> Result<Shell, String> {
+pub(crate) fn booted_one_on(r: &Run<'_>, chain: Option<u64>) -> Result<Shell, String> {
     eravon_vault::records::bind(r.data).map_err(|f| format!("{} · {}", f.said(), f.tail()))?;
-    boot(r, true)
+    boot(r, true, chain)
 }
 
-fn boot(r: &Run<'_>, one_act: bool) -> Result<Shell, String> {
+fn boot(r: &Run<'_>, one_act: bool, reads_only: Option<u64>) -> Result<Shell, String> {
     let mut sh = boot_bare();
     sh.desk.one_act = one_act;
+    sh.desk.reads_only = reads_only;
     sh.desk.data = r.data.to_string();
     sh.desk.session = eravon_vault::session::Session::locked(r.data);
     sh.desk.clock = Some(r.now);
@@ -419,6 +420,9 @@ pub fn page_rows(sh: &Shell) -> Vec<(&'static str, Out)> {
     settings_asks(&mut m, sh.settings.log_asks());
     if sh.desk.sh.addrbook.is_some() {
         m.push(("addrbook", Out::O(crate::house::shown::addrbook::shown(sh))));
+    }
+    if sh.desk.post.list.is_some() {
+        m.push(("postMotion", sh.desk.post.motion.out()));
     }
     m
 }

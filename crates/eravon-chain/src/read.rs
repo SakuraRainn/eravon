@@ -291,9 +291,7 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
             }
             Err(NoReading::NotYet { has, not_yet }) => match pauses.get(round) {
                 Some(p) => {
-                    if !p.is_zero() {
-                        std::thread::sleep(*p);
-                    }
+                    crate::action::after_a_beat(*p, || ());
                     round += 1;
                 }
                 None => {
@@ -338,7 +336,7 @@ fn said_unchecked(table: &Table, cut: Option<&Table>, r: Reading) -> R<Reading> 
     let on = rows_on(read, id);
     let from: Vec<&String> = read.list.iter().filter(|e| !r.left.iter().any(|(n, _)| n.written() == e.as_str())).collect();
     match from.as_slice() {
-        [one] if !on.contains(one) => Err(Fault::Unread(format!("{UNANSWERED}{one} 还没答过链号,它独自答的读不当成链 {id} 的"))),
+        [one] if !on.contains(one) => Err(Fault::Unread(format!("{UNANSWERED}{} 还没答过链号,它独自答的读不当成链 {id} 的", crate::seam::NodeAt::new(one.as_str()).said()))),
         _ => Ok(r),
     }
 }
@@ -530,9 +528,7 @@ fn agreed_on<T: Transport>(t: &T, table: &Table, method: &str, params: &Value, c
                 last = true;
                 continue;
             } else {
-                if !pauses[round].is_zero() {
-                    std::thread::sleep(pauses[round]);
-                }
+                crate::action::after_a_beat(pauses[round], || ());
                 round += 1;
                 continue;
             }
@@ -659,16 +655,61 @@ fn pinned<T: Transport>(t: &T, table: &Table, method: &str) -> R<Option<Table>> 
     if method == seam::M_CHAIN_ID || table.chain.get().is_some() {
         return Ok(None);
     }
-    if let Some(done) = checked_whole(table) {
+    if let Some(done) = checked_whole(table).or_else(|| checked_enough(table)) {
         return Ok(done);
     }
     let one = checking(table);
-    let _held = one.lock();
-    if let Some(done) = checked_whole(table) {
+    let _held = (!crate::action::is_behind()).then(|| one.lock());
+    if let Some(done) = checked_whole(table).or_else(|| checked_enough(table)) {
         return Ok(done);
     }
-    pinned_chain(t, table)?;
+    match checked(table) {
+        None => {
+            pinned_chain(t, table)?;
+        }
+        Some(_) => ask_the_unheard(t, table),
+    }
+    let still = unheard(table);
+    SILENT.lock().unwrap_or_else(|e| e.into_inner()).extend(still.into_iter().map(|e| (e, crate::endpoints::limit_clock())));
     Ok(narrowed(table))
+}
+
+pub const SILENT_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+static SILENT: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+fn ask_the_unheard<T: Transport>(t: &T, table: &Table) {
+    let left = unheard(table).into_iter().map(|e| Some(NodeAt::new(e)));
+    let t = t.clone();
+    let _ = asked_until(
+        std::iter::once(None).chain(left).collect(),
+        move |n: Option<NodeAt>| {
+            let Some(n) = n else { return true };
+            let row = n.written().to_string();
+            if let Ok(w) = crate::patience::ask(&mut Node::new(&t, n), seam::M_CHAIN_ID, &Value::Arr(Vec::new())) {
+                heard(&row, &w);
+            }
+            false
+        },
+        all,
+        |at_once: &bool| *at_once,
+    );
+}
+
+fn unheard(table: &Table) -> Vec<String> {
+    let g = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    table.list.iter().filter(|e| !g.iter().any(|(k, _)| k == *e)).cloned().collect()
+}
+
+fn checked_enough(table: &Table) -> Option<Option<Table>> {
+    checked(table)?;
+    let left = unheard(table);
+    let now = crate::endpoints::limit_clock();
+    let mut g = SILENT.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|(_, at)| now.saturating_duration_since(*at) < SILENT_FOR);
+    let silent = left.iter().all(|e| g.iter().any(|(k, _)| k == e));
+    drop(g);
+    silent.then(|| narrowed(table))
 }
 
 fn checked_whole(table: &Table) -> Option<Option<Table>> {
@@ -774,6 +815,7 @@ pub fn forget_checked() {
     if let Ok(mut g) = CHECKED.lock() {
         g.clear();
     }
+    SILENT.lock().unwrap_or_else(|e| e.into_inner()).clear();
     crate::trace::forget();
 }
 
@@ -1012,6 +1054,9 @@ pub fn asked_at<T: Transport>(t: &T, table: &Table, at: &str) -> String {
 }
 
 fn ahead_at<T: Transport>(t: &T, table: &Table, at: &str) -> Option<String> {
+    if !holds_ahead(table) {
+        return None;
+    }
     let at = asked_at(t, table, at);
     (at.len() > 2 && at.starts_with("0x") && at[2..].bytes().all(|b| b.is_ascii_hexdigit())).then_some(at)
 }
@@ -1203,7 +1248,33 @@ pub fn instance_from(table: &Table, opened: u64) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subject {
     Topic(usize),
-    Instance,
+    Instance(Deployed),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deployed {
+    Known,
+    Look,
+}
+
+impl Deployed {
+    pub fn by(opened: u64) -> Deployed {
+        if opened > 0 { Deployed::Known } else { Deployed::Look }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sought {
+    pub instance: String,
+    pub from: u64,
+    pub deployed: Deployed,
+}
+
+impl Sought {
+    pub fn of(instance: &str, opened: Option<u64>) -> Sought {
+        let from = opened.unwrap_or(0);
+        Sought { instance: instance.to_string(), from, deployed: Deployed::by(from) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1216,12 +1287,8 @@ pub struct LogAsk {
 }
 
 impl LogAsk {
-    pub fn instance(addr: &str, from: u64, to: seam::Upto) -> LogAsk {
-        LogAsk { addrs: vec![addr.to_string()], topics: Vec::new(), subject: Subject::Instance, from, to }
-    }
-
-    pub fn instances(addrs: &[String], from: u64, to: seam::Upto) -> LogAsk {
-        LogAsk { addrs: addrs.to_vec(), topics: Vec::new(), subject: Subject::Instance, from, to }
+    pub fn instance(addr: &str, deployed: Deployed, from: u64, to: seam::Upto) -> LogAsk {
+        LogAsk { addrs: vec![addr.to_string()], topics: Vec::new(), subject: Subject::Instance(deployed), from, to }
     }
 
     pub fn named(addr: Option<&str>, topics: Vec<Vec<String>>, at: usize, from: u64, to: seam::Upto) -> LogAsk {
@@ -1235,7 +1302,7 @@ impl LogAsk {
                     return Err(Fault::Usage(format!("取日志要点名主体:主题位 {i} 空着")));
                 }
             }
-            Subject::Instance => {
+            Subject::Instance(_) => {
                 if self.addrs.is_empty() {
                     return Err(Fault::Usage("取日志要点名主体:查询地址空着".into()));
                 }
@@ -1259,11 +1326,100 @@ impl LogAsk {
 }
 
 pub fn logs_asked<T: Transport>(t: &T, table: &Table, ask: &LogAsk) -> R<(Vec<In>, Reading)> {
-    logs_rest(t, table, &ask.rest()?, ask.from, ask.to)
+    logs_where_code(t, table, ask, table.facts.floor)
 }
 
 pub fn logs_asked_whole<T: Transport>(t: &T, table: &Table, ask: &LogAsk) -> R<(Vec<In>, Reading)> {
-    logs_rest_at(t, table, &ask.rest()?, ask.from, ask.to, u64::MAX)
+    logs_where_code(t, table, ask, u64::MAX)
+}
+
+fn logs_where_code<T: Transport>(t: &T, table: &Table, ask: &LogAsk, first: u64) -> R<(Vec<In>, Reading)> {
+    let rest = ask.rest()?;
+    if let (Subject::Instance(deployed), [addr]) = (ask.subject, ask.addrs.as_slice())
+        && let Code::None(r) = code_there(t, table, addr, deployed)?
+    {
+        return Ok((Vec::new(), Reading { value: In::Arr(Vec::new()), ..r }));
+    }
+    logs_rest_at(t, table, &rest, ask.from, ask.to, first)
+}
+
+enum Code {
+    There,
+    None(Reading),
+    OneSaysNone,
+}
+
+fn code_there<T: Transport>(t: &T, table: &Table, addr: &str, deployed: Deployed) -> R<Code> {
+    if deployed == Deployed::Known {
+        return Ok(Code::There);
+    }
+    let kept_only = crate::recall::current().is_some();
+    if !kept_only {
+        let (body, r) = code(t, table, addr, seam::TAG_LATEST)?;
+        match (body.is_empty(), r.agreement) {
+            (false, _) => {}
+            (true, Agreement::Single) if table_places(table) > 1 => return Ok(Code::OneSaysNone),
+            (true, _) => return Ok(Code::None(r)),
+        }
+    }
+    match call(t, table, addr, &stage_call(), seam::TAG_LATEST) {
+        Ok((out, r)) if untouched(&out) && (kept_only || r.agreement != Agreement::Single || table_places(table) < 2) => Ok(Code::None(r)),
+        Err(e) if kept_only && !crate::fault::reverted(&e) => Err(e),
+        _ => Ok(Code::There),
+    }
+}
+
+pub const STAGE: &str = "stage()";
+
+fn stage_call() -> String {
+    eravon::hexfmt::encode(&eravon::cryptox::keccak256(STAGE.as_bytes())[..4])
+}
+
+fn untouched(stage: &str) -> bool {
+    stage.strip_prefix("0x").is_some_and(|w| w.len() >= 128 && w.as_bytes()[..128].iter().all(|b| *b == b'0'))
+}
+
+fn batches(sorted: &[(u64, String)], young: u64) -> Vec<&[(u64, String)]> {
+    let (unknown, known) = sorted.split_at(sorted.partition_point(|(f, _)| *f == 0));
+    let (old, fresh) = known.split_at(known.partition_point(|(f, _)| *f < young));
+    unknown.chunks(1).chain(old.chunks(seam::FILTER_FAN)).chain(fresh.chunks(seam::FILTER_FAN)).collect()
+}
+
+pub fn logs_of_instances<T: Transport>(t: &T, table: &Table, sought: &[Sought]) -> R<Vec<In>> {
+    if crate::recall::current().is_none() {
+        let unseen: Vec<String> = sought.iter().filter(|s| s.deployed == Deployed::Look).map(|s| s.instance.clone()).collect();
+        ahead_codes(t, table, &unseen, seam::TAG_LATEST);
+        ahead_calls(t, table, None, &unseen.into_iter().map(|i| (i, stage_call())).collect::<Vec<_>>(), seam::TAG_LATEST);
+    }
+    let (mut there, mut unsure): (Vec<(u64, String)>, Vec<(u64, String)>) = (Vec::new(), Vec::new());
+    for s in sought {
+        let one = (s.from, s.instance.to_ascii_lowercase());
+        match code_there(t, table, &s.instance, s.deployed)? {
+            Code::There => there.push(one),
+            Code::OneSaysNone => unsure.push(one),
+            Code::None(_) => {}
+        }
+    }
+    there.sort();
+    unsure.sort();
+    if there.is_empty() && unsure.is_empty() {
+        return Ok(Vec::new());
+    }
+    let young = match there.iter().any(|(f, _)| *f > 0) && crate::recall::current().is_none() {
+        true => common_height(t, table)?.saturating_sub(eravon_literals::constants::scan_backoff(table.on)),
+        false => u64::MAX,
+    };
+    let asks: Vec<LogAsk> = batches(&there, young)
+        .into_iter()
+        .chain(unsure.chunks(seam::FILTER_FAN))
+        .map(|part| LogAsk { addrs: part.iter().map(|(_, i)| i.clone()).collect(), topics: Vec::new(), subject: Subject::Instance(Deployed::Known), from: instance_from(table, part[0].0), to: seam::Upto::Latest })
+        .collect();
+    logs_asked_ahead(t, table, &asks, false);
+    let mut out = Vec::new();
+    for ask in &asks {
+        out.extend(logs_asked(t, table, ask)?.0);
+    }
+    Ok(out)
 }
 
 pub fn logs_asked_ahead<T: Transport>(t: &T, table: &Table, asks: &[LogAsk], whole: bool) {
@@ -1418,6 +1574,9 @@ fn left_of(node: &NodeAt, refused: &crate::scan::Refusal) -> (String, Option<Fau
     if let Refusal::Unanswered { asked: Asked::OverAsks { .. }, .. } = refused {
         return failed(Fault::OverAsks(format!("{node} {}", refused.detail())));
     }
+    if let Refusal::Unanswered { chain, asked: Asked::NoAddress } = refused {
+        return failed(Fault::LogIndex(index_unread(*chain, &refused.detail())));
+    }
     match trouble {
         Some(tr) => {
             let limited = crate::patience::class_of(&tr) == crate::patience::Class::RateLimited;
@@ -1562,10 +1721,6 @@ fn window_logs(nodes: Vec<Box<dyn crate::rpc::Endpoint + Send>>, chain: u64, fil
 }
 
 
-pub(crate) fn logs_rest<T: Transport>(t: &T, table: &Table, rest: &str, from: u64, to: seam::Upto) -> R<(Vec<In>, Reading)> {
-    logs_rest_at(t, table, rest, from, to, table.facts.floor)
-}
-
 pub(crate) fn logs_rest_as_asked<T: Transport>(t: &T, table: &Table, rest: &str, from: u64, to: seam::Upto) -> R<(Vec<In>, Reading)> {
     logs_rest_at(t, table, rest, from, to, u64::MAX)
 }
@@ -1605,8 +1760,14 @@ fn index_reads<T: Transport>(t: &T, table: &Table) {
     crate::action::read_logs_at(crate::action::LogIndexes {
         nodes: table.indexes.nodes.clone(),
         seeded: table.indexes.seeded.clone(),
-        open: std::sync::Arc::new(move |url: &str| crate::rest::of_lane(url).is_none().then(|| Box::new(Node::new(&tt, NodeAt::new(url))) as Box<dyn crate::rpc::Endpoint + Send>)),
+        open: std::sync::Arc::new(move |url: &str| crate::rest::of_lane(url).is_none().then(|| Box::new(Node::index(&tt, NodeAt::new(url))) as Box<dyn crate::rpc::Endpoint + Send>)),
     });
+}
+
+fn index_unread(chain: u64, asked: &str) -> String {
+    let said: Vec<String> = index_left(chain).iter().map(|(n, w)| format!("{n} {w}")).collect();
+    let said = if said.is_empty() { asked.to_string() } else { said.join(";") };
+    format!("日志索引读不成,不带合约地址的日志未向公共节点读取:{said}")
 }
 
 fn index_left(chain: u64) -> Vec<(NodeAt, String)> {
@@ -1732,7 +1893,31 @@ pub fn proved_code(chain: u64, block_hash: &[u8; 32], who: &[u8; 20], number: u6
 
 pub fn floor_of(table: &Table) -> Option<u64> {
     let nodes = table.nodes();
-    crate::action::floor_among(nodes.iter().map(|n| n.written()))
+    floor_among(nodes.iter().map(|n| n.written()))
+}
+
+pub fn node_mark(salt: &str, written: &str) -> String {
+    eravon::hexfmt::encode(&eravon::cryptox::sha256(format!("node mark\n{salt}\n{written}").as_bytes()))
+}
+
+static SALTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const SALTS_KEPT: usize = 32;
+
+pub fn marks_salted_by(salt: &str) {
+    let mut kept = SALTS.lock().unwrap_or_else(|e| e.into_inner());
+    if !kept.iter().any(|s| s == salt) {
+        if kept.len() == SALTS_KEPT {
+            kept.remove(0);
+        }
+        kept.push(salt.to_string());
+    }
+}
+
+fn floor_among<'a>(written: impl Iterator<Item = &'a str>) -> Option<u64> {
+    crate::action::current()?;
+    let salts = SALTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let names: Vec<String> = written.flat_map(|w| std::iter::once(w.to_string()).chain(salts.iter().map(|s| node_mark(s, w))).collect::<Vec<_>>()).collect();
+    crate::action::floor_among(names.iter().map(String::as_str))
 }
 
 fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
@@ -1740,10 +1925,22 @@ fn head_at<T: Transport>(t: &T, table: &Table, tag: &str) -> R<u64> {
         return Err(Fault::Usage("端点表是空的".into()));
     }
     let nodes = table.nodes();
-    let floor = crate::action::floor_among(nodes.iter().map(|n| n.written())).filter(|_| tag == seam::TAG_LATEST);
+    let floor = floor_among(nodes.iter().map(|n| n.written())).filter(|_| tag == seam::TAG_LATEST);
+    let empty = Value::Arr(Vec::new());
+    let held = || -> Option<Vec<(NodeAt, u64)>> {
+        if tag != seam::TAG_LATEST {
+            return None;
+        }
+        let arrived: Vec<(NodeAt, W)> = nodes.iter().filter_map(|n| Some((n.clone(), crate::action::answered(n.written(), seam::M_BLOCK_NUMBER, &empty)?))).collect();
+        let said: Vec<(String, Result<W, Missing>)> = arrived.iter().map(|(n, w)| (n.written().to_string(), Ok(w.clone()))).collect();
+        crate::judge::enough(seam::M_BLOCK_NUMBER, &empty, &said, floor).then(|| arrived.iter().filter_map(|(n, w)| Some((n.clone(), crate::action::height(w)?))).collect())
+    };
     let heads = || {
+        if let Some(h) = held() {
+            return Ok(h);
+        }
         let (tt, tg, seen) = (t.clone(), tag.to_string(), nodes.clone());
-        let empty = Value::Arr(Vec::new());
+        let empty = empty.clone();
         let got = asked_until(nodes.clone(), move |e| reached(&tt, &e, &tg), move |view: &[Option<&R<u64>>]| {
             let arrived: Vec<(String, Result<W, Missing>)> = seen.iter().zip(view).filter_map(|(n, h)| match h {
                 Some(Ok(h)) => Some((n.written().to_string(), Ok(crate::wire::from_core(&Value::Str(seam::quantity(*h)))))),
@@ -1818,7 +2015,7 @@ static PASSED: std::sync::Mutex<std::collections::BTreeMap<String, Passed>> = st
 
 pub(crate) fn passed_over(written: &str) -> Option<Trouble> {
     let (table_of, was, at) = PASSED.lock().unwrap_or_else(|e| e.into_inner()).get(written).map(|p| (p.table_of.clone(), p.head, p.floor))?;
-    let floor = crate::action::floor_among(table_of.iter().map(String::as_str))?;
+    let floor = floor_among(table_of.iter().map(String::as_str))?;
     let head = crate::action::head_of(written).or((floor == at).then_some(was))?;
     (head < floor).then(|| Trouble::Transport(crate::rpc::Broke::HeadBehind { node: eravon_net::sayable(written), block: floor }))
 }
@@ -2226,7 +2423,7 @@ mod tests {
             let got: R<(usize, Vec<String>)> = match form {
                 1 | 4 => balance(&t, &table, WHO, seam::TAG_LATEST).map(|(_, r)| (r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
                 2 => height(&t, &table).and_then(|(h, _)| block_by_number(&t, &table, h)).map(|(_, r)| (r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
-                3 => logs_asked(&t, &table, &LogAsk::instance("0x00000000000000000000000000000000000000a1", 0x30, seam::Upto::Latest)).map(|(l, r)| (l.len() * 100 + r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
+                3 => logs_asked(&t, &table, &LogAsk::instance("0x00000000000000000000000000000000000000a1", Deployed::Known, 0x30, seam::Upto::Latest)).map(|(l, r)| (l.len() * 100 + r.endpoints, r.left.iter().map(|(n, w)| format!("{n}={w}")).collect())),
                 _ => height(&t, &table).and_then(|_| crate::sending::receipt(&t, &table, &tx)).map(|r| (usize::from(r.is_some()), Vec::new())),
             };
             let asked = t.asked.lock().unwrap().clone();
@@ -2434,15 +2631,21 @@ mod tests {
 
     fn heard_all(t: &Table) {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !covered(t) && std::time::Instant::now() < until {
+        while !covered(t) {
+            assert!(std::time::Instant::now() < until, "waited 30 seconds for every row of {:?} to answer its chain; not all did", t.list);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 
     fn heard_each(t: &Table) {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        let heard = || t.list.iter().all(|e| CHECKED.lock().unwrap_or_else(|x| x.into_inner()).iter().any(|(k, _)| k == e));
-        while !heard() && std::time::Instant::now() < until {
+        let unheard = || t.list.iter().filter(|e| !CHECKED.lock().unwrap_or_else(|x| x.into_inner()).iter().any(|(k, _)| k == *e)).cloned().collect::<Vec<_>>();
+        loop {
+            let left = unheard();
+            if left.is_empty() {
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "waited 30 seconds for these rows to answer their chain: {left:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
@@ -2490,21 +2693,139 @@ mod tests {
         assert_eq!(rows_on(&t2, 31337).len(), 2);
         assert_eq!(table_chain(&t2), 31337, "the chain its checked rows answered, never 0");
         #[derive(Clone)]
-        struct Other;
+        struct Other {
+            came: std::sync::Arc<(std::sync::Mutex<Vec<u16>>, std::sync::Condvar)>,
+        }
         impl Transport for Other {
             fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
                 let b = String::from_utf8_lossy(body).to_string();
                 let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+                if b.contains(seam::M_CHAIN_ID) {
+                    let (m, c) = &*self.came;
+                    let mut g = m.lock().unwrap();
+                    if !g.contains(&url.port) {
+                        g.push(url.port);
+                    }
+                    c.notify_all();
+                    drop(c.wait_timeout_while(g, std::time::Duration::from_secs(30), |g| g.len() < 3).unwrap());
+                }
                 let result = if b.contains(seam::M_CHAIN_ID) { if url.port == 31993 { "\"0x5\"" } else { "\"0x7a69\"" } } else if url.port == 31993 { "\"0x99\"" } else { "\"0x1\"" };
                 Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
             }
         }
+        let other = Other { came: Default::default() };
         let t3 = table(&[31991, 31992, 31993]);
-        assert!(pinned_chain(&Other, &t3).is_ok());
+        assert!(pinned_chain(&other, &t3).is_ok());
         heard_each(&t3);
-        let (v, r) = balance(&Other, &t3, "0x0000000000000000000000000000000000000001", "latest").expect("read");
+        let (v, r) = balance(&other, &t3, "0x0000000000000000000000000000000000000001", "latest").expect("read");
         assert_eq!((v.as_str(), r.endpoints), ("1", 2), "the row on another chain is never read");
         assert!(rows_on(&t3, 31337).len() == 2 && !covered(&t3));
+    }
+
+    #[derive(Clone)]
+    struct Chains {
+        silent: u16,
+        front: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<u16>>>,
+    }
+
+    impl Transport for Chains {
+        fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            let b = String::from_utf8_lossy(body).to_string();
+            if b.contains(seam::M_CHAIN_ID) {
+                self.asked.lock().unwrap().push(url.port);
+                if url.port == self.silent {
+                    return Err(Fault::Transport("no answer".into()));
+                }
+            }
+            crate::ask::each_question(body, |q| {
+                let q = String::from_utf8_lossy(q).to_string();
+                let id = q.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+                let result = if q.contains(seam::M_CHAIN_ID) { "\"0x7a69\"" } else { "\"0x1\"" };
+                Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
+            })
+        }
+    }
+
+    const WHO: &str = "0x0000000000000000000000000000000000000001";
+
+    #[test]
+    fn a_read_behind_never_holds_up_the_read_in_front_of_the_same_nodes() {
+        let one = |front: bool, done: std::sync::mpsc::Sender<bool>, t: Chains| {
+            std::thread::spawn(move || {
+                crate::patience::set_waits(Some(std::time::Duration::ZERO));
+                let _a = if front { crate::action::open(None) } else { crate::action::open_behind(None) };
+                if front {
+                    crate::action::give_way();
+                    t.front.store(true, std::sync::atomic::Ordering::SeqCst);
+                    while crate::action::giving_way() == 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                } else {
+                    while !t.front.load(std::sync::atomic::Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+                let ok = balance(&t, &table(&[31841, 31842, 31843]), WHO, "latest").is_ok();
+                let _ = done.send(ok);
+            })
+        };
+        let t = Chains { silent: 31843, front: Default::default(), asked: Default::default() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _behind = one(false, tx.clone(), t.clone());
+        let _front = one(true, tx, t);
+        for who in ["the one in front", "then the one behind"] {
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(20)), Ok(true), "{who}; victim: a seller whose window stands still on old orders, one node of the list not answering, until it is opened again");
+        }
+    }
+
+    #[test]
+    fn a_node_that_did_not_give_its_chain_does_not_have_the_others_asked_again_on_every_table() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let t = Chains { silent: 31853, front: Default::default(), asked: Default::default() };
+        let read = || {
+            let _a = crate::action::open(None);
+            let tb = table(&[31851, 31852, 31853]);
+            assert!(balance(&t, &tb, WHO, "latest").is_ok());
+            assert_eq!(table_chain(&tb), 31337);
+        };
+        read();
+        let first = t.asked.lock().unwrap().clone();
+        for _ in 0..5 {
+            read();
+        }
+        assert_eq!(*t.asked.lock().unwrap(), first, "victim: a buyer one of whose nodes is limited, every page asking every node its chain again");
+        crate::endpoints::move_limit_clock(std::time::Duration::from_secs(31));
+        read();
+        let again: Vec<u16> = t.asked.lock().unwrap()[first.len()..].to_vec();
+        assert!(!again.is_empty() && again.iter().all(|p| *p == 31853), "only the one not heard, after a while: {again:?}");
+    }
+
+    #[test]
+    fn a_row_on_another_chain_that_answers_its_chain_late_never_gives_its_value_to_a_read() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        #[derive(Clone)]
+        struct LateOther;
+        impl Transport for LateOther {
+            fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+                let b = String::from_utf8_lossy(body).to_string();
+                let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+                if url.port == 31971 {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    return Err(Fault::Transport("hung".into()));
+                }
+                if b.contains(seam::M_CHAIN_ID) {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+                let result = if b.contains(seam::M_CHAIN_ID) { "\"0x5\"" } else { "\"0x99\"" };
+                Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
+            }
+        }
+        for _ in 0..5 {
+            let t = table(&[31971, 31972]);
+            let got = balance(&LateOther, &t, "0x0000000000000000000000000000000000000001", "latest");
+            assert!(!got.as_ref().is_ok_and(|(v, _)| v.as_str() == "153"), "victim: one whose balance on this chain is read from a node on another chain: {got:?}");
+        }
     }
 
     #[test]
@@ -3034,7 +3355,7 @@ mod batched {
         let record: std::sync::Arc<Record> = Default::default();
         let read = |addr: &str| {
             let _a = crate::action::open(Some(record.clone()));
-            logs_asked(&t, &table, &LogAsk::instance(addr, 0, seam::Upto::Latest)).expect("read").0.len()
+            logs_asked(&t, &table, &LogAsk::instance(addr, Deployed::Known, 0, seam::Upto::Latest)).expect("read").0.len()
         };
         assert_eq!(read(A), 2);
         assert_eq!(read(B), 1, "the other filter answers its own log, never the first's");
@@ -3044,7 +3365,7 @@ mod batched {
         let settled = 1_000 - crate::settled::MARGIN;
         assert_eq!(asked.iter().map(|(_, a, f, to)| (a.as_str(), *f, *to)).collect::<Vec<_>>(), vec![(A, 0, 1_000), (B, 0, 1_000), (A, settled + 1, 1_100)], "the second read of A asks only after its settled block");
         let _none = crate::action::open(None);
-        assert_eq!(logs_asked(&t, &table, &LogAsk::instance(A, 0, seam::Upto::Latest)).expect("read").0.len(), 2);
+        assert_eq!(logs_asked(&t, &table, &LogAsk::instance(A, Deployed::Known, 0, seam::Upto::Latest)).expect("read").0.len(), 2);
         assert_eq!(t.asked.lock().unwrap().last().map(|(_, _, f, _)| *f), Some(0), "no keeper: the whole range");
     }
 
@@ -3098,7 +3419,7 @@ mod batched {
         let t = Lagging { short: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(1)), asked: Default::default() };
         let read = |t: &Lagging| {
             let _a = crate::action::open(Some(record.clone()));
-            logs_asked(t, &table, &LogAsk::instance(A, 0, seam::Upto::Latest))
+            logs_asked(t, &table, &LogAsk::instance(A, Deployed::Known, 0, seam::Upto::Latest))
         };
         let first = read(&t).expect_err("the short one and the whole one apart, two places: refused this once");
         assert_eq!(first.name(), "E_CHAIN_DISAGREE", "{}", first.detail());
@@ -3115,13 +3436,13 @@ mod batched {
         let fresh: std::sync::Arc<Record> = Default::default();
         let still = {
             let _a = crate::action::open(Some(fresh));
-            logs_asked(&always, &table, &LogAsk::instance(A, 0, seam::Upto::Latest)).expect_err("a node still short")
+            logs_asked(&always, &table, &LogAsk::instance(A, Deployed::Known, 0, seam::Upto::Latest)).expect_err("a node still short")
         };
         assert_eq!(still.name(), "E_CHAIN_DISAGREE", "{}", still.detail());
         let bare = Lagging { short: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX)), asked: Default::default() };
         {
             let _none = crate::action::open(None);
-            assert_eq!(logs_asked(&bare, &table, &LogAsk::instance(A, 0, seam::Upto::Latest)).expect_err("apart").name(), "E_CHAIN_DISAGREE");
+            assert_eq!(logs_asked(&bare, &table, &LogAsk::instance(A, Deployed::Known, 0, seam::Upto::Latest)).expect_err("apart").name(), "E_CHAIN_DISAGREE");
         }
         assert_eq!(bare.asked.lock().unwrap().len(), 2, "nothing kept: asked once, refused at once");
     }
@@ -3131,10 +3452,64 @@ mod batched {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let (t, table) = kept_chain(30202, 1_000);
         let _a = crate::action::open(None);
-        let (rows, _) = logs_asked(&t, &table, &LogAsk::instances(&[A.to_string(), B.to_string()], 0, seam::Upto::Latest)).expect("read");
+        let (rows, _) = logs_asked(&t, &table, &LogAsk { addrs: vec![A.to_string(), B.to_string()], ..LogAsk::instance(A, Deployed::Known, 0, seam::Upto::Latest) }).expect("read");
         assert_eq!(rows.len(), 3);
         assert_eq!(t.asked.lock().unwrap().len(), 1, "one question for both");
-        assert!(logs_asked(&t, &table, &LogAsk::instances(&[], 0, seam::Upto::Latest)).is_err(), "no address: refused by name");
+        assert!(logs_asked(&t, &table, &LogAsk { addrs: Vec::new(), ..LogAsk::instance(A, Deployed::Known, 0, seam::Upto::Latest) }).is_err(), "no address: refused by name");
+    }
+
+    #[derive(Clone)]
+    struct Uneven {
+        slow: u16,
+        heads: std::sync::Arc<std::sync::Mutex<Vec<u16>>>,
+    }
+
+    impl Transport for Uneven {
+        fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            let b = String::from_utf8_lossy(body).to_string();
+            let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+            let result = if b.contains("eth_blockNumber") {
+                self.heads.lock().unwrap().push(url.port);
+                if url.port == self.slow {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+                "\"0x64\""
+            } else {
+                "\"0x1\""
+            };
+            Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
+        }
+    }
+
+    impl Uneven {
+        fn asked(&self, port: u16) -> usize {
+            self.heads.lock().unwrap().iter().filter(|p| **p == port).count()
+        }
+    }
+
+    #[test]
+    fn one_action_asks_a_slow_node_for_the_head_once_and_a_page_drawn_from_what_is_kept_asks_none() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let table = Table::new(1, [30221, 30222, 30223].map(|p| format!("http://127.0.0.1:{p}")).to_vec()).unwrap();
+        let _ = table.chain.set(1);
+        let t = Uneven { slow: 30223, heads: Default::default() };
+        let _a = crate::action::open(None);
+        for _ in 0..6 {
+            assert_eq!(common_height(&t, &table), Ok(100));
+        }
+        assert!((t.asked(30221), t.asked(30222)) == (1, 1) && t.asked(30223) <= 1, "victim: a seller whose one receipt asks the slowest node for the head a thousand times");
+        crate::action::after_a_beat(std::time::Duration::ZERO, || assert_eq!(common_height(&t, &table), Ok(100)));
+        assert_eq!((t.asked(30221), t.asked(30222)), (2, 2), "a wait for the next block asks the head anew");
+        let kept = crate::recall::Recall::over(std::sync::Arc::new(crate::recall::Store::fresh(1)));
+        let was = t.heads.lock().unwrap().len();
+        crate::action::after_a_beat(std::time::Duration::ZERO, || {
+            crate::recall::within(&kept, || {
+                ahead_codes(&t, &table, &[A.to_string(), B.to_string()], seam::TAG_LATEST);
+                ahead_balances(&t, &table, &[A.to_string(), B.to_string()], seam::TAG_LATEST);
+                ahead_calls(&t, &table, None, &[(A.to_string(), "0x".into()), (B.to_string(), "0x".into())], seam::TAG_LATEST);
+            })
+        });
+        assert_eq!(t.heads.lock().unwrap().len(), was, "victim: a person whose every page drawn asks the nodes for a head it then drops");
     }
 
     #[test]

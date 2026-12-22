@@ -53,6 +53,7 @@ pub mod seller;
 pub mod settings;
 pub mod shell;
 pub mod shown;
+pub mod slip;
 pub mod steps;
 pub mod swap;
 pub mod sync;

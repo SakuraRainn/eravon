@@ -181,7 +181,7 @@ fun MainScreen(host: Host, act: MainActivity) {
                         if (page == "home") {
                             val m = shell.optInt("messages")
                             IconButton(onClick = { host.step("home-inbox", "open" to "true", face = "messages") }) {
-                                BadgedBox(badge = { if (m > 0) UnreadBadge(m, false) }) { Icon(Sym.chat, contentDescription = w("BoTabMessages")) }
+                                BadgedBox(badge = { if (m > 0) UnreadBadge(m, false, motionOf(ui)) }) { Icon(Sym.chat, contentDescription = w("BoTabMessages")) }
                             }
                             val n = ui.home?.obj("shown")?.optInt("badge") ?: 0
                             IconButton(onClick = { host.go("alerts") }) {
@@ -231,7 +231,7 @@ fun MainScreen(host: Host, act: MainActivity) {
             }
             if (page == "order" && chatCase(ui)) {
                 val u = chatUnread(ui)
-                ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = 72.dp), onClick = { ui.chatFrom = ui.orders?.obj("shown")?.obj("open")?.optString("tab").orEmpty().ifEmpty { "overview" }; host.step("bo-tab", "v" to "messages", face = "chat") }, expanded = bar.state.overlappedFraction < 0.01f, icon = { BadgedBox(badge = { if (u > 0) UnreadBadge(u, chatMuted(ui)) }) { Icon(Sym.chat, contentDescription = null) } }, text = { Text(w("BoTabMessages")) })
+                ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = 72.dp), onClick = { ui.chatFrom = ui.orders?.obj("shown")?.obj("open")?.optString("tab").orEmpty().ifEmpty { "overview" }; host.step("bo-tab", "v" to "messages", face = "chat") }, expanded = bar.state.overlappedFraction < 0.01f, icon = { BadgedBox(badge = { if (u > 0) UnreadBadge(u, chatMuted(ui), motionOf(ui)) }) { Icon(Sym.chat, contentDescription = null) } }, text = { Text(w("BoTabMessages")) })
             }
         },
         snackbarHost = { SnackbarHost(snack) },

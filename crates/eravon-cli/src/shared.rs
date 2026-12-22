@@ -6,12 +6,14 @@ use eravon_standard::call::Call;
 use eravon_standard::order::Order;
 use eravon_store::vault::Seat;
 use eravon_terms as k2;
+use eravon_dispute::seal::Held;
 use eravon_link as k3;
 
 use crate::fault::{Fault, R};
 use crate::home::{self, Ctx, Source};
 use crate::answer;
 
+#[derive(Clone)]
 pub struct Flags {
     pairs: Vec<(String, String)>,
     pub own_chain: bool,
@@ -27,6 +29,24 @@ impl Flags {
 
     pub fn read(args: &[String]) -> Result<Flags, Misuse> {
         Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false })
+    }
+
+    pub fn clone_with(&self, set: &[(&str, &str)]) -> Flags {
+        let mut out = self.clone();
+        for (k, v) in set {
+            out.pairs.retain(|(a, _)| a != k);
+            out.pairs.push((k.to_string(), v.to_string()));
+        }
+        out
+    }
+
+    pub fn drop_key(&mut self, k: &str) {
+        self.pairs.retain(|(a, _)| a != k);
+    }
+
+    pub fn named(pairs: &[(&str, &str)]) -> Flags {
+        let pairs = pairs.iter().map(|(k, v)| (format!("{}{k}", "-".repeat(2)), v.to_string())).collect();
+        Flags { pairs, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false }
     }
 
     pub fn one(&self, k: &str) -> Option<&str> {
@@ -157,12 +177,13 @@ pub fn link_closed(chain: u64, closed: eravon_vault::chains::Closed) -> Fault {
     };
     match closed {
         eravon_vault::chains::Closed::NotAdded(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_CHAIN_NOT_ADDED.into(), why: format!("这条链接在{said},这个家没添过它:先用 chain-add 添这条链") },
-        eravon_vault::chains::Closed::TestMode(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_TEST_MODE_FIXED.into(), why: format!("这条链接在{said},测试模式的家只在 Sepolia 与 OP Sepolia 上,不添别的链") },
+        eravon_vault::chains::Closed::TestMode(_) => Fault::Down { layer: "desk", token: crate::deskops::chain::E_TEST_MODE_FIXED.into(), why: format!("这条链接在{said},是正式网络,测试模式的家不能添加正式网络") },
     }
 }
 
 fn link_pick(c: &mut Ctx, f: &Flags) -> R<()> {
     let Some(text) = f.one("--link").or_else(|| f.one("--settle")) else { return Ok(()) };
+    crate::deskops::launch::not_order(text)?;
     let Ok(chain) = link_chain(text) else { return Ok(()) };
     if let Some(a) = c.asked.filter(|a| *a != chain) {
         return Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这条链接在链 {chain},--chain 给的是 {a}") });
@@ -261,13 +282,11 @@ pub fn per_chain(c: &mut Ctx, f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> 
         }
         rows.push(Out::O(vec![("answer", v), ("chainId", Out::N(ch))]));
     }
-    let mut m = vec![("chains", Out::A(rows)), ("ok", Out::B(unread.is_empty()))];
-    if !unread.is_empty() {
-        m.push(("detail", Out::S(unread_said(&unread))));
-        m.push(("token", Out::S(E_UNCHECKED.into())));
+    let m = vec![("chains", Out::A(rows))];
+    if unread.is_empty() {
+        return answer::ok(m);
     }
-    m.sort_by(|a, b| a.0.cmp(b.0));
-    Out::O(m)
+    answer::refused(E_UNCHECKED, unread_said(&unread), m)
 }
 
 pub fn ctx(f: &Flags, seat: Seat) -> Result<Ctx, Misuse> {
@@ -373,23 +392,21 @@ pub fn redraw_lists(f: &Flags, w: &Wire, instance: &str) -> R<(Vec<String>, Vec<
     Ok((members, hashes))
 }
 
-pub fn former_movable<E>(w: &Wire, to: &str, token: Option<&str>, held: &Result<String, E>) -> bool {
+pub fn former_movable<E>(w: &Wire, token: Option<&str>, held: &Result<String, E>) -> bool {
     match held {
         Err(_) => true,
         Ok(x) if x == "0" => false,
-        Ok(x) => token.is_some() || eth_after_fee(w, to, x).map_or(true, |left| left.is_none_or(|l| !l.is_zero())),
+        Ok(x) => token.is_some() || more_than_dust(w, x).unwrap_or(true),
     }
 }
 
-const PLAIN_TRANSFER_GAS: u64 = 21_000;
+pub const MOVE_OUT_BASE_FEES: u64 = 63_000;
 
-fn eth_after_fee(w: &Wire, to: &str, have: &str) -> R<Option<k2::u256::U256>> {
-    let have_u = k2::u256::U256::from_dec(have).ok_or_else(|| Fault::State(format!("余额读成了 {have}")))?;
-    if !eravon_chain::read::code(&w.t, &w.table, to, "latest").map_err(Fault::from)?.0.is_empty() {
-        return Ok(None);
-    }
-    let call = Call { to: eravon_standard::order::addr_norm("收款", to)?, data: Vec::new() };
-    Ok(Some(crate::former::eth_room(w, &call, eravon_chain::send::limit_for(PLAIN_TRANSFER_GAS), &have_u, None)?.avail))
+fn more_than_dust(w: &Wire, have: &str) -> Option<bool> {
+    let base = eravon_chain::clock::base_fee(&w.t, &w.table)?;
+    let kept = k2::u256::U256::from_u64(base).mul_wide(&k2::u256::U256::from_u64(MOVE_OUT_BASE_FEES));
+    let have = k2::u256::U256::from_dec(have)?;
+    Some(have.cmp_u(&k2::u256::U256([kept.0[0], kept.0[1], kept.0[2], kept.0[3]])) == std::cmp::Ordering::Greater)
 }
 
 pub fn wire(f: &Flags, ctx: &Ctx, who: Option<&str>) -> R<Wire> {
@@ -445,18 +462,16 @@ fn wire_at(f: &Flags, ctx: &Ctx, who: Option<&str>, nodes_on: u64, chain_id: u64
     };
     let pinned = ctx.asked.filter(|c| *c == chain_id && eravon_literals::constants::network_of(*c).is_some());
     let (table, source) = home::table(nodes_on, pinned, &inline, file, nodes.as_deref())?;
+    if let Some(a) = who {
+        let kept = eravon_vault::store::indexes(&ctx.data, a);
+        eravon_send::node::read_index_table_by_default(eravon_send::node::IndexTable { nodes: kept.nodes, seeded: kept.seeded });
+    }
     let table = match (source, who) {
         (home::Source::Identity, Some(a)) => table.with_facts(crate::home::or_missing(eravon_vault::store::reach(&ctx.data, a, nodes_on).map(|x| x.1).map_err(Fault::from))?).with_kin(eravon_vault::store::kin(&ctx.data, a)).with_indexes(eravon_vault::store::indexes(&ctx.data, a)),
         (_, Some(a)) => table.with_kin(eravon_vault::store::kin(&ctx.data, a)).with_indexes(eravon_vault::store::indexes(&ctx.data, a)),
         _ => table,
     };
-    let table = match log_indexes_given(f, chain_id)? {
-        given if given.nodes.is_empty() => table,
-        given => {
-            let kept = table.indexes.clone();
-            table.with_indexes(kept.and(given))
-        }
-    };
+    let table = table.and_indexes(log_indexes_given(f, chain_id)?);
     home::keep_bare_reads(&ctx.data);
     let t = home::transport(f.one("--roots"), f.one("--proxy"), source == home::Source::Identity)?;
     if source == home::Source::Identity && f.opt_int("--chain")?.is_some_and(|c| eravon_literals::constants::network_of(c).is_none()) {
@@ -476,23 +491,15 @@ pub fn evidence_built(c: &Ctx, f: &Flags, who: &str, party: &str, instance: &str
     let (home, machine) = evidence_places(c, f, who, kit.is_some())?;
     let drop = drop.map(|p| whole_place(&p));
     let s6 = |(token, why): (String, String)| Fault::Down { layer: "S6", token, why };
-    let (items, source) = eravon_dispute::evidence::items(&home, machine.as_deref(), kit.as_deref(), drop.as_deref()).map_err(s6)?;
+    let (items, origins) = eravon_dispute::evidence::items(&home, machine.as_deref(), kit.as_deref(), drop.as_deref()).map_err(s6)?;
     let note = f.opt("--note").filter(|n| !n.trim().is_empty());
-    eravon_dispute::evidence::sheet_for(items, source, &party.to_ascii_lowercase(), &instance.to_ascii_lowercase(), &case_id.to_ascii_lowercase(), w.chain_id, &w.logic, note).map(Some).map_err(s6)
-}
-
-pub fn evidence_origins(c: &Ctx, f: &Flags, who: &str) -> Option<eravon_dispute::seal::Origins> {
-    let (drop, kit) = (f.opt("--manifest-dir").map(|p| whole_place(&p)), f.opt("--kit"));
-    let (home, machine) = evidence_places(c, f, who, kit.is_some()).ok()?;
-    eravon_dispute::seal::origins(&home, machine.as_deref(), kit.as_deref(), drop.as_deref()).ok()
+    eravon_dispute::evidence::sheet_for(items, origins, &party.to_ascii_lowercase(), &instance.to_ascii_lowercase(), &case_id.to_ascii_lowercase(), w.chain_id, &w.logic, note).map(Some).map_err(s6)
 }
 
 fn judge_pick_of(c: &Ctx, f: &Flags, who: &str, judge: &str) -> Result<eravon_dispute::seal::Pick, (String, String)> {
     let w = wire(f, c, Some(who)).map_err(|e| (e.name().to_string(), e.detail()))?;
     let cw = eravon_cands::wire::Wire::on(&route(f, c, Some(who)), &w.registries, c.now).map_err(|a| (a.name().to_string(), a.detail()))?;
-    let p = crate::deskops::seal::read(&cw, judge, "", true).map_err(|n| (n.name.to_string(), n.detail()))?.pick.unwrap_or(eravon_dispute::seal::Pick::Unread);
-    eravon_dispute::seal::recipient(std::slice::from_ref(&p))?;
-    Ok(p)
+    Ok(crate::deskops::seal::read(&cw, judge, "", true).map_err(|n| (n.name.to_string(), n.detail()))?.pick.unwrap_or(eravon_dispute::seal::Pick::Unread))
 }
 
 fn judge_pick_here(c: &Ctx, f: &Flags, who: &str, instance: &str, case_id: &str) -> Option<eravon_dispute::seal::Pick> {
@@ -509,21 +516,170 @@ fn deliver_now(c: &Ctx, f: &Flags, who: &str, staged: &mut eravon_dispute::outbo
     let keys = eravon_dispute::outbox::keys_of(&session);
     let w = wire(f, c, Some(who)).ok()?;
     let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let mine = eravon_vault::store::archive_of(&c.data, who).unwrap_or_else(|_| vec![who.to_string()]);
+    let mine = eravon_vault::store::keys_of(&c.data, who).unwrap_or_else(|_| vec![who.to_ascii_lowercase()]);
     let pick = |j: &str| judge_pick_of(c, f, who, j);
     eravon_dispute::outbox::tick_one(&c.data, &c.writer, c.now, who, &keys, &dw, &at, staged, &mine, &pick).ok()
 }
 
-pub fn evidence_staged(c: &Ctx, f: &Flags, who: &str, instance: &str, chain: u64, case_id: &str, ev: &eravon_dispute::evidence::Evidence) -> Option<(&'static str, Out)> {
-    let o = evidence_origins(c, f, who)?;
-    let pick = judge_pick_here(c, f, who, instance, case_id);
-    let mut s = eravon_dispute::outbox::submit(&c.data, &c.writer, c.now, who, instance, chain, case_id, ev, &o, pick.as_ref().map(std::slice::from_ref));
+pub fn evidence_staged(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, tx: Option<&str>, held: &Result<Held, eravon_dispute::Why>) -> (&'static str, Out) {
+    let (who, messages, case_id) = (l.who, l.messages, eravon_standard::order::hex_of(&l.case_id));
+    let mut s = held.as_ref().map_err(Clone::clone).and_then(|h| {
+        let pick = judge_pick_here(c, f, who, l.instance, &case_id);
+        let kept = eravon_dispute::outbox::submit(&c.data, &c.writer, c.now, who, l.instance, w.chain_id, &case_id, h, pick.as_ref().map(std::slice::from_ref));
+        match tx {
+            Some(tx) => eravon_dispute::outbox::after_send(tx, kept),
+            None => kept,
+        }
+    });
+    if messages > 0
+        && let Ok(st) = s.as_mut()
+        && eravon_dispute::outbox::counted(&c.data, &c.writer, c.now, who, &st.id, messages).is_ok()
+    {
+        st.messages = messages;
+    }
     if f.opt_int("--wait").ok().flatten().is_some_and(|n| n > 0)
         && let Ok(st) = s.as_mut()
     {
         let _ = deliver_now(c, f, who, st);
     }
-    Some(("outbox", eravon_dispute::outbox::rows(&s)))
+    ("outbox", eravon_dispute::outbox::rows(&s))
+}
+
+pub fn staged_answer(layer: &'static str, mut m: Vec<(&'static str, Out)>) -> Out {
+    m.retain(|(k, _)| *k != "ok");
+    let member = |o: &Out, k: &str| match o {
+        Out::O(f) => f.iter().find(|(x, _)| *x == k).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    let text = |o: Option<Out>| match o {
+        Some(Out::S(s)) => s,
+        _ => String::new(),
+    };
+    let refused = m.iter().find(|(k, _)| *k == "outbox").and_then(|(_, o)| member(o, "refused")).map(|r| (text(member(&r, "name")), text(member(&r, "detail"))));
+    match refused {
+        Some((name, detail)) => answer::undone(layer, &[("outbox".to_string(), name, detail)], m),
+        None => answer::ok(m),
+    }
+}
+
+pub struct Lodge<'a> {
+    pub who: &'a str,
+    pub instance: &'a str,
+    pub case_id: [u8; 32],
+    pub ev: &'a eravon_dispute::evidence::Evidence,
+    pub messages: u64,
+}
+
+pub type Sender<'a> = &'a mut dyn FnMut(&Call) -> Result<String, (String, String)>;
+
+pub enum Via<'a> {
+    Cli,
+    Given(Sender<'a>),
+}
+
+pub fn evidence_commit(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, via: Via<'_>) -> R<Out> {
+    let given = matches!(via, Via::Given(_));
+    let held = eravon_dispute::seal::held(&l.ev.origins, &l.ev.bytes);
+    if (given || crate::send::asked(f)) && crate::company::asked(f).is_none() {
+        if let Some(done) = lodged_before(c, f, w, l, &held)? {
+            return Ok(done);
+        }
+    }
+    let held = held.map_err(|(token, why)| Fault::Down { layer: "S6", token, why })?;
+    match (via, c.seat) {
+        (Via::Cli, Seat::Buyer) => crate::buyer::commit_lodged(c, f, w, l, held),
+        (Via::Cli, Seat::Seller) => crate::seller::commit_lodged(c, f, w, l, held),
+        (Via::Given(send), seat) => commit_given(c, f, w, l, held, seat, send),
+    }
+}
+
+pub const E_LOCAL_AFTER_SEND: &str = "E_LOCAL_AFTER_SEND";
+
+pub fn evidence_kept_name(tx: &str) -> String {
+    format!("evidence-{}.json", &tx.trim_start_matches("0x")[..8.min(tx.len().saturating_sub(2))])
+}
+
+struct GivenPost<'a, 'b> {
+    send: &'b mut Sender<'a>,
+    from: &'b str,
+}
+
+impl eravon_watch::send::Post for GivenPost<'_, '_> {
+    fn from(&self) -> Option<String> {
+        Some(self.from.to_string())
+    }
+    fn post(&mut self, call: &Call) -> Result<String, eravon_watch::Why> {
+        (self.send)(call)
+    }
+    fn broadcast(&self) -> Option<(String, eravon_watch::order::Broadcast)> {
+        None
+    }
+    fn resend(&mut self, call: &Call, _at: &eravon_watch::order::Broadcast) -> Result<String, eravon_watch::Why> {
+        (self.send)(call)
+    }
+}
+
+fn commit_given(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, held: Held, seat: eravon_store::vault::Seat, mut send: Sender<'_>) -> R<Out> {
+    let s6 = |(token, why): (String, String)| Fault::Down { layer: "S6", token, why };
+    let case = eravon_standard::order::hex_of(&l.case_id);
+    let tx = match seat {
+        Seat::Buyer => {
+            eravon_standard::chain::code_matches(&w.t, &w.table, l.instance, &w.logic)?;
+            let call = eravon_standard::call::Action::Commit { case_id: l.case_id, manifest: l.ev.manifest }.call(l.instance)?;
+            let tx = send(&call).map_err(s6)?;
+            let kept = crate::buyer::keep_evidence(c, l.who, l.instance, &case, &evidence_kept_name(&tx), l.ev.bytes.clone());
+            eravon_watch::send::after_send(tx, kept.map_err(|e| (e.name().to_string(), e.detail()))).map_err(s6)?
+        }
+        Seat::Seller => {
+            let o = crate::seller::order_at(c, l.who, l.instance, None, &case)?;
+            let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+            let mut p = GivenPost { send: &mut send, from: l.who };
+            eravon_dispute::evidence::commit(&c.data, &c.writer, c.now, l.who, &sw, &o, l.ev, &mut p).map_err(s6)?
+        }
+    };
+    let staged = evidence_staged(c, f, w, l, Some(&tx), &Ok(held));
+    let mut m = vec![("action", Out::S("commit".into())), ("instance", Out::S(l.instance.to_string())), ("txHash", Out::S(tx)), staged];
+    m.extend(evidence_rows(l.ev));
+    Ok(staged_answer("S6", m))
+}
+
+fn lodged_before(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, held: &Result<Held, eravon_dispute::Why>) -> R<Option<Out>> {
+    let manifest = eravon_standard::order::hex_of(&l.ev.manifest);
+    let dw = eravon_dispute::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
+    let mine = eravon_vault::store::keys_of(&c.data, l.who).unwrap_or_else(|_| vec![l.who.to_ascii_lowercase()]);
+    let Some(tx) = eravon_dispute::view::committed_by(&dw, l.instance, &manifest, &mine).map_err(|(token, why)| Fault::Down { layer: "S6", token, why })? else { return Ok(None) };
+    Ok(Some(evidence_already(c, f, w, l, tx, held)))
+}
+
+pub fn evidence_already(c: &Ctx, f: &Flags, w: &Wire, l: &Lodge<'_>, tx: String, held: &Result<Held, eravon_dispute::Why>) -> Out {
+    let id = eravon_dispute::outbox::record_id(l.instance, &eravon_standard::order::hex_of(&l.ev.manifest));
+    let there = eravon_dispute::outbox::list(&c.data, l.who).ok().and_then(|v| v.into_iter().find(|s| s.id == id && matches!(s.state.as_str(), eravon_dispute::outbox::DELIVERED | eravon_dispute::outbox::RECEIVED)));
+    let staged = match there {
+        Some(s) => ("outbox", eravon_dispute::outbox::rows(&Ok(s))),
+        None => evidence_staged(c, f, w, l, Some(&tx), held),
+    };
+    let mut m = vec![("action", Out::S("commit".into())), ("already", Out::B(true)), ("instance", Out::S(l.instance.to_string())), ("txHash", Out::S(tx)), staged];
+    m.extend(evidence_rows(l.ev));
+    staged_answer("S6", m)
+}
+
+pub fn commit_in_flight(w: &Wire, who: &str, secret: &[u8; 32], instance: &str, case_id: &[u8; 32], wanted: &dyn Fn(&str) -> bool) -> R<Option<(String, String)>> {
+    use crate::deskops::direct::{self, Checked};
+    let no = |n: crate::deskops::No| Fault::Down { layer: "S4", token: n.name.to_string(), why: n.detail() };
+    let machine = eravon_store::writer::machine_dir().map_err(|e| Fault::Io(e.detail()))?;
+    for d in direct::open(who, secret).map_err(no)? {
+        let Some(call) = direct::call_of(&machine, std::path::Path::new(&d.dir)).filter(|x| direct::judges_on(&d, w.chain_id, false) && x.to.eq_ignore_ascii_case(instance)) else { continue };
+        let Some(manifest) = call.data.len().checked_sub(32).and_then(|i| <[u8; 32]>::try_from(&call.data[i..]).ok()) else { continue };
+        let named = eravon_standard::order::hex_of(&manifest);
+        let ours = eravon_standard::call::Action::Commit { case_id: *case_id, manifest }.call(instance)?;
+        if !wanted(&named) || ours.data != call.data {
+            continue;
+        }
+        if let Checked::Pending(tx) | Checked::Done { tx, status: 1, .. } = direct::check(w, &d, secret, false).map_err(no)? {
+            return Ok(Some((named, tx)));
+        }
+    }
+    Ok(None)
 }
 
 pub fn evidence_places(c: &Ctx, f: &Flags, who: &str, kit: bool) -> R<(String, Option<String>)> {
@@ -846,5 +1002,21 @@ mod manifest_file_tests {
             assert_eq!(given.as_deref(), Some(&bytes[..]));
             assert_eq!(at, eravon_evidence::sheet::manifest(&bytes).expect("摘要"));
         }
+    }
+}
+
+#[cfg(test)]
+mod staged_tests {
+    use eravon_literals::json::Out;
+
+    #[test]
+    fn evidence_the_outbox_refused_makes_the_commit_a_refusal_and_keeps_the_rest() {
+        let said = |v: &Out| String::from_utf8(eravon_literals::json::write(v)).unwrap_or_default();
+        let refused = Out::O(vec![("refused", Out::O(vec![("detail", Out::S("no place".into())), ("name", Out::S("E_OUTBOX_PLACE".into()))]))]);
+        let v = super::staged_answer("S6", vec![("ok", Out::B(true)), ("txHash", Out::S("0x1".into())), ("outbox", refused)]);
+        let s = said(&v);
+        assert!(s.contains(r#""ok":false"#) && s.contains(r#""downToken":"E_OUTBOX_PLACE""#) && s.contains(r#""txHash":"0x1""#), "victim: a party told its evidence went out while the outbox never took it: {s}");
+        let kept = Out::O(vec![("id", Out::S("e1".into()))]);
+        assert!(said(&super::staged_answer("S6", vec![("ok", Out::B(true)), ("outbox", kept)])).contains(r#""ok":true"#));
     }
 }

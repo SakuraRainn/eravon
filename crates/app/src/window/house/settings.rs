@@ -147,14 +147,9 @@ impl Win {
                 kv::kv(ui, &[(&t(crate::house::i18n::Key::SetTokensAddress), kv::Val::Mono(r.address.clone())), (&t(crate::house::i18n::Key::SetChainId), kv::Val::Mono(r.chain.to_string()))]);
             });
         }, |ui, _| {
-            let close = key::key(ui, &t(crate::house::i18n::Key::ToastClose), Role::Primary, true).clicked();
-            let (remove, edit) = ui
-                .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = eravon_ui::metrics::S2;
-                    let remove = key::key(ui, &t(crate::house::i18n::Key::CandsRemoveDots), Role::Guide, true).clicked();
-                    (remove, manual && key::key(ui, &t(crate::house::i18n::Key::SetTokensDecimalsEdit), Role::Secondary, true).clicked())
-                })
-                .inner;
+            let close = foot_leave(ui, &t(crate::house::i18n::Key::ToastClose), true);
+            let remove = key::key(ui, &t(crate::house::i18n::Key::CandsRemoveDots), Role::Guide, true).clicked();
+            let edit = manual && key::key(ui, &t(crate::house::i18n::Key::SetTokensDecimalsEdit), Role::Secondary, true).clicked();
             (remove, edit, close)
         });
         let (remove, edit, close) = (out.foot.0, out.foot.1, out.foot.2 || out.esc);
@@ -375,7 +370,12 @@ impl Win {
                     let anyway_key = t(crate::house::i18n::Key::IdRotateAnyway);
                     let left: &[(&str, Role, bool)] = if held { &[(anyway_key.as_str(), Role::Secondary, !busy)] } else { &[] };
                     let done = matches!(rotation.as_ref(), Some(Ok(v)) if !v.new.is_empty() && !v.awaiting());
-                    Self::sheet_keys_sides(keys, &t(if done { crate::house::i18n::Key::WizFinish } else { crate::house::i18n::Key::CfBack }), &[go], left);
+                    if done {
+                        Self::sheet_keys_sides(keys, "", &[go], left);
+                        keys.finish = t(crate::house::i18n::Key::WizFinish);
+                    } else {
+                        Self::sheet_keys_sides(keys, &t(crate::house::i18n::Key::CfBack), &[go], left);
+                    }
                 }
             }
             Self::sheet_said(ui, "set-card-said", said.as_ref());
@@ -825,7 +825,12 @@ impl Win {
                     f.key(salt);
                     for r in &rows {
                         let url = text(r, "url");
-                        let (mark, said) = match text(r, "state").as_str() {
+                        let state = match (text(r, "live").as_str(), text(r, "state")) {
+                            ("ok", _) => "ok".to_string(),
+                            ("unreachable", _) => "unreachable".to_string(),
+                            (_, s) => s,
+                        };
+                        let (mark, said) = match state.as_str() {
                             "unreachable" => (eravon_ui::mark::Mark::Bad, t(Key::NetSaidUnreachable).to_string()),
                             "mediaOnly" => (eravon_ui::mark::Mark::Warn, t(Key::MsgStationMedia).to_string()),
                             "refused" => (eravon_ui::mark::Mark::Bad, t(Key::MsgDFilesRefused).to_string()),

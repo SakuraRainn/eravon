@@ -323,7 +323,7 @@ fn update_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
     let p = &sh.update_phone;
     let size = |n: u64| crate::house::shown::figure::size_said(lang, n);
     let fill = |k: Key, a: &str| filln_in(lang, k, &[a]);
-    let mut m: Vec<(&'static str, Out)> = vec![("autoCheck", Out::B(sh.machine.update_check)), ("go", s(&w(lang, Key::PhoneUpdateGo)))];
+    let mut m: Vec<(&'static str, Out)> = vec![("autoCheck", Out::B(sh.machine.update_check)), ("go", s(&w(lang, Key::PhoneUpdateGo))), ("takesSmall", Out::B(sh.machine.takes_small()))];
     let (state, line, sub, key): (&str, String, String, Out) = match (&p.phase, &p.seen) {
         (Phase::Fetching { name, .. }, _) => {
             let (got, total, stage) = p.progress.read();
@@ -336,6 +336,7 @@ fn update_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
             }
         }
         (Phase::Ready(r), _) => ("ready", fill(Key::UpdateReady, &r.name), fill(Key::UpdateReadySmall, &r.block.to_string()), update_key(w(lang, Key::UpdateInstall), "install")),
+        (Phase::Summed(r), _) => ("summed", fill(Key::UpdateSummed, &r.name), w(lang, Key::UpdateSummedSmall), update_key(w(lang, Key::UpdateInstall), "install")),
         (Phase::Unverified { name, .. }, _) => ("unverified", fill(Key::UpdateUnverified, name), format!("{} · {}", w(lang, Key::UpdateNoMainnet), w(lang, Key::PhoneUpdateNoInstall)), update_key(w(lang, Key::UpdateRetry), "fetch")),
         (Phase::SumsFailed { name }, _) => ("sumsFailed", fill(Key::UpdateSumsFailed, name), w(lang, Key::UpdateDeletedSmall), update_key(w(lang, Key::UpdateRefetch), "fetch")),
         (Phase::ChainFailed { name }, _) => ("chainFailed", fill(Key::UpdateChainFailed, name), w(lang, Key::UpdateDeletedSmall), update_key(w(lang, Key::UpdateRefetch), "fetch")),
@@ -386,7 +387,7 @@ fn update_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
 pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     let lang = crate::lang::lang();
     let mut m: Vec<(&'static str, Out)> = vec![("sections", phone_sections(lang)), ("identities", identities(sh, lang)), ("rotate", rotate_out(sh, lang))];
-    m.push(("version", s(crate::about::VERSION)));
+    m.push(("version", s(crate::about::version())));
     m.push(("proxy", proxy_out(sh)));
     m.push(("net", chains_out(sh, lang)));
     m.push(("pastShown", Out::B(past_cases_shown(&sh.settings))));

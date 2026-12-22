@@ -149,7 +149,7 @@ impl NodeAt {
     }
 
     pub fn said(&self) -> String {
-        eravon_net::sayable(&self.0)
+        eravon_net::sayable(&rooted(&self.0))
     }
 
 
@@ -203,8 +203,21 @@ pub fn parse_url(s: &str) -> R<Url> {
     parse_url_at(None, s)
 }
 
+fn rooted(s: &str) -> std::borrow::Cow<'_, str> {
+    let Some(at) = s.find("://").map(|i| i + 3) else { return std::borrow::Cow::Borrowed(s) };
+    match s[at..].find(['/', '?', '#']).map(|i| at + i) {
+        Some(i) if s.as_bytes()[i] != b'/' => std::borrow::Cow::Owned(format!("{}/{}", &s[..i], &s[i..])),
+        _ => std::borrow::Cow::Borrowed(s),
+    }
+}
+
 pub fn parse_url_at(n: Option<usize>, s: &str) -> R<Url> {
-    let t = eravon_net::read_address(s).map_err(|why| {
+    let rooted = rooted(s);
+    if rooted != s {
+        let place = n.map(|n| format!("第 {n} 个端点 ")).unwrap_or_default();
+        return Err(Fault::Usage(format!("{} {place}端点地址的主机之后要先写 /,查询串写在它后面({} 字节)", address_word(eravon_net::NotAnAddress::Shape), s.len())));
+    }
+    let t = eravon_net::read_address(&rooted).map_err(|why| {
         let what = match why {
             eravon_net::NotAnAddress::Scheme => "端点地址要带 scheme,且只收 http 与 https",
             eravon_net::NotAnAddress::Port => "端点地址的端口要是十六位以内的数",
@@ -214,7 +227,7 @@ pub fn parse_url_at(n: Option<usize>, s: &str) -> R<Url> {
         let place = n.map(|n| format!("第 {n} 个端点 ")).unwrap_or_default();
         Fault::Usage(format!("{} {place}{what}({} 字节)", address_word(why), s.len()))
     })?;
-    let said = NodeAt::new(s).said();
+    let said = NodeAt::new(rooted.as_ref()).said();
     if said != s {
         eravon_literals::echo::hide(s, &said);
     }

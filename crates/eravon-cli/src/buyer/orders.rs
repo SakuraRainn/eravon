@@ -104,12 +104,6 @@ pub(super) fn show(c: &Ctx, f: &Flags) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
-    let from = f.int_or("--from-block", 0).map_err(|_| Fault::Arg("--from-block 要是整数".into()));
-    let to = shared::upto(f);
-    let hist = match (&from, &to) {
-        (Ok(from), Ok(to)) => Some(eravon_scan::scan::history(&w.t, &w.table, w.chain_id, &w.logic, &instance, *from, *to)),
-        _ => None,
-    };
     let (row, unopened, detail) = page_row(c, f, &who, &w, &instance)?;
     let mut rows = if unopened {
         vec![
@@ -122,8 +116,8 @@ pub(super) fn show(c: &Ctx, f: &Flags) -> R<Out> {
         ]
     } else {
         let (st, fq) = a1::chain::status_and_fee(&w.t, &w.table, &instance)?;
-        let (_, _) = (from?, to?);
-        let hist = hist.unwrap_or_else(|| Ok(Vec::new()))?;
+        let from = f.int_or("--from-block", 0).map_err(|_| Fault::Arg("--from-block 要是整数".into()))?;
+        let hist = eravon_scan::scan::history(&w.t, &w.table, w.chain_id, &w.logic, &instance, eravon_chain::read::Deployed::Look, from, shared::upto(f)?)?;
         vec![
             ("agreement", Out::S(st.agreement.to_string())),
             ("feeQuoted", Out::A(fq.value.iter().map(word_row).collect())),

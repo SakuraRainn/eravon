@@ -21,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -133,6 +135,9 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 if (o.optBoolean("backRefused")) Note(w("PlBackRefused"), Sym.warning)
+                o.text("followed")?.let { Note(it, Sym.info) }
+                o.text("oldHeld")?.let { Note(it, Sym.warning) }
+                if (o.optBoolean("countBad")) Note(w("PlCountBad"), Sym.warning)
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp)) {
                     Text(o.optString("title"), fontSize = 22.sp, lineHeight = 28.sp)
                     Box(Modifier.padding(top = 10.dp)) { BigAmount(o.obj("amount")?.optString("shown") ?: "", 36) }
@@ -154,6 +159,7 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
                 Head(w("GoodsBasics"))
                 Kv(w("PlTitle"), o.optString("title"))
                 Kv(w("OrdersAmount"), o.optString("amountFull"))
+                Quantity(host, o, paying)
                 Kv(w("GoodsT1"), o.optString("t1"))
                 Kv(w("GoodsT2"), o.optString("t2"))
                 Kv(w("PlSource"), o.optString("sourceShort"), mono = true)
@@ -204,17 +210,18 @@ private fun PayOpen(host: Host, act: MainActivity, o: JSONObject) {
                 Item(if (mine) w("WlCurrent") else w("PhoneOtherAddress"), sub = short(p.optString("accepted").ifEmpty { o.optString("source") }), onClick = { ui.payOther = !mine; ui.payPage = "addr" }, trailing = { Chev() }, subTint = null)
                 p.text("why")?.let { Note(it, Sym.error, bad = true) }
                 o.text("write")?.let { Note(it, Sym.warning) }
-                Paid(host, o)
+                Batch(host, act, o)
+                if (o.obj("batch") == null) Paid(host, o)
                 Gap(16)
             }
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(key.optString("why").ifEmpty { o.optString("title") }, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        Text(o.optString("amountFull"), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
+                        Text(if (o.optLong("count", 1) != 1L) o.optString("total") else o.optString("amountFull"), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
                     }
                     Spacer(Modifier.width(16.dp))
-                    BusyButton(paying, { ui.payConfirm = true }, enabled = key.optBoolean("enabled"), modifier = Modifier.height(56.dp)) { Text(w(if (o.optBoolean("company")) "OrdersCompanyExportKey" else "PlTabPay"), fontSize = 16.sp) }
+                    BusyButton(paying, { ui.payConfirm = true }, enabled = key.optBoolean("enabled"), modifier = Modifier.height(56.dp)) { Text(if (o.optBoolean("company")) w("OrdersCompanyExportKey") else key.optString("word"), fontSize = 16.sp) }
                 }
             }
         }
@@ -282,6 +289,57 @@ private fun CandRow(host: Host, c: JSONObject) {
 }
 
 @Composable
+private fun Quantity(host: Host, o: JSONObject, paying: Boolean) {
+    val max = o.optLong("countMax", 1)
+    if (max <= 1) {
+        Kv(w("PlQuantity"), w("ErrEPAYCOUNTSTAGED"))
+        return
+    }
+    val n = o.optLong("count", 1)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(w("PlQuantity"), fontSize = 16.sp, modifier = Modifier.weight(1f))
+        IconButton(onClick = { host.step("pl-count", "v" to (n - 1).toString()) }, enabled = !paying && n > 1) { Text("−", fontSize = 20.sp) }
+        Text(n.toString(), fontSize = 16.sp, fontFamily = FontFamily.Monospace)
+        IconButton(onClick = { host.step("pl-count", "v" to (n + 1).toString()) }, enabled = !paying && n < max) { Text("+", fontSize = 20.sp) }
+    }
+}
+
+@Composable
+private fun Batch(host: Host, act: MainActivity, o: JSONObject) {
+    val b = o.obj("batch") ?: return
+    val ui = host.ui
+    val n = b.optLong("n")
+    Gap(16)
+    b.obj("short")?.let { s ->
+        Item(w(if (s.optBoolean("fee")) "PlShortFee" else "PlShortBalance"), lead = Sym.warning, wrap = true)
+        Item(Words.fill(if (s.optBoolean("fee")) "PlShortFeeN" else "PlShortBalanceN", n.toString(), s.optString("need"), s.optString("gap")), wrap = true)
+        Item(Words.fill("PlCoversN", s.optLong("covers").toString()), wrap = true)
+        return
+    }
+    if (ui.flying("paylink-pay")) {
+        Item(Words.fill("PlOrderKN", b.optLong("order").toString(), n.toString()), lead = Sym.hourglassTop, wrap = true)
+        if (b.optBoolean("stopping")) Item(w("PlStopping"), wrap = true)
+        else Item(w("PlStop"), lead = Sym.close, onClick = { host.step("pl-stop") })
+        return
+    }
+    val placed = b.optLong("placed")
+    if (b.optBoolean("done")) Item(Words.fill("PlAllPaidN", n.toString()), lead = Sym.checkCircle, wrap = true)
+    else {
+        Item(Words.fill("PlPlacedN", placed.toString(), n.toString()), lead = Sym.warning, wrap = true)
+        b.text("stopped")?.let { Item(it, wrap = true) }
+    }
+    for (r in b.arr("rows").objects()) Item(r.optString("short") + " · " + r.optString("state"), onClick = { host.step("home-order", "i" to r.optString("instance")) }, trailing = { Chev() })
+    if (b.optBoolean("backLong")) {
+        Item(w("PlBackTooLong"), lead = Sym.warning, wrap = true)
+        Item(w("PlBackTooLongNext"), wrap = true)
+    }
+    if (placed < n && o.optLong("countMax", 1) > 1) Item(Words.fill("PlMoreN", (n - placed).toString()), lead = Sym.refresh, onClick = { host.step("pl-count", "v" to (n - placed).toString()); ui.payConfirm = true })
+    val rc = b.text("receipts")
+    if (rc != null && (o.obj("back") == null || b.optBoolean("backLong"))) Item(w("PlCopyAll"), lead = Sym.contentCopy, onClick = { act.copy(rc) })
+    o.obj("back")?.takeIf { !b.optBoolean("backLong") }?.let { bk -> Item(bk.optString("key"), sub = bk.optString("going"), lead = Sym.undo, onClick = { host.step("pl-back") }, trailing = { Chev() }) }
+}
+
+@Composable
 private fun Paid(host: Host, o: JSONObject) {
     val p = o.obj("paid") ?: return
     Gap(16)
@@ -315,10 +373,16 @@ private fun ConfirmSheet(host: Host, o: JSONObject) {
             ui.payConfirm = false
         }
     }
-    val title = w(if (company) "OrdersCompanyExportKey" else if (o.obj("again") != null) "PlAgainPay" else "PlTabPay")
+    val title = if (company) w("OrdersCompanyExportKey") else if (o.obj("again") != null) w("PlAgainPay") else o.obj("payKey")?.optString("word") ?: w("PlTabPay")
     if (paying && !company) {
         BottomSheet({}, w("DoingPay"), lock = true) {
             val at = o.optInt("payStep", 0)
+            val n = o.optLong("count", 1)
+            if (n > 1) {
+                Text(Words.fill("PlOrderKN", o.optLong("payOrder", 1).toString(), n.toString()), fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+                if (o.optBoolean("payHalting")) Text(w("PlStopping"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else OutlinedButton(onClick = { host.step("pl-stop") }) { Text(w("PlStop")) }
+            }
             PaySteps(listOf(w("PhoneSignOrder"), w("PhonePreOpenCheck"), w("PlTabPay"), w("WlKindOpen")), at)
         }
         return
@@ -326,6 +390,7 @@ private fun ConfirmSheet(host: Host, o: JSONObject) {
     BottomSheet({ ui.payConfirm = false }, title) {
         if (c != null) {
             SheetKvList(c.arr("rows"))
+            c.text("separate")?.let { Banner(it, Sym.info, "note", modifier = Modifier.padding(top = 12.dp)) }
             for (m in 0 until c.arr("missing").length()) Banner(c.arr("missing").optString(m), Sym.info, "note", modifier = Modifier.padding(top = 12.dp))
             if (c.optBoolean("covenant")) {
                 o.obj("covenant")?.let { cv ->
@@ -600,7 +665,9 @@ fun AddChainDialog(host: Host, chain: Long) {
     val picked = presets.indexOfFirst { it.optLong("chainId") == chain }
     val offered = presets.isNotEmpty() && (chain == 0L || picked >= 0)
     var preset by remember(chain) { mutableStateOf(if (picked >= 0) picked else if (chain == 0L && presets.isNotEmpty()) 0 else -1) }
-    var cells by remember(chain) { mutableStateOf(layout.blank.toMutableList().also { if (chain != 0L && picked < 0) it[layout.chain.toInt()] = "$chain" }.toList()) }
+    var cells by remember(chain) { mutableStateOf(if (chain != 0L && picked < 0) uniffi.eravon_mobile.chainTyped(layout.blank, layout.chain, "$chain") else layout.blank) }
+    val presetTyped = remember(chain) { mutableStateMapOf<Long, List<String>>() }
+    val presetCells = { pr: JSONObject -> presetTyped[pr.optLong("chainId")] ?: pr.arr("cells").texts() }
     var sent by remember(chain) { mutableStateOf(false) }
     var fixedOpen by remember { mutableStateOf(false) }
     val face = "add-chain"
@@ -639,10 +706,11 @@ fun AddChainDialog(host: Host, chain: Long) {
                     SheetKv(w("SetChainId"), "${pr.optLong("chainId")}")
                     SheetKv(w("ContractToken"), pr.optString("token"), mono = true)
                     SheetKv(w("NetRpcTitle"), pr.arr("nodes").texts().joinToString("\n"), mono = true)
+                    Line(w("NetLogIndexTitle"), presetCells(pr)[layout.indexes.toInt()], { v -> presetTyped[pr.optLong("chainId")] = uniffi.eravon_mobile.chainTyped(presetCells(pr), layout.indexes, v) }, enabled = !busy)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        for ((label, at) in listOf("GoodsName" to layout.name, "SetChainId" to layout.chain, "BasisFrom" to layout.from, "NetRpcTitle" to layout.nodes, "ContractToken" to layout.token)) {
-                            Line(w(label), cells[at.toInt()], { v -> cells = cells.toMutableList().also { it[at.toInt()] = v } }, enabled = !busy)
+                        for ((label, at) in listOf("GoodsName" to layout.name, "SetChainId" to layout.chain, "BasisFrom" to layout.from, "NetRpcTitle" to layout.nodes, "NetLogIndexTitle" to layout.indexes, "ContractToken" to layout.token)) {
+                            Line(w(label), cells[at.toInt()], { v -> cells = uniffi.eravon_mobile.chainTyped(cells, at, v) }, enabled = !busy)
                         }
                     }
                 }
@@ -664,7 +732,7 @@ fun AddChainDialog(host: Host, chain: Long) {
         confirmButton = {
             TextButton(onClick = {
                 sent = true
-                val send = if (preset >= 0 && preset < presets.size) presets[preset].arr("cells").texts() else cells
+                val send = if (preset >= 0 && preset < presets.size) presetCells(presets[preset]) else cells
                 host.family(JSONObject().put("do", "AddChain").put("cells", JSONArray(send)), face)
             }, enabled = !busy) { Text(w(if (chain == 0L) "ReadNetAdd" else "PlAddChain")) }
         },

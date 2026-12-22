@@ -12,6 +12,9 @@ eravon-casepost = { path = "../eravon-casepost" }
 eravon-net = { path = "../eravon-net" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
+[dev-dependencies]
+eravon-casepost = { path = "../eravon-casepost", features = ["testing"] }
+
 [[bin]]
 name = "casepost-stand"
 path = "src/main.rs"

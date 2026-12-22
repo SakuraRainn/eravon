@@ -114,6 +114,7 @@ pub struct Node<T: Transport> {
     node: NodeAt,
     said: std::sync::Arc<Said>,
     ep: Box<dyn Endpoint + Send>,
+    lane: rpc::Lane,
 }
 
 impl<T: Transport> Node<T> {
@@ -122,7 +123,15 @@ impl<T: Transport> Node<T> {
         let said = std::sync::Arc::new(Said::default());
         let channel = Channel::open(t.clone(), node.clone(), said.clone());
         let ep = crate::endpoints::remembering(node.written(), Box::new(channel));
-        Node { t: t.clone(), node, said, ep }
+        let lane = if node.place().starts_with(crate::rest::PLACE_SCHEME) { rpc::Lane::Rest } else { rpc::Lane::Node };
+        Node { t: t.clone(), node, said, ep, lane }
+    }
+
+    pub fn index(t: &T, node: NodeAt) -> Node<T> {
+        scene();
+        let said = std::sync::Arc::new(Said::default());
+        let ep = Box::new(Channel::open(t.clone(), node.clone(), said.clone()));
+        Node { t: t.clone(), node, said, ep, lane: rpc::Lane::Index }
     }
 
     pub fn node(&self) -> &NodeAt {
@@ -144,6 +153,18 @@ impl<T: Transport> Node<T> {
         Some(Trouble::Transport(b))
     }
 
+    fn held_back(&self, method: &str, methods: &[&str], blocks: (Value, Value)) {
+        if !eravon::asks::on() {
+            return;
+        }
+        let place = self.node.place();
+        let mut row = eravon::asks::row(std::time::SystemTime::now(), &place, self.lane.word(), method, std::time::Duration::ZERO, "held-back");
+        row.push(("from".into(), blocks.0));
+        row.push(("to".into(), blocks.1));
+        row.extend(batch_cells(methods));
+        eravon::asks::put(row);
+    }
+
     fn at_once(&self, method: &str) -> Option<Trouble> {
         self.said.keep(None);
         if let Some(t) = self.refused(method) {
@@ -156,30 +177,41 @@ impl<T: Transport> Node<T> {
 impl<T: Transport> Endpoint for Node<T> {
     fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
         match self.at_once(method) {
-            Some(t) => Err(t),
+            Some(t) => {
+                self.held_back(method, &[], rpc::blocks_of(method, params));
+                Err(t)
+            }
             None => self.ep.call(method, params),
         }
     }
     fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
         match self.at_once(method) {
-            Some(t) => Err(t),
+            Some(t) => {
+                self.held_back(method, &[], rpc::blocks_of(method, params));
+                Err(t)
+            }
             None => self.ep.call_within(method, params, within),
         }
     }
     fn call_batch(&mut self, asks: &[rpc::Ask<'_>]) -> Option<Result<rpc::Batched, Trouble>> {
         self.said.keep(None);
         if let Some(t) = asks.iter().find_map(|(m, _)| self.refused(m)) {
+            self.held_back("batch", &asks.iter().map(|(m, _)| *m).collect::<Vec<_>>(), (Value::Null, Value::Null));
             return Some(Err(t));
         }
         let behind = crate::read::passed_over(self.node.written());
         let Some(behind) = behind.filter(|_| asks.iter().any(|(m, _)| *m != seam::M_BLOCK_NUMBER)) else { return self.ep.call_batch(asks) };
         let sent: Vec<usize> = (0..asks.len()).filter(|i| asks[*i].0 == seam::M_BLOCK_NUMBER).collect();
+        let held: Vec<&str> = asks.iter().map(|(m, _)| *m).filter(|m| *m != seam::M_BLOCK_NUMBER).collect();
         let mut out: rpc::Batched = asks.iter().map(|_| Some(Err(behind.clone()))).collect();
         if sent.is_empty() {
+            self.held_back("batch", &held, (Value::Null, Value::Null));
             return Some(Ok(out));
         }
         let part: Vec<rpc::Ask<'_>> = sent.iter().map(|i| (asks[*i].0, asks[*i].1.clone())).collect();
-        let got = match self.ep.call_batch(&part)? {
+        let answered = self.ep.call_batch(&part)?;
+        self.held_back("batch", &held, (Value::Null, Value::Null));
+        let got = match answered {
             Ok(g) => g,
             Err(t) => return Some(Err(t)),
         };
@@ -282,13 +314,23 @@ impl<T: Transport> Channel<T> {
             ("params".into(), params.clone()),
         ]));
         let once = method == rpc::BROADCAST;
+        let asking = asking_here();
         let got = match within {
             Some(d) => self.t.post_within(&url, &body, once, d),
             None => self.t.post_way(&url, &body, once),
         };
+        let note = |asking: Option<rpc::Asking>, ended: rpc::Ended<'_>| {
+            if let Some(a) = asking {
+                rpc::asked(a, self.node.written(), &self.node.place(), method, &[], rpc::blocks_of(method, params), ended);
+            }
+        };
         match got {
             Ok(a) => {
                 let read = rpc::read_answer(self.node.written(), id, &a);
+                note(asking, match &read {
+                    Ok(w) => rpc::Ended::Answered { logs: w.as_arr().map(<[W]>::len), bytes: a.body.len() },
+                    Err(t) => rpc::ended_of(t),
+                });
                 if method == rpc::BROADCAST {
                     self.said.echo(read.as_ref().ok().cloned());
                 }
@@ -301,7 +343,11 @@ impl<T: Transport> Channel<T> {
                 }
                 read
             }
-            Err((f, b)) => self.refused_as(f, b),
+            Err((f, b)) => {
+                let t = Trouble::Transport(b.clone());
+                note(asking, rpc::ended_of(&t));
+                self.refused_as(f, b)
+            }
         }
     }
 
@@ -330,36 +376,56 @@ impl<T: Transport> Channel<T> {
             })
             .collect();
         let body = canon_bytes(&Value::Arr(asks));
+        let asking = asking_here();
         let got = match batch_bound(asks_of.iter().map(|(m, _)| *m)) {
             Some(d) => self.t.post_within(&url, &body, false, d),
             None => self.t.post_way(&url, &body, false),
         };
+        let note = |asking: Option<rpc::Asking>, ended: rpc::Ended<'_>| {
+            if let Some(a) = asking {
+                let methods: Vec<&str> = asks_of.iter().map(|(m, _)| *m).collect();
+                let (from, to): (Vec<Value>, Vec<Value>) = asks_of.iter().map(|(m, p)| rpc::blocks_of(m, p)).unzip();
+                rpc::asked(a, self.node.written(), &self.node.place(), "batch", &methods, (Value::Arr(from), Value::Arr(to)), ended);
+            }
+        };
         let a = match got {
             Ok(a) => a,
-            Err((f, b)) => return Some(self.refused_as(f, b).map(|_| Vec::new())),
+            Err((f, b)) => {
+                note(asking, rpc::ended_of(&Trouble::Transport(b.clone())));
+                return Some(self.refused_as(f, b).map(|_| Vec::new()));
+            }
         };
+        let read = self.batch_read(&ids, &a);
+        note(asking, match &read {
+            Ok(_) => rpc::Ended::Answered { logs: None, bytes: a.body.len() },
+            Err(t) => rpc::ended_of(t),
+        });
+        Some(read)
+    }
+
+    fn batch_read(&self, ids: &[u64], a: &eravon_net::Answer) -> Result<rpc::Batched, Trouble> {
         let written = self.node.written().to_string();
         let parsed = wire::parse(&a.body);
         if let Some(e) = parsed.as_ref().filter(|v| v.as_arr().is_none()).and_then(|v| v.member("error")).filter(|e| !e.is_null()) {
-            return Some(Err(Trouble::Node(wire::write(e))));
+            return Err(Trouble::Node(wire::write(e)));
         }
         if !(200..300).contains(&a.status) {
-            return Some(Err(rpc::status(&written, a.status)));
+            return Err(rpc::status(&written, a.status));
         }
         let Some(rows) = parsed.as_ref().and_then(W::as_arr) else {
-            return Some(Err(match parsed {
+            return Err(match parsed {
                 Some(_) => rpc::shapeless(&written),
                 None => Trouble::Transport(rpc::Broke::NotJson),
-            }));
+            });
         };
-        Some(Ok(ids
+        Ok(ids
             .iter()
             .map(|id| {
                 let row = rows.iter().find(|r| r.member("id").and_then(W::as_u64) == Some(*id))?;
                 let one = eravon_net::Answer { status: a.status, location: None, body: wire::write(row).into_bytes() };
                 Some(rpc::read_answer(&written, *id, &one))
             })
-            .collect()))
+            .collect())
     }
 }
 
@@ -389,6 +455,50 @@ impl<T: Transport> Endpoint for Channel<T> {
     fn place(&self) -> String {
         self.node.place()
     }
+}
+
+fn asking_here() -> Option<rpc::Asking> {
+    rpc::asking()
+}
+
+
+pub fn asks_out() {
+    static ON: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ON.get_or_init(|| {
+        if eravon::asks::on() {
+            rpc::watch_asks(|a| eravon::asks::put(node_row(a)));
+        }
+    });
+}
+
+pub fn node_row(a: &rpc::Asked<'_>) -> Vec<(String, Value)> {
+    use rpc::Ended;
+    let (word, extra): (&str, Vec<(&str, Value)>) = match &a.ended {
+        Ended::Answered { logs, bytes } => ("answered", vec![("logs", logs.map_or(Value::Null, |n| Value::Int(n as u64))), ("bytes", Value::Int(*bytes as u64))]),
+        Ended::Rejected(words) => ("rejected", vec![("words", Value::Str((*words).to_string()))]),
+        Ended::Deadline => ("deadline", Vec::new()),
+        Ended::Closed => ("closed", Vec::new()),
+        Ended::Status(code) => ("status", vec![("status", Value::Int(u64::from(*code)))]),
+        Ended::Broke(kind) => ("broke", vec![("kind", Value::Str((*kind).to_string()))]),
+        Ended::Unserved => ("unserved", Vec::new()),
+        Ended::Contradiction => ("contradiction", Vec::new()),
+    };
+    let mut row = eravon::asks::row(a.at, a.place, a.lane.word(), a.method, a.took, word);
+    row.push(("from".into(), a.from.clone()));
+    row.push(("to".into(), a.to.clone()));
+    row.extend(batch_cells(a.methods));
+    row.extend(extra.into_iter().map(|(k, v)| (k.to_string(), v)));
+    row
+}
+
+fn batch_cells(methods: &[&str]) -> Vec<(String, Value)> {
+    if methods.is_empty() {
+        return Vec::new();
+    }
+    let mut ms: Vec<&str> = methods.to_vec();
+    ms.sort_unstable();
+    ms.dedup();
+    vec![("batch".into(), Value::Int(methods.len() as u64)), ("methods".into(), Value::Arr(ms.into_iter().map(|m| Value::Str(m.to_string())).collect()))]
 }
 
 pub const ONE_ASK_METHODS: [&str; 16] = [
@@ -509,7 +619,7 @@ pub(crate) fn ask_batch_said<T: Transport>(t: &T, node: &NodeAt, method: &'stati
 }
 
 pub fn none_answered(failed: Vec<(NodeAt, Fault)>) -> Fault {
-    let lead = failed.iter().find(|(_, f)| matches!(f, Fault::Execution(_))).or_else(|| failed.iter().find(|(_, f)| matches!(f, Fault::OverAsks(_)))).or(failed.first()).map(|(_, f)| f.clone());
+    let lead = failed.iter().find(|(_, f)| matches!(f, Fault::Execution(_))).or_else(|| failed.iter().find(|(_, f)| matches!(f, Fault::OverAsks(_)))).or_else(|| failed.iter().find(|(_, f)| matches!(f, Fault::LogIndex(_)))).or(failed.first()).map(|(_, f)| f.clone());
     let Some(lead) = lead else { return Fault::Usage("端点表是空的".into()) };
     let each: Vec<String> = failed.iter().map(|(n, f)| format!("{n} {}:{}", f.name(), f.detail())).collect();
     let detail = format!("{} · 每一家都没答:{}", lead.detail(), each.join(";"));
@@ -523,6 +633,7 @@ pub fn none_answered(failed: Vec<(NodeAt, Fault)>) -> Fault {
         Fault::Unread(_) => Fault::Unread(detail),
         Fault::Echo(_) => Fault::Echo(detail),
         Fault::OverAsks(_) => Fault::OverAsks(detail),
+        Fault::LogIndex(_) => Fault::LogIndex(detail),
     }
 }
 

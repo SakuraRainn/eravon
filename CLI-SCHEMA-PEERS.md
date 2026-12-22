@@ -1,7 +1,7 @@
 # Eravon peer binaries · for programs
 
 What a program needs to call each binary Eravon ships besides `eravon`: verbs, inputs, exits, refusals and answer keys, one item a line.
-`<binary> schema` answers that binary's verbs, flags, exit codes and refusal names as one JSON value; where this page and that answer differ, the answer holds.
+`<binary> schema` answers that binary's verbs, flags, exit codes and refusal names as one JSON value; where this page and that answer differ, the answer holds. A verb's line below names only the flags it needs; every flag a verb takes is in that answer.
 `eravon` itself is in `CLI-SCHEMA.md`.
 
 ## 1 · Binaries
@@ -40,6 +40,7 @@ What a program needs to call each binary Eravon ships besides `eravon`: verbs, i
 14. A read asks every endpoint and the answers must agree by method (the head the lowest, pending count and `latest` block the highest, a gas estimate the highest), else `E_CHAIN_DISAGREE` (`behind` for heights over 64 blocks apart, `not-yet` for a transaction still split after retries); `agreement` is `single` under two answers, `left` lists endpoints passed over; nodes that answer a chain other than the one expected are `E_CHAIN_WRONG`.
 15. A node error's `detail` starts `funds`, `nonce-used`, `pending`, `underpriced`, `gas-too-low`, `reverted` (`E_CHAIN_EXECUTION`) or `rate-limited`, `no-method`, `auth`, `wrong-chain`, `coded`, `other` (`E_CHAIN_ENDPOINT`); `E_CHAIN_TRANSPORT`'s starts `name`, `connect`, `handshake`, `certificate`, `late`, `overlong`, `stream`, `closed` or `thread`.
 16. `erk`, `erq`, `erx`, `eravon-app` keep what this machine settled of the chain under an existing machine directory (`cli-read/`, `checked-blocks/`); deleting those folders clears it.
+17. Every `erc`, `erk`, `erx` and `erq` verb that takes `--endpoint` also takes `--log-index` (repeatable, a log index node URL, bare or `<chain>=<url>`, as the command line writes it): logs are asked of it first, as the command line does.
 
 ## 3 · `eravon-app`
 

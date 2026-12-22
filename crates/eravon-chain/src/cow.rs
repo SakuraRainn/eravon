@@ -72,9 +72,7 @@ fn paced(key: &str, gap: Duration) {
         l.insert(key.to_string(), next);
         next.saturating_duration_since(now)
     };
-    if !wait.is_zero() {
-        std::thread::sleep(wait);
-    }
+    crate::action::step_aside(wait);
 }
 
 fn limits() -> eravon_net::Limits {

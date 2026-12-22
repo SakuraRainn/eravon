@@ -30,6 +30,7 @@ pub enum Landed {
     ChainChecked(Box<crate::action::chain::Checked>),
     SyncOn(u64, String, Option<Box<crate::house::sync::Tick>>, Option<eravon_chain::fault::Fault>, bool),
     Post(Box<crate::house::post::page::Done>),
+    For(crate::house::slip::Slip, Box<Landed>),
 }
 
 impl std::fmt::Debug for Landed {
@@ -56,6 +57,7 @@ impl std::fmt::Debug for Landed {
             Landed::Direct(..) => "direct",
             Landed::ChainChecked(_) => "chain-checked",
             Landed::SyncOn(..) => "sync-on",
+            Landed::For(_, own) => return own.fmt(f),
         };
         write!(f, "Landed::{k}")
     }
@@ -78,13 +80,14 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
     }
     let after_post = act && !stale && kind != Kind::Post;
     match got {
+        Landed::For(_, own) => land(sh, kind, *own, stale, fl, failed),
         Landed::ChainChecked(c) => crate::action::chain::checked(sh, *c),
         Landed::Post(d) => {
             let step = d.step;
             let ok = d.answer.is_ok();
             crate::house::post::page::land(sh, *d);
-            if ok && step == crate::house::action::Action::SetMessages {
-                sh.post_listen();
+            if ok && crate::house::post::listen::relistens_after(&step) {
+                sh.post_relisten();
             }
             sh.site_done(site, ok);
             crate::house::exec::post::next_queued(sh);
@@ -267,6 +270,9 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
         Landed::PayLink(pl) => land_paylink(sh, kind, *pl, stale, site, act, failed),
         Landed::Bo(b) => {
             if stale {
+                if kind != Kind::BoRead && kind.page_of() == Kind::Bo && sh.desk.bo_opening.is_some() {
+                    sh.desk.bo_open_owed = true;
+                }
                 sh.land_stale(kind, act, b.got.said.clone());
                 return;
             }
@@ -289,13 +295,19 @@ pub(crate) fn land(sh: &mut Shell, kind: Kind, got: Landed, stale: bool, fl: Fly
                     sh.desk.slot_toast("bo", read, toast_of(&s));
                 }
             }
+            let wished = sh.desk.bo_opening.as_deref().filter(|_| kind != Kind::BoRead).and_then(|i| b.got.open.clone().filter(|o| o.instance.eq_ignore_ascii_case(i)));
             merge_in(&mut sh.desk.sh.buyer_orders, b);
+            if let (Some(o), Some(live)) = (wished, sh.desk.sh.buyer_orders.as_mut()) {
+                if !live.open.as_ref().is_some_and(|x| x.instance.eq_ignore_ascii_case(&o.instance)) {
+                    live.open = Some(o);
+                }
+            }
             if let Some(i) = sh.desk.bo_opening.clone().filter(|_| kind != Kind::BoRead) {
                 let opened = sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).is_some_and(|o| o.instance.eq_ignore_ascii_case(&i));
-                if opened || !sh.desk.bo_open_owed {
+                if opened || sh.desk.bo_open_kind == Some(kind) {
                     sh.desk.bo_opening = None;
-                } else if !sh.page_in_flight(Kind::Bo) && crate::house::exec::core::buyer_order(sh, &i).is_err() {
-                    sh.desk.bo_opening = None;
+                    sh.desk.bo_open_owed = false;
+                    sh.desk.bo_open_kind = None;
                 }
             }
             if let (Some(done), Some(b)) = (sh.desk.bo_tab_wish, sh.desk.sh.buyer_orders.as_mut().filter(|b| b.rows.is_some())) {
@@ -481,7 +493,7 @@ fn land_sync(sh: &mut Shell, stale: bool, got: Option<Box<crate::house::sync::Ti
         sh.refresh_for(crate::house::refresh::Cause::Key, None);
         return;
     }
-    if trip.is_some_and(|t| t.ends_shown()) {
+    if trip.is_some_and(|mut t| t.take_due()) {
         sh.reshow();
     }
     if std::mem::take(&mut sh.desk.catch_up_due) {
@@ -654,6 +666,9 @@ fn land_paylink(sh: &mut Shell, kind: Kind, pass: Pass<Pl>, stale: bool, site: S
 
 fn land_paylink_away(sh: &mut Shell, kind: Kind, pass: Pass<Pl>, stale: bool, site: Site, act: bool, failed: Option<eravon_chain::fault::Fault>) {
     let Pass { from, mut got, .. } = pass;
+    if let Some(r) = got.answer.take() {
+        sh.desk.link_paid = Some(r);
+    }
     if stale {
         let said = pl_said(&got);
         if said.as_ref().is_some_and(|s| s.tone == Tone::Ok) && sh.unlocked() {
@@ -884,5 +899,92 @@ mod flow_gone_tests {
         land(&mut sh, Kind::Flows, Landed::Flows(Box::new(arrived)), false, Flying { site: Site::Page, act: false, shown: false, word: crate::house::i18n::Key::PlPaidToast }, None);
         assert!(sh.chain_gas.of(1, &who).is_none() && sh.chain_gas.of(10, &who).is_none(), "both chains of the arrived deposit drop their old balance");
         assert!(sh.tasks.in_flight(Kind::ChainGas), "victim: a phone that shows both Gas balances as unread after the deposit lands on OP and never reads them again");
+    }
+}
+
+#[cfg(test)]
+mod stale_open_tests {
+    use super::*;
+    use crate::house::buyer_orders::{BOrders, Open};
+    use crate::house::seller::Leave;
+
+    const I: &str = "0x00000000000000000000000000000000000000ab";
+
+    fn buyer_at(page: Option<Page>) -> Shell {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        assert!(sh.desk.sh.go(Leave::Seat(Seat::Buyer)) && sh.desk.sh.go(Leave::Page(page)));
+        sh
+    }
+
+    fn fl() -> Flying {
+        Flying { site: Site::Page, act: false, shown: false, word: crate::house::i18n::Key::PlPaidToast }
+    }
+
+    fn on_its_way(sh: &mut Shell) {
+        sh.desk.bo_opening = Some(I.into());
+        sh.desk.bo_opening_tab = crate::house::buyer_orders::Tab::Messages;
+        sh.desk.bo_open_owed = false;
+        sh.desk.bo_open_kind = Some(Kind::Bo);
+    }
+
+    fn lands(sh: &mut Shell, kind: Kind, open: Option<&str>, stale: bool) {
+        let from = sh.desk.sh.buyer_orders.clone();
+        let got = BOrders { open: open.map(|i| Open { instance: i.into(), ..Open::default() }), ..from.clone().unwrap_or_default() };
+        land(sh, kind, Landed::Bo(Box::new(Pass::new(from, got, kind == Kind::BoRead))), stale, fl(), None);
+    }
+
+    fn door(sh: &Shell) -> String {
+        String::from_utf8_lossy(&eravon_literals::json::write(&eravon_literals::json::Out::O(crate::house::shown::bo::shown(sh)))).into_owned()
+    }
+
+    #[test]
+    fn an_order_whose_read_went_stale_is_still_wanted_and_waits_only_on_a_read_in_the_air() {
+        for (page, seat_away) in [(Some(Page::Settings), false), (Some(Page::Orders), true), (Some(Page::Orders), false)] {
+            let mut sh = buyer_at(page);
+            on_its_way(&mut sh);
+            if seat_away {
+                assert!(sh.desk.sh.go(Leave::Seat(Seat::Seller)));
+            }
+            lands(&mut sh, Kind::Bo, Some(I), true);
+            assert_eq!(sh.desk.bo_opening.as_deref(), Some(I), "victim: a buyer who clicked an order from a message and lands on the list: the wish outlives the void");
+            assert!(sh.desk.bo_open_owed, "the void leaves the open owed, not done");
+            lands(&mut sh, Kind::BoRead, None, false);
+            assert_eq!(sh.desk.bo_opening.as_deref(), Some(I), "a list read that lands is not the open: the wish is still there");
+            assert!(!sh.page_in_flight(Kind::Bo));
+            assert!(sh.bo_waiting(), "owed and about to be read: still waiting");
+            if seat_away {
+                assert!(sh.desk.sh.go(Leave::Seat(Seat::Buyer)));
+            }
+            assert!(sh.desk.sh.go(Leave::Page(Some(Page::Orders))));
+            sh.bo_intent_turn();
+            assert!(sh.page_in_flight(Kind::Bo) || sh.desk.bo_opening.is_none(), "victim: a buyer staring at a skeleton with no read behind it: one step on, a read flies or the wish ends by name");
+            assert!(!door(&sh).contains("\"state\":\"loading\"") || sh.page_in_flight(Kind::Bo), "the door answers loading only with a read in the air: {}", door(&sh));
+        }
+    }
+
+    #[test]
+    fn the_wished_open_lands_even_when_the_page_moved_while_it_flew() {
+        let mut sh = buyer_at(Some(Page::Orders));
+        on_its_way(&mut sh);
+        let from = Some(BOrders::default());
+        sh.desk.sh.buyer_orders = Some(BOrders { q: "moved meanwhile".into(), done_tab: true, ..BOrders::default() });
+        let got = BOrders { open: Some(Open { instance: I.into(), ..Open::default() }), ..BOrders::default() };
+        land(&mut sh, Kind::Bo, Landed::Bo(Box::new(Pass::new(from, got, false))), false, fl(), None);
+        assert_eq!(sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).map(|o| o.instance.as_str()), Some(I), "victim: a buyer who switched seats and back while the order was read, and lands on the list");
+        assert_eq!(sh.desk.bo_opening, None);
+    }
+
+    #[test]
+    fn the_open_that_lands_ends_the_wish_and_a_named_failure_ends_it_too() {
+        let mut sh = buyer_at(Some(Page::Orders));
+        on_its_way(&mut sh);
+        lands(&mut sh, Kind::Bo, Some(I), false);
+        assert_eq!(sh.desk.bo_opening, None);
+        assert!(!sh.bo_waiting());
+        let mut sh = buyer_at(Some(Page::Orders));
+        on_its_way(&mut sh);
+        lands(&mut sh, Kind::Bo, None, false);
+        assert_eq!(sh.desk.bo_opening, None, "the open read that answered without the order ends the wish; its said names why");
+        assert!(!door(&sh).contains("\"state\":\"loading\""), "and the door does not wait: {}", door(&sh));
     }
 }

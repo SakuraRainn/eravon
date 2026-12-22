@@ -72,6 +72,10 @@ pub fn judge_party(judge: &str, parties: &[&str]) -> bool {
 
 pub const E_JUDGE_PARTY: &str = "E_ACT_JUDGE_PARTY";
 
+pub const E_JUDGE_AMANAH: &str = "E_ACT_JUDGE_AMANAH";
+
+pub const E_GUILD_AMANAH: &str = "E_ACT_GUILD_AMANAH";
+
 pub fn check<T: Transport>(a: &Act<'_, T>, o: &Order, logic: &str) -> Result<Passed, Refused> {
     check_seated(a, o, logic).1
 }
@@ -190,7 +194,7 @@ fn offered(offers: &str, active: bool, want: &str) -> Result<String, Refused> {
         return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_PAUSED", "判官暂停接新案"));
     }
     if !offers.eq_ignore_ascii_case(want) {
-        return Err(refuse(gate::JUDGE, "E_ACT_JUDGE_AMANAH", format!("判官资料现在供的是 {offers},不是本单的 {want}")));
+        return Err(refuse(gate::JUDGE, E_JUDGE_AMANAH, format!("判官资料现在供的是 {offers},不是本单的 {want}")));
     }
     Ok(want.to_string())
 }
@@ -201,7 +205,7 @@ fn guild<T: Transport>(a: &Act<'_, T>, c: &Candidate) -> Result<(Vec<u8>, Seat),
     let cov = cov.covenant;
     let want = a1::order::hex_of(&c.amanah_hash);
     if !cov.sha256.eq_ignore_ascii_case(&want) {
-        return Err(refuse(gate::GUILD, "E_ACT_GUILD_AMANAH", format!("行会公约正文的 sha256 是 {},不是本单的 {want}", cov.sha256)));
+        return Err(refuse(gate::GUILD, E_GUILD_AMANAH, format!("行会公约正文的 sha256 是 {},不是本单的 {want}", cov.sha256)));
     }
     let pointer = adapter::pointer_string(a.chain_id, &c.guild.to_ascii_lowercase());
     let pc = eravon_roster::pool::pool_candidate(a.logs, a.book, a.chain_id, &pointer, &cov.text_md, &c.token, &c.parties, a.now, a.head.saturating_add(1))

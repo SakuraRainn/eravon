@@ -117,7 +117,7 @@ fn each_refusing_file_server_has_its_name_and_the_probe_reads_media_only() {
     assert_eq!(book::put_file("a.bin", b"x", &[media.files.clone()], &me.comm, NOW).unwrap_err().name, refuse::FILES_MEDIA);
     assert_eq!(blossom::probe(&media.files, &me.comm, NOW), blossom::Takes::MediaOnly);
     let small = up(stand::Knobs { files_max: Some(4), ..Default::default() });
-    assert_eq!(book::put_file("a.bin", b"too many bytes", &[small.files.clone()], &me.comm, NOW).unwrap_err().name, refuse::TOO_LARGE);
+    assert_eq!(book::put_file("a.bin", b"too many bytes", &[small.files.clone()], &me.comm, NOW).unwrap_err().name, refuse::FILES_TOO_LARGE, "victim: one told to shrink a file that only this file server will not take");
     let named = up(stand::Knobs { files_keys: vec!["00".repeat(32)], ..Default::default() });
     assert_eq!(book::put_file("a.bin", b"x", &[named.files.clone()], &me.comm, NOW).unwrap_err().name, refuse::FILES_REFUSED);
     let plain = up(stand::Knobs::default());

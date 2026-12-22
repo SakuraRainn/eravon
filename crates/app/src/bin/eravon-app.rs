@@ -19,10 +19,13 @@ const EXIT_MISUSE: u8 = 2;
 const FILE_BOUND: u64 = 16 * 1024 * 1024;
 
 fn main() -> ExitCode {
-    if let Some(code) = app::window::refuse_data() {
+    if (!stderr_unread() || window_route(argv().as_deref()))
+        && let Some(code) = app::window::refuse_data()
+    {
         return ExitCode::from(u8::try_from(code).unwrap_or(EXIT_MISUSE));
     }
     eravon_ui::trace::install(eravon_literals::trace::mark_code);
+    app::cli_port::asks::install();
     let console = app::house::platform::console();
     let Some(args) = argv() else {
         return misuse(&Misuse::not_text());
@@ -49,6 +52,25 @@ fn main() -> ExitCode {
 
 fn argv() -> Option<Vec<String>> {
     std::env::args_os().skip(1).map(|a| a.into_string().ok()).collect()
+}
+
+fn window_route(args: Option<&[String]>) -> bool {
+    match args {
+        Some(a) if a.is_empty() || a[0].starts_with("--") => launched_as_window() || !app::house::platform::console(),
+        Some(a) => a[0] == seam::V_WINDOW,
+        None => false,
+    }
+}
+
+#[cfg(unix)]
+fn stderr_unread() -> bool {
+    use std::os::fd::AsFd;
+    app::platform::unread(std::io::stderr().as_fd())
+}
+
+#[cfg(not(unix))]
+fn stderr_unread() -> bool {
+    false
 }
 
 fn launched_as_window() -> bool {
@@ -215,11 +237,7 @@ fn watch(budget_ms: u64) -> Result<(), String> {
 }
 
 fn refuse(token: &str, detail: String) -> Out {
-    Out::O(vec![
-        ("detail", Out::S(detail)),
-        ("ok", Out::B(false)),
-        ("token", Out::S(token.to_string())),
-    ])
+    eravon_cli::answer::refused(token, detail, Vec::new())
 }
 
 fn skin_answer() -> Out {

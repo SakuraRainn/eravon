@@ -33,6 +33,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             | Step::BoEvidenceJudge
             | Step::BoEvidenceJudgeClose
             | Step::BoHistory
+            | Step::BoBackPage
             | Step::BoEvidenceSeal
             | Step::BoSearch
             | Step::BoSheet
@@ -94,6 +95,16 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             sh.desk.flush();
             Ok(say)
         }),
+        Step::BoBackPage => (|| {
+            let b = sh.desk.sh.buyer_orders.as_ref().ok_or_else(|| "先打开买家席订单页".to_string())?;
+            let o = b.open.as_ref().ok_or_else(|| "先打开一单".to_string())?;
+            let r = b.row_of(&o.instance).ok_or_else(|| "这一单读不出".to_string())?;
+            let url = eravon_cli::deskops::buyerpage::back_page(&sh.desk.data, r).ok_or_else(|| "this order keeps no return address".to_string())?;
+            let host = crate::house::platform::back_ok(&url).map_err(|n| format!("{n}: the kept return address no longer passes"))?;
+            sh.desk.sh.back_out = Some(url);
+            sh.desk.tr.push(s, eravon_pay::mark::FEATURE, host.clone());
+            Ok(host)
+        })(),
         Step::BoHistory => (|| {
             let b = sh.desk.sh.buyer_orders.as_ref().ok_or_else(|| "先打开买家席订单页".to_string())?;
             let o = b.open.as_ref().ok_or_else(|| "先打开一单".to_string())?;
@@ -252,12 +263,12 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         let why = sh.write_why(on).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
         let asked = sh.desk.sh.buyer_orders.as_ref().map_or(Ok(()), |b| crate::house::asked(b.plan(&data, name, &text))).and_then(|()| why.map_or(Ok(()), Err));
         if let Err(e) = asked {
-            let line = format!("{} · {}", e.name, e.detail);
+            let line = format!("{}: {}", e.name, e.detail);
             sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
             if let Some(b) = sh.desk.sh.buyer_orders.as_mut() {
                 b.tell(e);
             }
-            return Ok(line);
+            return Err(line);
         }
         sh.desk.retry_on(crate::task::Kind::Bo, a.clone());
     }
@@ -266,7 +277,6 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
     let note = a.opt("note").unwrap_or_default().to_string();
     let path = a.opt("path").map(str::to_string);
     let messages = a.opt("messages").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    let chat = a.opt("from") == Some("chat");
     let site = if send { Site::Sheet("bo-act") } else { Site::Page };
     let now = sh.desk.now();
     let registries = sh.desk.sh.seller.field.registries.clone();
@@ -292,19 +302,19 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
                 match first {
                     Some(Err(e)) => b.said = Some(e),
                     first => {
-                        let (ev, sealable) = first.and_then(|x| x.ok()).map_or((None, None), |(e, s)| (Some(e), s));
+                        let ev = first.and_then(|x| x.ok());
                         if let Some(o) = b.open.as_mut() {
-                            o.seal_next = sealable;
+                            o.seal_next = ev.as_ref().map(crate::house::judge_card::Sealable::of);
                         }
                         b.co_dispute(data, me, now, form, ev.as_ref());
                     }
                 }
             }
             "commitSend" if co => match b.co_evidence(data, me, &home, path.as_deref(), kit.as_deref(), &note) {
-                Ok((ev, sealable)) => {
+                Ok(ev) => {
                     if let Some(o) = b.open.as_mut() {
-                            o.seal_next = sealable;
-                        }
+                        o.seal_next = Some(crate::house::judge_card::Sealable::of(&ev));
+                    }
                     b.co_act(data, me, now, |w, r| eravon_after::company::commit(w, &r.case(), &ev));
                 }
                 Err(e) => b.said = Some(e),
@@ -322,12 +332,7 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
             "disputeSend" => b.act(s, data, me, &crate::house::i18n::t(crate::house::i18n::Key::BoDisputeSaid), |w, r, b| eravon_after::act::dispute(w, b, &r.case())),
             "disputePull" => b.act(s, data, me, &crate::house::i18n::t(crate::house::i18n::Key::BoDisputeSaid), |w, r, b| eravon_after::act::dispute_pull(w, b, &r.case())),
             "commit" => b.evidence_open(data, me, &home),
-            "commitSend" => {
-                b.commit(s, data, me, &home, path.as_deref(), kit.as_deref(), &note, now, messages);
-                if chat && b.said.as_ref().is_some_and(|x| x.tone != crate::house::seller::Tone::Bad) {
-                    b.said = None;
-                }
-            }
+            "commitSend" => b.commit(s, data, me, &home, path.as_deref(), kit.as_deref(), &note, now, messages),
             "settle" => b.offer_paste(data, me, &text),
             "offersScan" => b.offers_scan(data, me),
             "settleSign" | "settleCall" => {
@@ -420,5 +425,93 @@ mod sheet_tests {
         assert_eq!((sh.desk.bo_sheet, sh.desk.bo_kit.as_deref(), sh.desk.bo_note.as_str(), sh.desk.bo_first.as_str()), (None, None, "", "/f"), "the first evidence path stays as the window kept it");
         assert!(super::sheet_close(&mut sh, &Act::with(Step::BoSheetClose, &[("w", "nope")])).is_err());
         assert_eq!(super::sheet_close(&mut sh, &Act::with(Step::BoSheetClose, &[("w", "timeout")])), Ok("timeout".into()));
+    }
+}
+
+#[cfg(test)]
+mod refused_tests {
+    use crate::house::act::Act;
+    use crate::house::action::Action as Step;
+    use crate::house::shell::Seat;
+
+    fn shell(seat: Seat) -> crate::shell::Shell {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.data = std::env::temp_dir().join(format!("eravon-refused-{}", std::process::id())).display().to_string();
+        sh.desk.sh.set_seat(seat);
+        sh
+    }
+
+    #[test]
+    fn a_send_the_house_refuses_answers_refused_on_every_door() {
+        let buyer: [(Step, &[(&str, &str)]); 13] = [
+            (Step::BoConfirm, &[]),
+            (Step::BoConfirmHand, &[]),
+            (Step::BoDispute, &[]),
+            (Step::BoDispute, &[("way", "pull")]),
+            (Step::BoCommit, &[("path", "/nowhere")]),
+            (Step::BoSettle, &[]),
+            (Step::BoSettle, &[("mode", "call")]),
+            (Step::BoSweep, &[]),
+            (Step::BoAdvance, &[]),
+            (Step::BoExpire, &[]),
+            (Step::BoCancel, &[]),
+            (Step::BoOpenCase, &[]),
+            (Step::BoPay, &[]),
+        ];
+        for (step, args) in buyer {
+            let mut sh = shell(Seat::Buyer);
+            sh.desk.sh.buyer_orders = Some(crate::house::buyer_orders::BOrders::default());
+            let before = sh.desk.sh.toasts.len();
+            let said = super::run(&mut sh, &Act::with(step, args)).expect("a buyer send");
+            assert!(said.is_err(), "victim: a caller of {} {args:?} through the drive door, the command line or MCP told it was done: {said:?}", step.name());
+            assert!(sh.desk.sh.toasts.len() > before, "the window still shows its red line for {}", step.name());
+        }
+        let seller: [(Step, &[(&str, &str)]); 7] = [
+            (Step::DeliverSend, &[]),
+            (Step::RefundSend, &[]),
+            (Step::EvidenceSend, &[]),
+            (Step::SettleMake, &[("bps", "5000"), ("days", "3")]),
+            (Step::SigConfirm, &[("v", "0x00")]),
+            (Step::SigSettle, &[("v", "0x00")]),
+            (Step::OrderCompanyOpen, &[]),
+        ];
+        for (step, args) in seller {
+            let mut sh = shell(Seat::Seller);
+            sh.desk.sh.seller.orders = Some(crate::house::orders::Orders::default());
+            let said = crate::house::exec::run(&mut sh, &Act::with(step, args));
+            assert!(said.is_err(), "victim: a caller of {} through the drive door told it was done: {said:?}", step.name());
+        }
+    }
+
+    #[test]
+    fn the_other_writes_the_house_refuses_before_sending_answer_refused_too() {
+        let zero = "0x0000000000000000000000000000000000000001";
+        let steps: [(Seat, Step, &[(&str, &str)]); 10] = [
+            (Seat::Seller, Step::CandAdd, &[("a", zero), ("t", "judge")]),
+            (Seat::Seller, Step::ExRun, &[]),
+            (Seat::Seller, Step::OrderDeploy, &[]),
+            (Seat::Seller, Step::OrderAdvance, &[]),
+            (Seat::Buyer, Step::PlPay, &[]),
+            (Seat::Buyer, Step::PlCompanyOpen, &[]),
+            (Seat::Buyer, Step::PlImport, &[]),
+            (Seat::Seller, Step::WlFormerMove, &[("a", zero), ("chain", "1")]),
+            (Seat::Seller, Step::WlSend, &[("to", zero), ("amount", "1"), ("chain", "1")]),
+            (Seat::Buyer, Step::WlSend, &[("to", zero), ("amount", "1"), ("chain", "1")]),
+        ];
+        let mut wrong = Vec::new();
+        for (seat, step, args) in steps {
+            let mut sh = shell(seat);
+            sh.desk.addr = zero.to_string();
+            sh.desk.sh.seller.orders = Some(crate::house::orders::Orders::default());
+            sh.desk.sh.paylink = Some(crate::house::paylink::PayLink::default());
+            sh.desk.sh.wallet = Some(crate::house::wallet::Wallet::default());
+            sh.desk.sh.export = Some(crate::house::export::Export::default());
+            let before = sh.desk.sh.toasts.len();
+            let said = crate::house::exec::run(&mut sh, &Act::with(step, args));
+            if !matches!(&said, Err(e) if e.starts_with("E_")) || sh.desk.sh.toasts.len() == before {
+                wrong.push(format!("{} {args:?}: {said:?}", step.name()));
+            }
+        }
+        assert!(wrong.is_empty(), "victim: a caller through the drive door, the command line or MCP told a refused write was done, or a window that shows no reason: {wrong:#?}");
     }
 }

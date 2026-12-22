@@ -6,6 +6,7 @@ use crate::shell::Shell;
 use crate::task::{Done, Kind, Spawned};
 
 const PAGE_READS: [Kind; 6] = [Kind::Home, Kind::Orders, Kind::BHome, Kind::Bo, Kind::Wallet, Kind::Export];
+pub const WAIT_TURN_SECS: u64 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Ask {
@@ -48,6 +49,9 @@ impl Shell {
     pub(crate) fn busy(&mut self, ask: Ask, running: Kind) {
         self.desk.retry_next = None;
         self.desk.busy_on = Some(running);
+        if let Some(s) = self.desk.slip_on(running.page_of()) {
+            s.hand(Err(crate::cli_local::in_flight(running)));
+        }
         if ask.asked() {
             self.desk.busy_said();
             self.desk.not_started = Some(format!("{}:{}", crate::house::i18n::t(crate::house::i18n::Key::ErrBusy), running.as_str()));
@@ -56,6 +60,7 @@ impl Shell {
 
     pub(crate) fn refused(&mut self, ask: Ask, s: &crate::house::seller::Said) {
         self.desk.retry_next = None;
+        self.desk.hand(|_| Err(crate::cli_local::said_no(s)));
         if ask.asked() {
             self.desk.not_started = Some(format!("{}:{}", s.name, s.detail));
         }
@@ -74,9 +79,20 @@ impl Shell {
         if ask == Ask::Read && PAGE_READS.contains(&kind) && self.seat_pending() {
             return false;
         }
+        let slip = self.desk.slip_on(kind);
+        let kept = slip.clone();
         let kind = self.kind_for(kind, ask);
         let word = kind.doing(ask.writes(), std::mem::take(&mut self.desk.act_company));
-        match crate::action::spawn_for(self, kind, move || Ok(Done::House(Box::new(f(&crate::house::Ticket))))) {
+        let work = move || {
+            #[cfg(test)]
+            crate::house::slip::crash_if(kind);
+            let own = f(&crate::house::Ticket);
+            Ok(Done::House(Box::new(match slip {
+                Some(s) => Landed::For(s, Box::new(own)),
+                None => own,
+            })))
+        };
+        match crate::action::spawn_for(self, kind, work) {
             Spawned::Started => {
                 self.desk.flying.retain(|(k, _)| *k != kind);
                 self.desk.flying.push((kind, Flying { site, act: ask.writes(), shown: ask != Ask::Read && !self.desk.quiet, word }));
@@ -84,6 +100,7 @@ impl Shell {
                 true
             }
             Spawned::InFlight => {
+                self.desk.slip = kept.or(self.desk.slip.take());
                 self.busy(ask, kind);
                 false
             }
@@ -101,6 +118,55 @@ impl Shell {
         match (ask, self.desk.acting) {
             (Ask::Read, _) | (_, None) => pass_kind(page, ask),
             (_, Some(step)) => Kind::of_act(page, step),
+        }
+    }
+
+    pub(crate) fn page_waits(&self) -> Option<Kind> {
+        if self.desk.addr.is_empty() || self.seat_pending() {
+            return None;
+        }
+        let d = &self.desk.sh;
+        let k = match (self.desk.seat(), d.seller.page()) {
+            (_, Some(Page::Addrbook)) if d.addrbook.is_none() => Kind::Addrbook,
+            (_, Some(Page::Export)) if d.export.is_none() => Kind::Export,
+            (_, Some(Page::Wallet)) if d.wallet.is_none() => Kind::Wallet,
+            (Seat::Seller, None | Some(Page::Alerts)) if d.seller.home.is_none() => Kind::Home,
+            (Seat::Buyer, None | Some(Page::Alerts)) if d.buyer_home.is_none() => Kind::BHome,
+            (Seat::Seller, Some(Page::Orders)) if d.seller.orders.as_ref().is_none_or(|o| o.table.is_none()) => Kind::Orders,
+            (Seat::Buyer, Some(Page::Orders)) if d.buyer_orders.as_ref().is_none_or(|b| b.rows.is_none()) => Kind::Bo,
+            (Seat::Seller, Some(Page::Cands)) if d.seller.cands.is_none() => Kind::Cands,
+            _ => return None,
+        };
+        (!self.page_in_flight(k)).then_some(k)
+    }
+
+    pub(crate) fn loading_turn(&mut self) {
+        self.bo_intent_turn();
+        self.order_wish_turn();
+        let Some(k) = self.page_waits() else { return };
+        let now = self.desk.pace_now();
+        if self.desk.waits_turned.iter().any(|(x, at)| *x == k && now.saturating_sub(*at) < WAIT_TURN_SECS) {
+            return;
+        }
+        self.desk.waits_turned.retain(|(x, _)| *x != k);
+        self.desk.waits_turned.push((k, now));
+        self.reenter_read(k);
+    }
+
+    pub(crate) fn bo_waiting(&self) -> bool {
+        self.desk.bo_opening.is_some() && (self.page_in_flight(Kind::Bo) || self.desk.bo_open_owed)
+    }
+
+
+    pub(crate) fn bo_intent_turn(&mut self) {
+        if self.desk.bo_opening.is_none() || self.page_in_flight(Kind::Bo) {
+            return;
+        }
+        self.desk.bo_open_owed = true;
+        if self.desk.seat() == Seat::Buyer && !crate::house::exec::core::bo_open_read(self) && !self.seat_pending() && !self.page_in_flight(Kind::Bo) {
+            self.desk.bo_opening = None;
+            self.desk.bo_open_owed = false;
+            self.desk.bo_open_kind = None;
         }
     }
 
@@ -166,6 +232,7 @@ impl Shell {
     }
 
     pub(crate) fn moved(&mut self) {
+        self.desk.waits_turned.clear();
         self.tasks.new_epoch();
         self.desk.refresh_again = None;
         self.desk.reshow_owed.clear();
@@ -196,14 +263,12 @@ impl Shell {
     }
 
     pub(crate) fn send_cause(&self, chain: u64) -> Option<&'static str> {
-        if self.desk.one_act {
-            return self.write_cause_at(crate::house::shell::Write::Chain(chain), crate::house::shell::Table::Ready);
-        }
         self.write_cause(crate::house::shell::Write::Chain(chain))
     }
 
     pub(crate) fn write_cause(&self, w: crate::house::shell::Write) -> Option<&'static str> {
         match w {
+            crate::house::shell::Write::Chain(_) if self.desk.one_act => self.write_cause_at(w, crate::house::shell::Table::Ready),
             crate::house::shell::Write::Chain(chain) => self.write_cause_on(chain),
             crate::house::shell::Write::Vault | crate::house::shell::Write::Local => self.write_cause_at(w, crate::house::shell::Table::Unread),
         }
@@ -215,8 +280,12 @@ impl Shell {
 
 
     pub(crate) fn pay_write(&self) -> crate::house::shell::Write {
+        self.pay_write_on(self.desk.sh.paylink.as_ref().and_then(|p| p.chain))
+    }
+
+    pub(crate) fn pay_write_on(&self, chain: Option<u64>) -> crate::house::shell::Write {
         let sh = &self.desk.sh;
-        match sh.paylink.as_ref().and_then(|p| p.chain) {
+        match chain {
             Some(c) if sh.on.is_empty() || sh.on(c).is_some() => crate::house::shell::Write::Chain(c),
             _ => crate::house::shell::Write::Local,
         }
@@ -537,19 +606,25 @@ impl Shell {
                 }
             }
         }
-        if legs.is_empty() {
-            return;
+        if let Some(only) = self.desk.reads_only {
+            legs.retain(|t| t.on == only);
         }
-        if self.house_in_flight(Kind::Sync) {
-            self.desk.refresh_again = Some(match self.desk.refresh_again.take() {
-                None => (cause, only),
-                Some((c, o)) if c == cause && o == only => (c, o),
-                Some(_) => (crate::house::refresh::Cause::Key, None),
-            });
+        if legs.is_empty() {
             return;
         }
         let reading = self.desk.reading.lock().map(|r| r.clone()).unwrap_or_default();
         let me = addr.to_ascii_lowercase();
+        let joining = self.house_in_flight(Kind::Sync) && self.desk.trip.is_some() && self.desk.trip_me == me;
+        if self.house_in_flight(Kind::Sync) && (!joining || legs.iter().any(|t| reading.iter().any(|(k, c)| *k == me && *c == t.on))) {
+            self.desk.refresh_again = Some(match self.desk.refresh_again.take() {
+                None => (cause, only.clone()),
+                Some((c, o)) if c == cause && o == only => (c, o),
+                Some(_) => (crate::house::refresh::Cause::Key, None),
+            });
+            if !joining {
+                return;
+            }
+        }
         legs.retain(|t| !reading.iter().any(|(k, c)| *k == me && *c == t.on));
         if legs.is_empty() {
             self.desk.tr.push(Step::Refresh, crate::house::mark::FEATURE, "各链都还在读".into());
@@ -572,7 +647,16 @@ impl Shell {
             let name = self.house_chain_named(t.on);
             trip.push(crate::house::refresh::Leg { table: t, refresh: plan.map(|p| (p, prior)), name });
         }
+        if joining {
+            if let Ok(mut m) = self.desk.trip_more.lock() {
+                m.extend(trip);
+            }
+            self.desk.sync_done_at = None;
+            self.desk.tr.push(Step::Refresh, crate::house::mark::FEATURE, "并进在读的那一趟".into());
+            return;
+        }
         self.desk.trip = Some(crate::house::refresh::Trip::begun(self.desk.pace_now()));
+        self.desk.trip_me = me;
         if self.sync_start(trip) {
             self.desk.sync_done_at = None;
         } else {
@@ -636,8 +720,12 @@ impl Shell {
     fn sync_start(&mut self, trip: Vec<crate::house::refresh::Leg>) -> bool {
         let (reading, me) = (self.desk.reading.clone(), self.desk.addr.to_ascii_lowercase());
         let within = crate::house::refresh::trip_within();
-        self.house_spawn(Kind::Sync, Site::Page, false, move |_| {
-            crate::house::refresh::trip(trip, within, reading, me, |chain, name, tick, failed, late| {
+        let more = self.desk.trip_more.clone();
+        if let Ok(mut m) = more.lock() {
+            m.clear();
+        }
+        self.house_spawn(Kind::Sync, Site::Page, false, move |t| {
+            crate::house::refresh::trip(trip, within, reading, me, more, &|| t.live(), |chain, name, tick, failed, late| {
                 crate::task::land_part(Done::House(Box::new(Landed::SyncOn(chain, name, tick.map(Box::new), failed, late))));
             });
             Landed::Sync(None, None)
@@ -693,14 +781,7 @@ impl Shell {
                         }
                     }
                     if due(Kind::Wallet) && sh.desk.sh.wallet.is_some() {
-                        let shown = sh.desk.shown();
-                        sh.spawn_wallet_at(Site::Page, false, move |s, data, me, mut w, _| {
-                            crate::house::refresh::draw(&shown, || {
-                                w.reread(s, data, me, true);
-                                w.read_vault(data, me);
-                            });
-                            w
-                        });
+                        sh.reread_wallet();
                     }
                 }
                 Seat::Buyer => {
@@ -732,11 +813,7 @@ impl Shell {
                         sh.desk.bo_sweep_due |= sweep && !went;
                     }
                     if due(Kind::Wallet) {
-                        let shown = sh.desk.shown();
-                        sh.spawn_wallet_at(Site::Page, false, move |s, data, me, mut w, _| {
-                            crate::house::refresh::draw(&shown, || w.reread(s, data, me, false));
-                            w
-                        });
+                        sh.reread_wallet();
                     }
                 }
             }
@@ -777,6 +854,12 @@ impl Shell {
         self.duty_start(d);
     }
 
+    pub(crate) fn sweep_due(&self) -> bool {
+        let now = self.desk.now();
+        now >= self.desk.swept_at.saturating_add(eravon_cli::deskops::relist::SINCE_SWEEP) && crate::house::seller::relist::sweep_wanted(&self.desk.data, &self.desk.addr)
+    }
+
+
     fn duty_waits(&self, d: Duty) -> bool {
         match d {
             Duty::Backstop => self.page_in_flight(Kind::Orders) || (self.covered() && self.unlocked()),
@@ -790,7 +873,10 @@ impl Shell {
             Duty::Sweep => {
                 let now = self.desk.now();
                 let views = self.chain_views().into_iter().filter_map(|(c, _, v)| v.map(|v| (c, v))).collect::<Vec<_>>();
-                self.quietly(|sh| sh.spawn_goods(move |gd, data, addr, field, signer| gd.sweep(data, addr, field, now, signer, &views)));
+                self.quietly(|sh| sh.spawn_goods(move |gd, data, addr, field, signer| {
+                    gd.sweep(data, addr, field, now, signer, &views);
+                    gd.updates_reread(data, addr);
+                }));
             }
         }
     }
@@ -876,8 +962,12 @@ impl Shell {
                         let t = *t;
                         let mut g = from.clone().unwrap_or_else(|| crate::house::seller::Goods::local(&data, &addr));
                         g.said = None;
-                        g.sweep(&data, &addr, &field, now, &signer.bound(std::sync::Arc::new(move || t.live())), &views);
-                        Landed::Goods(Box::new(crate::house::merge::Pass::new(from, g, true)))
+                        let bound = signer.bound(std::sync::Arc::new(move || t.live()));
+                        g.sweep(&data, &addr, &field, now, &bound, &views);
+                        g.updates_reread(&data, &addr);
+                        let rereads = g.bundle.is_some();
+                        g.bundle_refresh(&data, &addr, &field, now, &bound);
+                        Landed::Goods(Box::new(crate::house::merge::Pass::new(from, g, !rereads)))
                     });
                 }
                 self.desk.tr.push(Step::Page, eravon_goods::mark::FEATURE, crate::house::seam::PAGE_GOODS.into());
@@ -1073,6 +1163,7 @@ impl Shell {
         if self.desk.one_act || self.desk.post_listener.is_some() || crate::house::post::ops::set_of(&self.desk.data).is_none() {
             return;
         }
+        crate::house::post::facts::forget_picks();
         let Ok(fork) = self.desk.session.fork() else { return };
         let fixed = self.desk.clock;
         self.desk.post_listener = crate::house::post::listen::Listener::start(fork, self.desk.data.clone(), std::sync::Arc::new(move || crate::house::post::clock(fixed)));
@@ -1090,6 +1181,11 @@ impl Shell {
         crate::house::post::page::after_write(self);
     }
 
+    pub(crate) fn post_relisten(&mut self) {
+        self.post_unlisten();
+        self.post_listen();
+    }
+
     pub(crate) fn post_unlisten(&mut self) {
         if let Some(mut l) = self.desk.post_listener.take() {
             l.stop();
@@ -1099,6 +1195,7 @@ impl Shell {
     pub(crate) fn lock_house(&mut self) {
         use crate::house::action::Action as Step;
         self.post_unlisten();
+        crate::cli_port::locking(self);
         crate::house::post::page::locked(crate::house::post::clock(self.desk.clock));
         self.desk.post = crate::house::post::page::Page::default();
         self.desk.session.lock();
@@ -1136,8 +1233,16 @@ impl Shell {
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
         let key = crate::house::orders::Key::of(&self.desk.session, &addr);
         let now = self.desk.now();
-        self.spawn_orders(Site::Page, false, move |mut cur, t| {
+        let sweep = self.sweep_due();
+        let was = self.desk.swept_at;
+        if sweep {
+            self.desk.swept_at = now;
+        }
+        let (signer, field) = (eravon_goods::sign::Signer::of(Some(&self.desk.session), &addr), self.desk.sh.seller.field.clone());
+        let went = self.spawn_orders(Site::Page, false, move |mut cur, t| {
             let key = key.bound(t);
+            let tt = *t;
+            let signer = signer.bound(std::sync::Arc::new(move || tt.live()));
             if let Some(s) = crate::house::orders::draw_round(&data, &addr, now, &key, &cur) {
                 cur.said = Some(s);
             }
@@ -1147,8 +1252,36 @@ impl Shell {
                     cur.list_table(&data, &addr);
                 }
             }
+            if sweep && let Some(s) = crate::house::seller::relist::period(&data, &addr, now, &field, &signer, &key, sweep) {
+                cur.said = Some(s);
+            }
             cur
         });
+        if sweep {
+            if went {
+                self.desk.sweep_flying = true;
+            } else {
+                self.desk.swept_at = was;
+            }
+        }
+    }
+
+    pub(crate) fn relist_turn(&mut self) {
+        if self.desk.sweep_flying && !self.page_in_flight(Kind::Orders) {
+            self.desk.sweep_flying = false;
+        }
+        let open = self.desk.sh.seller.goods.as_ref().is_some_and(|g| g.updates.is_some());
+        match relist_turn_of(self.desk.relist_owed, open, self.desk.sweep_flying, self.sweep_due(), self.page_in_flight(Kind::Orders), self.page_in_flight(Kind::Goods)) {
+            RelistTurn::Idle => self.desk.relist_owed = false,
+            RelistTurn::Wait => {}
+            RelistTurn::Sweep => self.period_draw(),
+            RelistTurn::Ask => {
+                let key = crate::house::orders::Key::of(&self.desk.session, &self.goods_key());
+                if self.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, _field, _signer| gd.updates_after_sweep(data, addr, &key)) {
+                    self.desk.relist_owed = false;
+                }
+            }
+        }
     }
 
     pub fn house_wake_in(&self) -> Option<std::time::Duration> {
@@ -1164,9 +1297,8 @@ impl Shell {
         let missed = self.desk.probes.iter().any(|r| r.missed()).then(|| left(self.desk.missed_at, eravon_literals::constants::READ_REFRESH_SECS).unwrap_or(0));
         let door = crate::house::approve::next_due(self).map(|t| t.saturating_sub(now));
         let watch = self.desk.watch.as_ref().filter(|_| self.desk.focused).map(|w| w.at.saturating_add(eravon_literals::constants::DETAIL_READ_SECS).saturating_sub(now));
-        let early = self.desk.trip.and_then(|t| t.early_in(now));
         let said = said_left(self.desk.sync_said_at, crate::house::desk::wall_now());
-        [period, missed, door, watch, early, said].into_iter().flatten().min().map(|s| std::time::Duration::from_secs(s.max(1)))
+        [period, missed, door, watch, said].into_iter().flatten().min().map(|s| std::time::Duration::from_secs(s.max(1)))
     }
 
     fn open_row(&self) -> Option<eravon_orders::table::Row> {
@@ -1287,6 +1419,10 @@ impl Shell {
             self.refresh_for(crate::house::refresh::Cause::Page, None);
         }
         self.pay_owed();
+        if open {
+            self.relist_turn();
+            self.loading_turn();
+        }
         self.rotate_list_due();
         if open && self.page_stale() {
             self.reenter_shown();
@@ -1295,11 +1431,8 @@ impl Shell {
             let owed = std::mem::take(&mut self.desk.reshow_owed);
             self.reshow_only(&owed);
         }
-        if open && self.house_in_flight(Kind::Sync) && self.desk.trip.is_some_and(|t| t.early_due(now)) {
+        if open && self.desk.trip.as_mut().is_some_and(|t| t.take_due()) {
             self.reshow();
-            if let Some(t) = self.desk.trip.as_mut() {
-                t.shown_early();
-            }
         }
         let wall = crate::house::desk::wall_now();
         self.trip_settled(wall);
@@ -1324,7 +1457,7 @@ impl Shell {
     }
 
     pub fn house_busy(&self) -> bool {
-        Kind::ALL.iter().any(|k| self.desk.flying(*k).is_some() && self.tasks.in_flight(*k)) || !self.desk.reshow_owed.is_empty() || self.desk.trip_tail || !self.desk.owed.is_empty()
+        Kind::ALL.iter().any(|k| self.desk.flying(*k).is_some() && self.tasks.in_flight(*k)) || !self.desk.reshow_owed.is_empty() || self.desk.trip_tail || !self.desk.owed.is_empty() || self.desk.door_local.is_some()
     }
 
     pub fn page_opening(&self) -> bool {
@@ -1374,7 +1507,12 @@ impl Shell {
             self.desk.flying.retain(|(k, _)| *k != kind);
         }
         let failed = failed.map(|f| eravon_chain::fault::Fault::Execution(format!("{} · {}", f.said(), f.tail())));
-        crate::house::landed::land(self, kind, got, stale, fl, failed);
+        let Landed::For(slip, own) = got else { return crate::house::landed::land(self, kind, got, stale, fl, failed) };
+        crate::house::landed::land(self, kind, (*own).clone(), stale, fl, failed);
+        if !(stale && crate::cli_local::page_read(slip.asked())) {
+            let r = crate::cli_local::brought(self, slip.asked(), &own);
+            slip.hand(r);
+        }
     }
 
     pub(crate) fn house_failed(&mut self, kind: Kind, f: &crate::fault::Fault) {
@@ -1459,6 +1597,7 @@ impl Shell {
             (Kind::Orders, Seat::Seller, Some(Page::Orders)) => self.orders_load(),
             (Kind::Home, Seat::Seller, None | Some(Page::Alerts)) => self.spawn_home(),
             (Kind::BHome, Seat::Buyer, None | Some(Page::Alerts)) => self.spawn_bhome(),
+            (Kind::Wallet, _, Some(Page::Wallet)) if self.desk.sh.wallet.is_some() => self.reread_wallet(),
             (Kind::Wallet, _, Some(Page::Wallet)) => self.load_wallet(),
             (Kind::Cands, Seat::Seller, Some(Page::Cands)) => self.load_cands(self.desk.sh.seller.cands.as_ref().map_or(eravon_cands::table::Side::Judge, |c| c.tab)),
             (Kind::Bo, Seat::Buyer, Some(Page::Orders)) => self.load_bo(),
@@ -1524,6 +1663,27 @@ pub(crate) fn sync_done(ok: bool, at: u64) -> Option<u64> {
     ok.then_some(at)
 }
 
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RelistTurn {
+    Idle,
+    Wait,
+    Sweep,
+    Ask,
+}
+
+pub(crate) fn relist_turn_of(owed: bool, open: bool, sweep_flying: bool, sweep_due: bool, orders_busy: bool, goods_busy: bool) -> RelistTurn {
+    if !owed || !open {
+        return RelistTurn::Idle;
+    }
+    if sweep_flying || (sweep_due && orders_busy) || (!sweep_due && goods_busy) {
+        return RelistTurn::Wait;
+    }
+    if sweep_due {
+        return RelistTurn::Sweep;
+    }
+    RelistTurn::Ask
+}
 
 #[cfg(test)]
 mod seat_entered_tests {
@@ -1694,5 +1854,108 @@ mod one_sync_tests {
         sh.desk.sh.buyer_home = Some(crate::house::buyer_home::BHome { active: Some(Ok(0)), ..Default::default() });
         assert!(!sh.skeleton_due(Kind::BHome, 0), "victim: a buyer whose home flickers between a skeleton and «none» on every sync");
         let _ = go.send(());
+    }
+}
+
+#[cfg(test)]
+mod loading_turn_tests {
+    use crate::house::seller::{Leave, Page};
+    use crate::house::shell::Seat;
+    use crate::shell::Shell;
+    use crate::task::Kind;
+
+    fn at(seat: Seat, page: Option<Page>) -> Shell {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.addr = "0x00000000000000000000000000000000000000b1".into();
+        sh.desk.data = std::env::temp_dir().join("eravon-loading-turn-none").display().to_string();
+        sh.desk.ready.seat = true;
+        assert!(sh.desk.sh.go(Leave::Seat(seat)) && sh.desk.sh.go(Leave::Page(page)));
+        sh
+    }
+
+    #[test]
+    fn a_shown_page_whose_read_was_dropped_is_read_again_or_answers_by_name() {
+        let pages: [(Seat, Option<Page>, Kind); 9] = [
+            (Seat::Buyer, Some(Page::Orders), Kind::Bo),
+            (Seat::Seller, Some(Page::Orders), Kind::Orders),
+            (Seat::Seller, Some(Page::Alerts), Kind::Home),
+            (Seat::Buyer, Some(Page::Alerts), Kind::BHome),
+            (Seat::Buyer, None, Kind::BHome),
+            (Seat::Seller, Some(Page::Wallet), Kind::Wallet),
+            (Seat::Buyer, Some(Page::Export), Kind::Export),
+            (Seat::Seller, Some(Page::Addrbook), Kind::Addrbook),
+            (Seat::Seller, Some(Page::Cands), Kind::Cands),
+        ];
+        for (seat, page, kind) in pages {
+            let mut sh = at(seat, page);
+            assert_eq!(sh.page_waits(), Some(kind), "the page {page:?} starts with its data missing and no read behind it");
+            sh.loading_turn();
+            assert!(sh.page_in_flight(kind) || sh.page_waits().is_none(), "victim: one left on {page:?} answering loading with no read behind it after the read was dropped");
+        }
+        let mut sh = at(Seat::Buyer, Some(Page::Orders));
+        sh.desk.sh.buyer_orders = Some(crate::house::buyer_orders::BOrders::default());
+        sh.desk.bo_opening = Some("0x00000000000000000000000000000000000000ab".into());
+        sh.desk.bo_open_kind = Some(Kind::Bo);
+        assert!(!sh.page_in_flight(Kind::Bo));
+        sh.loading_turn();
+        assert!(sh.page_in_flight(Kind::Bo) || sh.desk.bo_opening.is_none(), "victim: a buyer whose order read was dropped when the nodes changed under it, left on the list with the order never opened");
+        assert!(sh.bo_waiting() == sh.desk.bo_opening.is_some(), "waiting exactly while the wish stands and a read is behind it");
+    }
+
+    #[test]
+    fn the_turn_waits_two_seconds_before_it_starts_the_same_read_again() {
+        let mut sh = at(Seat::Seller, Some(Page::Wallet));
+        let now = sh.desk.pace_now();
+        sh.desk.waits_turned.push((Kind::Wallet, now));
+        sh.loading_turn();
+        assert!(!sh.page_in_flight(Kind::Wallet), "victim: a machine reading the same page every frame when the read keeps failing fast");
+    }
+}
+
+#[cfg(test)]
+mod relist_after_sweep_tests {
+    use super::{relist_turn_of, Ask, Kind, Landed, RelistTurn, Shell, Site};
+
+    #[test]
+    fn the_one_key_waits_for_the_sweep_the_address_change_started_and_reads_only_after_it() {
+        assert_eq!(relist_turn_of(true, true, true, false, false, false), RelistTurn::Wait, "victim: a seller whose one key reads the products while the sweep is still re-signing them");
+        assert_eq!(relist_turn_of(true, true, false, true, false, false), RelistTurn::Sweep, "a sweep owed and not started is started now");
+        assert_eq!(relist_turn_of(true, true, false, true, true, false), RelistTurn::Wait, "the orders slot is busy: wait, refuse nothing");
+        assert_eq!(relist_turn_of(true, true, false, false, false, true), RelistTurn::Wait, "the products slot is busy: wait");
+        assert_eq!(relist_turn_of(true, true, false, false, false, false), RelistTurn::Ask);
+        assert_eq!(relist_turn_of(true, false, false, false, false, false), RelistTurn::Idle, "the page was closed: nothing is owed");
+        assert_eq!(relist_turn_of(false, true, true, true, true, true), RelistTurn::Idle);
+
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let mut gd = crate::house::seller::Goods::local("", "0xa");
+        gd.updates_open("", "0xa", crate::house::seller::relist::filter_of(Some("payout"), None));
+        if let Some(u) = gd.updates.as_mut() {
+            u.waiting = true;
+        }
+        sh.desk.sh.seller.goods = Some(gd);
+        sh.desk.relist_owed = true;
+        sh.desk.sweep_flying = true;
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        assert!(sh.quietly(|sh| sh.house_spawn(Kind::Orders, Site::Page, Ask::Read, move |_| {
+            let _ = wait.recv();
+            Landed::Sync(None, None)
+        })));
+        sh.relist_turn();
+        assert!(!sh.page_in_flight(Kind::Goods) && sh.desk.relist_owed, "victim: a seller shown «0 products» because the key read before the sweep landed");
+        assert!(sh.desk.sh.seller.goods.as_ref().and_then(|g| g.updates.as_ref()).is_some_and(|u| u.waiting), "the page says it is reading");
+        let _ = go.send(());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while sh.page_in_flight(Kind::Orders) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let _ = sh.drain_at(0.0);
+        }
+        sh.relist_turn();
+        assert!(!sh.desk.sweep_flying && !sh.desk.relist_owed && sh.page_in_flight(Kind::Goods), "once the sweep landed the key reads and asks, without being pressed again");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while sh.page_in_flight(Kind::Goods) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let _ = sh.drain_at(0.0);
+        }
+        assert!(sh.desk.sh.seller.goods.as_ref().and_then(|g| g.updates.as_ref()).is_some_and(|u| !u.waiting), "the reading landed on the page");
     }
 }

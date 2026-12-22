@@ -295,6 +295,30 @@ impl Shell {
         }
     }
 
+    pub fn sweep_update(&mut self) {
+        if std::mem::take(&mut self.update.sweep) {
+            if let Ok(m) = crate::home::machine_dir() {
+                crate::update::clear(&crate::update::dir_in(&m));
+            }
+        }
+    }
+
+    pub fn keep_small_line(&mut self) {
+        if !self.update.auto || self.update.line_kept || !self.unlocked() {
+            return;
+        }
+        self.update.line_kept = true;
+        if self.machine.update_small.is_some() || !crate::update::small(crate::update::here()) {
+            return;
+        }
+        match crate::machine::update(|m| {
+            m.update_small.get_or_insert(true);
+        }) {
+            Ok(m) => self.machine = m,
+            Err(f) => self.faults.push(f),
+        }
+    }
+
     pub fn after_unlock(&mut self) {
         self.lock_pending = false;
         self.reread_vault();
@@ -763,6 +787,7 @@ impl Shell {
                     if let Some(r) = self.update.landed(l, self.machine.update_check && self.machine.update_fetch) {
                         let _ = crate::action::update_fetch_of(self, r);
                     }
+                    self.sweep_update();
                 }
                 Ok(Done::Seated(_)) => {}
                 Ok(Done::Copied { old, root }) => {

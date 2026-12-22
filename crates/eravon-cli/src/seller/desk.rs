@@ -19,9 +19,14 @@ pub(super) fn payways_set(c: &Ctx, f: &Flags) -> R<Out> {
             Some(v) => Err(Fault::Arg(format!("{k} 只收 true 或 false,给的是 {v:?}"))),
         }
     };
-    let e = eravon_payways::ways::Edit { auto_open: flag("--auto-open")?, open_window: f.opt_int("--open-window")?, buyer_may_open: flag("--buyer-may-open")?, fund: f.opt("--fund"), own: flag("--fund-own")? };
+    let e = eravon_payways::ways::Edit { auto_open: flag("--auto-open")?, open_window: f.opt_int("--open-window")?, buyer_may_open: flag("--buyer-may-open")?, fund: f.opt("--fund"), own: flag("--fund-own")?, auto_relist: flag("--auto-relist")? };
     let saved = crate::deskops::payways::save(&c.data, &c.writer, c.now, &who, &e).map_err(|n| n.fault())?;
-    Ok(ok(vec![("address", Out::S(who)), ("saved", Out::O(eravon_payways::ways::rows(&saved.ways)))]))
+    let mut rows = vec![("address", Out::S(who.clone())), ("saved", Out::O(eravon_payways::ways::rows(&saved.ways)))];
+    if let Some(n) = saved.pending {
+        rows.push(("relist", crate::deskops::relist::moved_by(&c.data, &who, eravon_goods::resign::Reason::Fund, c.now).out()));
+        rows.push(("resignsPending", Out::B(n > 0)));
+    }
+    Ok(ok(rows))
 }
 
 pub(super) fn candidate_rename(c: &Ctx, f: &Flags) -> R<Out> {

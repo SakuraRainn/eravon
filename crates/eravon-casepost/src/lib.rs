@@ -16,6 +16,7 @@ pub mod listen;
 pub mod member;
 pub mod moving;
 pub mod nip44;
+pub mod observe;
 pub mod outbox;
 pub mod post;
 pub mod refuse;

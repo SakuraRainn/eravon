@@ -288,12 +288,10 @@ impl Store {
         let full: Vec<Candidate> = rows
             .iter()
             .map(|(k, a, l, t)| {
-                let seen = old
-                    .iter()
-                    .find(|o| &o.kind == k && &o.address == a)
-                    .map(|o| o.seen.clone())
-                    .unwrap_or_default();
-                Candidate { kind: k.clone(), address: a.clone(), label: l.clone(), added_at: *t, seen }
+                let was = old.iter().find(|o| &o.kind == k && &o.address == a);
+                let seen = was.map(|o| o.seen.clone()).unwrap_or_default();
+                let from = was.and_then(|o| o.from.clone());
+                Candidate { kind: k.clone(), address: a.clone(), label: l.clone(), added_at: *t, seen, from }
             })
             .collect();
         self.put_candidates_seen(addr, &full, now)
@@ -320,6 +318,9 @@ impl Store {
                                 ];
                                 if !c.seen.is_empty() {
                                     m.push(("seen", Out::S(c.seen.clone())));
+                                }
+                                if let Some(f) = &c.from {
+                                    m.push((eravon_store::record::FROM, Out::O(vec![("bundle", Out::S(f.bundle.clone())), ("site", Out::S(f.site.clone()))])));
                                 }
                                 Out::O(m)
                             })
@@ -523,11 +524,15 @@ pub fn reach(data: &str, addr: &str, chain: u64) -> R<(Vec<String>, eravon_liter
 
 pub fn indexes_of(s: &crate::settings::Settings) -> eravon_chain::table::Indexes {
     let t = crate::chainx::index_table(s);
-    eravon_chain::table::Indexes { nodes: t.nodes, seeded: t.seeded }
+    preset_indexes(|chain| s.chain(chain).is_none()).and(eravon_chain::table::Indexes { nodes: t.nodes, seeded: t.seeded })
+}
+
+fn preset_indexes(on: impl Fn(u64) -> bool) -> eravon_chain::table::Indexes {
+    eravon_literals::constants::PRESETS.iter().filter(|n| on(n.chain_id)).fold(eravon_chain::table::Indexes::default(), |all, n| all.and(eravon_chain::table::Indexes::preset(n.chain_id)))
 }
 
 pub fn indexes(data: &str, addr: &str) -> eravon_chain::table::Indexes {
-    home_settings(data, addr).ok().flatten().map(|s| indexes_of(&s)).unwrap_or_default()
+    home_settings(data, addr).ok().flatten().map_or_else(|| preset_indexes(|_| true), |s| indexes_of(&s))
 }
 
 pub fn kin(data: &str, addr: &str) -> eravon_chain::table::Kin {
@@ -731,20 +736,6 @@ pub fn change_home(data: &str, addr: &str, f: impl FnOnce(&mut crate::settings::
     s.write(&home).map_err(sf)
 }
 
-fn no_file_under(root: &std::path::Path) -> bool {
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(d) = dirs.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            match e.file_type() {
-                Ok(t) if t.is_dir() => dirs.push(e.path()),
-                _ => return false,
-            }
-        }
-    }
-    true
-}
-
 pub fn home_born_of(data: &str, addr: &str, seat: crate::roles::Role) -> R<()> {
     if let Some(at) = home_at(data, addr)? {
         home_born(&at, seat).map_err(sf)?;
@@ -753,9 +744,8 @@ pub fn home_born_of(data: &str, addr: &str, seat: crate::roles::Role) -> R<()> {
 }
 
 pub fn home_born(root: &std::path::Path, role: crate::roles::Role) -> Result<crate::home::Home, crate::fault::Fault> {
-    let fresh = no_file_under(root);
     let home = crate::home::Home::open_or_create(root)?;
-    if fresh && !home.dir(crate::home::Slot::Settings).join(crate::settings::FILE).exists() {
+    if !home.dir(crate::home::Slot::Settings).join(crate::settings::FILE).exists() {
         crate::settings::Settings { role, ..crate::settings::Settings::default() }.write(&home)?;
     }
     Ok(home)
@@ -764,7 +754,13 @@ pub fn home_born(root: &std::path::Path, role: crate::roles::Role) -> Result<cra
 fn settings_to_write(data: &str, addr: &str) -> R<(crate::home::Home, crate::settings::Settings)> {
     let at = home_at(data, addr)?.ok_or_else(|| sf(crate::fault::Fault::known(crate::fault::Known::NoHome, addr.to_string())))?;
     let home = crate::home::Home::open_or_create(&at).map_err(sf)?;
-    let s = filled(crate::settings::Settings::read(&home).map_err(sf)?);
+    let fresh = !home.dir(crate::home::Slot::Settings).join(crate::settings::FILE).exists();
+    let mut s = filled(crate::settings::Settings::read(&home).map_err(sf)?);
+    if fresh {
+        if let Ok((_, seat)) = crate::records::seat_of(addr) {
+            s.role = seat;
+        }
+    }
     Ok((home, s))
 }
 
@@ -934,5 +930,13 @@ mod leftovers {
         assert!(kept.exists(), "正经的档不动");
         assert!(not_shaped.exists(), "不是那一种临时形的不动");
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+pub fn node_typed(spec: &str) -> Result<crate::chainx::Endpoint, String> {
+    let e = crate::chainx::typed(spec)?;
+    match eravon_chain::seam::node_at(1, e.url.for_transport()) {
+        Ok(()) => Ok(e),
+        Err(_) => Err(crate::chainx::said_of(&crate::chainx::Why::NotAddress { node: eravon_chain::seam::NodeAt::new(e.url.for_transport()).said() })),
     }
 }

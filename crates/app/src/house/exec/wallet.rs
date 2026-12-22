@@ -10,6 +10,9 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             if sh.desk.sh.wallet.is_none() {
                 return Some(Err("先打开钱包页".to_string()));
             }
+            if sh.desk.slip.is_some() {
+                sh.reread_wallet();
+            }
             let table = super::core::refresh(sh);
             sh.desk.tr.push(Step::WlReload, eravon_wallet::mark::FEATURE, table.clone());
             Ok(format!("wl-reload · {table}"))
@@ -188,9 +191,9 @@ fn vault_setup(sh: &mut Shell, a: &Act) -> Said {
     if own {
         if let Some(w) = sh.write_why(crate::house::shell::Write::Chain(chain)) {
             let e = crate::house::seller::Said::bad("E_APP_WRITE", w);
-            let line = format!("{} · {}", e.name, e.detail);
+            let line = format!("{}: {}", e.name, e.detail);
             sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
-            return Ok(line);
+            return Err(line);
         }
         sh.spawn_wallet_at(Site::Sheet(crate::house::wallet::VAULT_SEND), true, move |s, data, me, mut w, t| {
             let t = *t;
@@ -228,6 +231,7 @@ fn fund(sh: &mut Shell, a: &Act) -> Said {
     }
     if !bad {
         sh.load_wallet();
+        super::payways::moved_after(sh, eravon_goods::resign::Reason::Fund);
     }
     sh.desk.tr.push(Step::WlFund, eravon_payways::mark::FEATURE, v.clone());
     Ok(said.map(|s| s.detail).unwrap_or_default())
@@ -262,6 +266,7 @@ fn fund_own(sh: &mut Shell, a: &Act) -> Said {
     sh.desk.sh.toast(toast);
     if !bad {
         sh.load_wallet();
+        super::payways::moved_after(sh, eravon_goods::resign::Reason::Fund);
     }
     sh.desk.tr.push(Step::WlFundOwn, eravon_payways::mark::FEATURE, on.to_string());
     Ok(head)
@@ -275,9 +280,9 @@ fn former_move(sh: &mut Shell, a: &Act) -> Said {
     let chain = chain_asked(sh, a)?;
     if let Some(w) = sh.write_why(crate::house::shell::Write::Chain(chain)) {
         let e = crate::house::seller::Said::bad("E_APP_WRITE", w);
-        let line = format!("{} · {}", e.name, e.detail);
+        let line = format!("{}: {}", e.name, e.detail);
         sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
-        return Ok(line);
+        return Err(line);
     }
     let said = from.clone();
     sh.spawn_wallet_at(Site::Page, true, move |s, data, me, mut w, t| {
@@ -363,12 +368,12 @@ fn send(sh: &mut Shell, a: &Act) -> Said {
         let why = sh.write_why(crate::house::shell::Write::Chain(chain)).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
         let asked = sh.desk.sh.wallet.as_ref().map_or(Ok(()), |w| crate::house::asked(w.send_plan(&me, token, &amount, &to, again.as_deref()))).and_then(|()| why.map_or(Ok(()), Err));
         if let Err(e) = asked {
-            let line = format!("{} · {}", e.name, e.detail);
+            let line = format!("{}: {}", e.name, e.detail);
             sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: e.detail.clone(), next: String::new(), detail: Some(e.name.clone()) });
             if let Some(w) = sh.desk.sh.wallet.as_mut() {
                 w.said = Some(e);
             }
-            return Ok(line);
+            return Err(line);
         }
         sh.desk.retry_on(crate::task::Kind::Wallet, a.clone());
     }

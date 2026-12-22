@@ -119,6 +119,10 @@ pub fn read_index_table(t: IndexTable) {
     eravon_send::node::read_index_table(t)
 }
 
+pub fn read_index_table_by_default(t: IndexTable) {
+    eravon_send::node::read_index_table_by_default(t)
+}
+
 pub fn index_table(s: &crate::settings::Settings) -> eravon_send::node::IndexTable {
     eravon_send::node::index_table(&s.ground())
 }

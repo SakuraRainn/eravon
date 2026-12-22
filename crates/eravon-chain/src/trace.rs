@@ -1,3 +1,4 @@
+use eravon::json::Value;
 use eravon_literals::json::In;
 
 use crate::endpoints::Table;
@@ -35,22 +36,59 @@ pub struct Support {
 
 const TRACES_KEPT: usize = 64;
 
+const KINDS: &str = "trace-kinds";
+
+pub const UNSURE_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+
 struct Learnt {
-    kinds: Vec<(String, &'static str)>,
+    kinds: Vec<(String, &'static str, Option<std::time::Instant>)>,
     traces: std::collections::VecDeque<(String, String, In)>,
 }
 
 static LEARNT: std::sync::Mutex<Learnt> = std::sync::Mutex::new(Learnt { kinds: Vec::new(), traces: std::collections::VecDeque::new() });
 
 fn kind_of(e: &crate::seam::NodeAt) -> Option<&'static str> {
-    LEARNT.lock().ok()?.kinds.iter().find(|(p, _)| *p == e.place()).map(|(_, w)| *w)
+    let now = std::time::Instant::now();
+    let held = LEARNT.lock().ok()?.kinds.iter().find(|(p, _, until)| *p == e.place() && until.is_none_or(|u| now < u)).map(|(_, w, _)| *w);
+    held.or_else(|| {
+        let place = crate::settled::spell(&e.place());
+        kinds_kept(&*crate::action::keeper()?).into_iter().find(|(p, _)| *p == place).map(|(_, w)| w)
+    })
 }
 
-fn learn_kind(e: &crate::seam::NodeAt, w: &'static str) {
+fn note_kind(e: &crate::seam::NodeAt, w: &'static str, until: Option<std::time::Instant>) {
     if let Ok(mut g) = LEARNT.lock() {
-        g.kinds.retain(|(p, _)| *p != e.place());
-        g.kinds.push((e.place(), w));
+        g.kinds.retain(|(p, ..)| *p != e.place());
+        g.kinds.push((e.place(), w, until));
     }
+}
+
+fn traces_by(e: &crate::seam::NodeAt, w: &'static str) {
+    note_kind(e, w, None);
+    let Some(k) = crate::action::keeper() else { return };
+    let _turn = crate::settled::turn();
+    let _held = k.hold();
+    let (place, mut all) = (crate::settled::spell(&e.place()), kinds_kept(&*k));
+    if all.get(&place) == Some(&w) {
+        return;
+    }
+    all.insert(place, w);
+    let rows = all.into_iter().map(|(node, kind)| Value::Obj(vec![("kind".into(), Value::Str(kind.into())), ("node".into(), Value::Str(node))])).collect();
+    let _ = k.save(KINDS, &eravon::json::canon_bytes(&Value::Obj(vec![("kinds".into(), Value::Arr(rows))])));
+}
+
+fn gave_no_trace(e: &crate::seam::NodeAt) {
+    let lacks = |m: &str| crate::endpoints::lacking(&e.place(), m).is_some();
+    note_kind(e, WORD_NONE, (!(lacks(M_DEBUG_TRACE) && lacks(M_TRACE_TX))).then(|| std::time::Instant::now() + UNSURE_FOR));
+}
+
+fn kinds_kept(k: &dyn crate::settled::Keep) -> std::collections::BTreeMap<String, &'static str> {
+    let Some(v) = k.load(KINDS).and_then(|b| eravon::json::parse(&b).ok()) else { return Default::default() };
+    let row = |r: &Value| {
+        let kind = r.member("kind").and_then(Value::as_str)?;
+        Some((r.member("node").and_then(Value::as_str)?.to_string(), [WORD_CALL_TRACER, WORD_PARITY].into_iter().find(|w| *w == kind)?))
+    };
+    v.member("kinds").and_then(Value::as_arr).map(|rows| rows.iter().filter_map(row).collect()).unwrap_or_default()
 }
 
 fn kept(e: &crate::seam::NodeAt, tx: &str) -> Option<In> {
@@ -96,7 +134,7 @@ pub fn ahead<T: Transport>(t: &T, table: &Table, txs: &[String]) {
         let w = table.trace.iter().find(|(x, _)| crate::seam::NodeAt::new(x.as_str()) == *e).map(|(_, w)| w.as_str())?;
         SUPPORT_WORDS.into_iter().find(|x| *x == w)
     };
-    if nodes.iter().any(|e| recorded(e).is_none() && kind_of(e).is_none()) {
+    if !nodes.iter().any(|e| recorded(e).or_else(|| kind_of(e)).is_some_and(|w| w != WORD_NONE)) {
         let _ = find(t, table, &txs[0], "0x0000000000000000000000000000000000000000", "0x00000000");
     }
     let known: Vec<(crate::seam::NodeAt, &'static str)> =
@@ -146,6 +184,7 @@ pub fn find<T: Transport>(
     let mut first: Option<(String, Option<Call>)> = None;
     let mut supporting = 0usize;
     let mut keys: Vec<(crate::seam::NodeAt, In)> = Vec::new();
+    let mut failed: Option<Fault> = None;
     let nodes = table.nodes();
     let (tt, recorded_of, txs) = (t.clone(), table.trace.clone(), tx.to_string());
     let asked = crate::read::asked_until(
@@ -155,12 +194,14 @@ pub fn find<T: Transport>(
             let recorded = recorded_of.iter().find(|(x, _)| crate::seam::NodeAt::new(x.as_str()) == *e).map(|(_, w)| w.clone());
             let probed = || match probe(t, e, tx) {
                 Some((w, v)) => {
-                    learn_kind(e, w);
+                    traces_by(e, w);
                     keep(e, tx, &v);
                     (w.to_string(), "probed", Some(v))
                 }
                 None => {
-                    learn_kind(e, WORD_NONE);
+                    if !crate::endpoints::stopped() {
+                        gave_no_trace(e);
+                    }
                     (WORD_NONE.to_string(), "probed", None)
                 }
             };
@@ -175,12 +216,22 @@ pub fn find<T: Transport>(
             }
         },
         crate::read::all,
-        |_: &_| false,
+        |g: &R<(String, &'static str, Option<In>)>| matches!(g, Ok((_, _, Some(_)))),
     )
     .into_iter()
     .map(|g| g.unwrap_or_else(|| Err(Fault::Transport("一处端点的追踪没问完就停了".into()))));
     for ((written, e), got) in table.list.iter().zip(&nodes).zip(asked) {
-        let (word, source, answer) = got?;
+        let (word, source, answer) = match got {
+            Ok(x) => x,
+            Err(f) => {
+                if kind_of(e).is_none() {
+                    gave_no_trace(e);
+                }
+                failed.get_or_insert(f);
+                rows.push(Support { endpoint: written.clone(), word: WORD_NONE.to_string(), source: "probed" });
+                continue;
+            }
+        };
         rows.push(Support { endpoint: written.clone(), word: word.clone(), source });
         let Some(v) = answer else { continue };
         supporting += 1;
@@ -196,6 +247,9 @@ pub fn find<T: Transport>(
         if first.is_none() {
             first = Some((key, found));
         }
+    }
+    if let (0, Some(f)) = (supporting, failed) {
+        return Err(f);
     }
     if let Some(why) = crate::ask::split(&format!("{tx} 的追踪"), &keys) {
         return Err(Fault::Disagree(why));
@@ -217,17 +271,25 @@ fn ask<T: Transport>(t: &T, e: &crate::seam::NodeAt, word: &str, tx: &str) -> R<
 }
 
 fn probe<T: Transport>(t: &T, e: &crate::seam::NodeAt, tx: &str) -> Option<(&'static str, In)> {
-    if let Ok(v) = ask(t, e, WORD_CALL_TRACER, tx) {
-        if v.get("type").is_some() || v.get("calls").is_some() || v.get("to").is_some() {
-            return Some((WORD_CALL_TRACER, v));
-        }
+    let (t, e, tx) = (t.clone(), e.clone(), tx.to_string());
+    crate::endpoints::until_enough(
+        vec![WORD_CALL_TRACER, WORD_PARITY],
+        move |w| ask(&t, &e, w, &tx).ok().filter(|v| traces(w, v)).map(|v| (w, v)),
+        || None,
+        |slots: &[Option<Option<(&'static str, In)>>]| slots.iter().flatten().any(Option::is_some),
+        |_| false,
+    )
+    .into_iter()
+    .flatten()
+    .flatten()
+    .next()
+}
+
+fn traces(word: &str, v: &In) -> bool {
+    match word {
+        WORD_CALL_TRACER => ["type", "calls", "to"].iter().any(|m| v.get(m).is_some()),
+        _ => v.as_arr().is_some(),
     }
-    if let Ok(v) = ask(t, e, WORD_PARITY, tx) {
-        if v.as_arr().is_some() {
-            return Some((WORD_PARITY, v));
-        }
-    }
-    None
 }
 
 fn low(v: Option<&In>) -> String {
@@ -347,6 +409,10 @@ mod tests {
     }
 
     impl Gate {
+        fn traced(&self, port: u16) -> usize {
+            self.asked.lock().unwrap().iter().filter(|(p, m)| *p == port && m == M_DEBUG_TRACE).count()
+        }
+
         fn count(&self, port: u16, traces: bool) -> usize {
             self.asked.lock().unwrap().iter().filter(|(p, m)| *p == port && (!traces || m == M_DEBUG_TRACE || m == M_TRACE_TX)).count()
         }
@@ -362,16 +428,78 @@ mod tests {
             let (got, _) = find(&t, &table, &tx, "0xaa", sel).expect("追踪");
             assert!(matches!(&got, Traced::Found { call, endpoints: 1, .. } if call.input.starts_with(sel)), "第 {i} 个选择子:{got:?}");
         }
-        assert_eq!(t.count(31301, true), 1, "能追踪的端点这一笔只追踪一回");
+        assert_eq!(t.traced(31301), 1, "能追踪的端点这一笔只追踪一回");
         let probed = t.count(31302, true);
         assert!(probed >= 2, "不能追踪的那家探过两种");
         let tx2 = format!("0x{}", "cd".repeat(32));
         find(&t, &table, &tx2, "0xaa", "0x11111111").expect("下一笔");
-        assert_eq!((t.count(31301, true), t.count(31302, true)), (2, probed), "下一笔:能追踪的问一回,不能追踪的不再探");
+        assert_eq!((t.traced(31301), t.count(31302, true)), (2, probed), "下一笔:能追踪的问一回,不能追踪的不再探");
         forget();
         std::thread::sleep(crate::endpoints::REST_FIRST + std::time::Duration::from_millis(100));
         find(&t, &table, &tx2, "0xaa", "0x22222222").expect("锁后");
         assert!(t.count(31302, true) > probed, "锁后忘了,歇期过了再探一回");
+    }
+
+    #[derive(Clone)]
+    struct Hangs {
+        port: u16,
+        parity: bool,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<(u16, String)>>>,
+    }
+
+    const HANG: std::time::Duration = std::time::Duration::from_secs(12);
+
+    impl Transport for Hangs {
+        fn post(&self, url: &crate::seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+            let v = eravon_literals::json::read(body).expect("a JSON question");
+            let method = v.get("method").and_then(In::as_str).unwrap_or_default().to_string();
+            let id = match v.get("id") {
+                Some(In::Int(n)) => n.to_string(),
+                _ => "0".into(),
+            };
+            self.asked.lock().unwrap().push((url.port, method.clone()));
+            let hangs = url.port == self.port && (method == M_DEBUG_TRACE || (method == M_TRACE_TX && !self.parity));
+            if hangs {
+                std::thread::sleep(HANG);
+            }
+            let result = match method.as_str() {
+                "eth_chainId" => r#""result":"0x1""#.to_string(),
+                M_DEBUG_TRACE if !hangs => r#""result":{"from":"0xe0","to":"0xaa","input":"0x1111111100","type":"CALL"}"#.to_string(),
+                M_TRACE_TX if self.parity => r#""result":[{"action":{"from":"0xe0","input":"0x1111111100","to":"0xaa"},"traceAddress":[],"type":"call"}]"#.to_string(),
+                _ => r#""error":{"code":-32000,"message":"no answer"}"#.to_string(),
+            };
+            Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0",{result}}}"#).into_bytes() })
+        }
+    }
+
+    fn hangs(port: u16, parity: bool) -> Hangs {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        Hangs { port, parity, asked: Default::default() }
+    }
+
+    #[test]
+    fn a_node_that_never_answers_a_trace_holds_no_one_up_once_another_has() {
+        let t = hangs(31322, false);
+        let table = Table::new(1, vec!["http://127.0.0.1:31321".into(), "http://127.0.0.1:31322".into()]).unwrap();
+        let began = std::time::Instant::now();
+        let txs: Vec<String> = (0..4).map(|i| format!("0x{}{i:04x}", "e".repeat(60))).collect();
+        ahead(&t, &table, &txs);
+        for tx in &txs {
+            assert!(matches!(find(&t, &table, tx, "0xaa", "0x11111111").expect("read").0, Traced::Found { endpoints: 1, .. }));
+        }
+        assert!(began.elapsed() < HANG / 2, "victim: a seller whose statement waits half a minute for a node that never answers: {:?}", began.elapsed());
+        let once = t.asked.lock().unwrap().iter().filter(|(p, m)| *p == 31322 && m == M_DEBUG_TRACE).count();
+        assert_eq!(once, 1, "tried once, and no more while it is unsure");
+    }
+
+    #[test]
+    fn a_node_that_answers_one_kind_of_trace_alone_is_not_waited_on_for_the_other() {
+        let t = hangs(31331, true);
+        let table = Table::new(1, vec!["http://127.0.0.1:31331".into()]).unwrap();
+        let began = std::time::Instant::now();
+        let (got, rows) = find(&t, &table, &format!("0x{}", "d1".repeat(32)), "0xaa", "0x11111111").expect("read");
+        assert!(matches!(got, Traced::Found { .. }) && rows[0].word == WORD_PARITY, "{got:?} {rows:?}");
+        assert!(began.elapsed() < HANG / 2, "victim: one whose only node answers trace_transaction and is asked the other first, to its deadline: {:?}", began.elapsed());
     }
 
     #[test]

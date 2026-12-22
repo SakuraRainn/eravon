@@ -46,7 +46,6 @@ impl Win {
         let coin_items: Vec<eravon_ui::menu::Item> = v.coins.iter().map(|c| eravon_ui::menu::Item::Row(eravon_ui::menu::Row { label: &c.name, trail: c.have.as_deref().unwrap_or(""), check: Some(c.key == v.coin.key), ..Default::default() })).collect();
         let live = !v.sending;
         let foot = v.foot.clone().map_or((String::new(), false), |(bad, text)| (text, bad));
-        let cancel = tt(Key::CfBack);
         let spec = sheet::Spec::new("wl-cross", eravon_ui::metrics::MODAL_WIDE_W);
         let (_, hit, back) = Self::sheet_pick_as(ctx, spec, |ui, keys| {
             Self::sheet_head(ui, &tt(Key::XCross), "");
@@ -118,7 +117,7 @@ impl Win {
             if v.eth_line && eravon_ui::house::quiet_link(ui, &tt(Key::XEthLine)) {
                 press = Some(Press::ToNet);
             }
-            Self::sheet_keys(keys, &cancel, Some((&v.main.word, Role::Commit, v.main.lit)));
+            Self::sheet_keys(keys, &tt(Key::CfBack), Some((&v.main.word, Role::Commit, v.main.lit)));
             keys.note = match (&v.note, foot.0.is_empty()) {
                 (Some(n), true) => (n.clone(), false),
                 _ => foot.clone(),
@@ -145,14 +144,12 @@ impl Win {
             }
             Some(Press::EthIn(from)) => {
                 let (from, to) = (from.to_string(), v.to.to_string());
-                self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS)]);
-                self.step(Step::SetSection, &[("s", "network")]);
+                self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS), ("section", "network")]);
                 self.step(Step::FlowDeposit, &[("from-chain", &from), ("to-chain", &to), ("send", "false"), ("sheet", "open")]);
             }
             Some(Press::ToNet) => {
                 self.step(Step::FlowDeposit, &[("sheet", "close")]);
-                self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS)]);
-                self.step(Step::SetSection, &[("s", "network")]);
+                self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS), ("section", "network")]);
             }
             Some(Press::Way(k)) => self.way_step(Some(k)),
             Some(Press::Close) => self.step(Step::FlowDeposit, &[("sheet", "close")]),

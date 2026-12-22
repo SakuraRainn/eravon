@@ -13,6 +13,7 @@ pub enum Fault {
     Unread(String),
     Echo(String),
     OverAsks(String),
+    LogIndex(String),
 }
 
 impl Fault {
@@ -27,6 +28,7 @@ impl Fault {
             Fault::Unread(_) => "E_CHAIN_UNREAD",
             Fault::Echo(_) => "E_CHAIN_ECHO",
             Fault::OverAsks(_) => "E_CHAIN_OVER_ASKS",
+            Fault::LogIndex(_) => "E_CHAIN_LOG_INDEX",
         }
     }
 
@@ -49,7 +51,8 @@ impl Fault {
             | Fault::Usage(s)
             | Fault::Unread(s)
             | Fault::Echo(s)
-            | Fault::OverAsks(s) => s.clone(),
+            | Fault::OverAsks(s)
+            | Fault::LogIndex(s) => s.clone(),
         }
     }
 }

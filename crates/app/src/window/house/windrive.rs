@@ -378,8 +378,9 @@ impl WinDrive {
         Ok(said)
     }
 
-    pub fn finish(self) -> Shell {
+    pub fn finish(mut self) -> Shell {
         let flying: Vec<Out> = self.flying().into_iter().map(|k| Out::S(k.to_string())).collect();
+        let route = self.w.route().name();
         let mut sh = self.w.shell;
         let form = sh.desk.wl_form.clone();
         let mut rows = vec![
@@ -392,6 +393,7 @@ impl WinDrive {
             })),
             ("flying", Out::A(flying)),
             ("pendingUrls", Out::N(sh.desk.pending_url.len() as u64)),
+            ("route", Out::S(route)),
             ("retry", Out::A(sh.desk.retry.iter().map(|(k, _)| Out::S(k.shown().as_str().to_string())).collect())),
             ("syncDone", Out::B(sh.desk.sync_done_at.is_some())),
             ("wlForm", Out::O(vec![("amount", Out::S(form.amount)), ("chain", form.on.as_ref().map_or(Out::Null, |(c, _)| Out::N(*c))), ("to", Out::S(form.to)), ("token", Out::S(form.on.and_then(|(_, t)| t).unwrap_or_default()))])),

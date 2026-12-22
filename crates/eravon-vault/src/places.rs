@@ -18,16 +18,37 @@ impl Places {
 
 static PLACES: OnceLock<Places> = OnceLock::new();
 
+#[cfg_attr(any(test, feature = "testing"), track_caller)]
 pub fn set(p: Places) -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    let asked = p.clone();
+    let took = PLACES.set(p).is_ok();
+    #[cfg(any(test, feature = "testing"))]
+    crate::testing::taken(took, PLACES.get(), &asked);
+    took
+}
+
+pub fn offer(p: Places) -> bool {
     PLACES.set(p).is_ok()
 }
 
 static PROVISIONAL: OnceLock<Places> = OnceLock::new();
 
+#[cfg_attr(any(test, feature = "testing"), track_caller)]
 pub fn set_provisional(p: Places) -> bool {
-    PROVISIONAL.set(p).is_ok()
+    #[cfg(any(test, feature = "testing"))]
+    let asked = p.clone();
+    let took = PROVISIONAL.set(p).is_ok();
+    #[cfg(any(test, feature = "testing"))]
+    crate::testing::taken(took, PROVISIONAL.get(), &asked);
+    took
 }
 
+pub fn peek() -> Option<&'static Places> {
+    PLACES.get().or_else(|| PROVISIONAL.get())
+}
+
+#[cfg_attr(any(test, feature = "testing"), track_caller)]
 pub fn get() -> &'static Places {
     #[cfg(any(test, feature = "testing"))]
     if let Some(p) = crate::testing::held() {
@@ -39,6 +60,8 @@ pub fn get() -> &'static Places {
     if let Some(p) = PROVISIONAL.get() {
         return p;
     }
+    #[cfg(any(test, feature = "testing"))]
+    crate::testing::not_the_product_place();
     PLACES.get_or_init(Places::product)
 }
 

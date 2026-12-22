@@ -132,6 +132,9 @@ impl Born {
 
 pub fn unlock(data: &str, passcode: &str) -> R<()> {
     records::bind(data)?;
+    if keybox::state()? == keybox::State::Absent {
+        return Err(Fault::from(crate::fault::Fault::known(crate::fault::Known::KeyboxMissing, String::new())));
+    }
     keybox::unlock(passcode)?;
     crate::local::after_open();
     Ok(())

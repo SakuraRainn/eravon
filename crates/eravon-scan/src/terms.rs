@@ -66,7 +66,7 @@ pub fn hashed_only(bytes: &[u8]) -> Vec<(&'static str, String)> {
 pub fn opened<T: Transport>(t: &T, table: &Table, instance: &str, from: u64) -> R<Option<Opened>> {
     crate::mark::mark(crate::mark::FEATURE);
     let topic = a1::order::hex_of(&a1::sol::OPENED.topic0());
-    let ask = a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, from, a2::seam::Upto::Latest) };
+    let ask = a2::read::LogAsk { topics: vec![vec![topic]], ..a2::read::LogAsk::instance(instance, a2::read::Deployed::Look, from, a2::seam::Upto::Latest) };
     let (rows, _) = a2::read::logs_asked(t, table, &ask).map_err(Fault::from)?;
     for v in &rows {
         let l = Log::read(v)?;
@@ -89,6 +89,7 @@ mod tests {
         assert!(floor(1) > 0 && floor(1) <= k7::MAINNET_FIRST_BLOCK, "victim: a judge on mainnet whose read starts at genesis and is refused for its span");
         assert_eq!(floor(10), k7::OP_RECORDS_FIRST_BLOCK, "victim: a seller on OP, the default chain to publish, whose read from block 0 runs past the asks a read may send");
         assert_eq!(floor(11_155_420), k7::OP_SEPOLIA_RECORDS_FIRST_BLOCK, "a test home trades on OP Sepolia");
+        assert_eq!(floor(84_532), k7::BASE_SEPOLIA_RECORDS_FIRST_BLOCK, "a test home trades on Base Sepolia from the succession book's block");
         assert!(floor(11_155_111) > 0 && floor(11_155_111) <= k7::past_rows(11_155_111).iter().map(|r| r.first_block).min().unwrap_or(u64::MAX));
         for n in k7::PRESETS.iter().filter(|n| n.kind.trades()) {
             assert!(floor(n.chain_id) > 0, "{}: every factory trade chain starts its read at a deploy block it carries", n.name);

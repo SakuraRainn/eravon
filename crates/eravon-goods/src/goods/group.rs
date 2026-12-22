@@ -348,6 +348,11 @@ pub enum Act {
     Save,
     Publish,
     PublishNow,
+    PublishDue,
+}
+
+pub fn signed_already(r: &Row) -> Option<Saved> {
+    (!r.draft && !r.editing && !r.revoked).then(|| Saved { id: r.id.clone(), chain: r.chain, draft: false, version: r.version, terms_hash: None, verdict: Verdict::default(), resolved: Resolved::default(), link: None, link_state: None, company_refused: None, pending: r.pending.clone() })
 }
 
 #[derive(Clone, Debug)]
@@ -360,9 +365,18 @@ pub struct Done {
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Draft, from: u64, chains: &[u64], every: bool, set: &[(u64, String)], cands_on: &[(u64, Vec<String>)], act: Act) -> Result<(Vec<Done>, Plan), Fault> {
+    save_group_marked(make, lead, d, from, chains, every, set, cands_on, act, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn save_group_marked<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Draft, from: u64, chains: &[u64], every: bool, set: &[(u64, String)], cands_on: &[(u64, Vec<String>)], act: Act, bundle: Option<&str>) -> Result<(Vec<Done>, Plan), Fault> {
     let first = make(from);
     let (lead_token, sets) = sets_of(first.data, from, &d.token, chains, set)?;
     let p = plan(first.data, first.me, lead, chains)?;
+    let held: Vec<Row> = match (act, lead) {
+        (Act::PublishDue, Some(l)) => pieces_of(first.data, first.me, l).unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let mut group = p.group.clone();
     let mut done: Vec<Done> = Vec::new();
     let mut order: Vec<(u64, Option<String>)> = Vec::new();
@@ -382,7 +396,7 @@ pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Dra
         let given = sets.iter().find(|(x, _)| *x == chain).map(|(_, a)| a.clone());
         let own = given.clone().or_else(|| id.as_deref().and_then(|i| token_set(c.data, c.me, i)));
         let token = if chain == from { Some(crate::draft::fold_token(from, &lead_token)).filter(|t| !t.trim().is_empty()) } else { given };
-        c.mark = Some(Mark { group: group.clone().unwrap_or_default(), every, token });
+        c.mark = Some(Mark { group: group.clone().unwrap_or_default(), every, token, bundle: bundle.map(str::to_string) });
         let mut dd = d.clone();
         dd.token = piece_token(c.data, from, chain, &lead_token, own.as_deref());
         if chain != from {
@@ -390,10 +404,12 @@ pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Dra
                 dd.cands = cs.clone();
             }
         }
-        let got = match act {
-            Act::Save => save(&c, id.as_deref(), &dd),
-            Act::Publish => publish_recorded(&c, id.as_deref(), &dd),
-            Act::PublishNow => publish(&c, id.as_deref(), &dd),
+        let kept = id.as_deref().and_then(|i| held.iter().find(|r| r.id == i)).and_then(signed_already);
+        let got = match (act, kept) {
+            (Act::PublishDue, Some(sv)) => Ok(sv),
+            (Act::Save, _) => save(&c, id.as_deref(), &dd),
+            (Act::Publish | Act::PublishDue, _) => publish_recorded(&c, id.as_deref(), &dd),
+            (Act::PublishNow, _) => publish(&c, id.as_deref(), &dd),
         };
         if group.is_none() {
             if let Ok(sv) = &got {
@@ -415,6 +431,14 @@ pub fn save_group<'a>(make: &dyn Fn(u64) -> Ctx<'a>, lead: Option<&str>, d: &Dra
 #[cfg(test)]
 mod group_tests {
     use super::*;
+
+    #[test]
+    fn a_piece_already_signed_is_kept_as_it_is_when_publishing_what_is_due() {
+        let row = |draft: bool, editing: bool| Row { id: "p1".into(), chain: 10, draft, editing, version: 3, ..Default::default() };
+        assert_eq!(signed_already(&row(false, false)).map(|s| (s.version, s.draft)), Some((3, false)), "victim: a seller whose posted pieces were signed again when the rest of a bundle went on");
+        assert!(signed_already(&row(true, false)).is_none());
+        assert!(signed_already(&row(false, true)).is_none(), "a live piece with edits waiting is published again");
+    }
 
     const NOW: u64 = 1_790_000_000;
 

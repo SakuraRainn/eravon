@@ -86,6 +86,7 @@ real-notify = []
 
 [dev-dependencies]
 eravon-vault = { path = "../eravon-vault", features = ["testing"] }
+eravon-casepost = { path = "../eravon-casepost", features = ["testing"] }
 eravon-evidence = { path = "../eravon-evidence" }
 galeed = { path = "../../vendor/galeed-crates/crates/galeed" }
 galeed-evidence = { path = "../../vendor/galeed-crates/crates/galeed-evidence" }

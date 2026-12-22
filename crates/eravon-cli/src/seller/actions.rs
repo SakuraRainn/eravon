@@ -37,20 +37,18 @@ pub(super) fn action_with(c: &Ctx, f: &Flags, a: a1::call::Action, evidence: Opt
 }
 
 pub(super) fn claim(c: &Ctx, f: &Flags) -> R<Out> {
-    let dir = f.opt("--manifest-dir").unwrap_or_default();
+    let dir = f.opt("--manifest-dir").filter(|d| !d.trim().is_empty()).map(|d| shared::whole_place(&d)).unwrap_or_default();
     let instance = f.opt("--instance").ok_or_else(|| Fault::Arg("要 --instance".into()))?;
     let who = c.who(f.one("--address"))?;
     let w = shared::wire(f, c, Some(&who))?;
     let case_id = f.opt("--case").ok_or_else(|| Fault::Arg("要 --case".into()))?;
-    let (kit_items, kit_rows) = kit_files(c, f)?;
+    let (kit, kit_rows) = kit_files(c, f)?;
     let party = match exporting(f) {
         Some(_) => crate::company::company(c, f, &w, &who)?.address,
         None => who.clone(),
     };
     let o = order_at(c, &who, &instance, f.opt("--id"), &case_id)?;
-    let mut items = eravon_deliver::deliver::items(&dir).map_err(s5_down)?;
-    items.extend(kit_items);
-    items.sort_by(|a, b| a.name().as_bytes().cmp(b.name().as_bytes()));
+    let items = eravon_deliver::deliver::items(&dir, kit).map_err(s5_down)?;
     let s5 = eravon_deliver::deliver::sheet_of(items, &party, &o, w.chain_id, &w.logic, f.opt("--note")).map_err(s5_down)?;
     let param = s5.manifest;
     if let Some(path) = exporting(f) {
@@ -64,7 +62,7 @@ pub(super) fn claim(c: &Ctx, f: &Flags) -> R<Out> {
 
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let mut post = ActPost::new(c, f, &w, &who);
-    let r = eravon_deliver::deliver::claim(&c.data, &c.writer, c.now, &who, &sw, &o, &s5, "", f.one("--note").unwrap_or(""), &dir, &mut post);
+    let r = eravon_deliver::deliver::claim(&c.data, &c.writer, c.now, &who, &sw, &o, &s5, "", f.one("--note").unwrap_or(""), &mut post);
     let sent = r.as_ref().ok().cloned();
     let mut rows = vec![
         ("action", Out::S("claimDelivery".into())),
@@ -72,17 +70,16 @@ pub(super) fn claim(c: &Ctx, f: &Flags) -> R<Out> {
         ("manifest", Out::S(hex(&param))),
     ];
     rows.extend(kit_rows);
-    rows.extend(post.finish("S5", r)?);
-    if let Some(tx) = sent {
+    rows.extend(post.finish("S5", r.map(|x| x.tx))?);
+    if let Some(eravon_deliver::deliver::Claimed { tx, held }) = sent {
         rows.push(("handOver", hand_over_row(eravon_deliver::deliver::hand_over(&sw, &tx))));
-        if !dir.is_empty() {
-            let origins = eravon_dispute::seal::Origins { kit_root: None, drop: Some(shared::whole_place(&dir)) };
-            let held = eravon_dispute::outbox::hold_delivery(&c.data, &c.writer, c.now, &who, &o.instance, w.chain_id, &o.case_id, &s5.bytes, &origins);
-            rows.push(("outbox", eravon_dispute::outbox::rows(&held)));
+        if !held.origins().is_empty() {
+            let kept = eravon_dispute::outbox::after_send(&tx, eravon_dispute::outbox::hold_delivery(&c.data, &c.writer, c.now, &who, &o.instance, w.chain_id, &o.case_id, &held));
+            rows.push(("outbox", eravon_dispute::outbox::rows(&kept)));
         }
     }
     rows.extend(w.rows());
-    Ok(ok(rows))
+    Ok(shared::staged_answer("S5", rows))
 }
 
 fn hand_over_out(h: &eravon_deliver::deliver::HandOver) -> Out {
@@ -146,9 +143,9 @@ fn zk_off_rows() -> Vec<(&'static str, Out)> {
     vec![("absent", Out::S(crate::deskops::network::ZK_OFF.to_string())), ("connected", Out::B(false))]
 }
 
-pub(super) fn kit_files(c: &Ctx, f: &Flags) -> R<(Vec<eravon_evidence::sheet::FileItem>, Vec<(&'static str, Out)>)> {
+pub(super) fn kit_files(c: &Ctx, f: &Flags) -> R<(Option<a4::pack::Packed>, Vec<(&'static str, Out)>)> {
     let Some(id) = f.opt("--kit") else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((None, Vec::new()));
     };
     let s = match zk_survey(c, f)? {
         Zk::Found(s) => s,
@@ -164,13 +161,13 @@ pub(super) fn kit_files(c: &Ctx, f: &Flags) -> R<(Vec<eravon_evidence::sheet::Fi
     }
     let kit = a4::index::pick(&s.kits, &id)?;
     let media = f.opt("--media-type").unwrap_or_else(|| a4::seam::MEDIA_DEFAULT.to_string());
-    let items = a4::pack::items(kit, &media)?;
+    let packed = a4::pack::packed(kit, &media)?;
     let rows = vec![
-        ("kitFiles", Out::N(items.len() as u64)),
+        ("kitFiles", Out::N(packed.items.len() as u64)),
         ("kitId", Out::S(kit.id.clone())),
         ("kitLink", Out::S(kit.link.clone())),
     ];
-    Ok((items, rows))
+    Ok((Some(packed), rows))
 }
 
 pub(super) fn zikaron_status(c: &Ctx, f: &Flags) -> R<Out> {
@@ -344,16 +341,22 @@ fn commit_built(c: &Ctx, f: &Flags, case_id: [u8; 32]) -> R<Out> {
         m.extend(shared::evidence_rows(&ev));
         return Ok(Out::O(m));
     }
-    let o = order_at(c, &who, &instance, None, &case)?;
+    shared::evidence_commit(c, f, &w, &shared::Lodge { who: &who, instance: &instance, case_id, ev: &ev, messages: 0 }, shared::Via::Cli)
+}
+
+pub(crate) fn commit_lodged(c: &Ctx, f: &Flags, w: &shared::Wire, l: &shared::Lodge<'_>, held: eravon_dispute::seal::Held) -> R<Out> {
+    let case = hex(&l.case_id);
+    let o = order_at(c, l.who, l.instance, None, &case)?;
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    let mut post = ActPost::new(c, f, &w, &who);
-    let r = eravon_dispute::evidence::commit(&c.data, &c.writer, c.now, &who, &sw, &o, &ev, &mut post);
-    let mut rows = vec![("action", Out::S("commit".into())), ("instance", Out::S(instance.clone()))];
+    let mut post = ActPost::new(c, f, w, l.who);
+    let r = eravon_dispute::evidence::commit(&c.data, &c.writer, c.now, l.who, &sw, &o, l.ev, &mut post);
+    let mut rows = vec![("action", Out::S("commit".into())), ("instance", Out::S(l.instance.to_string()))];
+    let tx = r.as_ref().ok().cloned();
     rows.extend(post.finish("S6", r)?);
-    rows.extend(shared::evidence_staged(c, f, &who, &instance, w.chain_id, &case, &ev));
-    rows.extend(shared::evidence_rows(&ev));
+    rows.push(shared::evidence_staged(c, f, w, l, tx.as_deref(), &Ok(held)));
+    rows.extend(shared::evidence_rows(l.ev));
     rows.extend(w.rows());
-    Ok(ok(rows))
+    Ok(shared::staged_answer("S6", rows))
 }
 
 pub(super) fn advance(c: &Ctx, f: &Flags) -> R<Out> {

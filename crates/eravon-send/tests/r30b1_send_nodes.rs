@@ -131,3 +131,84 @@ fn a_receipts_data_fee_is_kept_only_when_more_than_one_place_gives_it_alike_and_
         assert_eq!(v.member("cumulativeGasUsed"), None, "{form}: a member not read is not carried");
     }
 }
+
+fn lagging_node(refusals: usize) -> (String, Arc<Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", l.local_addr().expect("addr"));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(refusals));
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let (kept, left) = (kept.clone(), left.clone());
+            std::thread::spawn(move || {
+                let mut s = s;
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let body = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    if let Some(i) = text.find("\r\n\r\n") {
+                        let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                        if raw.len() >= i + 4 + len {
+                            break text[i + 4..].to_string();
+                        }
+                    }
+                };
+                let req = eravon::json::parse(body.as_bytes()).unwrap_or(Value::Null);
+                let method = req.member("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
+                kept.lock().expect("kept").push(method.clone());
+                let id = body.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("1").trim().to_string();
+                let tail = match method.as_str() {
+                    "eth_chainId" => format!("\"result\":\"0x{CHAIN:x}\""),
+                    "eth_blockNumber" => "\"result\":\"0x40\"".to_string(),
+                    "eth_getBalance" if left.load(std::sync::atomic::Ordering::SeqCst) > 0 => {
+                        left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        "\"error\":{\"code\":-32000,\"message\":\"header not found\"}".to_string()
+                    }
+                    "eth_getBalance" => "\"result\":\"0x3e8\"".to_string(),
+                    _ => "\"result\":null".to_string(),
+                };
+                let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},{tail}}}");
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            });
+        }
+    });
+    (url, asked)
+}
+
+#[test]
+fn a_node_saying_the_pinned_block_is_not_there_yet_is_waited_for_as_a_node_behind() {
+    eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let read = |refusals: usize| {
+        let (a, _) = lagging_node(0);
+        let (b, b_asked) = lagging_node(refusals);
+        let eps: Vec<Endpoint> = [&a, &b].iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(u.as_str()))).collect();
+        let got = eravon_send::node::balance(&eps, CHAIN, &[0x22; 20]).expect("a balance");
+        let asked = b_asked.lock().expect("b").iter().filter(|m| *m == "eth_getBalance").count();
+        (got.1, asked)
+    };
+    let (r, _) = read(3);
+    assert!(r.sources == 2 && !r.single_source && r.unanswered.is_empty(), "a node a block behind is waited for and read; victim: one behind a gateway whose backend lags a block, read single-source: {r:?}");
+    let (r, asked) = read(1000);
+    assert!(r.sources == 1 && r.single_source && r.unanswered.len() == 1, "still saying so after the wait: not counted, named: {r:?}");
+    assert!(asked > 2, "asked again on the same block through the wait: {asked}");
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let dead = format!("http://{}", l.local_addr().expect("addr"));
+    let accepts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = accepts.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(s);
+        }
+    });
+    let (a, _) = lagging_node(0);
+    let eps: Vec<Endpoint> = [&a, &dead].iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(u.as_str()))).collect();
+    let before = accepts.load(std::sync::atomic::Ordering::SeqCst);
+    let _ = eravon_send::node::balance(&eps, CHAIN, &[0x22; 20]);
+    assert!(accepts.load(std::sync::atomic::Ordering::SeqCst) - before <= 2, "a transport failure is not waited for");
+}

@@ -1,7 +1,7 @@
 pub use eravon_casepost::post::{case_record, guard, Book, Delivery, Mine as Me, Stored, SEG, SEEN_MAX, SELF_ID};
 
 fn home(data: &str) -> super::ops::Home<'_> {
-    super::ops::Home { s: None, data, now: 0 }
+    super::ops::Home::of(data)
 }
 
 pub fn books(data: &str, owner: &str) -> Result<Vec<Book>, String> {

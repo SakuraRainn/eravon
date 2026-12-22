@@ -43,7 +43,7 @@ impl Win {
                 return;
             }
             Some(Err(x)) => {
-                states::err_box(ui, "ex-picks", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&x.name, &x.detail));
+                states::err_box(ui, "ex-picks", &t(crate::house::i18n::Key::SyncNever), &t(crate::house::sync::unsynced_next(x)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&x.name, &x.detail));
                 return;
             }
             None => {

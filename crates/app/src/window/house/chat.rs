@@ -9,12 +9,7 @@ use super::chatcard;
 use eravon_ui::{card, tokens as tk};
 
 fn seat_word(seat: &str) -> String {
-    match seat {
-        "buyer" => t(Key::IdSeatGrantee),
-        "seller" => t(Key::IdSeatAuthor),
-        "judge" => t(Key::PlCands),
-        _ => String::new(),
-    }
+    crate::house::post::words::seat_word(seat)
 }
 
 fn short(a: &str) -> String {
@@ -96,7 +91,8 @@ fn evidence_body(e: &Out, mine: bool) -> chatcard::Body {
         (true, true) => (t(Key::MsgEvOnChain), true),
         (true, false) => (t(Key::QueueWaiting), false),
     };
-    chatcard::Body::Evidence { title: t(Key::OrdersEvidence), sub, pill, ok }
+    let title = if text(e, "from") == eravon_dispute::outbox::FROM_DELIVERY { t(Key::BoTabDelivery) } else { t(Key::OrdersEvidence) };
+    chatcard::Body::Evidence { title, sub, pill, ok }
 }
 
 fn system_item(m: &Out, from: &Out) -> chatcard::Item {
@@ -117,7 +113,6 @@ fn system_item(m: &Out, from: &Out) -> chatcard::Item {
 }
 
 pub(crate) struct Extra {
-    pub outgoing: Vec<crate::house::post::page::Outgoing>,
     pub set_up_at: Option<u64>,
     pub lock: Option<(u64, u64)>,
     pub fetching: Option<String>,
@@ -125,6 +120,10 @@ pub(crate) struct Extra {
 
 fn sys(day: String, text: String, warn: bool, mark: chatcard::SysMark) -> chatcard::Dated {
     chatcard::Dated { day, item: chatcard::Item::System { text, warn, mark, seq: 0, unread: false } }
+}
+
+fn moves_of(m: &crate::house::post::motion::Motion) -> chatcard::Moves {
+    chatcard::Moves { entered: m.entered.as_ref().map(|e| (e.id.clone(), e.stamp)), ticked: m.ticked.clone(), stepped: m.stepped.clone() }
 }
 
 pub(crate) fn stream_of(rows: &[Out], picking: bool, picked: &[String], now: u64, first_new: &mut Option<String>, extra: &Extra) -> Vec<chatcard::Item> {
@@ -143,8 +142,16 @@ pub(crate) fn stream_of(rows: &[Out], picking: bool, picked: &[String], now: u64
         let body = match kind.as_str() {
             "file" => {
                 let f = get(m, "file").cloned().unwrap_or(Out::Null);
-                let state = if extra.fetching.as_deref() == Some(id.as_str()) { moving_state(false, &id, t(Key::MsgDownloading)).0 } else { file_state(&f, mine) };
-                chatcard::Body::File { name: text(&f, "name"), size: crate::house::shown::figure::size_say(num(&f, "bytes")), state, caption: text(m, "text") }
+                let going = mine && flag(&get(m, "delivery").cloned().unwrap_or(Out::Null), "sending");
+                let (state, moved) = if extra.fetching.as_deref() == Some(id.as_str()) {
+                    moving_state(false, &id, t(Key::MsgDownloading))
+                } else if going {
+                    moving_state(true, &id, t(Key::MsgUploading))
+                } else {
+                    (file_state(&f, mine), String::new())
+                };
+                let size = if moved.is_empty() { crate::house::shown::figure::size_say(num(&f, "bytes")) } else { moved };
+                chatcard::Body::File { name: text(&f, "name"), size, state, caption: text(m, "text") }
             }
             "evidence" => evidence_body(&get(m, "evidence").cloned().unwrap_or(Out::Null), mine),
             _ => chatcard::Body::Text(text(m, "text")),
@@ -187,21 +194,6 @@ pub(crate) fn stream_of(rows: &[Out], picking: bool, picked: &[String], now: u64
             dated.push((opened, sys(day_word(opened, now), crate::fill!(Key::MsgLockCatch; n.to_string()), false, chatcard::SysMark::Lock)));
         }
     }
-    for o in &extra.outgoing {
-        let body = if o.file.is_empty() {
-            chatcard::Body::Text(o.text.clone())
-        } else {
-            let (state, size) = moving_state(true, &format!("outgoing-{}", o.seq), t(Key::MsgUploading));
-            chatcard::Body::File { name: o.file.clone(), size, state, caption: o.text.clone() }
-        };
-        dated.push((
-            o.at,
-            chatcard::Dated {
-                day: day_word(o.at, now),
-                item: chatcard::Item::Msg(chatcard::Msg { id: format!("outgoing-{}", o.seq), seq: 0, unread: false, mine: true, seat: chatcard::Seat::Buyer, role: String::new(), who: String::new(), named: false, flag: None, at: eravon_orders::when::hm(o.at), body, ticks: 0, sending: true, said: Vec::new(), pickable: false, picked: false }),
-            },
-        ));
-    }
     dated.sort_by_key(|(at, _)| *at);
     let dated: Vec<chatcard::Dated> = dated.into_iter().map(|(_, d)| d).collect();
     if let Some(f) = chatcard::first_unread(&dated) {
@@ -235,7 +227,7 @@ impl Win {
             }
         }
         let lines = self.shell.desk.post.lines.clone();
-        let msgs = self.shell.desk.post.list.clone();
+        let msgs = crate::house::post::page::listed(&self.shell.desk.post);
         let Some(Ok(lines)) = lines else {
             if let Some(Err(e)) = lines {
                 let (n, d) = e.split_once(": ").unwrap_or((e.as_str(), ""));
@@ -284,7 +276,6 @@ impl Win {
         };
         let status = self.shell.desk.post.status.clone().and_then(|r| r.ok());
         let extra = Extra {
-            outgoing: self.shell.desk.post.outgoing.iter().filter(|o| o.instance.eq_ignore_ascii_case(instance) && o.line == line).cloned().collect(),
             set_up_at: (line == "all").then(|| status.as_ref().map(|s| num(s, "setUpAt"))).flatten().filter(|t| *t > 0),
             lock: self.shell.desk.post.lock,
             fetching: self.shell.desk.post.fetching.clone(),
@@ -311,6 +302,7 @@ impl Win {
         if let Some(u) = self.shell.desk.post.unsent.take() {
             if u.instance.eq_ignore_ascii_case(instance) && draft.is_empty() {
                 draft = u.text.clone();
+                crate::house::post::page::took(&mut self.shell, &u);
             } else {
                 self.shell.desk.post.unsent = Some(u);
             }
@@ -346,6 +338,7 @@ impl Win {
             empty: t(Key::MsgEmpty),
             below: t(Key::MsgBelow),
             height: chatcard::room(ui, tk::PAGE_PAD),
+            moves: moves_of(&self.shell.desk.post.motion),
         };
         let hits = chatcard::card(ui, view);
         let menu_id = egui::Id::new(("chat-more", instance.to_string()));
@@ -417,7 +410,7 @@ impl Win {
                 chatcard::Hit::BarKey(_) => {
                     self.shell.desk.post.quote = None;
                     let ids = picked.join(",");
-                    let _ = self.step(Step::MsgEvidence, &[("instance", instance), ("messages", &ids), ("quote", "true")]);
+                    let _ = self.step(Step::MsgEvidence, &[("instance", instance), ("messages", &ids)]);
                     ui.ctx().data_mut(|d| d.insert_temp(ev_id, true));
                 }
                 chatcard::Hit::BlockKey if !set_up => {
@@ -460,11 +453,11 @@ impl Win {
             }
         }
         if ui.ctx().data(|d| d.get_temp::<bool>(ask_id)).unwrap_or(false) {
-            let (close, cancel) = (t(Key::MsgCloseKey), t(Key::CfBack));
+            let close = t(Key::MsgCloseKey);
             let ctx = ui.ctx().clone();
             let (_, hit, back) = Self::sheet_pick(&ctx, "chat-close", eravon_ui::metrics::MODAL_W, |ui, keys| {
                 Self::sheet_head(ui, &t(Key::MsgCloseQ), &t(Key::MsgCloseSub));
-                Self::sheet_keys_sides(keys, "", &[(&close, Role::Danger, true)], &[(&cancel, Role::Secondary, true)]);
+                Self::sheet_keys(keys, &t(Key::CfBack), Some((&close, Role::Danger, true)));
             });
             if hit == Some(0) {
                 self.step(Step::MsgReceiving, &[("instance", instance), ("on", "false")]);
@@ -505,12 +498,14 @@ impl Win {
             _ => t(Key::MsgEvFeeReading),
         };
         let what = q.map(|q| {
-            let f = num(q, "files");
+            let f = list(q, "files").len().saturating_sub(1);
             let paper = t(Key::MsgEvPaper);
             if f > 0 { format!("{paper};{}", crate::fill!(Key::MsgEvFiles; f.to_string())) } else { paper }
         });
-        let ready = q.is_some() && short.is_none() && !busy;
-        let (go, cancel) = (t(Key::OrdersEvidenceKey), t(Key::CfBack));
+        let already = q.is_some_and(|q| flag(q, "already"));
+        let short = short.filter(|_| !already);
+        let ready = q.is_some() && !already && short.is_none() && !busy;
+        let go = t(Key::OrdersEvidenceKey);
         let n = picked.len();
         let (_, hit, back) = Self::sheet_pick(ctx, "chat-evidence", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &crate::fill!(Key::MsgEvT; n.to_string()), &t(Key::MsgEvS));
@@ -518,11 +513,16 @@ impl Win {
                 f.info_words(ui, &t(Key::DataContent), &what.clone().unwrap_or_else(|| t(Key::MsgEvTaking)));
                 f.info_words(ui, &t(Key::MsgEvTo), &t(Key::MsgEvToJudge));
                 f.info_words(ui, &t(Key::SetTokensFromChain), &t(Key::MsgEvChainOne));
-                f.info_words(ui, &t(Key::WlFee), &fee_say);
+                if !already {
+                    f.info_words(ui, &t(Key::WlFee), &fee_say);
+                }
                 if sending && busy {
                     let _ = f.row_with(ui, Some(eravon_ui::mark::Mark::Busy), &t(Key::MsgEvTaking), "", card::Value::None, |_| ());
                 }
             });
+            if already {
+                states::banner(ui, states::Banner::Ok, &t(Key::PhoneOrdersSentCommit), |_| ());
+            }
             if let Some(s) = &short {
                 states::banner(ui, states::Banner::Bad, s, |_| ());
             }
@@ -530,7 +530,7 @@ impl Win {
                 let (nm, d) = e.split_once(": ").unwrap_or((e.as_str(), ""));
                 states::banner(ui, states::Banner::Bad, &crate::house::refusal::line(crate::lang::lang(), nm, d), |_| ());
             }
-            Self::sheet_keys_sides(keys, "", &[(&go, Role::Commit, ready)], &[(&cancel, Role::Secondary, true)]);
+            Self::sheet_keys(keys, &t(Key::CfBack), Some((&go, Role::Commit, ready)));
         });
         if hit == Some(0) && ready {
             let ids = picked.join(",");
@@ -631,7 +631,6 @@ impl Win {
             return;
         };
         let to: Vec<Out> = list(&get(m, "delivery").cloned().unwrap_or(Out::Null), "to").to_vec();
-        let close = t(Key::ToastClose);
         let ink = eravon_ui::palette::c(eravon_ui::palette::C::Ink);
         let (mut resend, mut settings): (Option<String>, bool) = (None, false);
         let resending = self.shell.desk.post.resending.clone().filter(|(m, _)| m == id).map(|(_, to)| to);
@@ -642,12 +641,7 @@ impl Win {
                     for o in &to {
                         let st = text(o, "state");
                         let role = seat_word(&text(o, "seat"));
-                        let sub = match st.as_str() {
-                            "received" => t(Key::MsgEvReceived),
-                            "delivered" => t(Key::MsgDelivered),
-                            "sending" => t(Key::MsgSending),
-                            _ => text(o, "said"),
-                        };
+                        let sub = text(o, "line");
                         let (r, _) = f.line(ui, Some(card::Lead::Glyph(Glyph::Person)), &format!("{role} · {}", named_or_short(o).0), &sub, false, false, ink, |ui| match st.as_str() {
                             "received" | "delivered" => {
                                 chatcard::ticks_in(ui, if st == "received" { 2 } else { 1 });
@@ -670,7 +664,7 @@ impl Win {
                     }
                 });
             });
-            Self::sheet_keys_sides(keys, "", &[(&close, Role::Primary, true)], &[]);
+            Self::sheet_keys(keys, &t(Key::ToastClose), None);
         });
         if let Some(to) = resend {
             let _ = self.step(Step::MsgResend, &[("instance", instance), ("message", id), ("to", &to)]);
@@ -683,5 +677,51 @@ impl Win {
         if hit.is_some() || back {
             ctx.data_mut(|d| d.remove_temp::<String>(del_id));
         }
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::*;
+    use crate::house::i18n::get;
+    use crate::lang::{lang, Lang};
+
+    fn words(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|x| words(x, out)),
+            egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+            _ => {}
+        }
+    }
+
+    fn drawn(already: bool) -> Vec<String> {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let fee = Out::O(vec![("fee", Out::S("0.0001 ETH".into())), ("short", Out::S("not enough for the fee".into()))]);
+        let mut quote = vec![("fee", fee), ("files", Out::A(vec![Out::Null])), ("ok", Out::B(true)), ("quote", Out::B(true))];
+        if already {
+            quote.push(("already", Out::B(true)));
+        }
+        sh.desk.post.quote = Some(Ok(Out::O(quote)));
+        let mut win = crate::window::faces::fresh_win(sh, Typed::default(), Ux { wizard_asked: true, ..Ux::default() });
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::window::W, crate::window::H));
+        let mut said = Vec::new();
+        for i in 0..12 {
+            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(f64::from(i) * 0.5), ..Default::default() }, |ui| win.evidence_sheet(ui.ctx(), "0x00000000000000000000000000000000000000aa", &["ab".to_string()], egui::Id::new("quote-test")));
+            said.clear();
+            out.shapes.iter().for_each(|c| words(&c.shape, &mut said));
+        }
+        said
+    }
+
+    #[test]
+    fn evidence_already_submitted_is_said_before_the_key_is_pressed_and_shows_no_fee() {
+        let l: Lang = lang();
+        let has = |v: &[String], w: &str| v.iter().any(|t| t.contains(w));
+        let (done, fee) = (get(l, Key::PhoneOrdersSentCommit).0, get(l, Key::WlFee).0);
+        let (first, again) = (drawn(false), drawn(true));
+        assert!(!has(&first, &done) && has(&first, &fee) && has(&first, "not enough for the fee"), "{first:?}");
+        assert!(has(&again, &done) && !has(&again, &fee) && !has(&again, "not enough for the fee"), "victim: a party asked to pay for evidence already given: {again:?}");
     }
 }

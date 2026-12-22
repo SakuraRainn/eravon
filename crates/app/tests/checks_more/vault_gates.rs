@@ -163,6 +163,7 @@ fn every() -> Vec<Action> {
         Action::OpenUpdate,
         Action::SetUpdateCheck { on: false },
         Action::SetUpdateFetch { on: true },
+        Action::SetUpdateSmall { on: true },
         Action::CheckPhoneUpdate { code: 1, auto: true },
         Action::PhoneUpdate { what: app::update_phone::Do::Cancel },
         Action::SetCliAlone { lasts: app::machine::Lasts::Never, pin: String::new().into() },

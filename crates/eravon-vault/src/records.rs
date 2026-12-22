@@ -85,7 +85,7 @@ pub fn of_part(k: Kind) -> Doc {
 
 pub fn bind(data: &str) -> Result<PathBuf, Fault> {
     let at = PathBuf::from(data);
-    crate::places::set(crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: Some(at.clone()), user_home: None });
+    crate::places::offer(crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: Some(at.clone()), user_home: None });
     let now = crate::home::machine_dir()?;
     if !eravon_store::writer::same_place(&now, &at) {
         return Err(Fault::known(Known::HomeUnreachable, format!("{data} · {}", now.display())));

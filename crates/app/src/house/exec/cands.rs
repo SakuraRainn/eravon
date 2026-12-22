@@ -134,13 +134,13 @@ fn write(sh: &mut Shell, a: &Act, x: Write) -> Said {
     let why = sh.write_why(crate::house::shell::Write::Local).map(|w| crate::house::seller::Said::bad("E_APP_WRITE", w));
     let asked = crate::house::asked(Cands::plan(&data, &addr, &x.plan())).and_then(|()| why.map_or(Ok(()), Err));
     if let Err(s) = asked {
-        let line = format!("{} · {}", s.name, s.detail);
+        let line = format!("{}: {}", s.name, s.detail);
         let t = Toast { tone: crate::house::seller::Tone::Bad, head: s.detail.clone(), next: crate::house::sync::next_of(&s), detail: Some(s.name.clone()) };
         if let Some(c) = sh.desk.sh.seller.cands.as_mut() {
             c.said = Some(s);
         }
         sh.desk.sh.toast(t);
-        return Ok(line);
+        return Err(line);
     }
     sh.desk.retry_on(crate::task::Kind::Cands, a.clone());
     let (site, say, ok) = match &x {

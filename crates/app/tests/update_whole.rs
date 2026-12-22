@@ -13,7 +13,9 @@ use z::json::Value;
 const KEY: [u8; 32] = [
     0xac, 0x09, 0x74, 0xbe, 0xc3, 0x9a, 0x17, 0xe3, 0x6b, 0xa4, 0xa6, 0xb4, 0xd2, 0x38, 0xff, 0x94, 0x4b, 0xac, 0xb4, 0x78, 0xcb, 0xed, 0x5e, 0xfc, 0xae, 0x78, 0x4d, 0x7b, 0xf4, 0xf2, 0xff, 0x80,
 ];
-const VERSION: u::Version = (9, 9, 9);
+const VERSION: u::Version = (9, 9, 9, 0);
+const SMALL: u::Version = (9, 9, 9, 1);
+const SMALL_PACKAGE: &[u8] = b"ERAVON 9.9.9.1 stand-in package\n";
 const PACKAGE: &[u8] = b"ERAVON 9.9.9 stand-in package\n";
 const REPO: &str = "kaptonia/eravon";
 const KIT: &str = "eravon-9.9.9.zkit";
@@ -56,12 +58,20 @@ fn sealed(law: Law, typ: &str, seq: u64, prev: Option<&[u8]>, body: Value) -> Ve
     }
 }
 
+fn names_at(v: u::Version) -> Vec<String> {
+    app::own::UPDATE_PACKAGES.iter().map(|p| p.name.replace(u::AT_VERSION, &u::shown(v))).collect()
+}
+
 fn names() -> Vec<String> {
-    app::own::UPDATE_PACKAGES.iter().map(|p| p.name.replace(u::AT_VERSION, &u::shown(VERSION))).collect()
+    names_at(VERSION)
+}
+
+fn digest_of(package: &[u8]) -> String {
+    hexfmt::encode(&z::cryptox::sha256(package))
 }
 
 fn digest() -> String {
-    hexfmt::encode(&z::cryptox::sha256(PACKAGE))
+    digest_of(PACKAGE)
 }
 
 struct Ledger {
@@ -268,31 +278,38 @@ impl Stand {
         u::Source { base: self.base.clone(), repo: REPO.into(), root: root(), chain, registry: registry.into(), nodes: vec![format!("{}/a", self.rpc), format!("{}/b", self.rpc)] }
     }
 
-    fn lay(&self, kit: &[u8]) {
-        let v = u::shown(VERSION);
-        let mut sums = String::new();
-        let mut assets = Vec::new();
-        let mut f = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        f.clear();
-        for n in names() {
-            sums.push_str(&format!("{}  {n}\n", digest().trim_start_matches("0x")));
-            assets.push((n.clone(), PACKAGE.to_vec()));
-        }
+    fn put(&self, v: u::Version, package: &[u8], kit: Option<&[u8]>) -> String {
+        let shown = u::shown(v);
+        let names = names_at(v);
+        let sums: String = names.iter().map(|n| format!("{}  {n}\n", digest_of(package).trim_start_matches("0x"))).collect();
+        let mut assets: Vec<(String, Vec<u8>)> = names.into_iter().map(|n| (n, package.to_vec())).collect();
         assets.push((u::SUMS.to_string(), sums.into_bytes()));
-        assets.push((KIT.to_string(), kit.to_vec()));
+        assets.extend(kit.map(|k| (KIT.to_string(), k.to_vec())));
+        let mut f = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let rows: Vec<String> = assets
-            .iter()
-            .map(|(n, b)| format!("{{\"name\":\"{n}\",\"browser_download_url\":\"{}/dl/{n}\",\"size\":{}}}", self.base, b.len()))
+            .into_iter()
+            .map(|(n, b)| {
+                let row = format!("{{\"name\":\"{n}\",\"browser_download_url\":\"{}/dl/{shown}/{n}\",\"size\":{}}}", self.base, b.len());
+                f.insert(format!("/dl/{shown}/{n}"), b);
+                row
+            })
             .collect();
-        let listing = format!(
-            "[{{\"tag_name\":\"v{v}\",\"html_url\":\"{}/releases/v{v}\",\"draft\":false,\"prerelease\":false,\"published_at\":\"2026-12-11T00:00:00Z\",\"assets\":[{}]}}]",
+        format!(
+            "{{\"tag_name\":\"v{shown}\",\"html_url\":\"{}/releases/v{shown}\",\"draft\":false,\"prerelease\":{},\"published_at\":\"2026-12-11T00:00:00Z\",\"assets\":[{}]}}",
             self.base,
+            kit.is_none(),
             rows.join(",")
-        );
-        for (n, b) in assets {
-            f.insert(format!("/dl/{n}"), b);
-        }
-        f.insert(format!("/repos/{REPO}/releases"), listing.into_bytes());
+        )
+    }
+
+    fn list(&self, rows: &[String]) {
+        self.files.lock().unwrap_or_else(|e| e.into_inner()).insert(format!("/repos/{REPO}/releases"), format!("[{}]", rows.join(",")).into_bytes());
+    }
+
+    fn lay(&self, kit: &[u8]) {
+        self.files.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let row = self.put(VERSION, PACKAGE, Some(kit));
+        self.list(&[row]);
     }
 }
 
@@ -322,6 +339,8 @@ fn boot() -> app::shell::Shell {
     app::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() })
 }
 
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 static PRESSED: Mutex<Vec<(PathBuf, Option<u::Form>)>> = Mutex::new(Vec::new());
 
 fn stand_in(path: &Path, form: Option<u::Form>) -> bool {
@@ -331,6 +350,7 @@ fn stand_in(path: &Path, form: Option<u::Form>) -> bool {
 
 #[test]
 fn a_release_is_found_downloaded_checked_on_its_anchor_and_opened_and_an_unanchored_one_is_never_opened() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let rec = fixture();
     let (chain, block, registry) = (int(&rec, "chainId"), int(&rec, "block"), text(&rec, "registry"));
     let mut answers = BTreeMap::new();
@@ -356,7 +376,7 @@ fn a_release_is_found_downloaded_checked_on_its_anchor_and_opened_and_an_unancho
     assert_eq!(app::action::apply(&mut sh, app::action::Action::CheckUpdate), app::action::Applied::Started(app::task::Kind::UpdateCheck));
     settle(&mut sh, app::task::Kind::UpdateCheck);
     let Phase::Found(rel) = sh.update.phase.clone() else { panic!("victim: a desktop user never told of the newer release: {:?}", sh.update.phase) };
-    assert_eq!((rel.version, rel.package.name.as_str(), rel.kit.name.as_str()), (VERSION, name.as_str(), KIT));
+    assert_eq!((rel.version, rel.package.name.as_str(), rel.kit.as_ref().map(|k| k.name.as_str())), (VERSION, name.as_str(), Some(KIT)));
 
     assert_eq!(app::action::apply(&mut sh, app::action::Action::FetchUpdate), app::action::Applied::Started(app::task::Kind::UpdateFetch));
     settle(&mut sh, app::task::Kind::UpdateFetch);
@@ -394,6 +414,76 @@ fn a_release_is_found_downloaded_checked_on_its_anchor_and_opened_and_an_unancho
     u::set_opener(None);
     assert_ne!(did, app::action::Applied::Update(u::Did::Opened));
     assert!(PRESSED.lock().unwrap_or_else(|e| e.into_inner()).is_empty(), "nothing unanchored is handed to the installer");
+    u::set_source(None);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_small_version_is_taken_only_with_the_switch_on_held_to_its_checksum_alone_and_never_by_itself() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    use app::action::{apply, Action, Applied};
+    use app::task::Kind;
+    let st = stand(Arc::default(), None);
+    let home = tmp("small-home");
+    unsafe { std::env::set_var(eravon_os::HOME_VAR, &home) };
+    app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(home.join("machine")), user_home: None });
+    app::keybox::set_pin("27618394").expect("a vault of this test");
+    u::set_source(Some(st.source(1, "0x00000000000000000000000000000000000000a1")));
+    let asked = || st.missed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let check = |sh: &mut app::shell::Shell| {
+        assert_eq!(apply(sh, Action::CheckUpdate), Applied::Started(Kind::UpdateCheck));
+        settle(sh, Kind::UpdateCheck);
+        sh.update.phase.clone()
+    };
+    let release = st.put(VERSION, PACKAGE, Some(b"a record package"));
+    let small = st.put(SMALL, SMALL_PACKAGE, None);
+
+    let mut sh = boot();
+    assert_eq!(apply(&mut sh, Action::SetUpdateSmall { on: false }), Applied::Update(u::Did::SmallSet(false)));
+    st.list(std::slice::from_ref(&release));
+    let without = check(&mut sh);
+    st.list(&[small.clone(), release.clone()]);
+    assert_eq!(check(&mut sh), without, "victim: one who takes releases only and is answered otherwise once a small version is on the page");
+    st.list(std::slice::from_ref(&small));
+    assert_eq!(check(&mut boot()), Phase::Current, "off: a page with a small version alone says nothing new");
+
+    let Some(name) = u::name_here(SMALL) else {
+        u::set_source(None);
+        return;
+    };
+    st.list(&[small, release]);
+    assert_eq!(apply(&mut sh, Action::SetUpdateFetch { on: true }), Applied::Update(u::Did::FetchSet(true)));
+    assert_eq!(apply(&mut sh, Action::SetUpdateSmall { on: true }), Applied::Update(u::Did::SmallSet(true)));
+    let Phase::Found(rel) = check(&mut sh) else { panic!("victim: one who asked for small versions and is not told of one: {:?}", sh.update.phase) };
+    assert_eq!((rel.version, rel.package.name.as_str(), rel.kit.is_none()), (SMALL, name.as_str(), true), "the higher of the two lines");
+    assert!(!sh.tasks.in_flight(Kind::UpdateFetch), "downloading by itself is on, and a small version still waits for the press");
+
+    assert_eq!(apply(&mut sh, Action::FetchUpdate), Applied::Started(Kind::UpdateFetch));
+    settle(&mut sh, Kind::UpdateFetch);
+    let Phase::Summed(got) = sh.update.phase.clone() else { panic!("a small version held to its checksum: {:?}", sh.update.phase) };
+    assert_eq!(std::fs::read(&got.path).expect("the package is on disk"), SMALL_PACKAGE);
+    assert!(got.version == SMALL && got.digest.eq_ignore_ascii_case(&digest_of(SMALL_PACKAGE)));
+    let dir = got.path.parent().expect("dir").to_path_buf();
+    let kept = u::read_kept(&dir);
+    assert!(kept.summed && !kept.verified && kept.block.is_none(), "victim: one told a package was checked on chain when no record on chain names it: {kept:?}");
+    assert_eq!(asked(), Vec::<String>::new(), "no question goes to the chain for a small version");
+    assert!(PRESSED.lock().unwrap_or_else(|e| e.into_inner()).is_empty(), "nothing is opened before the press");
+
+    u::set_opener(Some(stand_in));
+    let did = apply(&mut sh, Action::OpenUpdate);
+    u::set_opener(None);
+    assert_eq!(did, Applied::Update(u::Did::Opened));
+    assert_eq!(PRESSED.lock().unwrap_or_else(|e| e.into_inner()).drain(..).map(|(p, _)| p).collect::<Vec<_>>(), vec![got.path.clone()]);
+
+    st.put(SMALL, b"another package", None);
+    st.files.lock().unwrap_or_else(|e| e.into_inner()).insert(format!("/dl/{}/{name}", u::shown(SMALL)), b"bent bytes".to_vec());
+    u::clear(&dir);
+    let mut sh = boot();
+    assert!(matches!(check(&mut sh), Phase::Found(r) if r.version == SMALL), "the switch is kept over a restart");
+    let _ = apply(&mut sh, Action::FetchUpdate);
+    settle(&mut sh, Kind::UpdateFetch);
+    assert!(matches!(sh.update.phase, Phase::Failed { sums: true, .. }), "victim: one handed bytes the checksum list does not name: {:?}", sh.update.phase);
+    assert!(!dir.join(&name).exists(), "a package that failed its check is not kept");
     u::set_source(None);
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -6,11 +6,15 @@ use crate::fault::{Fault, R};
 use crate::home::Ctx;
 use crate::shared::Flags;
 
-pub const LOCAL: [&str; 55] = ["settings-endpoints", "chain-list", "chain-check", "chain-add", "chain-remove", "chain-home", "settings-rest-add", "settings-rest-remove", "settings-log-index-add", "settings-log-index-remove", "settings-rest-mode", "settings-log-asks", "face-consent", "home-measure", "home-change", "home-move", "self-check", "note-list", "book-list", "book-add", "book-rename", "book-readdress", "book-remove", "wallet-flows", "wallet-bridge", "wallet-bridge-next", "wallet-quote", "wallet-swap", "wallet-wrap", "wallet-unwrap", "wallet-allowance-revoke", "wallet-swap-cancel", "update-check", "update-fetch", "update-cancel", "update-install", "settings-update-check", "settings-update-fetch", "message-lines", "message-list", "message-inbox", "message-status", "message-read", "message-send", "message-send-file", "message-resend", "message-fetch", "message-mute", "message-receiving", "message-evidence", "settings-messages", "settings-inbox-add", "settings-inbox-remove", "settings-files-add", "settings-files-remove"];
+pub const LOCAL: [&str; 56] = ["settings-endpoints", "chain-list", "chain-check", "chain-add", "chain-remove", "chain-home", "settings-rest-add", "settings-rest-remove", "settings-log-index-add", "settings-log-index-remove", "settings-rest-mode", "settings-log-asks", "face-consent", "home-measure", "home-change", "home-move", "self-check", "note-list", "book-list", "book-add", "book-rename", "book-readdress", "book-remove", "wallet-flows", "wallet-bridge", "wallet-bridge-next", "wallet-quote", "wallet-swap", "wallet-wrap", "wallet-unwrap", "wallet-allowance-revoke", "wallet-swap-cancel", "update-check", "update-fetch", "update-cancel", "update-install", "settings-update-check", "settings-update-fetch", "settings-update-small", "message-lines", "message-list", "message-inbox", "message-status", "message-read", "message-send", "message-send-file", "message-resend", "message-fetch", "message-mute", "message-receiving", "message-evidence", "settings-messages", "settings-inbox-add", "settings-inbox-remove", "settings-files-add", "settings-files-remove"];
 
 pub const SELLER_LOCAL: [&str; 5] = ["wallet-balance", "wallet-tx", "order-label", "wallet-send", "receipt-paste"];
 
-pub const BUYER_LOCAL: [&str; 5] = ["wallet-balance", "wallet-tx", "wallet-send", "withdraw-to", "order-label"];
+pub const BUYER_LOCAL: [&str; 6] = ["wallet-balance", "wallet-tx", "wallet-send", "withdraw-to", "order-label", "link-pay"];
+
+pub const E_PAY_COUNT_STAGED: &str = "E_PAY_COUNT_STAGED";
+pub const E_PAY_COUNT_SHORT: &str = "E_PAY_COUNT_SHORT";
+pub const E_PAY_COUNT_WAIT: &str = "E_PAY_COUNT_WAIT";
 
 pub const E_NO_DESK: &str = "E_NO_DESK";
 
@@ -29,12 +33,30 @@ pub struct Asked {
 
 pub trait Port: Send + Sync {
     fn act(&self, a: &Asked) -> R<Out>;
+    fn place(&self, data: &str);
 }
 
 static PORT: OnceLock<&'static dyn Port> = OnceLock::new();
 
 pub fn install(p: &'static dyn Port) {
     let _ = PORT.set(p);
+}
+
+pub fn routed(seat: eravon_store::vault::Seat, verb: &str) -> bool {
+    local(verb)
+        || match seat {
+            eravon_store::vault::Seat::Seller => SELLER_LOCAL.contains(&verb),
+            eravon_store::vault::Seat::Buyer => BUYER_LOCAL.contains(&verb),
+        }
+}
+
+pub fn place(seat: eravon_store::vault::Seat, verb: &str, f: &Flags) {
+    if !routed(seat, verb) {
+        return;
+    }
+    if let (Some(p), Some(data)) = (PORT.get(), f.one("--data")) {
+        p.place(data);
+    }
 }
 
 pub fn local(verb: &str) -> bool {
@@ -45,7 +67,7 @@ pub fn local_seated(verb: &str) -> bool {
     crate::verbwire::split(verb).is_some_and(|(seat, v)| local(v) || (seat == crate::seam::SEAT_SELLER && SELLER_LOCAL.contains(&v)) || (seat == crate::seam::SEAT_BUYER && BUYER_LOCAL.contains(&v)))
 }
 
-pub const FLAGS: [&str; 62] = ["--address", "--after", "--amount", "--amount-text", "--asks", "--base", "--chain", "--chain-kind", "--check", "--coins", "--count", "--deadline-mins", "--endpoint", "--file", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--gasless", "--id", "--identity", "--instance", "--label", "--line", "--listing", "--log-index", "--max-fee", "--message", "--messages", "--new-home", "--nodes", "--on", "--out", "--preset", "--priority-fee", "--proxy", "--q", "--receipt", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--text", "--through", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--unread", "--url", "--via", "--wait", "--was"];
+pub const FLAGS: [&str; 65] = ["--address", "--after", "--amount", "--amount-text", "--asks", "--base", "--candidate", "--chain", "--chain-kind", "--check", "--coins", "--count", "--deadline-mins", "--endpoint", "--file", "--flow", "--from-block", "--from-chain", "--from-token", "--gas-limit", "--gasless", "--id", "--identity", "--instance", "--label", "--line", "--link", "--listing", "--max-fee", "--message", "--messages", "--new-home", "--nodes", "--on", "--out", "--payout", "--preset", "--priority-fee", "--proxy", "--q", "--queue", "--receipt", "--registry", "--rest-key-file", "--role", "--roots", "--scan", "--send", "--slippage-bps", "--table", "--terms", "--text", "--through", "--to", "--to-again", "--to-chain", "--to-token", "--token", "--tx", "--units-text", "--unread", "--url", "--via", "--wait", "--was"];
 
 pub fn args_of(f: &Flags) -> Vec<(String, String)> {
     FLAGS.iter().flat_map(|k| f.many(k).into_iter().map(move |v| (k.trim_start_matches("--").to_string(), v))).collect()
@@ -73,6 +95,17 @@ mod tests {
         assert!(super::PORT.get().is_none(), "this crate's own tests install none");
         for v in super::LOCAL {
             assert!(super::local(v) && !super::local("settings-network"), "{v}");
+        }
+    }
+
+    #[test]
+    fn a_seat_verb_takes_a_log_index_exactly_when_it_does_not_run_on_the_desktop() {
+        for verb in crate::verbs::VERBS.iter().filter(|v| crate::verbwire::split(v).is_some()) {
+            let takes = crate::verbs::accepts(verb, false).unwrap_or_default().contains(&"log-index");
+            assert_eq!(takes, !super::local_seated(verb), "{verb}: victim, a script that gives --log-index and is refused past the usage layer or has it dropped");
+            if let Some(home) = crate::verbs::accepts(verb, true) {
+                assert_eq!(home.contains(&"log-index"), takes, "{verb}: the desktop row takes what the verb takes");
+            }
         }
     }
 

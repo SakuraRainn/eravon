@@ -27,7 +27,7 @@ impl Bench {
         if unlocked {
             args.extend(["--passcode".to_string(), PIN.to_string()]);
         }
-        let out = Command::new(env!("CARGO_BIN_EXE_eravon-app")).args(&args).env("HOME", &self.home).output().expect("the binary runs");
+        let out = Command::new(env!("CARGO_BIN_EXE_eravon-app")).args(&args).env(eravon_os::HOME_VAR, &self.home).output().expect("the binary runs");
         (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
@@ -212,4 +212,45 @@ fn asking_for_the_identity_in_use_moves_nothing() {
     assert!(out.contains("IdentityKept"), "answered as kept: {out}");
     assert_eq!(seat(&out), "seller", "the same seat: {out}");
     assert_eq!(current(&b.identities()), before, "the same identity is current");
+}
+
+#[test]
+fn a_buyer_home_the_command_line_wrote_on_another_machine_opens_read_only_on_its_seat_and_not_in_the_first_run() {
+    let b = Bench::new("other-machine");
+    let made = b.root.join("made");
+    let other = b.root.join("other-home");
+    std::fs::create_dir_all(&other).expect("the other machine's user folder");
+    let cli = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_eravon")).args(args).args(["--data", &made.display().to_string(), "--passcode", PIN, "--now", NOW]).env(eravon_os::HOME_VAR, &other).output().expect("the command line runs");
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stdout));
+    };
+    cli(&["buyer-vault-init", "--phrase", "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about", "--test-mode", "on"]);
+    cli(&["buyer-seat-set", "--writer", "j"]);
+    let _ = std::fs::remove_dir_all(&b.data);
+    copy_all(&made, &b.data);
+    let (code, out) = b.drive("opened", r#"{"do":"win"},{"do":"win-settle"}"#, true);
+    assert_eq!(code, Some(0), "the window opens: {out}");
+    let v = eravon::json::parse_tests_1_3(out.as_bytes()).expect("the answer is JSON");
+    let text = |k: &str| match v.member(k) {
+        Some(eravon::json::Value::Str(s)) => s.clone(),
+        _ => String::new(),
+    };
+    let writer = match v.member("write").and_then(|w| w.member("writer")) {
+        Some(eravon::json::Value::Str(s)) => s.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(writer, "other-machine", "the home another machine wrote opens read-only here: {out}");
+    assert_eq!((text("seat").as_str(), text("wizard").as_str()), ("buyer", ""), "victim: one who copies a buyer home to another machine and is dropped into the first run, told another window is writing: {out}");
+}
+
+fn copy_all(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("a folder");
+    for e in std::fs::read_dir(from).expect("a folder to copy").flatten() {
+        let at = to.join(e.file_name());
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            copy_all(&e.path(), &at);
+        } else {
+            std::fs::copy(e.path(), &at).expect("a file copied");
+        }
+    }
 }

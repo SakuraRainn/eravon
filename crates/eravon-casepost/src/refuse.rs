@@ -19,6 +19,7 @@ pub type R<T> = Result<T, Refusal>;
 pub const KEY: &str = "E_MSG_KEY";
 pub const TOO_LONG: &str = "E_MSG_TOO_LONG";
 pub const TOO_LARGE: &str = "E_MSG_TOO_LARGE";
+pub const FILES_TOO_LARGE: &str = "E_MSG_FILES_TOO_LARGE";
 pub const FILES_MEDIA: &str = "E_MSG_FILES_MEDIA";
 pub const FILES_REFUSED: &str = "E_MSG_FILES_REFUSED";
 pub const FILES_DOWN: &str = "E_MSG_FILES_DOWN";
@@ -40,10 +41,11 @@ pub const TRANSCRIPT_CHANGED: &str = "E_MSG_TRANSCRIPT_CHANGED";
 pub const TRANSCRIPT_MEMBER: &str = "E_MSG_TRANSCRIPT_MEMBER";
 pub const ENTROPY: &str = "E_MSG_ENTROPY";
 
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 24] = [
     KEY,
     TOO_LONG,
     TOO_LARGE,
+    FILES_TOO_LARGE,
     FILES_MEDIA,
     FILES_REFUSED,
     FILES_DOWN,

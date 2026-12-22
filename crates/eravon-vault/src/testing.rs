@@ -2,8 +2,59 @@ use std::path::PathBuf;
 
 static RUN: std::sync::OnceLock<crate::places::Places> = std::sync::OnceLock::new();
 
+#[track_caller]
 pub(crate) fn hold_for_run(p: crate::places::Places) {
-    RUN.get_or_init(|| p);
+    let held = RUN.get_or_init(|| p.clone());
+    taken(true, Some(held), &p);
+}
+
+#[track_caller]
+pub(crate) fn taken(took: bool, now: Option<&crate::places::Places>, asked: &crate::places::Places) {
+    if let Some(why) = not_taken(took, now, asked) {
+        panic!("{}: {why}", std::panic::Location::caller());
+    }
+}
+
+pub fn not_taken(took: bool, now: Option<&crate::places::Places>, asked: &crate::places::Places) -> Option<String> {
+    match now {
+        _ if took => None,
+        Some(n) if same(n, asked) => None,
+        n => Some(format!("the data place {asked:?} was not taken: it is already {n:?} (read before it was set, or set by another test in this process)")),
+    }
+}
+
+pub fn same(a: &crate::places::Places, b: &crate::places::Places) -> bool {
+    a.key_account == b.key_account && a.machine_dir == b.machine_dir && a.user_home == b.user_home
+}
+
+#[track_caller]
+pub(crate) fn not_the_product_place() {
+    if let Some(why) = product_place_outside(eravon_os::data_dir().ok().as_deref(), &std::env::temp_dir()) {
+        panic!("{}: {why}", std::panic::Location::caller());
+    }
+}
+
+pub fn product_place_outside(place: Option<&std::path::Path>, temp: &std::path::Path) -> Option<String> {
+    let place = place?;
+    let under = |root: &std::path::Path| place.starts_with(root) || nearest(place).starts_with(nearest(root));
+    (!under(temp)).then(|| format!("the data place was read before any was set, and the product's own place {} is outside the temporary directory {}; set eravon_vault::places first, or run with HOME under the temporary directory", place.display(), temp.display()))
+}
+
+fn nearest(p: &std::path::Path) -> PathBuf {
+    let mut at = p.to_path_buf();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&at) {
+            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+        }
+        match (at.file_name().map(|f| f.to_os_string()), at.parent().map(std::path::Path::to_path_buf)) {
+            (Some(name), Some(up)) => {
+                rest.push(name);
+                at = up;
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
 }
 
 pub(crate) fn held() -> Option<&'static crate::places::Places> {
@@ -27,7 +78,7 @@ pub fn fresh() -> String {
     let d = crate::home::machine_dir().expect("the test machine directory");
     let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
     let under_tmp = d.starts_with(std::env::temp_dir()) || std::fs::canonicalize(d.parent().unwrap_or(&d)).is_ok_and(|p| p.starts_with(&tmp));
-    let home_tmp = std::env::var_os("HOME").map(PathBuf::from).is_some_and(|h| d.starts_with(&h) && (h.starts_with(std::env::temp_dir()) || h.starts_with(&tmp)));
+    let home_tmp = std::env::var_os(eravon_os::HOME_VAR).map(PathBuf::from).is_some_and(|h| d.starts_with(&h) && (h.starts_with(std::env::temp_dir()) || h.starts_with(&tmp)));
     assert!(d == ours || under_tmp || home_tmp, "the test machine directory {} is not under the temporary directory", d.display());
     let data = d.display().to_string();
     crate::keybox::lock();
@@ -38,4 +89,26 @@ pub fn fresh() -> String {
     std::fs::create_dir_all(&d).expect("the test machine directory");
     crate::records::bind(&data).expect("the run binds the test machine directory");
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::places::{Places, ACCOUNT};
+    use std::path::PathBuf;
+
+    fn at(dir: &str) -> Places {
+        Places { key_account: ACCOUNT.to_string(), machine_dir: Some(PathBuf::from(dir)), user_home: None }
+    }
+
+    #[test]
+    fn a_place_set_again_to_another_and_a_read_of_the_products_own_place_are_not_silent() {
+        assert_eq!(super::not_taken(true, Some(&at("/t/a")), &at("/t/a")), None);
+        assert_eq!(super::not_taken(false, Some(&at("/t/a")), &at("/t/a")), None, "the same place again is no change");
+        assert!(super::not_taken(false, Some(&at("/t/a")), &at("/t/b")).is_some(), "victim: a test that set its own place and silently used another test's");
+        let temp = std::env::temp_dir();
+        assert_eq!(super::product_place_outside(Some(&temp.join("home/Library/Application Support/ERAVON")), &temp), None);
+        assert_eq!(super::product_place_outside(None, &temp), None, "no home: no place to land on");
+        let real = PathBuf::from("/eravon-no-such-home/Library/Application Support/ERAVON");
+        assert!(super::product_place_outside(Some(&real), &temp).is_some(), "victim: one whose real key box a test opens with a test passcode");
+    }
 }

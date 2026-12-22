@@ -26,8 +26,123 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         | Step::PdCompanyCheck => shown(sh, a),
         Step::PdPost | Step::PdRevoke => chain(sh, a),
         Step::PdFeesConfirm => fees_confirm(sh),
+        Step::PeBundleImport | Step::PeBundleOpen | Step::PeBundlePublish | Step::PeBundleLeave => bundle(sh, a),
+        Step::RelistOpen | Step::RelistAsk | Step::RelistSend | Step::RelistClose => relist(sh, a),
         _ => return None,
     })
+}
+
+fn bundle(sh: &mut Shell, a: &Act) -> Said {
+    let now = sh.desk.now();
+    goods(sh)?;
+    if sh.desk.sh.seller.goods.as_ref().is_some_and(|g| g.edit.is_some()) {
+        return Err(word(crate::house::i18n::Key::ErrBusy));
+    }
+    let said = match a.step {
+        Step::PeBundleLeave => {
+            goods(sh)?.bundle_leave();
+            return Ok("bundle-leave".into());
+        }
+        Step::PeBundleImport => {
+            let path = a.arg("file")?;
+            let again = a.opt("again") == Some("true");
+            if !sh.spawn_goods_at(Site::Sheet("goods-bundle"), move |gd, data, addr, field, signer| gd.bundle_import(data, addr, field, now, signer, &path, again)) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+            "bundle-import"
+        }
+        Step::PeBundleOpen => {
+            let fp = a.arg("fingerprint")?;
+            if !sh.spawn_goods_at(Site::Sheet("goods-bundle"), move |gd, data, addr, field, signer| gd.bundle_open(data, addr, field, now, signer, &fp)) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+            "bundle-open"
+        }
+        _ => {
+            if sh.desk.sh.seller.goods.as_ref().and_then(|g| g.bundle.as_ref()).is_none() {
+                return Err("先打开商品包预览".into());
+            }
+            if let Some(v) = sh.desk.sh.seller.goods.as_mut().and_then(|g| g.bundle.as_mut()) {
+                v.publishing = true;
+            }
+            if !sh.spawn_goods_at(Site::Sheet("goods-bundle"), move |gd, data, addr, field, signer| {
+                gd.bundle_publish(data, addr, field, now, signer);
+                if let Some(v) = gd.bundle.as_mut() {
+                    v.publishing = false;
+                }
+            }) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+            "bundle-publish"
+        }
+    };
+    sh.desk.tr.push(a.step, eravon_goods::mark::FEATURE, said.to_string());
+    Ok(said.into())
+}
+
+fn relist(sh: &mut Shell, a: &Act) -> Said {
+    need_seller(sh)?;
+    let now = sh.desk.now();
+    let (data, addr) = (sh.desk.data.clone(), sh.goods_key());
+    let said = match a.step {
+        Step::RelistOpen => {
+            if let Some(p) = sh.desk.sh.seller.pay.as_mut() {
+                p.relist_moved = None;
+            }
+            if sh.desk.sh.seller.goods.is_none() {
+                sh.desk.sh.seller.goods = Some(Goods::local(&data, &addr));
+            }
+            let filter = crate::house::seller::relist::filter_of(a.opt("reason"), a.opt("cand"));
+            let ask = a.opt("ask") == Some("true");
+            goods(sh)?.updates_open(&data, &addr, filter);
+            if ask {
+                if let Some(u) = goods(sh)?.updates.as_mut() {
+                    u.waiting = true;
+                }
+                sh.desk.relist_owed = true;
+            }
+            if sh.desk.sh.seller.page() != Some(crate::house::seller::Page::Goods) {
+                if !sh.go_page_now(Some(crate::house::seller::Page::Goods)) {
+                    sh.desk.relist_owed = false;
+                    return Err(word(crate::house::i18n::Key::ErrBusy));
+                }
+            } else if !ask {
+                let views = sh.chain_views().into_iter().filter_map(|(c, _, v)| v.map(|v| (c, v))).collect::<Vec<_>>();
+                sh.spawn_goods_at(Site::Page, move |gd, data, addr, field, signer| {
+                    gd.sweep(data, addr, field, now, signer, &views);
+                    gd.updates_reread(data, addr);
+                });
+            }
+            "relist-open"
+        }
+        Step::RelistClose => {
+            sh.desk.relist_owed = false;
+            goods(sh)?.updates_close();
+            "relist-close"
+        }
+        Step::RelistAsk => {
+            if goods(sh)?.updates.is_none() {
+                return Err(word(crate::house::i18n::Key::RelistNothing));
+            }
+            let key = crate::house::orders::Key::of(&sh.desk.session, &addr);
+            if !sh.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, _field, _signer| gd.updates_ask(data, addr, &key)) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+            "relist-ask"
+        }
+        _ => {
+            if goods(sh)?.updates.as_ref().is_none_or(|u| u.sendable().is_empty()) {
+                return Err(word(crate::house::i18n::Key::RelistNothing));
+            }
+            let key = crate::house::orders::Key::of(&sh.desk.session, &addr);
+            if !sh.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, field, signer| gd.updates_send(data, addr, field, now, signer, &key)) {
+                return Err(word(crate::house::i18n::Key::ErrBusy));
+            }
+            "relist-send"
+        }
+    };
+    sh.desk.tr.push(a.step, eravon_goods::mark::FEATURE, said.to_string());
+    Ok(said.into())
 }
 
 fn word(k: crate::house::i18n::Key) -> String {
@@ -101,18 +216,29 @@ fn pass(sh: &mut Shell, step: Step) -> Said {
     Ok(said)
 }
 
+pub(crate) fn screen_of(sh: &Shell) -> Option<Vec<(u64, Vec<crate::house::seller::fees::Shown>)>> {
+    let briefs = sh.desk.sh.seller.cands.as_ref().filter(|c| !c.unread).and_then(|c| c.rows.as_ref().ok()).cloned()?;
+    Some(sh.desk.sh.seller.goods.as_ref().and_then(|g| g.edit.as_ref()).map(|e| crate::house::seller::fees::screen(e, &sh.desk.data, &briefs, crate::lang::lang())).unwrap_or_default())
+}
+
 fn publish(sh: &mut Shell, step: Step, board: bool) -> Said {
     let ok = word(if board { crate::house::i18n::Key::GoodsPublished } else { crate::house::i18n::Key::GoodsPublishedBare });
     let draft = word(crate::house::i18n::Key::GoodsSavedDraft);
     let now = sh.desk.now();
     let key = crate::house::orders::Key::of(&sh.desk.session, &sh.goods_key());
     let sheets = step == Step::PePublish;
+    let screen = screen_of(sh);
+    if screen.is_none() && !sh.house_in_flight(crate::task::Kind::Cands) {
+        let tab = sh.desk.sh.seller.cands.as_ref().map_or(eravon_cands::table::Side::Judge, |c| c.tab);
+        sh.load_cands(tab);
+    }
+    let screen = Some(screen.unwrap_or_default());
     start_saving(sh)?;
     if !sh.spawn_goods_at(Site::Sheet("goods-save"), move |gd, data, addr, field, signer| {
         if sheets {
-            gd.publish(data, addr, field, now, signer, &key, board, &ok, &draft)
+            gd.publish(data, addr, field, now, signer, &key, board, &ok, &draft, &screen)
         } else {
-            gd.publish_now(data, addr, field, now, signer, &key, board, &ok, &draft)
+            gd.publish_now(data, addr, field, now, signer, &key, board, &ok, &draft, &screen)
         }
     }) {
         saving_not_started(sh);
@@ -285,11 +411,18 @@ fn edit(sh: &mut Shell, a: &Act) -> Said {
                 e.orders_left = eravon_watch::limit::editing(&data, &addr, e.id.as_deref(), &e.draft);
                 e.left_cell = None;
             }
-            if let (eravon_goods::draft::AUTO_OPEN, Some(id)) = (k.as_str(), e.id.clone()) {
+            if let (eravon_goods::draft::AUTO_OPEN, Some(id)) = (k.as_str(), e.id.clone().filter(|i| eravon_goods::goods::on_disk(&data, &addr, i))) {
                 let on = e.draft.auto_open;
                 eravon_goods::opening::set_auto_open(&data, crate::house::seam::WRITER, &addr, now, &id, on).map_err(|x| format!("{}:{}", x.name(), x.detail()))?;
                 if let Some(st) = e.stored.as_mut() {
                     st.auto_open = on;
+                }
+            }
+            if let (eravon_goods::draft::AUTO_RELIST, Some(id)) = (k.as_str(), e.id.clone().filter(|i| eravon_goods::goods::on_disk(&data, &addr, i))) {
+                let on = e.draft.auto_relist;
+                eravon_goods::opening::set_auto_relist(&data, crate::house::seam::WRITER, &addr, now, &id, on).map_err(|x| format!("{}:{}", x.name(), x.detail()))?;
+                if let Some(st) = e.stored.as_mut() {
+                    st.auto_relist = on;
                 }
             }
             format!("{k} 改成 {} 字", v.chars().count())

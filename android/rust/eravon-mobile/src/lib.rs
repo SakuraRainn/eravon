@@ -354,7 +354,7 @@ pub fn watch_posted(path: String, key: Vec<u8>, ids: Vec<String>) -> Result<(), 
 
 #[uniffi::export]
 pub fn version() -> String {
-    app::about::VERSION.to_string()
+    app::about::version().to_string()
 }
 
 #[uniffi::export]
@@ -363,6 +363,11 @@ pub fn third_party() -> String {
 }
 
 const NOTICES: &str = include_str!(concat!(env!("OUT_DIR"), "/third-party-notices.txt"));
+
+#[uniffi::export]
+pub fn order_link_tab(text: String) -> Option<String> {
+    app::house::link::order_tab(text.trim())
+}
 
 #[uniffi::export]
 pub fn is_pay_link(text: String) -> bool {
@@ -411,13 +416,19 @@ pub struct ChainCells {
     pub chain: u32,
     pub from: u32,
     pub nodes: u32,
+    pub indexes: u32,
     pub token: u32,
 }
 
 #[uniffi::export]
 pub fn chain_cells() -> ChainCells {
     use app::house::handset::cells;
-    ChainCells { blank: cells::blank(), name: cells::NAME as u32, chain: cells::CHAIN as u32, from: cells::FROM as u32, nodes: cells::NODES as u32, token: cells::TOKEN as u32 }
+    ChainCells { blank: cells::blank(), name: cells::NAME as u32, chain: cells::CHAIN as u32, from: cells::FROM as u32, nodes: cells::NODES as u32, indexes: cells::INDEXES as u32, token: cells::TOKEN as u32 }
+}
+
+#[uniffi::export]
+pub fn chain_typed(cells: Vec<String>, at: u32, value: String) -> Vec<String> {
+    handset::chain_typed(cells, at as usize, value)
 }
 
 #[uniffi::export]

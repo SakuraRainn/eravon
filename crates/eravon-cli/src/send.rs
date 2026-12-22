@@ -135,16 +135,28 @@ pub fn deliver_with(c: &Ctx, f: &Flags, w: &Wire, who: &str, call: &a1::call::Ca
 }
 
 pub fn deliver_again(c: &Ctx, f: &Flags, w: &Wire, who: &str, call: &a1::call::Call, at: &Pending, land: Option<Land<'_>>) -> R<Delivered> {
-    let o = replacement(w, at)?;
+    let o = Opts { wait: Opts::of(f)?.wait, ..replacement(w, at)? };
     hand(c, f, w, who, call, "0", &o, land)
+}
+
+pub fn deliver_lost(c: &Ctx, f: &Flags, w: &Wire, who: &str, call: &a1::call::Call, at: &Pending, land: Option<Land<'_>>) -> R<Delivered> {
+    let o = lost_again(w, &Opts::of(f)?, at)?;
+    hand(c, f, w, who, call, "0", &o, land)
+}
+
+pub fn lost_again(w: &Wire, o: &Opts, at: &Pending) -> R<Opts> {
+    let was = eravon_send::sent::Carried { max_fee: at.max_fee.clone(), priority_fee: at.priority_fee.clone(), gas_limit: at.gas_limit, from: String::new(), to: String::new() };
+    let (fees, _) = again_fees(w, o, &was)?;
+    Ok(Opts { nonce: Some(at.nonce), fees: Some(fees), gas_limit: o.gas_limit.or(Some(at.gas_limit)), ..o.clone() })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn hand(c: &Ctx, _f: &Flags, w: &Wire, who: &str, call: &a1::call::Call, value: &str, o: &Opts, land: Option<Land<'_>>) -> R<Delivered> {
     eravon_vault::session::need_open(&*c.session(None)?).map_err(crate::home::down)?;
+    let ours = ours_in_flight(&c.data, who, w.chain_id);
     let send = |key_of: &dyn Fn() -> R<[u8; 32]>, land: Option<Land<'_>>| match land {
-        Some(l) => deliver_key_landed(key_of, o, w, who, call, value, l),
-        None => direct(key_of, o, w, who, call, value),
+        Some(l) => deliver_key_ours(key_of, o, w, who, call, value, l, &ours),
+        None => direct_ours(key_of, o, w, who, call, value, &ours),
     };
     send(&|| c.key(who, None), land)
 }
@@ -178,12 +190,13 @@ pub fn afford(w: &Wire, who: &str, call: &a1::call::Call) -> R<()> {
 pub enum Leg<'a> {
     Call(&'a a1::call::Call),
     Capped(&'a a1::call::Call, u64),
+    Later(&'a a1::call::Call, u64),
 }
 
 impl Leg<'_> {
     fn call(&self) -> &a1::call::Call {
         match self {
-            Leg::Call(c) | Leg::Capped(c, _) => c,
+            Leg::Call(c) | Leg::Capped(c, _) | Leg::Later(c, _) => c,
         }
     }
 }
@@ -207,6 +220,7 @@ impl Plan {
 fn capped_gas(leg: &Leg<'_>) -> Option<u64> {
     match leg {
         Leg::Capped(call, gas) => Some(gas.saturating_add(push_room(call))),
+        Leg::Later(call, work) => Some(margin(*work).saturating_add(push_room(call))),
         Leg::Call(_) => None,
     }
 }
@@ -219,8 +233,11 @@ pub fn plan(w: &Wire, who: &str, legs: &[Leg<'_>], base: &Opts) -> R<Plan> {
     let lead_o = Opts { gas_limit: base.gas_limit.or(capped(lead)), ..base.clone() };
     let c = cost_at(w, head, who, lead.call(), "0", &lead_o)?;
     let fees = Some((dec(&c.max_fee), dec(&c.priority_fee)));
-    let pin = |gas: u64, l1: &[u8; 32]| Opts { gas_limit: Some(gas), fees: fees.clone(), l1_fee: Some(dec(l1)), ..base.clone() };
-    let mut out = vec![pin(c.gas_limit, &c.l1_fee)];
+    let pin = |leg: &Leg<'_>, gas: u64, l1: &[u8; 32]| match leg {
+        Leg::Later(..) => Opts { fees: fees.clone(), ..base.clone() },
+        _ => Opts { gas_limit: Some(gas), fees: fees.clone(), l1_fee: Some(dec(l1)), ..base.clone() },
+    };
+    let mut out = vec![pin(lead, c.gas_limit, &c.l1_fee)];
     let mut total = c.gas_limit;
     let mut l1_all = c.l1_fee;
     let at = eravon_chain::seam::quantity(head);
@@ -232,7 +249,7 @@ pub fn plan(w: &Wire, who: &str, legs: &[Leg<'_>], base: &Opts) -> R<Plan> {
         let l1 = l1_for(w, &at, leg.call(), &[0u8; 32], gas, &c.max_fee, &c.priority_fee, base)?;
         l1_all = add_words(&l1_all, &l1);
         total = total.saturating_add(gas);
-        out.push(pin(gas, &l1));
+        out.push(pin(leg, gas, &l1));
     }
     let need = most_spent(&c.max_fee, total, &[0u8; 32], &l1_all);
     Ok(Plan { legs: out, cost: Cost { gas_limit: total, need, l1_fee: l1_all, ..c } })
@@ -291,11 +308,20 @@ pub fn direct(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, c
 }
 
 pub fn direct_noted(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>) -> R<Delivered> {
+    direct_in(key_of, o, w, who, call, value, note, &[])
+}
+
+pub fn direct_ours(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, ours: &[(u64, String)]) -> R<Delivered> {
+    direct_in(key_of, o, w, who, call, value, &|_| Ok(()), ours)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn direct_in(key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>, ours: &[(u64, String)]) -> R<Delivered> {
     let machine = eravon_store::writer::machine_dir().map_err(|e| Fault::Io(format!("直发的记录没处放:{}", e.detail())))?;
     let dir = eravon_send::sent::place(&machine, w.chain_id, &account(who)?, &account(&call.to)?, &call.data, &word(value)?);
     crate::deskops::direct::note_chain(&machine, &dir, w.chain_id).map_err(record_fault)?;
     crate::deskops::direct::note_call(&machine, &dir, &crate::deskops::direct::Call { to: call.to.clone(), data: call.data.clone(), value: value.to_string() }).map_err(record_fault)?;
-    direct_at(&dir, key_of, o, w, who, call, value, note)
+    direct_at(&dir, key_of, o, w, who, call, value, note, ours)
 }
 
 fn account(a: &str) -> R<[u8; 20]> {
@@ -311,7 +337,7 @@ pub fn record_fault(said: String) -> Fault {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>) -> R<Delivered> {
+fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, w: &Wire, who: &str, call: &a1::call::Call, value: &str, note: &dyn Fn(&str) -> R<()>, ours: &[(u64, String)]) -> R<Delivered> {
     use eravon_send::sent;
     let dir = dir.to_path_buf();
     let seal = std::rc::Rc::new(sent::Seal::of(&key_of()?, &dir));
@@ -342,7 +368,7 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         Ok(x)
     };
     let Some(last) = open.last().cloned() else {
-        return closed(deliver_key_landed(key_of, o, w, who, call, value, &mut record(&dir)));
+        return closed(deliver_key_ours(key_of, o, w, who, call, value, &mut record(&dir), ours));
     };
     let answered = |r: &sent::Rec, receipt: Result<Option<a2send::Receipt>, Fault>| Delivered {
         tx_hash: r.tx_hex(),
@@ -358,6 +384,7 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
     eravon_chain::read::ahead_receipts(&w.t, &w.table, &open.iter().map(|r| r.tx_hex()).collect::<Vec<_>>());
     for r in &open {
         if let Some(got) = a2send::receipt(&w.t, &w.table, &r.tx_hex()).map_err(|f| unheard(&r.tx_hex(), f))? {
+            landed(w, got.block);
             return closed(Ok(answered(r, Ok(Some(got)))));
         }
     }
@@ -389,10 +416,56 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         }
         eravon_watch::send::Voided::Held(d) => Err(Fault::Down { layer: "S4", token: eravon_watch::send::NOT_VOID.to_string(), why: d }),
         eravon_watch::send::Voided::Unused { .. } => {
-            let again = Opts { nonce: Some(last.nonce), ..o.clone() };
-            closed(deliver_key_landed(key_of, &again, w, who, call, value, &mut record(&dir)))
+            let (fees, no_higher) = again_fees(w, o, &last.carried)?;
+            let gas_limit = o.gas_limit.unwrap_or(last.carried.gas_limit);
+            let replay = no_higher && gas_limit == last.carried.gas_limit;
+            let again = Opts { nonce: Some(last.nonce), fees: Some(fees), gas_limit: Some(gas_limit), ..o.clone() };
+            let got = if replay { deliver_key_landed(key_of, &again, w, who, call, value, &mut |_, _, _| Ok(())) } else { deliver_key_landed(key_of, &again, w, who, call, value, &mut record(&dir)) };
+            match got {
+                Err(Fault::Refused { tx_hash, why }) if still_pooled(&why) => {
+                    if hash_of(&tx_hash)? != last.tx {
+                        sent::void(&dir, &seal, &[(last.nonce, hash_of(&tx_hash)?)]).map_err(record_fault)?;
+                    }
+                    Err(Fault::TxNotYet { tx_hash: last.tx_hex(), waited: 0 })
+                }
+                other => closed(other),
+            }
         }
     }
+}
+
+pub fn ours_in_flight(data: &str, who: &str, chain: u64) -> Vec<(u64, String)> {
+    eravon_watch::order::all(data, who)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| eravon_watch::poll::order_chain(data, who, o) == chain)
+        .filter_map(|o| Some((o.pending_at()?.nonce, o.pending()?.1)))
+        .collect()
+}
+
+pub fn again_fees(w: &Wire, o: &Opts, was: &eravon_send::sent::Carried) -> R<((String, String), bool)> {
+    let now = match &o.fees {
+        Some(given) => given.clone(),
+        None => {
+            let (head, _) = eravon_chain::read::height(&w.t, &w.table).map_err(Fault::from)?;
+            let (m, p, _) = fees(o, w, head)?;
+            (dec(&m), dec(&p))
+        }
+    };
+    again_of((&was.max_fee, &was.priority_fee), (&now.0, &now.1))
+}
+
+pub fn again_of(was: (&str, &str), now: (&str, &str)) -> R<((String, String), bool)> {
+    let n = |x: &str| x.parse::<u128>().map_err(|_| Fault::Arg(format!("费率要是十进制整数:{x}")));
+    if n(now.0)? <= n(was.0)? && n(now.1)? <= n(was.1)? {
+        return Ok(((was.0.to_string(), was.1.to_string()), true));
+    }
+    Ok((replacing(was, now)?, false))
+}
+
+pub fn still_pooled(why: &str) -> bool {
+    let w = why.to_ascii_lowercase();
+    w.contains("replacement") && w.contains("underpriced")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -405,6 +478,20 @@ pub fn deliver_key_landed(
     value: &str,
     land: Land<'_>,
 ) -> R<Delivered> {
+    deliver_key_ours(key_of, o, w, who, call, value, land, &[])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn deliver_key_ours(
+    key_of: &dyn Fn() -> R<[u8; 32]>,
+    o: &Opts,
+    w: &Wire,
+    who: &str,
+    call: &a1::call::Call,
+    value: &str,
+    land: Land<'_>,
+    ours: &[(u64, String)],
+) -> R<Delivered> {
     let value_word = word(value)?;
     a1::gate::sender_current(&w.t, &w.table, who, call)?;
     let Cost { gas_limit, max_fee, priority_fee, fee_source, balance, need, .. } = cost(w, who, call, value, o)?;
@@ -414,9 +501,9 @@ pub fn deliver_key_landed(
 
     let nonce = match (o.nonce, &o.via) {
         (Some(n), _) => n,
-        (None, Via::Table) => a2send::pending_nonce(&w.t, &w.table, who)?.0,
+        (None, Via::Table) => a2send::next_nonce(&w.t, &w.table, who, ours)?.0,
         (None, Via::One(row)) => {
-            let public = a2send::pending_nonce(&w.t, &w.table, who)?.0;
+            let public = a2send::next_nonce(&w.t, &w.table, who, ours)?.0;
             let private = a2send::next_nonce_at(&w.t, &eravon_chain::seam::NodeAt::new(row.clone()), who, "pending").unwrap_or(0);
             public.max(private)
         }
@@ -754,9 +841,16 @@ fn settle(wait: Option<u64>, w: &Wire, sent: &a2send::Sent) -> R<Option<a2send::
     }
 }
 
+pub fn landed(w: &Wire, block: u64) {
+    eravon_scan::floor::landed_here(w.chain_id, block, &w.table);
+}
+
 fn waited(w: &Wire, at: &eravon_chain::seam::NodeAt, tx_hash: &str, secs: u64) -> R<a2send::Receipt> {
     match a2send::await_receipt_within(&w.t, &w.table, at, tx_hash, Duration::from_secs(secs), TICK) {
-        Ok(Some(r)) => Ok(r),
+        Ok(Some(r)) => {
+            landed(w, r.block);
+            Ok(r)
+        }
         Ok(None) => Err(Fault::TxNotYet { tx_hash: tx_hash.to_string(), waited: secs }),
         Err(f) => Err(unheard(tx_hash, f)),
     }
@@ -986,6 +1080,7 @@ mod tests {
                     };
                     let ok = |v: &str| format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",\"result\":{v}}}");
                     let said = match (method.as_str(), over(&method, nth)) {
+                        (_, Some(v)) if v.starts_with('!') => format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",\"error\":{{\"code\":-32000,\"message\":\"{}\"}}}}", &v[1..]),
                         (_, Some(v)) => ok(&v),
                         ("eth_chainId", _) => ok("\"0x7a69\""),
                         ("eth_blockNumber", _) => ok("\"0x20\""),
@@ -1171,59 +1266,42 @@ mod tests {
         assert!(p.legs.iter().all(|o| o.fees == Some(("3".to_string(), "1".to_string()))), "one fee for every leg: {:?}", p.legs);
         assert_eq!((p.cost.gas_limit, p.cost.need.clone()), (31_500 + cancel_gas, ((31_500 + cancel_gas) * 3).to_string()));
         let t = plain("ee");
-        let p = plan(&w, &who, &[Leg::Call(&t), Leg::Call(&deploy), Leg::Capped(&init, eravon_literals::constants::OPEN_GAS)], &Opts::default()).expect("planned");
-        assert_eq!(p.legs.iter().map(|o| o.gas_limit).collect::<Vec<_>>(), vec![Some(31_500), Some(31_500), Some(eravon_literals::constants::OPEN_GAS + push_room(&init))], "pay: transfer, deploy, open");
+        let p = plan(&w, &who, &[Leg::Call(&t), Leg::Call(&deploy), Leg::Later(&init, eravon_literals::constants::OPEN_GAS)], &Opts::default()).expect("planned");
+        assert_eq!(p.legs.iter().map(|o| o.gas_limit).collect::<Vec<_>>(), vec![Some(31_500), Some(31_500), None], "pay: transfer, deploy, and an opening whose limit is read once its contract stands");
+        assert_eq!(p.cost.gas_limit, 63_000 + margin(eravon_literals::constants::OPEN_GAS) + push_room(&init), "the fee said beforehand leaves the opening its room");
+        let p = plan(&w, &who, &[Leg::Call(&deploy), Leg::Later(&init, eravon_literals::constants::OPEN_GAS)], &Opts { gas_limit: Some(77), ..Opts::default() }).expect("planned");
+        assert_eq!(p.legs[1].gas_limit, Some(77), "a limit the person gives is kept");
         let asked = asked.lock().unwrap();
-        assert_eq!(asked.iter().filter(|(m, _)| m == "eth_blockNumber").count(), 2, "one head per plan: {asked:?}");
-        assert_eq!(asked.iter().filter(|(m, _)| m == "eth_feeHistory").count(), 2, "one fee read per plan: {asked:?}");
+        assert_eq!(asked.iter().filter(|(m, _)| m == "eth_blockNumber").count(), 3, "one head per plan: {asked:?}");
+        assert_eq!(asked.iter().filter(|(m, _)| m == "eth_feeHistory").count(), 3, "one fee read per plan: {asked:?}");
         assert!(!asked.iter().any(|(m, _)| m == "eth_sendRawTransaction"), "planning sends nothing");
     }
 
     #[test]
-    fn a_cancel_that_must_deploy_first_sends_both_on_the_plan_or_neither() {
+    fn a_cancel_that_must_deploy_first_is_sent_with_the_gas_read_once_the_contract_stands() {
         let (k, who) = key();
-        let calls = [plain("d2"), plain("d1")];
-        let legs = [Leg::Call(&calls[0]), Leg::Capped(&calls[1], eravon_literals::constants::CANCEL_GAS)];
-        let need = (31_500 + u128::from(eravon_literals::constants::CANCEL_GAS)) * 3;
-        let (at, asked, st) = moving_node(need - 1);
+        let (deploy, cancel) = (plain("d2"), plain("d1"));
+        let c = crate::buyer::Cancel { case_id: String::new(), instance: cancel.to.clone(), deploy: Some(deploy.clone()), cancel: cancel.clone() };
+        let calls = [deploy, cancel];
+        let ask = |w: &Wire| crate::buyer::cancel_plan(w, &who, &c, &Opts::default()).expect("planned").expect("two to send");
+        let (at, asked, _) = moving_node(1);
         let w = wire(&at);
-        let p = plan(&w, &who, &legs, &Opts::default()).expect("planned");
-        assert!(matches!(crate::buyer::cancel_afford(&w, &p), Err(Fault::Precheck { gate, .. }) if gate == "fee"), "victim: a buyer whose deploy lands and whose cancel is then refused");
-        assert!(!asked.lock().unwrap().iter().any(|(m, _)| m == "eth_sendRawTransaction"), "one wei short: nothing sent");
-        let (at, asked, st2) = moving_node(need);
+        let need: u128 = ask(&w).cost.need.parse().expect("a sum");
+        assert!(matches!(crate::buyer::cancel_afford(&w, &ask(&w)), Err(Fault::Precheck { gate, .. }) if gate == "fee"), "victim: a buyer whose deploy lands and whose cancel is then refused");
+        assert!(!asked.lock().unwrap().iter().any(|(m, _)| m == "eth_sendRawTransaction"), "short: nothing sent");
+        let (at, _, st) = moving_node(need * 4);
         let w = wire(&at);
-        let p = plan(&w, &who, &legs, &Opts::default()).expect("planned");
-        assert!(crate::buyer::cancel_afford(&w, &p).is_ok(), "the sum of the plan: enough");
-        let got = send_all(&w, &who, k, &p, &calls, &st2);
-        assert!(got.iter().all(|g| g.is_ok()), "both handed, neither refused by the local gate: {:?}", got.iter().map(|g| g.as_ref().err()).collect::<Vec<_>>());
-        let cancel = got[1].as_ref().unwrap();
-        assert_eq!((cancel.gas_limit, cancel.max_fee.as_str(), cancel.priority_fee.as_str()), (eravon_literals::constants::CANCEL_GAS, "3", "1"), "the node raised its estimate and fee between the sends: the cancel goes on the plan");
-        assert_eq!(st2.lock().unwrap().0, 0, "the plan spent no more than the balance");
-        let asked = asked.lock().unwrap();
-        let after = asked.iter().position(|(m, _)| m == "eth_sendRawTransaction").unwrap();
-        assert!(!asked[after..].iter().any(|(m, _)| ["eth_estimateGas", "eth_feeHistory", "eth_getBlockByNumber"].contains(&m.as_str())), "the second send reads neither gas nor fee: {:?}", &asked[after..]);
-        drop(st);
-    }
-
-    #[test]
-    fn a_pay_with_transfer_deploy_and_open_sends_all_three_on_the_plan_or_none() {
-        let (k, who) = key();
-        let calls = [plain("ee"), plain("d2"), plain("d1")];
-        let legs = [Leg::Call(&calls[0]), Leg::Call(&calls[1]), Leg::Capped(&calls[2], eravon_literals::constants::OPEN_GAS)];
-        let need = (31_500 * 2 + u128::from(eravon_literals::constants::OPEN_GAS)) * 3;
-        let (at, asked, _) = moving_node(need - 1);
-        let w = wire(&at);
-        let p = plan(&w, &who, &legs, &Opts::default()).expect("planned");
-        assert!(matches!(p.afford(w.chain_id), Err(Fault::Precheck { gate, .. }) if gate == "fee"), "victim: a buyer whose transfer lands and whose open is then refused");
-        assert!(!asked.lock().unwrap().iter().any(|(m, _)| m == "eth_sendRawTransaction"));
-        let (at, _, st) = moving_node(need);
-        let w = wire(&at);
-        let p = plan(&w, &who, &legs, &Opts::default()).expect("planned");
-        assert!(p.afford(w.chain_id).is_ok());
+        let p = ask(&w);
+        assert!(crate::buyer::cancel_afford(&w, &p).is_ok());
         let got = send_all(&w, &who, k, &p, &calls, &st);
-        assert!(got.iter().all(|g| g.is_ok()), "{:?}", got.iter().map(|g| g.as_ref().err()).collect::<Vec<_>>());
-        assert_eq!(got.iter().map(|g| g.as_ref().unwrap().gas_limit).collect::<Vec<_>>(), vec![31_500, 31_500, eravon_literals::constants::OPEN_GAS]);
-        assert!(got.iter().all(|g| g.as_ref().unwrap().max_fee == "3"), "the fee read at planning, kept after the node raised it");
+        let cancel = got[1].as_ref().expect("sent");
+        assert_eq!((cancel.gas_limit, cancel.max_fee.as_str()), (margin(0x100000), "3"), "victim: a buyer whose cancel is sent with a limit fixed before the contract stood and rolls back");
+        let (at, asked, st) = moving_node(need + 1);
+        let w = wire(&at);
+        let p = ask(&w);
+        let got = send_all(&w, &who, k, &p, &calls, &st);
+        assert!(matches!(&got[1], Err(Fault::Precheck { gate, .. }) if gate == "fee"), "the chain now asks more than is left: said, not sent: {:?}", got[1].as_ref().err());
+        assert_eq!(asked.lock().unwrap().iter().filter(|(m, _)| m == "eth_sendRawTransaction").count(), 1, "only the deploy left");
     }
 
     #[test]
@@ -1242,33 +1320,105 @@ mod tests {
         let sends = |a: &std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>| a.lock().unwrap().iter().filter(|(m, _)| m == "eth_sendRawTransaction").count();
         let d = fresh("reverted");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", r#"{"blockNumber":"0x5","status":"0x0","gasUsed":"0x5208"}"#)]);
-        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).expect("answered");
+        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).expect("answered");
         assert!(matches!(&got.receipt, Ok(Some(r)) if r.status == 0) && got.tx_hash == tx_hex && sends(&asked) == 0, "said, nothing sent");
         assert!(eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap().is_empty(), "the reverted one done");
         let d = fresh("mined");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", r#"{"blockNumber":"0x5","status":"0x1","gasUsed":"0x5208"}"#)]);
-        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).expect("answered");
+        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).expect("answered");
         assert!(matches!(&got.receipt, Ok(Some(r)) if r.status == 1 && r.block == 5) && got.tx_hash == tx_hex && sends(&asked) == 0);
         assert!(eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap().is_empty(), "answered: marked done, so the same command later is a send of its own");
         let d = fresh("held");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", "null"), ("eth_getTransactionByHash", r#"{"hash":"0xab"}"#)]);
-        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).expect("answered");
+        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).expect("answered");
         assert!(matches!(got.receipt, Ok(None)) && got.tx_hash == tx_hex && sends(&asked) == 0);
         let d = fresh("again");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", "null"), ("eth_getTransactionByHash", "null"), ("eth_getTransactionCount", "\"0x0\"")]);
-        let _ = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()));
-        assert_eq!(sends(&asked), 1, "signed again and handed");
+        let _ = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]);
+        assert_eq!(sends(&asked), 1, "handed again");
         let recs = eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap();
-        assert_eq!((recs.len(), recs[0], recs[1].0, recs[1].1 != tx), (2, (0, tx), 0, true), "both asked after, at the same nonce: {recs:?}");
+        assert_eq!(recs, vec![(0, tx)], "replayed under the record's own fees: no second send is written at the same nonce: {recs:?}");
         let d = fresh("void");
         let (at, asked) = node_with(vec![("eth_getTransactionReceipt", "null"), ("eth_getTransactionByHash", "null"), ("eth_getTransactionCount", "\"0x1\"")]);
-        let e = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(())).err().expect("refused");
+        let e = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).err().expect("refused");
         assert_eq!((e.name(), sends(&asked)), ("E_V_SENT_VOID", 0), "{e:?}");
         assert!(!eravon_literals::schema::UNANSWERED.contains(&e.name()), "a refusal, exit 1");
         assert!(eravon_send::sent::read(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap().is_empty(), "marked void: the next run sends afresh");
         for tag in ["reverted", "mined", "held", "again", "void"] {
             let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("eravon-direct-{tag}-{}", std::process::id())));
         }
+    }
+
+    fn signed(k: &[u8; 32], nonce: u64, (cap, tip): (&str, &str)) -> (String, String) {
+        let t = a1::tx::assemble(31337, nonce, &word(tip).unwrap(), &word(cap).unwrap(), 21000, &call().to, &word("0").unwrap(), &call().data).unwrap();
+        let sig = a1::order::bytes_of("签名", &shared::sign(k, &t.digest()).unwrap()).unwrap();
+        (eravon_chain::seam::hex_of(&t.hash(&sig).unwrap()), eravon::hexfmt::encode(&t.raw(&sig).unwrap()))
+    }
+
+    #[test]
+    fn a_send_in_flight_that_no_node_holds_is_handed_again_as_the_same_transaction_or_raised_past_the_replacement_floor() {
+        let (k, who) = key();
+        let o = Opts { wait: Some(0), ..Opts::default() };
+        let (orig, orig_raw) = signed(&k, 0, ("3", "1"));
+        let fresh = |tag: &str| {
+            let d = std::env::temp_dir().join(format!("eravon-again-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            let c = eravon_send::sent::Carried { max_fee: "3".into(), priority_fee: "1".into(), gas_limit: 21000, from: String::new(), to: String::new() };
+            eravon_send::sent::land_carried(&d, &eravon_send::sent::Seal::of(&k, &d), 0, &hash_of(&orig).unwrap(), &c).unwrap();
+            d
+        };
+        let raws = |a: &std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>| a.lock().unwrap().iter().filter(|(m, _)| m == "eth_sendRawTransaction").map(|(_, p)| p.clone()).collect::<Vec<_>>();
+        let open = |d: &std::path::Path| eravon_send::sent::records(d, &eravon_send::sent::Seal::of(&k, d)).unwrap().into_iter().map(|r| r.tx_hex()).collect::<Vec<_>>();
+        let lost = |send: &'static str| node_with(vec![("eth_getTransactionReceipt", "null"), ("eth_getTransactionByHash", "null"), ("eth_getTransactionCount", "\"0x0\""), ("eth_sendRawTransaction", send)]);
+        let d = fresh("replay");
+        let (at, asked) = lost(Box::leak(format!("\"{orig}\"").into_boxed_str()));
+        let got = direct_at(&d, &|| Ok(k), &o, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).expect("handed again");
+        assert_eq!(got.tx_hash, orig, "victim: a sender whose stuck transaction is re-signed under another fee and refused by the node still holding the first");
+        assert!(raws(&asked).iter().all(|p| p.contains(&orig_raw[2..])) && raws(&asked).len() == 1, "the very bytes signed the first time");
+        assert_eq!(open(&d), vec![orig.clone()], "the record keeps the one transaction");
+        let d = fresh("pooled");
+        let (at, _) = lost("!replacement transaction underpriced");
+        let raised = Opts { fees: Some(("100".into(), "50".into())), ..o.clone() };
+        let e = direct_at(&d, &|| Ok(k), &raised, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).err().expect("not yet");
+        assert!(matches!(&e, Fault::TxNotYet { tx_hash, .. } if *tx_hash == orig), "victim: a sender told a send was refused while the first one waits in a pool: {e:?}");
+        assert_eq!(open(&d), vec![orig.clone()], "the record still waits on the first, the refused one taken out");
+        let d = fresh("raised");
+        let (new, _) = signed(&k, 0, ("100", "50"));
+        let (at, _) = lost(Box::leak(format!("\"{new}\"").into_boxed_str()));
+        let got = direct_at(&d, &|| Ok(k), &raised, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).expect("raised");
+        assert_eq!((got.tx_hash.as_str(), got.max_fee.as_str(), got.priority_fee.as_str()), (new.as_str(), "100", "50"));
+        assert_eq!(open(&d), vec![orig.clone(), new.clone()], "the raised one is recorded at the same nonce beside the first");
+        let d = fresh("regas");
+        let (at, asked) = lost("\"0x00\"");
+        let regas = Opts { gas_limit: Some(90_000), ..o.clone() };
+        let _ = direct_at(&d, &|| Ok(k), &regas, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]);
+        let sent = raws(&asked);
+        assert!(sent.len() == 1 && !sent[0].contains(&orig_raw[2..]) && sent[0].contains("83015f90"), "victim: one refused for gas too low who raised it and was handed out again as it was: {sent:?}");
+        let recs = eravon_send::sent::records(&d, &eravon_send::sent::Seal::of(&k, &d)).unwrap();
+        assert_eq!(recs.iter().map(|r| (r.nonce, r.carried.gas_limit)).collect::<Vec<_>>(), vec![(0, 21_000), (0, 90_000)], "signed anew at the same nonce and recorded beside the first");
+        let d = fresh("regas-pooled");
+        let (at, _) = lost("!replacement transaction underpriced");
+        let e = direct_at(&d, &|| Ok(k), &regas, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).err().expect("not yet");
+        assert!(matches!(&e, Fault::TxNotYet { tx_hash, .. } if *tx_hash == orig) && open(&d) == vec![orig.clone()], "a node still holding the first refuses it: the first is what is waited for: {e:?}");
+        let d = fresh("same-gas");
+        let (at, asked) = lost(Box::leak(format!("\"{orig}\"").into_boxed_str()));
+        let got = direct_at(&d, &|| Ok(k), &Opts { gas_limit: Some(21_000), fees: Some(("2".into(), "1".into())), ..o.clone() }, &wire(&at), &who, &call(), "0", &|_| Ok(()), &[]).expect("handed again");
+        assert!(got.tx_hash == orig && raws(&asked).iter().all(|p| p.contains(&orig_raw[2..])) && open(&d) == vec![orig.clone()], "the same gas limit and a fee no higher: the first, as it was");
+        for tag in ["replay", "pooled", "raised", "regas", "regas-pooled", "same-gas"] {
+            let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("eravon-again-{tag}-{}", std::process::id())));
+        }
+    }
+
+    #[test]
+    fn the_same_nonce_goes_out_again_only_as_the_first_or_past_its_replacement_floor() {
+        let o = |w: (&str, &str), n: (&str, &str)| super::again_of(w, n).unwrap();
+        assert_eq!(o(("3", "1"), ("3", "1")), (("3".into(), "1".into()), true), "the first still prices what lands now, or what was given: the first, as it was");
+        assert_eq!(o(("3", "1"), ("2", "1")), (("3".into(), "1".into()), true));
+        assert_eq!(o(("100", "10"), ("200", "10")), (("200".into(), "11".into()), false), "the first under what lands now or what was given: both raised, the tip past its floor");
+        assert_eq!(o(("100", "10"), ("101", "10")), (("110".into(), "11".into()), false), "a raise that would not clear the replacement floor goes to the floor");
+        assert_eq!(o(("100", "10"), ("500", "40")), (("500".into(), "40".into()), false));
+        assert!(super::still_pooled("https://a: replacement transaction underpriced; https://b: replacement transaction underpriced"));
+        assert!(!super::still_pooled("https://a: max fee per gas less than block base fee"), "a fee under the base fee is not a sign the first is pooled");
     }
 }
 

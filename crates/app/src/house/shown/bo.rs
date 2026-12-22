@@ -493,6 +493,20 @@ fn budget_out(r: &BRow, lang: Lang, can: bool, why: &str) -> Out {
     obj(m)
 }
 
+pub fn back_host(data: &str, r: &BRow, detail: &Out) -> Option<String> {
+    if !matches!(pick_out(detail, &["overview", "backPage"]), Some(Out::B(true))) {
+        return None;
+    }
+    eravon_cli::deskops::buyerpage::back_page(data, r).and_then(|u| crate::house::platform::back_ok(&u).ok())
+}
+
+fn pick_out<'a>(o: &'a Out, path: &[&str]) -> Option<&'a Out> {
+    path.iter().try_fold(o, |at, k| match at {
+        Out::O(m) => m.iter().find(|(n, _)| n == k).map(|(_, v)| v),
+        _ => None,
+    })
+}
+
 pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> Out {
     let d = o.detail.clone().unwrap_or(Out::O(Vec::new()));
     let row = b.rows.as_ref().and_then(|x| x.as_ref().ok()).and_then(|x| x.iter().find(|x| x.row.instance == o.instance)).cloned();
@@ -533,6 +547,7 @@ pub fn open_out(sh: &crate::shell::Shell, b: &BOrders, o: &Open, lang: Lang) -> 
         let ops: Vec<&'static str> = acts.iter().copied().filter(|a| !used.contains(a)).collect();
         m.push(("ops", keys(lang, &ops, can, &why, &|_| false, "")));
         m.push(("basics", obj(vec![
+            ("backHost", opt(back_host(&sh.desk.data, r, &d))),
             ("deadline", s(super::figure::day_or(r.row.deadline))),
             ("explorer", opt(eravon_literals::constants::explorer_of(r.row.chain_id, &r.row.instance))),
             ("chain", s(crate::house::coin::chain_name(r.row.chain_id, None))),
@@ -673,11 +688,11 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
     if let Some((state, head, go)) = super::home::page_state(sh) {
         return vec![("state", s(state)), ("stateSay", obj(vec![("go", s(go)), ("head", s(head))]))];
     }
-    let Some(b) = sh.desk.sh.buyer_orders.as_ref().filter(|b| b.fresh_for(&sh.desk.addr) && sh.desk.bo_opening.is_none()) else { return vec![("state", s("loading"))] };
+    let Some(b) = sh.desk.sh.buyer_orders.as_ref().filter(|b| b.fresh_for(&sh.desk.addr) && !sh.bo_waiting()) else { return vec![("state", s("loading"))] };
     let mut m: Vec<(&'static str, Out)> = vec![("state", s("ready")), ("doneTab", Out::B(b.done_tab))];
     match &b.rows {
         None => m.push(("list", obj(vec![("state", s("loading"))]))),
-        Some(Err(e)) => m.push(("list", obj(vec![("box", super::face::err_box(lang, Key::BoListFailed, Key::HomeUnsyncedNext, e)), ("state", s("error"))]))),
+        Some(Err(e)) => m.push(("list", obj(vec![("box", super::face::err_box(lang, Key::BoListFailed, crate::house::sync::unsynced_next(e), e)), ("state", s("error"))]))),
         Some(Ok(rows)) => {
             let (going, done) = super::order::counts(rows);
             m.push(("going", Out::N(going as u64)));
@@ -686,7 +701,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
         }
     }
     m.push(("unscanned", match (&b.rows, &b.unscanned) {
-        (Some(Ok(_)), Some(u)) => super::face::err_box(lang, Key::OrdersScanRefused, Key::HomeUnsyncedNext, u),
+        (Some(Ok(_)), Some(u)) => super::face::err_box(lang, Key::OrdersScanRefused, crate::house::sync::unsynced_next(u), u),
         _ => Out::Null,
     }));
     m.push(("search", obj(vec![("from", s(b.from.clone())), ("q", s(b.q.clone())), ("range", s(super::figure::range_said(lang, &b.from, &b.to))), ("said", said_opt(lang, b.search_said().as_ref())), ("to", s(b.to.clone()))])));

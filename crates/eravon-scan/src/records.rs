@@ -107,46 +107,35 @@ pub fn for_record<T: Transport>(t: &T, table: &Table, chain_id: u64, logic: &str
             }
         }
     }
-    let mut instances: Vec<(String, u64)> = Vec::new();
+    let mut instances: Vec<a2::read::Sought> = Vec::new();
     for sw in sides {
         for c in sw?.cases {
-            if !instances.iter().any(|(i, _)| *i == c.instance.to_ascii_lowercase()) {
-                instances.push((c.instance.to_ascii_lowercase(), c.block));
+            if !instances.iter().any(|s| s.instance.eq_ignore_ascii_case(&c.instance)) {
+                instances.push(a2::read::Sought { instance: c.instance.to_ascii_lowercase(), from: c.block, deployed: a2::read::Deployed::Known });
             }
         }
     }
-    instances.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    let reads: Vec<a2::read::LogAsk> = instances
-        .chunks(a2::seam::FILTER_FAN)
-        .map(|part| a2::read::LogAsk::instances(&part.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(), part.iter().map(|(_, b)| a2::read::instance_from(table, *b)).min().unwrap_or(0), a2::seam::Upto::Latest))
-        .collect();
-    a2::read::logs_asked_ahead(t, table, &reads, false);
-    for part in instances.chunks(a2::seam::FILTER_FAN) {
-        let addrs: Vec<String> = part.iter().map(|(i, _)| i.clone()).collect();
-        let from = part.iter().map(|(_, b)| a2::read::instance_from(table, *b)).min().unwrap_or(0);
-        let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::instances(&addrs, from, a2::seam::Upto::Latest))?;
-        for row in &rows {
-            let l = Log::read(row)?;
-            if !part.iter().any(|(i, b)| i.eq_ignore_ascii_case(&l.address) && l.block >= a2::read::instance_from(table, *b)) {
-                continue;
-            }
-            let Ok(d) = a1::event::decode(&l.topics, &l.data) else { continue };
-            if d.name == "Opened" && l.topics.len() == 4 && l.data.len() >= 96 {
-                out.opened.push(rec(
-                    &l,
-                    vec![
-                        ("emitter", s(&l.address)),
-                        ("caseId", s(&hex_of(&l.topics[1]))),
-                        ("seller", s(&l.topic_address(2)?)),
-                        ("buyer", s(&l.topic_address(3)?)),
-                        ("judge", s(&word_addr(&l.data[0..32]))),
-                        ("amount", Value::Str(word_dec(&l.data[32..64]))),
-                        ("termsHash", s(&hex_of(&l.data[64..96]))),
-                    ],
-                ));
-            } else {
-                out.events.push(rec(&l, vec![("emitter", s(&l.address)), ("name", Value::Str(d.name.to_string()))]));
-            }
+    for row in &a2::read::logs_of_instances(t, table, &instances)? {
+        let l = Log::read(row)?;
+        if !instances.iter().any(|s| s.instance.eq_ignore_ascii_case(&l.address) && l.block >= a2::read::instance_from(table, s.from)) {
+            continue;
+        }
+        let Ok(d) = a1::event::decode(&l.topics, &l.data) else { continue };
+        if d.name == "Opened" && l.topics.len() == 4 && l.data.len() >= 96 {
+            out.opened.push(rec(
+                &l,
+                vec![
+                    ("emitter", s(&l.address)),
+                    ("caseId", s(&hex_of(&l.topics[1]))),
+                    ("seller", s(&l.topic_address(2)?)),
+                    ("buyer", s(&l.topic_address(3)?)),
+                    ("judge", s(&word_addr(&l.data[0..32]))),
+                    ("amount", Value::Str(word_dec(&l.data[32..64]))),
+                    ("termsHash", s(&hex_of(&l.data[64..96]))),
+                ],
+            ));
+        } else {
+            out.events.push(rec(&l, vec![("emitter", s(&l.address)), ("name", Value::Str(d.name.to_string()))]));
         }
     }
     for list in [&mut out.posted, &mut out.consented, &mut out.revoked, &mut out.pulled, &mut out.opened, &mut out.events] {

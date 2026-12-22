@@ -176,18 +176,27 @@ pub fn paid_already(c: &Case) -> Option<Fault> {
 }
 
 pub fn pay_gate(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Gate {
+    pay_gate_seat(w, o).0
+}
+
+pub fn pay_gate_seat(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> (Gate, Option<eravon_cands::act::Seat>) {
     if let Err(f) = a1::precheck::not_revoked(w.t, w.table, o, w.logic) {
-        return Gate::Revoked(eravon_cands::act::Refused { gate: a1::precheck::GATE_REVOKED, name: f.name(), why: f.detail() });
+        return (Gate::Revoked(eravon_cands::act::Refused { gate: a1::precheck::GATE_REVOKED, name: f.name(), why: f.detail() }), None);
     }
     let (unadded, checked) = eravon_watch::act::check_seated(w, o);
-    match checked {
-        Ok(_) => Gate::Go { unadded },
+    let mut seat = None;
+    let gate = match checked {
+        Ok(p) => {
+            seat = Some(p.seat);
+            Gate::Go { unadded }
+        }
         Err(r) if stage_gate(&r) => Gate::AwaitStage(r, unadded),
         Err(r) if r.gate == a1::precheck::GATE_REVOKED => Gate::Revoked(r),
         Err(r) if deposit_gate(&r) => Gate::DepositShort(r, unadded),
         Err(r) if r.gate == a1::precheck::GATE_PRICE => Gate::Stale(r),
         Err(r) => Gate::Refused(r),
-    }
+    };
+    (gate, seat)
 }
 
 #[cfg(test)]

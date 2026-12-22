@@ -429,7 +429,7 @@ fn take(t: &Table, line: &[u8], calls: &mpsc::Sender<Call>, shared: &Arc<Mutex<S
                 o(vec![
                     ("protocolVersion", st(version)),
                     ("capabilities", o(vec![("tools", o(vec![("listChanged", Value::Bool(false))]))])),
-                    ("serverInfo", o(vec![("name", st(t.name)), ("version", st(env!("CARGO_PKG_VERSION")))])),
+                    ("serverInfo", o(vec![("name", st(t.name)), ("version", st(&eravon_os::version::of(env!("CARGO_PKG_VERSION"))))])),
                 ]),
             );
         }

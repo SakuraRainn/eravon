@@ -22,6 +22,7 @@ fn main() -> ExitCode {
         return misuse(&Misuse::not_text());
     };
     eravon_literals::misuse::keep_arguments(&args);
+    eravon_chain::ask::asks_out();
     eravon_literals::trace::entry("erk", eravon_recheck::mark::FEATURE, args.first().map(String::as_str).unwrap_or(""));
     match eravon_chain::task::entry(|| run(&args)) {
         Ok(v) => {
@@ -97,6 +98,7 @@ mod register {
                 Arg::need("--dossier", T_PATH),
                 Arg::opt("--table", T_PATH),
                 Arg::opt("--endpoint", T_ARR),
+                Arg::opt("--log-index", T_ARR),
                 Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR),
                 Arg::opt("--registry", T_ARR),
             ],
@@ -129,13 +131,13 @@ fn run(args: &[String]) -> Result<Out, Misuse> {
 fn table(f: &Flags, chain: u64) -> Result<Result<Table, a2::fault::Fault>, Misuse> {
     if let Some(path) = f.one("--table") {
         let bytes = std::fs::read(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
-        return Ok(Table::open(chain, &bytes));
+        return Ok(Table::open(chain, &bytes).map(|t| t.and_indexes(eravon_chain::table::Indexes::written(chain, &f.many("--log-index")))));
     }
     let inline = f.many("--endpoint");
     if inline.is_empty() {
         return Err(Misuse::args(eravon_literals::misuse::NEED_ENDPOINTS));
     }
-    Ok(Table::new(chain, inline.iter().map(|x| (*x).to_string()).collect()))
+    Ok(Table::new(chain, inline.iter().map(|x| (*x).to_string()).collect()).map(|t| t.and_indexes(eravon_chain::table::Indexes::written(chain, &f.many("--log-index")))))
 }
 
 fn endpoints_given(f: &Flags) -> Result<(), Misuse> {

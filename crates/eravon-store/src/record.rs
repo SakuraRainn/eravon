@@ -205,7 +205,16 @@ pub struct Candidate {
     pub label: String,
     pub added_at: u64,
     pub seen: String,
+    pub from: Option<From>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct From {
+    pub bundle: String,
+    pub site: String,
+}
+
+pub const FROM: &str = "from";
 
 pub fn candidate_rows_seen(v: &In) -> R<Vec<Candidate>> {
     let four = candidate_rows(v)?;
@@ -219,7 +228,14 @@ pub fn candidate_rows_seen(v: &In) -> R<Vec<Candidate>> {
                 return Err(crate::fault::Fault::Form(format!("候选表上 {address} 那一行的 seen 要是串,档上是 {other:?}")));
             }
         };
-        out.push(Candidate { kind, address, label, added_at, seen });
+        let from = match e.get(FROM) {
+            Some(f @ In::Obj(_)) => match (f.get("bundle"), f.get("site")) {
+                (Some(In::Str(bundle)), Some(In::Str(site))) => Some(From { bundle: bundle.clone(), site: site.clone() }),
+                _ => None,
+            },
+            _ => None,
+        };
+        out.push(Candidate { kind, address, label, added_at, seen, from });
     }
     Ok(out)
 }

@@ -20,4 +20,5 @@ eravon-cands = { path = "../eravon-cands" }
 eravon-watch = { path = "../eravon-watch" }
 eravon-scan = { path = "../eravon-scan" }
 
-[features]
+[dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }

@@ -241,3 +241,27 @@ fn the_company_vault_setup_is_formed_in_one_place() {
     let read = body_of(&wallet, "vault_read");
     assert!(read.contains("company_mode(") && read.contains("views.wallet"), "the desktop reads the company pair: {read}");
 }
+
+#[test]
+fn a_whole_add_network_sheet_is_put_down_in_one_place() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window");
+    let mut dirs = vec![dir];
+    let mut at: Vec<String> = Vec::new();
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).expect("the window's sources").flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                dirs.push(p);
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            for line in text.lines() {
+                for cell in ["typed.chain_cells", "typed.wiz_cells"] {
+                    if line.contains(&format!("{cell} = ")) || line.contains(&format!("({cell}, ")) || line.contains(&format!("(self.{cell}, ")) {
+                        at.push(format!("{}: {}", p.file_name().unwrap_or_default().to_string_lossy(), line.trim()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(at.len() == 2 && at.iter().all(|l| l.starts_with("chainpages.rs: CellsAt::")), "victim: one opening the sheet from a payment link, the log index left as the last sheet had it; whole sheets go through chain_cells_put: {at:#?}");
+}

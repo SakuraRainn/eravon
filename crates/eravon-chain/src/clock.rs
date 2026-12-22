@@ -12,16 +12,20 @@ pub struct Now {
     pub timestamp: u64,
 }
 
+fn latest<T: Transport>(t: &T, table: &Table) -> R<Reading> {
+    read::read_agreed(t, table, seam::M_GET_BLOCK, vec![Out::S(seam::TAG_LATEST.to_string()), Out::B(false)])
+}
+
 pub fn now<T: Transport>(t: &T, table: &Table) -> R<(Now, Reading)> {
-    let r = read::read_agreed(
-        t,
-        table,
-        seam::M_GET_BLOCK,
-        vec![Out::S(seam::TAG_LATEST.to_string()), Out::B(false)],
-    )?;
+    let r = latest(t, table)?;
     let block = field(&r, "number")?;
     let timestamp = field(&r, "timestamp")?;
     Ok((Now { block, timestamp }, r))
+}
+
+pub fn base_fee<T: Transport>(t: &T, table: &Table) -> Option<u64> {
+    let r = latest(t, table).ok()?;
+    field(&r, "baseFeePerGas").ok()
 }
 
 fn field(r: &Reading, key: &str) -> R<u64> {

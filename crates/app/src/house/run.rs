@@ -69,7 +69,8 @@ impl Shell {
     }
 
     pub(crate) fn chain_views(&mut self) -> Vec<(u64, String, Option<std::sync::Arc<eravon_chain::recall::Recall>>)> {
-        let chains = crate::house::sync::chains_of(&self.desk.data, &self.desk.addr, crate::house::sync::TRADE);
+        let only = self.desk.reads_only;
+        let chains: Vec<u64> = crate::house::sync::chains_of(&self.desk.data, &self.desk.addr, crate::house::sync::TRADE).into_iter().filter(|c| only.is_none_or(|o| o == *c)).collect();
         let named = chains.len() > 1;
         chains.into_iter().map(|c| (c, if named { self.house_chain_named(c) } else { String::new() }, Some(self.desk.shown_on(c)))).collect()
     }
@@ -223,16 +224,23 @@ impl Shell {
     }
 
     pub(crate) fn orders_open_row_at(&mut self, i: String, to_messages: bool) -> bool {
+        self.orders_open_row_tab(i, if to_messages { crate::house::orders::Tab::Messages } else { crate::house::orders::Tab::Overview }, false, None)
+    }
+
+    pub(crate) fn orders_open_row_tab(&mut self, i: String, tab: crate::house::orders::Tab, read_again: bool, chain: Option<u64>) -> bool {
         let (data, addr, now) = (self.desk.data.clone(), self.desk.addr.clone(), self.desk.now());
         let shown = self.desk.shown();
         let go = self.spawn_orders(Site::Page, Ask::Asked, move |cur, _t| {
             let mut o = if cur.fresh_for(&addr) { cur } else { crate::house::orders::Orders { me: addr.clone(), ..Default::default() } };
-            if o.table.is_none() {
+            if o.table.is_none() || read_again {
                 crate::house::refresh::draw(&shown, || o.list_table(&data, &addr));
             }
-            o.open_row(&data, &addr, now, &i);
-            if to_messages {
-                o.open.tab = crate::house::orders::Tab::Messages;
+            match chain {
+                Some(c) => o.open_row_on(&data, &addr, now, &i, c),
+                None => o.open_row(&data, &addr, now, &i),
+            }
+            if o.sel.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&i)) {
+                o.set_tab(tab);
             }
             o
         });
@@ -490,7 +498,8 @@ impl Shell {
         if !self.desk.seat_reads() {
             return;
         }
-        let views: Vec<(u64, Arc<eravon_chain::recall::Recall>)> = crate::house::sync::chains_of(&data, &me, crate::house::sync::ALL).into_iter().map(|c| (c, self.desk.shown_on(c))).collect();
+        let only = self.desk.reads_only;
+        let views: Vec<(u64, Arc<eravon_chain::recall::Recall>)> = crate::house::sync::chains_of(&data, &me, crate::house::sync::ALL).into_iter().filter(|c| only.is_none_or(|o| o == *c)).map(|c| (c, self.desk.shown_on(c))).collect();
         let from = self.desk.sh.buyer_home.clone();
         self.house_spawn(Kind::BHome, Site::Page, false, move |_| {
             let mut s = fork;
@@ -512,6 +521,7 @@ impl Shell {
         let had = self.desk.sh.wallet.is_some();
         let mut cur = self.desk.sh.wallet.clone().unwrap_or_default();
         cur.said = None;
+        cur.sent_out = None;
         let fork = match self.desk.session.fork() {
             Ok(s) => s,
             Err(e) => {
@@ -535,6 +545,20 @@ impl Shell {
         });
         self.desk.retry_next = None;
         go
+    }
+
+    pub(crate) fn reread_wallet(&mut self) {
+        let shown = self.desk.shown();
+        let seller = self.desk.seat() == Seat::Seller;
+        self.spawn_wallet_at(Site::Page, false, move |s, data, me, mut w, _| {
+            crate::house::refresh::draw(&shown, || {
+                w.reread(s, data, me, seller);
+                if seller {
+                    w.read_vault(data, me);
+                }
+            });
+            w
+        });
     }
 
     pub(crate) fn load_wallet(&mut self) {
@@ -690,7 +714,60 @@ mod paylink_landing_tests {
     use eravon_cli::deskops::paypage::{Opened, State, PL_STEP_BOOK, PL_STEP_PAYLOAD};
 
     fn opened(st: State) -> Opened {
-        Opened { steps: vec![(PL_STEP_PAYLOAD, State::Pass), (PL_STEP_BOOK, st)], title: "t".into(), amount: "1".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: Vec::new(), quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None }
+        Opened { steps: vec![(PL_STEP_PAYLOAD, State::Pass), (PL_STEP_BOOK, st)], title: "t".into(), amount: "1".into(), token: String::new(), seller_key: String::new(), t1: 0, t2: 0, rungs: Vec::new(), terms_text: None, expiry: 0, cands: Vec::new(), quotes: Vec::new(), chain_id: 1, logic: String::new(), open_window: 0, link: Vec::new(), listing: Vec::new(), source: String::new(), balance: None, decimals: None, gap: None, segments: Vec::new(), deposit_short: Vec::new(), stage_waits: false, series_held: None, followed: None, seeking: false, unfollowed: None }
+    }
+
+    fn drained(sh: &mut crate::shell::Shell) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while sh.house_in_flight(Kind::PayLink) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let _ = sh.drain_at(0.0);
+        }
+    }
+
+    fn followed_now(sh: &crate::shell::Shell) -> Option<String> {
+        match sh.desk.sh.paylink.as_ref().map(|p| p.verified().clone()) {
+            Some(Some(Ok(o))) => crate::house::shown::pay::followed_line(&o, crate::house::i18n::Lang::Zh),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_link_followed_to_the_latest_version_says_so_after_the_landing_the_partial_and_a_reread() {
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.sh.paylink = Some(PayLink { link: "eravon://a".into(), page: 3, ..PayLink::default() });
+        let from = sh.desk.sh.paylink.clone();
+        let mut done = from.clone().unwrap_or_default();
+        let mut latest = opened(State::Pass);
+        latest.followed = Some(eravon_cli::deskops::follow::Followed { from_hash: "0x01".into(), from_version: 1, to_hash: "0x03".into(), to_version: 3, hops: 2, link: "eravon://c".into(), from_listing: Vec::new() });
+        done.opened = Some(Ok(latest));
+        done.opened_for = "eravon://a".into();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        sh.desk.acting = Some(crate::house::action::Action::PlOpen);
+        assert!(sh.house_spawn(Kind::PayLink, crate::house::desk::Site::Page, crate::house::flow::Ask::Asked, move |_| {
+            let _ = wait.recv();
+            crate::house::landed::Landed::PayLink(Box::new(crate::house::merge::Pass::new(from, done, false)))
+        }));
+        sh.desk.acting = None;
+        let mut seeking = opened(State::Due);
+        seeking.seeking = true;
+        if let Ok(mut s) = sh.desk.pay_seen.lock() {
+            *s = Some((3, "eravon://a".into(), seeking));
+        }
+        sh.paylink_seen();
+        assert_eq!(followed_now(&sh), Some(crate::house::i18n::get(crate::house::i18n::Lang::Zh, crate::house::i18n::Key::PlSeeking).0), "while the latest version is sought the page says so");
+        let _ = go.send(());
+        drained(&mut sh);
+        let said = followed_now(&sh).unwrap_or_default();
+        assert!(said.contains('2'), "victim: a buyer with an old link who is not told the page is the seller's latest version: {said:?}");
+        let mut again = sh.desk.sh.paylink.clone().unwrap_or_default();
+        if let Some(Ok(o)) = again.opened.as_mut() {
+            o.balance = Some("5".into());
+        }
+        let from = sh.desk.sh.paylink.clone();
+        assert!(sh.house_spawn(Kind::PayLink, crate::house::desk::Site::Page, crate::house::flow::Ask::Asked, move |_| crate::house::landed::Landed::PayLink(Box::new(crate::house::merge::Pass::new(from, again, true)))));
+        drained(&mut sh);
+        assert_eq!(followed_now(&sh), Some(said), "a reread keeps the line");
     }
 
     #[test]

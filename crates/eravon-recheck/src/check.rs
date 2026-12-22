@@ -163,7 +163,8 @@ fn seen<T: Transport>(t: &T, table: &Table, c: &Case, from: Option<u64>) -> R<(S
         Some(b) => b,
         None => events_start(t, table, c, post.as_ref().map(|p| p.block)),
     };
-    let evs = read::instance_events(t, table, &c.instance, from)?;
+    let deployed = c.rows.iter().find(|r| r.kind == "init").map_or(a2::read::Deployed::Look, |r| a2::read::Deployed::by(r.block));
+    let evs = read::instance_events(t, table, &c.instance, deployed, from)?;
     let opened = evs.iter().find(|e| e.ev.name == "Opened").cloned();
     let generation = generation_of(t, table, c)?;
     let book = a3::succession::lines(t, table, &book_keys(c, &evs))?;

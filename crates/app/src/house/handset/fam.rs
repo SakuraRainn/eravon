@@ -129,6 +129,7 @@ pub fn of(st: &In) -> Result<Fam, String> {
         "SetProxy" => Fam::SetProxy { choice: text(st, "choice")? },
         "SetRestMode" => Fam::SetRestMode { on: flag(st, "on")? },
         "SetUpdateCheck" => Fam::SetUpdateCheck { on: flag(st, "on")? },
+        "SetUpdateSmall" => Fam::SetUpdateSmall { on: flag(st, "on")? },
         "CheckPhoneUpdate" => Fam::CheckPhoneUpdate { code: whole(st, "code")?, auto: flag(st, "auto")? },
         "PhoneUpdate" => Fam::PhoneUpdate { what: phone_update(st)? },
         "AddRest" => Fam::AddRest { chain: text(st, "chain")?, base: text(st, "base")?, key: secret(st, "key")? },

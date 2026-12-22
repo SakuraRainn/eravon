@@ -41,6 +41,10 @@ pub fn report(done: u64, total: Option<u64>) {
     MOVING.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Moved { done, total });
 }
 
+pub fn all() -> Vec<(String, Moved)> {
+    MOVING.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| (k.clone(), *v)).collect()
+}
+
 pub fn of(key: &str) -> Option<Moved> {
     MOVING.lock().unwrap_or_else(|e| e.into_inner()).get(key).copied()
 }

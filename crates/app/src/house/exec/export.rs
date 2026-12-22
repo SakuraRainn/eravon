@@ -74,12 +74,12 @@ fn export_run(sh: &mut Shell, a: &Act) -> Said {
     let job = match (asked, job) {
         (Ok(()), Ok(j)) => j,
         (Err(x), _) | (Ok(()), Err(x)) => {
-            let line = format!("{} · {}", x.name, x.detail);
+            let line = format!("{}: {}", x.name, x.detail);
             sh.desk.sh.toast(Toast { tone: crate::house::seller::Tone::Bad, head: x.detail.clone(), next: String::new(), detail: Some(x.name.clone()) });
             if let Some(ex) = sh.desk.sh.export.as_mut() {
                 ex.said = Some(x);
             }
-            return Ok(line);
+            return Err(line);
         }
     };
     sh.desk.retry_on(crate::task::Kind::Export, a.clone());

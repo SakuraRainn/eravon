@@ -6,6 +6,8 @@ use crate::house::routing::{depth, follow, Follow};
 use crate::house::shell::Seat;
 
 mod widgets;
+mod foot;
+use foot::Keys;
 mod chat;
 pub(super) mod chatcard;
 #[cfg(test)]
@@ -20,6 +22,8 @@ mod complaint;
 mod judge;
 mod casepages;
 mod goods;
+mod bundle;
+mod relist;
 pub(super) mod addrbook;
 mod cands;
 mod payways;
@@ -71,21 +75,6 @@ const SHEET_ACTING: &str = "sheet-acting";
 
 fn sheet_acting(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::new(SHEET_ACTING)).unwrap_or(false))
-}
-
-fn go_key(ui: &mut egui::Ui, label: &str, tone: Role, on: bool, first: bool, acting: bool) -> egui::Response {
-    let busy = first && acting && matches!(tone, Role::Primary | Role::Commit | Role::Danger);
-    key::show(ui, key::Key::new(label, tone).enabled(on).phase(if busy { key::Phase::Busy { frac: None } } else { key::Phase::Idle }))
-}
-
-#[derive(Default)]
-pub(super) struct Keys {
-    pub(super) cancel: String,
-    pub(super) go: Vec<(String, Role, bool)>,
-    pub(super) pick: Option<(String, crate::platform::Pick)>,
-    pub(super) picked: String,
-    pub(super) left: Vec<(String, Role, bool)>,
-    pub(super) note: (String, bool),
 }
 
 impl Win {
@@ -375,86 +364,12 @@ impl Win {
         sheet::title(ui, title, sub);
     }
 
-    pub(super) fn sheet_keys(keys: &mut Keys, cancel: &str, go: Option<(&str, Role, bool)>) {
-        Self::sheet_keys_n(keys, cancel, go.as_slice());
-    }
-
-    pub(super) fn sheet_keys_n(keys: &mut Keys, cancel: &str, go: &[(&str, Role, bool)]) {
-        *keys = Keys { cancel: cancel.to_string(), go: go.iter().map(|(l, t, on)| (l.to_string(), *t, *on)).collect(), pick: None, picked: String::new(), left: Vec::new(), note: (String::new(), false) };
-    }
-
-    pub(super) fn sheet_keys_sides(keys: &mut Keys, cancel: &str, go: &[(&str, Role, bool)], left: &[(&str, Role, bool)]) {
-        Self::sheet_keys_n(keys, cancel, go);
-        keys.left = left.iter().map(|(l, t, on)| (l.to_string(), *t, *on)).collect();
-    }
-
-    pub(super) fn sheet_keys_left(keys: &mut Keys, cancel: &str, go: Option<(&str, Role, bool)>, pick: Option<(&str, crate::platform::Pick)>) {
-        Self::sheet_keys_n(keys, cancel, go.as_slice());
-        keys.pick = pick.map(|(s, k)| (s.to_string(), k));
-    }
-
     pub(super) fn sheet_picked(ctx: &egui::Context, salt: &str) -> Option<String> {
         ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new(("eravon-sheet-picked", salt))))
     }
 
     pub(super) fn sheet_pick<B>(ctx: &egui::Context, id: &str, width: f32, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, Option<usize>, bool) {
         Self::sheet_pick_as(ctx, sheet::Spec::new(id, width), body)
-    }
-
-    pub(super) fn sheet_pick_as<B>(ctx: &egui::Context, spec: sheet::Spec<'_>, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, Option<usize>, bool) {
-        let mut keys = Keys::default();
-        let acting = sheet_acting(ctx);
-        let out = sheet::show(ctx, spec, &mut keys, body, |ui, k| {
-            let mut hit = None;
-            for (i, (label, tone, on)) in k.go.iter().enumerate() {
-                if go_key(ui, label, *tone, *on, i == 0, acting).clicked() {
-                    hit = Some(i);
-                }
-            }
-            let back = !k.cancel.is_empty() && key::key(ui, &k.cancel, Role::Secondary, true).clicked();
-            if !k.left.is_empty() || !k.note.0.is_empty() {
-                let n = k.go.len();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    for (i, (label, tone, on)) in k.left.iter().enumerate() {
-                        if key::key(ui, label, *tone, *on).clicked() {
-                            hit = Some(n + i);
-                        }
-                    }
-                    eravon_ui::house::foot_line(ui, &k.note.0, k.note.1);
-                });
-            }
-            if let Some((salt, kind)) = &k.pick {
-                let got = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let got = foot_pick(ui, salt, *kind);
-                    picked_beside(ui, &k.picked);
-                    got
-                });
-                if let Some(p) = got.inner {
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("eravon-sheet-picked", salt.as_str())), p));
-                }
-            }
-            (hit, back)
-        });
-        (out.body, out.foot.0, out.foot.1 || out.esc)
-    }
-
-    pub(super) fn sheet_take<B>(&mut self, ctx: &egui::Context, id: &str, width: f32, kind: crate::platform::Pick, body: impl FnOnce(&mut egui::Ui, &mut Keys) -> B) -> (B, bool, bool, Option<String>) {
-        let mut keys = Keys::default();
-        let mut picked = None;
-        let acting = sheet_acting(ctx);
-        let out = sheet::show(ctx, sheet::Spec::new(id, width), &mut keys, body, |ui, k| {
-            let mut hit = false;
-            for (i, (label, tone, on)) in k.go.iter().enumerate() {
-                if go_key(ui, label, *tone, *on, i == 0, acting).clicked() {
-                    hit = true;
-                }
-            }
-            let back = !k.cancel.is_empty() && key::key(ui, &k.cancel, Role::Secondary, true).clicked();
-            picked = foot_pick(ui, id, kind);
-            (hit, back)
-        });
-        let taken = self.sheet_dropped(ctx).or(picked);
-        (out.body, out.foot.0, out.foot.1 || out.esc, taken)
     }
 
     pub(super) fn sheet_dropped(&mut self, ctx: &egui::Context) -> Option<String> {
@@ -489,7 +404,6 @@ impl Win {
         };
         let label = crate::house::i18n::t(crate::house::i18n::Key::ExSaveTo);
         let none = crate::house::i18n::t(crate::house::i18n::Key::ExNoDir);
-        let cancel = crate::house::i18n::t(crate::house::i18n::Key::CfBack);
         let (mut go, mut close, mut picked) = (false, false, None);
         let out = sheet::show(
             ctx,
@@ -506,7 +420,7 @@ impl Win {
             },
             |ui, _| {
                 go = key::show(ui, key::Key::new(commit, Role::Primary).enabled(!at.trim().is_empty())).clicked();
-                close = key::key(ui, &cancel, Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, id, crate::platform::Pick::Folder);
             },
         );

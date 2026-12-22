@@ -4,6 +4,7 @@ use crate::host::{said, Keys, Said};
 use crate::hexs;
 use crate::key::{self, Binding};
 use crate::letter::{self, Blob, Letter};
+use crate::observe::Role;
 use crate::refuse::{self, Refusal, R};
 use crate::relay::{self, Put, Relay};
 use crate::wrap::{self, Opened};
@@ -66,12 +67,21 @@ pub struct Session {
     open: BTreeMap<String, Option<Relay>>,
     pub down: Vec<(String, Refusal)>,
     now: u64,
+    role: Role,
 }
 
 pub const QUERY_WITHIN: Duration = Duration::from_secs(8);
 
 impl Session {
     pub fn new(urls: &[String], now: u64) -> Session {
+        Session::as_role(urls, now, Role::Inbox)
+    }
+
+    pub fn directory(urls: &[String], now: u64) -> Session {
+        Session::as_role(urls, now, Role::Directory)
+    }
+
+    fn as_role(urls: &[String], now: u64, role: Role) -> Session {
         let mut v: Vec<String> = Vec::new();
         for u in urls {
             if let Ok(n) = file::relay_url(u)
@@ -80,12 +90,12 @@ impl Session {
                 v.push(n);
             }
         }
-        Session { urls: v, open: BTreeMap::new(), down: Vec::new(), now }
+        Session { urls: v, open: BTreeMap::new(), down: Vec::new(), now, role }
     }
 
     fn relay(&mut self, url: &str) -> Option<&mut Relay> {
         if !self.open.contains_key(url) {
-            let r = match Relay::open(url) {
+            let r = match Relay::open_as(url, self.role) {
                 Ok(r) => Some(r),
                 Err(e) => {
                     self.down.push((url.to_string(), e));
@@ -337,24 +347,31 @@ pub fn unwrap(w: &Event, keys: &[[u8; 32]]) -> Unwrapped {
 pub fn put_file(name: &str, plain: &[u8], servers: &[String], sk: &[u8; 32], now: u64) -> R<(Blob, [u8; 32])> {
     let name = file::name_for(name)?;
     let s = file::seal(plain)?;
-    let mut urls = Vec::new();
-    let mut first_no: Option<Refusal> = None;
+    let url = put_sealed(&s.ct, servers, sk, now)?;
+    let blob = Blob { name, x: s.x, ox: s.ox, bytes: s.ct.len() as u64, key_hash: file::sha256(&s.key), nonce: s.nonce, urls: vec![url] };
+    Ok((blob, s.key))
+}
+
+pub fn put_sealed(ct: &[u8], servers: &[String], sk: &[u8; 32], now: u64) -> R<String> {
+    let mut tried: Vec<Refusal> = Vec::new();
     for srv in servers {
-        match crate::blossom::upload(srv, sk, &s.ct, now) {
-            Ok(u) => {
-                urls.push(u);
-                break;
-            }
-            Err(e) => {
-                first_no.get_or_insert(e);
-            }
+        match crate::blossom::upload(srv, sk, ct, now) {
+            Ok(u) => return Ok(u),
+            Err(e) => tried.push(e),
         }
     }
-    if urls.is_empty() {
-        return Err(first_no.unwrap_or_else(|| Refusal::new(refuse::FILES_DOWN, "no file server is set")));
-    }
-    let blob = Blob { name, x: s.x, ox: s.ox, bytes: s.ct.len() as u64, key_hash: file::sha256(&s.key), nonce: s.nonce, urls };
-    Ok((blob, s.key))
+    Err(all_refused(tried))
+}
+
+pub fn all_refused(tried: Vec<Refusal>) -> Refusal {
+    const FIRST: [&str; 3] = [refuse::FILES_TOO_LARGE, refuse::FILES_MEDIA, refuse::FILES_REFUSED];
+    let name = FIRST.into_iter().find(|n| tried.iter().any(|r| r.name == *n)).or_else(|| tried.first().map(|r| r.name)).unwrap_or(refuse::FILES_DOWN);
+    let detail = if tried.is_empty() { "no file server is set".to_string() } else { tried.iter().map(|r| r.detail.clone()).collect::<Vec<_>>().join("; ") };
+    Refusal::new(name, detail)
+}
+
+pub fn planned_urls(x: &[u8; 32], servers: &[String]) -> Vec<String> {
+    servers.iter().map(|s| format!("{}/{}", s.trim_end_matches('/'), hexs::lower(x))).filter(|u| file::fetchable(u)).collect()
 }
 
 pub fn get_file(b: &Blob, key: &[u8; 32], also: &[String], sk: &[u8; 32], now: u64) -> R<Vec<u8>> {

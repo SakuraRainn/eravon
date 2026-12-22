@@ -5,6 +5,8 @@ pub fn home_follows(from: &Path, to: &Path) -> Result<(), crate::fault::Fault> {
     Ok(())
 }
 
+pub use eravon_vault::chains::{index_by_hand, index_follows, index_prefilled};
+
 pub type OwnStep = crate::nav::SeatStep;
 
 pub const WALK: [crate::steps::Step; 6] = [

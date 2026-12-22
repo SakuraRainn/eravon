@@ -38,7 +38,7 @@ pub fn keep_part_in(s: &eravon_vault::store::Store, owner: &str, id: &str, case_
     Ok(())
 }
 
-pub(super) fn keep_evidence(c: &Ctx, who: &str, instance: &str, case_id: &str, name: &str, bytes: Vec<u8>) -> R<()> {
+pub(crate) fn keep_evidence(c: &Ctx, who: &str, instance: &str, case_id: &str, name: &str, bytes: Vec<u8>) -> R<()> {
     let s = c.write()?;
     let mut at = None;
     for owner in owners(c, who)? {
@@ -151,7 +151,7 @@ fn phase_of(w: &shared::Wire, instance: &str) -> R<u64> {
 pub fn cancel_legs(k: &Cancel) -> Vec<crate::send::Leg<'_>> {
     use crate::send::Leg;
     match &k.deploy {
-        Some(d) => vec![Leg::Call(d), Leg::Capped(&k.cancel, eravon_literals::constants::CANCEL_GAS)],
+        Some(d) => vec![Leg::Call(d), Leg::Later(&k.cancel, eravon_literals::constants::CANCEL_GAS)],
         None => vec![Leg::Call(&k.cancel)],
     }
 }

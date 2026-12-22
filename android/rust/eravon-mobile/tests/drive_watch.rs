@@ -63,7 +63,7 @@ fn drive(d: &std::path::Path, steps: &str, passcode: Option<&str>) -> In {
     if let Some(p) = passcode {
         args.extend(["--passcode", p]);
     }
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_eravon-mobile-drive")).args(&args).env("HOME", d.join("home")).output().expect("the drive host runs");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_eravon-mobile-drive")).args(&args).env(eravon_os::HOME_VAR, d.join("home")).output().expect("the drive host runs");
     assert!(out.status.success(), "{} {}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
     read(&out.stdout).expect("the drive answer is JSON")
 }

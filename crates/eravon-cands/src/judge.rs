@@ -9,6 +9,8 @@ use crate::wire::Wire;
 pub const E_LEDGER_UNDECIDED: &str = "E_ACT_LEDGER_UNDECIDED";
 pub const E_LEDGER_BROKEN: &str = "E_ACT_LEDGER_BROKEN";
 pub const E_JUDGE_LINEAGE: &str = "E_ACT_JUDGE_LINEAGE";
+pub const E_GUILD_TRACK: &str = "E_ACT_GUILD_TRACK";
+pub const TRACK_GUILD: &str = "guild";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Undecided {
@@ -92,6 +94,7 @@ pub struct LedgerState {
     pub in_lineage: bool,
     pub amanah_found: bool,
     pub amanah_discarded: bool,
+    pub guild_track: bool,
     pub broken: bool,
     pub undecided: Option<Undecided>,
     pub unadded: Vec<u64>,
@@ -102,21 +105,23 @@ impl LedgerState {
     pub fn of(f: &eravon_scan::fast::Fast, judge: &str, want: &str) -> LedgerState {
         let l = f.ledger();
         let lineage = in_lineage(l, judge);
-        let found = l.entry(want).is_some_and(|e| e.value.get("entryType").and_then(Value::as_str) == Some(eravon_galeed::body::AMANAH));
-        let discarded = !found && l.discarded_entry(want).is_some();
+        let amanah = l.entry(want).is_some_and(|e| is_amanah(&e.value));
+        let guild = amanah && l.entry(want).is_some_and(|e| guild_track(&e.value));
+        let found = amanah && !guild;
+        let discarded = !amanah && l.discarded_entry(want).is_some();
         let unadded = l.unadded.clone();
         let unread = l.unread.clone();
         let fast = f.undecided();
         let undecided = match fast {
             Some(eravon_scan::fast::Undecided::Unproved(h)) => Some(Undecided::Unproved(h.len())),
             Some(eravon_scan::fast::Undecided::Stopped(h)) => Some(Undecided::Stopped(h.len())),
-            None if (!lineage || (!found && !discarded)) && !unadded.is_empty() => Some(Undecided::Unadded(unadded.clone())),
-            None if (!lineage || (!found && !discarded)) && !unread.is_empty() => Some(Undecided::Unread(unread.clone())),
-            None if lineage && !found && !discarded => Some(Undecided::Absent),
+            None if (!lineage || (!amanah && !discarded)) && !unadded.is_empty() => Some(Undecided::Unadded(unadded.clone())),
+            None if (!lineage || (!amanah && !discarded)) && !unread.is_empty() => Some(Undecided::Unread(unread.clone())),
+            None if lineage && !amanah && !discarded => Some(Undecided::Absent),
             None => None,
         };
         let broken = f.undecided().is_none() && l.broken();
-        LedgerState { in_lineage: lineage, amanah_found: found, amanah_discarded: discarded, broken, undecided, unadded, unread }
+        LedgerState { in_lineage: lineage, amanah_found: found, amanah_discarded: discarded, guild_track: guild, broken, undecided, unadded, unread }
     }
 
     pub fn offers(&self) -> bool {
@@ -135,6 +140,9 @@ impl LedgerState {
                 Some(u) => Err((E_LEDGER_UNDECIDED, format!("判官 {judge} 的账本未能判定:{}", u.says()))),
                 None => Err((E_JUDGE_LINEAGE, format!("账本世系里没有 {judge}:这张资料不是此账本主人的"))),
             };
+        }
+        if self.guild_track {
+            return Err((E_GUILD_TRACK, format!("判法条目 {want} 是行会约法的抄本:判官 {judge} 没有个人约法")));
         }
         if !self.amanah_found && self.amanah_discarded {
             return Err((crate::act::E_ACT_AMANAH_DISCARDED, format!("判法条目 {want} {}", eravon_scan::ledger::DISCARDED_SAYS)));
@@ -218,6 +226,9 @@ impl JudgeView {
         if !l.in_lineage {
             return Err(if l.undecided.is_some() { Unread::Undecided } else { Unread::Stranger });
         }
+        if l.guild_track {
+            return Err(Unread::GuildTrack);
+        }
         if !l.amanah_found {
             return Err(if l.amanah_discarded { Unread::Discarded } else { Unread::Undecided });
         }
@@ -232,6 +243,7 @@ pub enum Unread {
     Undecided,
     Broken,
     Discarded,
+    GuildTrack,
     NoVersion,
 }
 
@@ -243,6 +255,7 @@ impl Unread {
             Unread::Undecided => "undecided",
             Unread::Broken => "broken",
             Unread::Discarded => "discarded",
+            Unread::GuildTrack => "guildTrack",
             Unread::NoVersion => "noVersion",
         }
     }
@@ -297,6 +310,15 @@ fn is_amanah(v: &Value) -> bool {
     v.get("entryType").and_then(Value::as_str) == Some(eravon_galeed::body::AMANAH)
 }
 
+
+pub fn guild_track(v: &Value) -> bool {
+    v.get("body").and_then(|b| b.get("track")).and_then(|t| t.get("kind")).and_then(Value::as_str) == Some(TRACK_GUILD)
+}
+
+pub fn personal(v: &Value) -> bool {
+    is_amanah(v) && !guild_track(v)
+}
+
 fn text_sha(t: &str) -> String {
     eravon_galeed::hash::sha256(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>()
 }
@@ -347,7 +369,7 @@ fn open_read(w: &Wire, logs: &Logs, addr: &str, seen: &str, extra: Option<Wants<
     let wants = |u: &eravon_scan::ledger::Untested| u.hash.eq_ignore_ascii_case(&want) || extra.is_some_and(|f| f(u));
     let read = read_ledger(w, &doc.root, &doc.basis, &wants);
     let decided = read.as_ref().ok().filter(|f| f.undecided().is_none()).map(|f| f.ledger());
-    let amanah = decided.and_then(|l| l.entry(&want)).filter(|e| is_amanah(&e.value));
+    let amanah = decided.and_then(|l| l.entry(&want)).filter(|e| personal(&e.value));
     let body = amanah.and_then(|e| e.value.get("body"));
     let version = body.and_then(|b| b.get("version")).and_then(|x| match x {
         Value::Int(n) => Some(*n),
@@ -616,7 +638,45 @@ mod law_tests {
 
     fn state(in_lineage: bool, amanah_found: bool) -> LedgerState {
         let undecided = (in_lineage && !amanah_found).then_some(Undecided::Absent);
-        LedgerState { in_lineage, amanah_found, amanah_discarded: false, broken: false, undecided, unadded: vec![], unread: vec![] }
+        LedgerState { in_lineage, amanah_found, amanah_discarded: false, guild_track: false, broken: false, undecided, unadded: vec![], unread: vec![] }
+    }
+
+    fn ledger_holding(judge: &str, entry: &str, body: &str) -> eravon_scan::fast::Fast {
+        let text = format!(r#"{{"body":{body},"entryType":"{}"}}"#, eravon_galeed::body::AMANAH);
+        let value = eravon_galeed::canon::accept(text.as_bytes()).expect("a canonical entry");
+        let held = eravon_scan::ledger::Held { entry_id: entry.to_string(), bytes: text.into_bytes(), value, block: 1, tx: String::new() };
+        eravon_scan::fast::Fast::Read(eravon_scan::ledger::Ledger {
+            root: String::new(),
+            basis: Value::Null,
+            narrow: vec![],
+            records: vec![],
+            not_anchors: vec![],
+            unchecked: vec![],
+            emitters: vec![],
+            report: None,
+            entries: vec![held],
+            lineage: std::iter::once(judge.to_string()).collect(),
+            discarded: vec![],
+            untested: vec![],
+            unadded: vec![],
+            unread: vec![],
+            unproved: vec![],
+        })
+    }
+
+    #[test]
+    fn a_covenant_that_says_it_is_a_guild_copy_is_no_personal_offer_and_a_personal_one_is_as_before() {
+        let (judge, entry) = ("0x00000000000000000000000000000000000000d1", "0xaa");
+        let personal = LedgerState::of(&ledger_holding(judge, entry, r#"{"quotes":[],"text_md":"rules","version":1}"#), judge, entry);
+        assert_eq!((personal.amanah_found, personal.guild_track, personal.undecided.clone()), (true, false, None));
+        assert!(personal.offers() && personal.gate(judge, entry).is_ok(), "victim: a judge with a personal covenant who is suddenly refused");
+        let untracked_kind = LedgerState::of(&ledger_holding(judge, entry, r#"{"quotes":[],"text_md":"rules","track":{"kind":"personal"},"version":1}"#), judge, entry);
+        assert!(untracked_kind.offers(), "only a track that says guild is a guild copy");
+        let guild = LedgerState::of(&ledger_holding(judge, entry, r#"{"quotes":[],"text_md":"rules","track":{"kind":"guild","pointer":"galeed:guild:1:0x01"},"version":1}"#), judge, entry);
+        assert!(guild.guild_track && !guild.offers(), "victim: a seller who signs a judge who sits only on a guild's track into terms, and a buyer who pays for it");
+        assert_eq!(guild.undecided, None, "a guild copy is read, not undecided");
+        assert_eq!(guild.gate(judge, entry).map_err(|e| e.0), Err(E_GUILD_TRACK));
+        assert_eq!(view(Ok(guild), Some(1)).law(), Err(Unread::GuildTrack));
     }
 
     #[test]
@@ -626,7 +686,7 @@ mod law_tests {
         assert_eq!(view(Ok(state(false, true)), Some(4)).law(), Err(Unread::Stranger), "a stranger's card offers nothing, its version included");
         assert_eq!(view(Ok(state(true, false)), None).law(), Err(Unread::Undecided), "the entry not found is undecided, never absent");
         assert_eq!(view(Ok(state(true, true)), None).law(), Err(Unread::NoVersion));
-        let unadded = LedgerState { in_lineage: false, amanah_found: false, amanah_discarded: false, broken: false, undecided: Some(Undecided::Unadded(vec![10])), unadded: vec![10], unread: vec![] };
+        let unadded = LedgerState { in_lineage: false, amanah_found: false, amanah_discarded: false, guild_track: false, broken: false, undecided: Some(Undecided::Unadded(vec![10])), unadded: vec![10], unread: vec![] };
         assert_eq!(view(Ok(unadded.clone()), None).law(), Err(Unread::Undecided), "a key the unadded chain may hand on to is not a stranger");
         assert_eq!(unadded.gate("0xj", "0xa").map_err(|e| e.0), Err(E_LEDGER_UNDECIDED));
         let broken = LedgerState { broken: true, ..state(true, true) };

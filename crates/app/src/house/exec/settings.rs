@@ -72,7 +72,9 @@ fn chain_home(sh: &mut Shell, a: &Act) -> Said {
     }
     let head = crate::fill!(crate::house::i18n::Key::ChainHomeSet; crate::house::coin::chain_name_in(crate::lang::lang(), chain, None));
     sh.desk.sh.toast(crate::house::shell::Toast { tone: crate::house::seller::Tone::Ok, head: head.clone(), next: String::new(), detail: None });
-    sh.desk.chain_homed = Some(crate::house::desk::Homed { chain, moved, others });
+    let homed = crate::house::desk::Homed { chain, moved, others };
+    sh.desk.hand(|a| crate::cli_local::homed_out(Some(&homed), a));
+    sh.desk.chain_homed = Some(homed);
     sh.desk.tr.push(a.step, eravon_literals::trace::Feature::S9, head.clone());
     sh.desk.flush();
     Ok(head)
@@ -87,18 +89,21 @@ fn others_homed(data: &str, me: &str, chain: u64) -> Vec<crate::house::desk::Hom
         .filter_map(|r| {
             let address = row.current(r)?.hex();
             let seat = eravon_vault::vault::seat_of(r).word();
-            let mut probe = eravon_vault::store::home_settings(data, &address).ok().flatten()?;
-            let (moved, skipped) = match cs::set_home(&mut probe, chain) {
-                Err(u) => (false, Some(eravon_cli::deskops::chain::unhomed_no(u).name)),
-                Ok(false) => (false, None),
+            let mut probe = match eravon_vault::store::home_settings(data, &address) {
+                Ok(p) => p?,
+                Err(e) => return Some(crate::house::desk::HomedOther { seat, address, moved: false, skipped: Some(e.name().to_string()), failed: Some(e.detail()) }),
+            };
+            let (moved, skipped, failed) = match cs::set_home(&mut probe, chain) {
+                Err(u) => (false, Some(eravon_cli::deskops::chain::unhomed_no(u).name), None),
+                Ok(false) => (false, None, None),
                 Ok(true) => match eravon_vault::store::change_home(data, &address, |s| {
                     let _ = cs::set_home(s, chain);
                 }) {
-                    Ok(()) => (true, None),
-                    Err(e) => (false, Some(e.name().to_string())),
+                    Ok(()) => (true, None, None),
+                    Err(e) => (false, Some(e.name().to_string()), Some(e.detail())),
                 },
             };
-            Some(crate::house::desk::HomedOther { seat, address, moved, skipped })
+            Some(crate::house::desk::HomedOther { seat, address, moved, skipped, failed })
         })
         .collect()
 }
@@ -154,16 +159,7 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         Step::SetSection => {
             let name = a.arg("s")?;
             let to = if name == "home" { None } else { Some(Section::of(&name).ok_or_else(|| format!("没有这一节:{name}"))?) };
-            let x = sh.desk.sh.seller.settings.as_mut().ok_or_else(|| "先打开设置那一页".to_string())?;
-            let moved = x.go_section(to);
-            sh.desk.tr.push(step, eravon_literals::trace::Feature::S9, name.clone());
-            if moved && to == Some(Section::Tokens) && x.tokens.iter().any(|r| r.source == eravon_vault::tokens::FROM_PENDING) {
-                sh.spawn_settings(step, false, move |s, d| s.fill_pending(d, now));
-            }
-            if moved && to == Some(Section::Network) {
-                let _ = sh.ensure(crate::house::run::Due::NetGas);
-            }
-            sh.desk.flush();
+            to_section(sh, to)?;
             return Ok(name);
         }
         _ => {}
@@ -299,3 +295,18 @@ fn set_after_on(sh: &mut Shell, step: Step, chains: &[u64]) {
     sh.desk.flush();
 }
 
+
+pub(crate) fn to_section(sh: &mut Shell, to: Option<Section>) -> Result<(), String> {
+    let now = sh.desk.now();
+    let x = sh.desk.sh.seller.settings.as_mut().ok_or_else(|| "先打开设置那一页".to_string())?;
+    let moved = x.go_section(to);
+    sh.desk.tr.push(Step::SetSection, eravon_literals::trace::Feature::S9, to.map_or("home", Section::name).to_string());
+    if moved && to == Some(Section::Tokens) && x.tokens.iter().any(|r| r.source == eravon_vault::tokens::FROM_PENDING) {
+        sh.spawn_settings(Step::SetSection, false, move |s, d| s.fill_pending(d, now));
+    }
+    if moved && to == Some(Section::Network) {
+        let _ = sh.ensure(crate::house::run::Due::NetGas);
+    }
+    sh.desk.flush();
+    Ok(())
+}

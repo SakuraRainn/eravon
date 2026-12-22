@@ -68,7 +68,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.animateScrollBy
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
@@ -118,6 +121,18 @@ object ChatLayout {
         return seats.indices.sortedWith(compareBy({ !seats[it].second }, { rank[seats[it].first] ?: 4 }))
     }
 
+    fun keys(rows: List<ChatRow>, idOf: (Int) -> String): List<String> {
+        val seen = HashSet<String>()
+        return rows.mapIndexed { i, r ->
+            val k = when (r) {
+                is ChatRow.Day -> "day:" + r.text
+                is ChatRow.NewLine -> "new"
+                is ChatRow.Item -> idOf(r.index).ifEmpty { "row:$i" }
+            }
+            if (seen.add(k)) k else "$k#$i".also { seen.add(it) }
+        }
+    }
+
     fun stop(rows: List<ChatRow>): Int {
         val n = rows.indexOfFirst { it is ChatRow.NewLine }
         return if (n >= 0) n else (rows.size - 1).coerceAtLeast(0)
@@ -135,7 +150,12 @@ private fun named(o: JSONObject?): String = o?.optString("label").orEmpty().ifEm
 
 private fun whyWord(why: String): String = when (why) {
     "noJudge" -> w("PhoneErrEJUDGENONE")
-    "noReceiveKey" -> w("MsgWhyNoKey")
+    "noReceiveKey" -> Words.fill("MsgEvOn", w("MsgWhyNoReceiveKey"))
+    "judgeNoDocument" -> Words.fill("MsgEvOn", w("MsgWhyNoDocument"))
+    "judgeLedgerUnread" -> Words.fill("MsgEvOn", w("MsgWhyLedgerUnread"))
+    "judgeLedgerHoles" -> Words.fill("MsgEvOn", w("MsgWhyLedgerHoles"))
+    "judgeKeyUnusable" -> Words.fill("MsgEvOn", w("MsgWhyKeyUnusable"))
+    "caseEnded" -> w("MsgEvEnded")
     "reselect" -> w("MsgWhyReselect")
     "notMember" -> w("MsgWhyNotMember")
     "judgeClosed" -> w("MsgWhyJudgeClosed")
@@ -143,11 +163,13 @@ private fun whyWord(why: String): String = when (why) {
     "conflict" -> w("MsgWhyConflict")
     "filesMedia" -> w("MsgStationMedia")
     "tooLarge" -> w("MsgWhyTooLarge")
+    "filesTooLarge" -> w("MsgDBig")
     "filesDown" -> w("ErrEMSGFILESDOWN")
     else -> w("MsgStationDown")
 }
 
 private fun stateWord(d: JSONObject, evidence: Boolean): String {
+    d.optString("line").takeIf { it.isNotEmpty() }?.let { return it }
     d.optString("said").takeIf { it.isNotEmpty() }?.let { return it }
     val role = seatWord(d.optString("seat"))
     val why = d.optString("why")
@@ -155,9 +177,12 @@ private fun stateWord(d: JSONObject, evidence: Boolean): String {
         "delivered" -> w("MsgDelivered")
         "received" -> w("MsgEvReceived")
         "sending" -> w("MsgSending")
-        "none" -> if (evidence) Words.fill("MsgDNone", role) else role + w("MsgStateNone")
+        "none" -> if (evidence) Words.fill("MsgDNone", role) else role + w("MsgDNoneResend")
         "off", "closed" -> role + w("MsgStateClosed")
-        "stopped" -> if (why == "judgeChanged") w("MsgDSwap") else Words.fill("MsgDKeyChanged", role)
+        "stopped" -> w("MsgJudgeSwap")
+        "notCurrent" -> w("MsgDNotCurrent")
+        "held" -> w("MsgEvHeld")
+        "ended" -> w("MsgEvEnded")
         "conflict" -> w("MsgWhyConflict")
         else -> Words.fill("MsgFailed", when (why) {
             "filesMedia" -> w("ErrEMSGFILESMEDIA")
@@ -188,9 +213,9 @@ fun chatMuted(ui: Ui): Boolean = ui.orders?.obj("shown")?.obj("chat")?.optBoolea
 fun chatCase(ui: Ui): Boolean = ui.orders?.obj("shown")?.obj("chat")?.optBoolean("case") ?: false
 
 @Composable
-fun UnreadBadge(n: Int, muted: Boolean) {
+fun UnreadBadge(n: Int, muted: Boolean, motion: JSONObject? = null) {
     val c = MaterialTheme.colorScheme
-    Badge(containerColor = if (muted) c.outlineVariant else c.primaryContainer, contentColor = if (muted) c.onSurfaceVariant else c.onPrimaryContainer) { Text("$n") }
+    Badge(modifier = Modifier.bumped(motion, n), containerColor = if (muted) c.outlineVariant else c.primaryContainer, contentColor = if (muted) c.onSurfaceVariant else c.onPrimaryContainer) { Text("$n") }
 }
 
 @Composable
@@ -243,7 +268,7 @@ fun ChatPickBar(host: Host) {
     Row(Modifier.fillMaxWidth().background(c.surfaceContainer).statusBarsPadding().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { host.step("msg-pick", "instance" to chatInstance(ui), "line" to chatLine(ui), "on" to "false", face = "chat") }) { Icon(Sym.close, contentDescription = w("CfBack")) }
         Text(if (n > 0) Words.fill("MsgSelN", n.toString()) else w("MsgSelHint"), fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
-        TextButton(enabled = n > 0, onClick = { ui.dialog = "msg-evidence"; host.step("msg-evidence", "instance" to chatInstance(ui), "messages" to picked(ui).joinToString(","), "quote" to "true", face = "chat") }) { Text(w("MsgEvShort")) }
+        TextButton(enabled = n > 0, onClick = { ui.dialog = "msg-evidence"; host.step("msg-evidence", "instance" to chatInstance(ui), "messages" to picked(ui).joinToString(","), face = "chat") }) { Text(w("MsgEvShort")) }
     }
 }
 
@@ -294,9 +319,9 @@ private fun DaySep(text: String) {
 }
 
 @Composable
-private fun NewSep() {
+private fun NewSep(motion: JSONObject?, key: String) {
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().fadingIn(motion, key).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         HorizontalDivider(Modifier.weight(1f), color = c.primary.copy(alpha = 0.4f))
         Text(w("MsgRemind"), fontSize = 12.sp, lineHeight = 16.sp, color = c.primary, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 12.dp))
         HorizontalDivider(Modifier.weight(1f), color = c.primary.copy(alpha = 0.4f))
@@ -329,11 +354,11 @@ private fun systemWord(m: JSONObject): Pair<String, Boolean> {
 }
 
 @Composable
-private fun TickMark(t: Ticks, tint: Color) {
+private fun TickMark(t: Ticks, tint: Color, pop: Modifier = Modifier) {
     when (t) {
         Ticks.SENDING -> Spin(12, 1)
-        Ticks.ONE -> Text("✓", fontSize = 12.sp, lineHeight = 16.sp, color = tint)
-        Ticks.TWO -> Text("✓✓", fontSize = 12.sp, lineHeight = 16.sp, color = tint)
+        Ticks.ONE -> Text("✓", fontSize = 12.sp, lineHeight = 16.sp, color = tint, modifier = pop)
+        Ticks.TWO -> Text("✓✓", fontSize = 12.sp, lineHeight = 16.sp, color = tint, modifier = pop)
         Ticks.NONE -> {}
     }
 }
@@ -358,7 +383,7 @@ private fun FileCard(m: JSONObject, mine: Boolean, moving: String, moved: JSONOb
             when {
                 share != null -> {
                     androidx.compose.material3.CircularProgressIndicator(progress = { share / 100f }, modifier = Modifier.size(26.dp), color = c.primary, strokeWidth = 2.dp, trackColor = c.primary.copy(alpha = 0.18f))
-                    WayArrow(m.optString("id").startsWith("outgoing-"), c.primary)
+                    WayArrow(mine && m.obj("delivery")?.optBoolean("sending") == true, c.primary)
                 }
                 moving.isNotEmpty() -> androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), color = c.primary, strokeWidth = 2.dp)
                 else -> Icon(Sym.description, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -392,7 +417,7 @@ private fun WayArrow(up: Boolean, colour: androidx.compose.ui.graphics.Color) {
 }
 
 @Composable
-private fun EvidenceCard(m: JSONObject, mine: Boolean) {
+private fun EvidenceCard(m: JSONObject, mine: Boolean, step: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     val e = m.obj("evidence") ?: JSONObject()
     val state = e.optString("state")
@@ -410,9 +435,9 @@ private fun EvidenceCard(m: JSONObject, mine: Boolean) {
             Icon(Sym.gavel, contentDescription = null, tint = c.onTertiaryContainer, modifier = Modifier.size(20.dp))
         }
         Column(Modifier.padding(start = 12.dp)) {
-            Text(w("OrdersEvidence"), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+            Text(if (e.optString("from") == "delivery") w("BoTabDelivery") else w("OrdersEvidence"), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
             Text(what, fontSize = 13.sp, lineHeight = 18.sp, color = c.onSurfaceVariant)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(step, verticalAlignment = Alignment.CenterVertically) {
                 if (!chained) Spin(12, 1)
                 Text(pill, fontSize = 12.sp, lineHeight = 16.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(start = if (chained) 0.dp else 4.dp))
             }
@@ -435,8 +460,9 @@ private fun Bubble(host: Host, act: MainActivity, m: JSONObject, group: Boolean,
     val pickable = kind == "text" || kind == "file"
     var copyMenu by remember { mutableStateOf(false) }
     val toggle = { host.step("msg-pick", "instance" to instance, "line" to chatLine(ui), "message" to id, face = "chat") }
+    val motion = motionOf(ui)
     Row(
-        Modifier.fillMaxWidth().background(if (chosen) c.primary.copy(alpha = 0.08f) else Color.Transparent).let { if (pickingNow && pickable) it.clickable { toggle() } else it }.padding(vertical = 3.dp),
+        Modifier.fillMaxWidth().entering(motion, instance, id).background(if (chosen) c.primary.copy(alpha = 0.08f) else Color.Transparent).let { if (pickingNow && pickable) it.clickable { toggle() } else it }.padding(vertical = 3.dp),
         verticalAlignment = Alignment.Top,
     ) {
         if (pickingNow) Checkbox(checked = chosen, onCheckedChange = { toggle() }, enabled = pickable)
@@ -457,17 +483,17 @@ private fun Bubble(host: Host, act: MainActivity, m: JSONObject, group: Boolean,
                     Column {
                         when (kind) {
                             "file" -> FileCard(m, mine, when {
-                                id.startsWith("outgoing-") -> w("MsgUploading")
+                                mine && m.obj("delivery")?.optBoolean("sending") == true -> w("MsgUploading")
                                 ui.post?.obj("shown")?.optString("fetching") == id -> w("MsgDownloading")
                                 else -> ""
                             }, ui.post?.obj("shown")?.arr("moving")?.objects()?.firstOrNull { it.optString("id") == id }, onFetch = { if (pickingNow) toggle() else host.step("msg-fetch", "instance" to instance, "message" to id, face = "chat") }, onOpen = { if (pickingNow) toggle() else m.obj("file")?.optString("path")?.takeIf { it.isNotEmpty() }?.let { act.view(File(it)) } })
-                            "evidence" -> EvidenceCard(m, mine)
+                            "evidence" -> EvidenceCard(m, mine, Modifier.popping(motion, "stepped", instance, id))
                             else -> Text(m.optString("text"), fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp))
                         }
                         if (kind == "file" && m.optString("text").isNotEmpty()) Text(m.optString("text"), fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.widthIn(max = 280.dp).padding(start = 14.dp, end = 14.dp))
                         Row(Modifier.align(Alignment.End).let { if (mine && !pickingNow && to.isNotEmpty()) it.clickable(onClick = onDelivery) else it }.padding(start = 14.dp, end = 12.dp, bottom = 6.dp, top = if (kind == "text") 2.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (m.optLong("at") > 0) Text(chatClock(m.optLong("at")), fontSize = 11.sp, lineHeight = 14.sp, color = (if (mine) c.onPrimaryContainer else c.onSurfaceVariant).copy(alpha = 0.72f))
-                            if (mine) TickMark(ChatLayout.ticks(states), c.onPrimaryContainer.copy(alpha = 0.72f))
+                            if (mine) TickMark(ChatLayout.ticks(states), c.onPrimaryContainer.copy(alpha = 0.72f), Modifier.popping(motion, "ticked", instance, id))
                         }
                     }
                 }
@@ -601,7 +627,7 @@ fun ChatPage(host: Host, act: MainActivity) {
                     SegmentedButton(selected = word == line, enabled = live, onClick = { host.step("msg-line", "instance" to instance, "line" to word, face = "chat") }, shape = SegmentedButtonDefaults.itemShape(i, cells.size), icon = {}) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (word == "all") w("MsgLineAll") else w("PlCands"))
-                            if (n > 0) Box(Modifier.padding(start = 6.dp)) { UnreadBadge(n, muted) }
+                            if (n > 0) Box(Modifier.padding(start = 6.dp)) { UnreadBadge(n, muted, motionOf(ui)) }
                         }
                     }
                 }
@@ -621,10 +647,11 @@ fun ChatPage(host: Host, act: MainActivity) {
                     Box(Modifier.weight(1f).fillMaxWidth()) { Empty(listed.optString("said")) }
                     return@Column
                 }
-                val list = withExtras(shown, listed?.arr("messages")?.objects() ?: emptyList(), instance, line)
+                val list = withExtras(shown, listed?.arr("messages")?.objects() ?: emptyList(), line)
                 val letters = list.map { Letter(it.optString("id"), it.obj("from")?.optBoolean("me") == true, it.optLong("at"), it.optBoolean("unread"), it.optString("kind") == "system") }
                 val rows = ChatLayout.arrange(letters) { chatDay(it) }
                 val state = rememberLazyListState()
+                val calm = reduced()
                 var placed by remember(instance, line) { mutableStateOf(false) }
                 LaunchedEffect(instance, line, rows.size) {
                     if (rows.isEmpty()) return@LaunchedEffect
@@ -632,7 +659,7 @@ fun ChatPage(host: Host, act: MainActivity) {
                         state.scrollToItem(ChatLayout.stop(rows))
                         placed = true
                     } else if (!state.canScrollForward || state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 >= rows.size - 3) {
-                        state.animateScrollToItem(rows.size - 1)
+                        if (calm) state.scrollToItem(rows.size - 1) else state.animateScrollToItem(rows.size - 1)
                     }
                 }
                 val imeOn = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
@@ -649,13 +676,22 @@ fun ChatPage(host: Host, act: MainActivity) {
                         host.step("msg-read", "instance" to instance, "line" to line, "through" to seenSeq.toString(), "quiet" to "true", face = "chat")
                     }
                 }
+                val motion = shown.obj("motion")
+                val beats = remember(motion) { motion?.let { Beats(it) }?.takeIf { it.usable } }
+                val keys = remember(rows, list) { ChatLayout.keys(rows) { list[it].optString("id") } }
+                val incoming = list.count { it.obj("from")?.optBoolean("me") != true && it.optString("kind") != "system" }
+                val atEnd = !state.canScrollForward
+                var seenIn by remember(instance, line) { mutableStateOf(incoming) }
+                LaunchedEffect(atEnd, incoming) { if (atEnd || incoming < seenIn) seenIn = incoming }
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (rows.isEmpty()) Empty(w("MsgEmpty"))
                     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                        itemsIndexed(rows) { _, r ->
-                            when (r) {
+                        itemsIndexed(rows, key = { i, _ -> keys[i] }) { i, r ->
+                            val place = if (beats != null && !calm) Modifier.animateItem(fadeInSpec = null, placementSpec = tween(beats.mid, easing = beats.ease), fadeOutSpec = null) else Modifier
+                            Box(place) { when (r) {
                                 is ChatRow.Day -> DaySep(r.text)
-                                is ChatRow.NewLine -> NewSep()
+                                is ChatRow.NewLine -> NewSep(motion, instance + ":" + line + ":" + (rows.drop(i).firstNotNullOfOrNull { (it as? ChatRow.Item)?.let { x -> list[x.index].optString("id") } } ?: ""))
                                 is ChatRow.Item -> {
                                     val m = list[r.index]
                                     if (m.optString("kind") == "system") {
@@ -665,7 +701,32 @@ fun ChatPage(host: Host, act: MainActivity) {
                                         Bubble(host, act, m, line == "all", pickingNow, chosen.contains(m.optString("id"))) { delivery = m }
                                     }
                                 }
-                            }
+                            } }
+                        }
+                    }
+                    val unseen = incoming - seenIn
+                    if (unseen > 0 && !atEnd) {
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).beat(motion, unseen, 0.85f)
+                                .background(c.surfaceContainerHighest, RoundedCornerShape(15.dp))
+                                .clickable {
+                                    scope.launch {
+                                        val last = (rows.size - 1).coerceAtLeast(0)
+                                        val b = beats
+                                        if (calm || b == null) state.scrollToItem(last) else {
+                                            val seen = state.layoutInfo.visibleItemsInfo
+                                            val each = if (seen.isEmpty()) 0f else seen.sumOf { it.size }.toFloat() / seen.size
+                                            val far = (last - (seen.lastOrNull()?.index ?: last)).coerceAtLeast(1) * each + state.layoutInfo.viewportEndOffset
+                                            state.animateScrollBy(far, tween(b.slow, easing = b.ease))
+                                            state.scrollToItem(last)
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Sym.expandMore, contentDescription = null, tint = c.primary, modifier = Modifier.size(16.dp))
+                            Text(Words.fill("MsgBelow", unseen.toString()), fontSize = 13.sp, lineHeight = 18.sp, color = c.primary, modifier = Modifier.padding(start = 4.dp))
                         }
                     }
                 }
@@ -705,7 +766,7 @@ private fun EvidenceSheet(host: Host, shown: JSONObject, instance: String, chose
         fee.optString("fee").isNotEmpty() -> fee.optString("fee")
         else -> fee.optString("unread")
     }
-    val files = quote?.optLong("files") ?: 0
+    val files = ((quote?.optJSONArray("files")?.length() ?: 1) - 1).coerceAtLeast(0)
     BottomSheet({ if (!sending) ui.dialog = "" }, title = Words.fill("MsgEvT", chosen.size.toString()), lock = sending && busy) {
         SheetKv(w("DataContent"), if (quote == null || refused != null) w("MsgEvTaking") else w("MsgEvPaper") + if (files > 0) ";" + Words.fill("MsgEvFiles", files.toString()) else "")
         SheetKv(w("MsgEvTo"), w("MsgEvToJudge"))
@@ -721,7 +782,7 @@ private fun EvidenceSheet(host: Host, shown: JSONObject, instance: String, chose
     }
 }
 
-private fun withExtras(shown: JSONObject, list: List<JSONObject>, instance: String, line: String): List<JSONObject> {
+private fun withExtras(shown: JSONObject, list: List<JSONObject>, line: String): List<JSONObject> {
     val out = list.toMutableList()
     val status = shown.obj("status")
     val published = status?.optLong("setUpAt") ?: 0L
@@ -731,13 +792,6 @@ private fun withExtras(shown: JSONObject, list: List<JSONObject>, instance: Stri
         val (locked, opened) = lock.optLong(0) to lock.optLong(1)
         val n = list.count { it.obj("from")?.optBoolean("me") != true && it.optString("kind") != "system" && it.optLong("at") >= locked && it.optLong("gotAt") >= opened - 1 }
         if (n > 0) out.add(JSONObject().put("kind", "system").put("id", "lock").put("at", opened).put("system", JSONObject().put("event", "lockCatch").put("n", n)))
-    }
-    for (o in shown.arr("outgoing").objects().filter { it.optString("instance").equals(instance, ignoreCase = true) && it.optString("line") == line }) {
-        val file = o.optString("file")
-        val m = JSONObject().put("id", "outgoing-" + o.optLong("seq")).put("kind", if (file.isEmpty()) "text" else "file").put("text", o.optString("text")).put("at", o.optLong("at"))
-            .put("from", JSONObject().put("me", true)).put("delivery", JSONObject().put("to", org.json.JSONArray().put(JSONObject().put("state", "sending"))))
-        if (file.isNotEmpty()) m.put("file", JSONObject().put("name", file).put("state", "sent"))
-        out.add(m)
     }
     return out.sortedBy { it.optLong("at").let { a -> if (a == 0L) Long.MAX_VALUE else a } }
 }
@@ -756,6 +810,7 @@ private fun ClosedBar(onOpen: () -> Unit) {
 @Composable
 private fun Compose(host: Host, act: MainActivity, instance: String, line: String, unsent: String, unsentSaid: String) {
     val c = MaterialTheme.colorScheme
+    val fileMax = host.ui.post?.obj("shown")?.optLong("fileMax") ?: 0L
     var draft by remember(instance) { mutableStateOf("") }
     LaunchedEffect(unsent) { if (unsent.isNotEmpty() && draft.isEmpty()) draft = unsent }
     var file by remember(instance) { mutableStateOf<Picked?>(null) }
@@ -766,17 +821,21 @@ private fun Compose(host: Host, act: MainActivity, instance: String, line: Strin
             Text(said, fontSize = 12.sp, lineHeight = 16.sp, color = c.error, modifier = Modifier.padding(start = 4.dp))
         }
         file?.let { p ->
+            if (p.over) Row(Modifier.padding(start = 48.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Sym.error, contentDescription = null, tint = c.error, modifier = Modifier.size(14.dp))
+                Text(w("ErrEMSGTOOLARGE"), fontSize = 12.sp, lineHeight = 16.sp, color = c.error, modifier = Modifier.padding(start = 4.dp))
+            }
             InputChip(
                 selected = true,
                 onClick = {},
-                label = { Text(p.name + " · " + uniffi.eravon_mobile.sizeSaid(Words.lang, p.file.length().toULong()), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = { Text(p.name + " · " + uniffi.eravon_mobile.sizeSaid(Words.lang, p.bytes.coerceAtLeast(0L).toULong()), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (p.over) c.error else Color.Unspecified) },
                 leadingIcon = { Icon(Sym.description, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 trailingIcon = { Icon(Sym.close, contentDescription = w("KitRemove"), modifier = Modifier.size(18.dp).clickable { file = null }) },
                 modifier = Modifier.padding(start = 48.dp, bottom = 4.dp),
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { act.pick { p -> if (p != null) file = p } }) { Icon(Sym.attachFile, contentDescription = w("MsgAttach")) }
+            IconButton(onClick = { val take = { p: Picked? -> if (p != null) file = p }; if (fileMax > 0) act.pickUpTo(fileMax, take) else act.pick(take) }) { Icon(Sym.attachFile, contentDescription = w("MsgAttach")) }
             TextField(
                 value = draft,
                 onValueChange = { draft = it; said = "" },
@@ -786,7 +845,7 @@ private fun Compose(host: Host, act: MainActivity, instance: String, line: Strin
                 shape = RoundedCornerShape(24.dp),
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent, focusedContainerColor = c.surfaceContainerHigh, unfocusedContainerColor = c.surfaceContainerHigh),
             )
-            val ready = draft.isNotBlank() || file != null
+            val ready = (draft.isNotBlank() || file != null) && file?.over != true
             FilledIconButton(enabled = ready, onClick = {
                 val p = file
                 if (p != null) host.step("msg-send-file", "instance" to instance, "line" to line, "file" to p.file.absolutePath, "text" to draft.trim(), face = "chat")

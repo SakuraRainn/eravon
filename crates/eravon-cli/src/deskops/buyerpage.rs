@@ -143,6 +143,18 @@ pub struct BRow {
     pub receipt: Option<String>,
 }
 
+pub const BACK_PAGE_PART: &str = "back-page.txt";
+
+
+pub fn back_page(data: &str, r: &BRow) -> Option<String> {
+    if r.record.is_empty() {
+        return None;
+    }
+    let st = eravon_vault::store::open_read(data).ok()?;
+    let b = st.part(&r.owner, Box_::Packs, &r.record, BACK_PAGE_PART).ok()?;
+    String::from_utf8(b).ok().filter(|s| !s.is_empty())
+}
+
 pub fn receipt_of(pack: Option<&[u8]>) -> Option<String> {
     let pk = eravon_link::pack::pack(pack?).ok()?;
     Some(eravon_link::transport::encode_receipt(&pk.receipt.bytes))
@@ -820,7 +832,7 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
             },
         ),
         ("fee", Out::O(fee_rows(fee.amount, judge_fee, fee.split.as_ref(), crate::deskops::receipts::order_fee(data, owners, &r.row.instance)))),
-        ("overview", Out::O(vec![("judge", Out::S(judge)), ("judgeState", Out::S(ov.judge.state.into())), ("terms", Out::S(terms.into()))])),
+        ("overview", Out::O(vec![("backPage", Out::B(back_page(data, r).is_some())), ("judge", Out::S(judge)), ("judgeState", Out::S(ov.judge.state.into())), ("terms", Out::S(terms.into()))])),
         ("record", record),
     ])
 }

@@ -3,6 +3,7 @@
 pub mod discover;
 pub mod fault;
 pub mod index;
+pub mod origins;
 pub mod pack;
 pub mod seam;
 

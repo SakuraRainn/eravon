@@ -172,11 +172,16 @@ pub struct LocalCase {
     pub party: String,
 }
 
-pub fn local_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<LocalCase>, Why> {
+pub fn disk_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<LocalCase>, Why> {
     let mut out: Vec<LocalCase> = Vec::new();
     for o in owners {
         out.extend(locals_on(data, o, side, None)?.into_iter().filter(|l| !l.instance.is_empty() && !l.case_id.is_empty()).map(|l| LocalCase { chain: l.chain, instance: l.instance.to_ascii_lowercase(), case_id: l.case_id, created: l.created, party: l.party }));
     }
+    Ok(out)
+}
+
+pub fn local_cases(data: &str, owners: &[String], side: Side) -> Result<Vec<LocalCase>, Why> {
+    let mut out = disk_cases(data, owners, side)?;
     for c in scanned_for(data, owners, side) {
         match out.iter_mut().find(|l| l.chain == c.chain && l.instance.eq_ignore_ascii_case(&c.instance)) {
             Some(l) if l.party.is_empty() => l.party = c.party,
@@ -457,10 +462,14 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
     let reads_chain = |l: &Option<Local>, c: &Option<a3::Case>, local: Option<State>| -> bool {
         c.is_some() || matches!(local, Some(State::Deployed) | Some(State::Expired)) || (side == Side::Buyer && l.is_some()) || (unscanned.is_some() && l.is_some())
     };
-    let opened_of = |l: &Option<Local>, c: &Option<a3::Case>| c.as_ref().map(|c| c.block).or_else(|| l.as_ref().and_then(|l| l.order.as_ref().map(|o| o.opened))).unwrap_or(0);
+    let kept = crate::ended::known();
+    let opened_of = |l: &Option<Local>, c: &Option<a3::Case>| {
+        let ended = || l.as_ref().and_then(|l| kept.get(&(reach.chain_id(), l.instance.to_ascii_lowercase()))).filter(|k| k.view.seats == 0).map(|k| k.end.block);
+        c.as_ref().map(|c| c.block).or_else(|| l.as_ref().and_then(|l| l.order.as_ref().map(|o| o.opened)).filter(|b| *b > 0)).or_else(ended).unwrap_or(0)
+    };
     let instance_of = |l: &Option<Local>, c: &Option<a3::Case>| c.as_ref().map(|c| c.instance.to_ascii_lowercase()).or_else(|| l.as_ref().map(|l| l.instance.clone())).unwrap_or_default();
     let case_id_of = |l: &Option<Local>, c: &Option<a3::Case>| c.as_ref().map(|c| c.case_id.clone()).or_else(|| l.as_ref().map(|l| l.case_id.clone())).unwrap_or_default();
-    let wanted: Vec<(String, u64)> = pairs.iter().zip(&inputs).filter(|((l, c), i)| reads_chain(l, c, i.0)).map(|((l, c), _)| (instance_of(l, c), opened_of(l, c))).filter(|(i, _)| !i.is_empty()).collect();
+    let wanted: Vec<view::Sought> = pairs.iter().zip(&inputs).filter(|((l, c), i)| reads_chain(l, c, i.0)).map(|((l, c), _)| view::Sought::of(&instance_of(l, c), Some(opened_of(l, c)))).filter(|s| !s.instance.is_empty()).collect();
     let clock: Result<u64, Why> = match (now, reach) {
         (Some(t), _) => Ok(t),
         (None, Reach::Wire(w)) if !wanted.is_empty() => chain_time(w),
@@ -468,10 +477,9 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
         (None, Reach::Unread { why, .. }) => Err(why.clone()),
     };
     let mut events: Vec<(String, Vec<view::Ev>)> = match reach.wire().filter(|_| eravon_chain::recall::current().is_none()).map(|w| view::events_of_many(w, &wanted)) {
-        Some(Ok(evs)) => wanted.iter().map(|(i, _)| i.clone()).zip(evs).collect(),
+        Some(Ok(evs)) => wanted.iter().map(|s| s.instance.clone()).zip(evs).collect(),
         _ => Vec::new(),
     };
-    let kept = crate::ended::known();
     let mut ended = crate::ended::Record::new();
     let reading: Vec<(String, String)> = pairs
         .iter()
@@ -488,7 +496,7 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
         .zip(&inputs)
         .map(|((l, c), (local, _, _, _))| {
             let instance = instance_of(l, c);
-            let opened = c.as_ref().map(|c| c.block).or_else(|| l.as_ref().and_then(|l| l.order.as_ref().map(|o| o.opened))).unwrap_or(0);
+            let opened = opened_of(l, c);
             let held = events.iter().position(|(i, _)| *i == instance).map(|at| events.swap_remove(at).1);
             (instance, case_id_of(l, c), reads_chain(l, c, *local), opened, held)
         })
@@ -590,7 +598,7 @@ pub fn reread(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row) 
 }
 
 pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &mut Row)]) -> Vec<Result<(), Why>> {
-    let wanted: Vec<(String, u64)> = rows.iter().map(|(_, r)| (r.instance.clone(), r.block.unwrap_or(0))).collect();
+    let wanted: Vec<view::Sought> = rows.iter().map(|(_, r)| view::Sought::of(&r.instance, r.block)).collect();
     let mut events: Vec<Option<Vec<view::Ev>>> = match (rows.len() > 1 && eravon_chain::recall::current().is_none()).then(|| view::events_of_many(w, &wanted)) {
         Some(Ok(evs)) => evs.into_iter().map(Some).collect(),
         _ => vec![None; rows.len()],
@@ -672,6 +680,10 @@ fn deadline_of(s: Option<&Status>, v: Option<&CaseView>, o: Option<&Order>) -> u
         (Some(w), _) if w.unopened() => o.map(|o| if o.open_by == 0 { o.expiry } else { o.expiry.min(o.open_by) }).unwrap_or(0),
         _ => 0,
     }
+}
+
+pub fn opened(r: &Row) -> bool {
+    status::opened(r.chain.as_ref())
 }
 
 pub fn done(r: &Row) -> bool {

@@ -121,7 +121,7 @@ fn the_phone_ports_answer_each_page_block_as_the_drive_door_does_for_the_same_st
             std::fs::write(&script, steps(i)).expect("script");
             let child = std::process::Command::new(host)
                 .args(["drive", "--data", &d.join("data").display().to_string(), "--script", &script.display().to_string(), "--lang", "zh", "--budget-ms", "30000", "--now", &(now_ms() / 1000).to_string()])
-                .env("HOME", d.join("home"))
+                .env(eravon_os::HOME_VAR, d.join("home"))
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
                 .spawn()

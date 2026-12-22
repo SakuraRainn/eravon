@@ -2,6 +2,11 @@ use super::*;
 pub(in crate::window) use crate::house::shown::figure::{date_of, short, span_text};
 pub(in crate::window) use crate::house::shown::said::{raw_of, said_first, said_line, split_raw};
 
+pub(in crate::window) fn controls_line<R>(ui: &mut egui::Ui, f: &mut card::Form, title: &str, controls: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    f.trail_height(eravon_ui::tokens::KEY_H);
+    f.with(ui, title, "", controls)
+}
+
 pub(in crate::window) fn card_keys<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     paint::rule(ui, eravon_ui::metrics::S3);
     keys_row(ui, add)

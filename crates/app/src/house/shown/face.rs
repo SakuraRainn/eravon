@@ -42,7 +42,7 @@ pub fn section<T>(lang: Lang, v: &Option<Result<T, Said>>, syncing: bool) -> Out
         Some(Ok(_)) => obj(vec![("state", s("ok"))]),
         Some(Err(e)) if crate::house::shown::order::unread(&e.name) && syncing => obj(vec![("state", s("loading"))]),
         Some(Err(e)) if crate::house::shown::order::unread(&e.name) => obj(vec![("state", s("unread")), ("said", s(crate::house::shown::order::unread_word(false)))]),
-        Some(Err(e)) => obj(vec![("box", err_box(lang, Key::SyncNever, Key::HomeUnsyncedNext, e)), ("state", s("error"))]),
+        Some(Err(e)) => obj(vec![("box", err_box(lang, Key::SyncNever, crate::house::sync::unsynced_next(e), e)), ("state", s("error"))]),
     }
 }
 

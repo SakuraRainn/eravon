@@ -79,12 +79,12 @@ pub fn formers(w: &Wire, data: &str, me: &str, extra: &[String]) -> Vec<Balances
     keys.into_iter()
         .filter(|k| !k.eq_ignore_ascii_case(me))
         .map(|k| read_at(w, data, &k, extra, None))
-        .filter(|b| movable(w, b, me))
+        .filter(|b| movable(w, b))
         .collect()
 }
 
-pub fn movable(w: &Wire, b: &Balances, to: &str) -> bool {
-    b.coins.iter().any(|c| eravon_cli::shared::former_movable(w, to, Some(c.token.as_str()), &c.have)) || eravon_cli::shared::former_movable(w, to, None, &b.native)
+pub fn movable(w: &Wire, b: &Balances) -> bool {
+    b.coins.iter().any(|c| eravon_cli::shared::former_movable(w, Some(c.token.as_str()), &c.have)) || eravon_cli::shared::former_movable(w, None, &b.native)
 }
 
 pub fn receive_qr(address: &str) -> Option<(usize, Vec<bool>)> {

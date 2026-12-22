@@ -68,3 +68,11 @@ pub fn sign_all(signer: &Signer, terms_bytes: &[u8]) -> Result<Vec<String>, Why>
     }
     Ok(out)
 }
+
+pub fn sign_next(signer: &Signer, digest: &[u8; 32]) -> Result<String, Why> {
+    if !signer.live() {
+        return Err(stale());
+    }
+    let key = signer.key.as_ref().map_err(Clone::clone)?;
+    eravon_terms::sig::sign_secp256k1(key, digest).map(|(sig, _)| sig).ok_or_else(|| ("E_GOODS_KEY".to_string(), "当前钥无效".to_string()))
+}

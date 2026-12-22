@@ -23,10 +23,22 @@ pub struct Evidence {
     pub bytes: Vec<u8>,
     pub manifest: [u8; 32],
     pub files: Vec<(String, u64)>,
-    pub source: String,
+    pub origins: a4::origins::Origins,
 }
 
 pub use k6::listing::charset_refused;
+
+pub fn listed(files: &[(String, Vec<u8>)]) -> Result<Items, Why> {
+    let mut items = Vec::new();
+    for (name, b) in files {
+        k6::listing::name_packable(name).map_err(|w| why("E_DISPUTE_LIST", w))?;
+        items.push(k6::sheet::listed(name, b, a4::seam::MEDIA_DEFAULT).map_err(|u| why("E_DISPUTE_LIST", format!("{name}:{}", u.name())))?);
+    }
+    if items.is_empty() {
+        return Err(why("E_DISPUTE_EMPTY", "尚无证据:请在上方选择披露包,或在下方拖入文件或目录"));
+    }
+    Ok((merge(Vec::new(), items), a4::origins::Origins::default()))
+}
 
 fn list_why(e: k6::listing::ListError) -> Why {
     match e {
@@ -79,11 +91,11 @@ pub fn sheet(
     logic: &str,
     note: Option<String>,
 ) -> Result<Evidence, Why> {
-    let (items, source) = items(home, manual, kit, drop)?;
-    sheet_of(items, source, me, o, chain_id, logic, note)
+    let (items, origins) = items(home, manual, kit, drop)?;
+    sheet_of(items, origins, me, o, chain_id, logic, note)
 }
 
-pub type Items = (Vec<k6::sheet::FileItem>, String);
+pub type Items = (Vec<k6::sheet::FileItem>, a4::origins::Origins);
 
 pub fn packable(name: &str) -> bool {
     k6::listing::name_packable(name).is_ok()
@@ -91,15 +103,12 @@ pub fn packable(name: &str) -> bool {
 
 pub fn items(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option<&str>) -> Result<Items, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let mut kit_root = String::new();
-    let kit_items = match kit {
-        None => Vec::new(),
+    let (kit_items, kit_root) = match kit {
+        None => (Vec::new(), None),
         Some(id) => {
             let (_, list) = kits(home, manual)?;
-            let k = a4::index::pick(&list, id).map_err(|e| why(e.name(), e.detail()))?;
-            kit_root = k.path.clone();
-            a4::pack::items(k, a4::seam::MEDIA_DEFAULT)
-                .map_err(|e| why(e.name(), e.detail()))?
+            let p = a4::index::pick(&list, id).and_then(|k| a4::pack::packed(k, a4::seam::MEDIA_DEFAULT)).map_err(|e| why(e.name(), e.detail()))?;
+            (p.items, Some(p.root))
         }
     };
     let drop_items = match drop {
@@ -113,25 +122,25 @@ pub fn items(home: &str, manual: Option<&str>, kit: Option<&str>, drop: Option<&
             "尚无证据:请在上方选择披露包,或在下方拖入文件或目录",
         ));
     }
-    Ok((items, drop.map(str::to_string).unwrap_or(kit_root)))
+    Ok((items, a4::origins::Origins { kit_root, drop: drop.map(str::to_string) }))
 }
 
 pub fn sheet_of(
     items: Vec<k6::sheet::FileItem>,
-    source: String,
+    origins: a4::origins::Origins,
     me: &str,
     o: &Order,
     chain_id: u64,
     logic: &str,
     note: Option<String>,
 ) -> Result<Evidence, Why> {
-    sheet_for(items, source, me, &o.instance, &o.case_id, chain_id, logic, note)
+    sheet_for(items, origins, me, &o.instance, &o.case_id, chain_id, logic, note)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn sheet_for(
     items: Vec<k6::sheet::FileItem>,
-    source: String,
+    origins: a4::origins::Origins,
     me: &str,
     instance: &str,
     case_id: &str,
@@ -160,7 +169,7 @@ pub fn sheet_for(
         bytes,
         manifest,
         files,
-        source,
+        origins,
     })
 }
 
@@ -189,7 +198,10 @@ pub fn commit(
 }
 
 fn keep(data: &str, writer: &str, now: u64, me: &str, o: &Order, ev: &Evidence, tx: &str) -> Result<(), Why> {
-    let mut o2 = order::load(data, me, &o.id)?;
+    let mut o2 = match order::load(data, me, &o.id) {
+        Err((n, _)) if n == eravon_store::fault::Fault::Missing(String::new()).name() => return Ok(()),
+        got => got?,
+    };
     let n: u64 = o2
         .extra("evidence")
         .and_then(|x| x.parse().ok())
@@ -199,7 +211,7 @@ fn keep(data: &str, writer: &str, now: u64, me: &str, o: &Order, ev: &Evidence, 
     o2.set_extra("evidenceLast", &a1::order::hex_of(&ev.manifest));
     o2.set_extra("evidenceTx", tx);
     o2.set_extra(&key("Manifest", n), &a1::order::hex_of(&ev.manifest));
-    o2.set_extra(&key("Source", n), &ev.source);
+    o2.set_extra(&key("Source", n), &ev.origins.source());
     o2.set_extra(&key("Tx", n), tx);
     order::save(
         data,

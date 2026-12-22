@@ -70,6 +70,15 @@ pub enum Action {
     PePublishRead,
     PePublishCancel,
     PeImport,
+    PeBundleImport,
+    PeBundleOpen,
+    PeBundlePublish,
+    PeBundleLeave,
+    RelistOpen,
+    RelistAsk,
+    RelistSend,
+    RelistClose,
+    RelistAuto,
     PeLeave,
     PeAsk,
     GoodsSearch,
@@ -90,6 +99,7 @@ pub enum Action {
     BoEvidenceJudge,
     BoEvidenceJudgeClose,
     BoHistory,
+    BoBackPage,
     BoEvidenceSeal,
     ComplaintOpen,
     ComplaintWrite,
@@ -168,6 +178,7 @@ pub enum Action {
     UpdateInstall,
     SetUpdateCheck,
     SetUpdateFetch,
+    SetUpdateSmall,
     SetCliAlone,
     SetCliAnchor,
     SetCliPassAdd,
@@ -342,6 +353,8 @@ pub enum Action {
     PlAttach,
     PlPay,
     PlBack,
+    PlCount,
+    PlStop,
     PlFresh,
     PlForm,
     PlCompanyOpen,
@@ -463,6 +476,15 @@ impl Action {
         Action::PePublishRead,
         Action::PePublishCancel,
         Action::PeImport,
+        Action::PeBundleImport,
+        Action::PeBundleOpen,
+        Action::PeBundlePublish,
+        Action::PeBundleLeave,
+        Action::RelistOpen,
+        Action::RelistAsk,
+        Action::RelistSend,
+        Action::RelistClose,
+        Action::RelistAuto,
         Action::PeLeave,
         Action::PeAsk,
         Action::GoodsSearch,
@@ -483,6 +505,7 @@ impl Action {
         Action::BoEvidenceJudge,
         Action::BoEvidenceJudgeClose,
         Action::BoHistory,
+        Action::BoBackPage,
         Action::BoEvidenceSeal,
         Action::ComplaintOpen,
         Action::ComplaintWrite,
@@ -561,6 +584,7 @@ impl Action {
         Action::UpdateInstall,
         Action::SetUpdateCheck,
         Action::SetUpdateFetch,
+        Action::SetUpdateSmall,
         Action::SetCliAlone,
         Action::SetCliAnchor,
         Action::SetCliPassAdd,
@@ -735,6 +759,8 @@ impl Action {
         Action::PlAttach,
         Action::PlPay,
         Action::PlBack,
+        Action::PlCount,
+        Action::PlStop,
         Action::PlFresh,
         Action::PlForm,
         Action::PlCompanyOpen,
@@ -834,6 +860,15 @@ impl Action {
             Action::PePublishRead => crate::house::seam::STEP_PE_PUBLISH_READ,
             Action::PePublishCancel => crate::house::seam::STEP_PE_PUBLISH_CANCEL,
             Action::PeImport => crate::house::seam::STEP_PE_IMPORT,
+            Action::PeBundleImport => crate::house::seam::STEP_PE_BUNDLE_IMPORT,
+            Action::PeBundleOpen => crate::house::seam::STEP_PE_BUNDLE_OPEN,
+            Action::PeBundlePublish => crate::house::seam::STEP_PE_BUNDLE_PUBLISH,
+            Action::PeBundleLeave => crate::house::seam::STEP_PE_BUNDLE_LEAVE,
+            Action::RelistOpen => crate::house::seam::STEP_RELIST_OPEN,
+            Action::RelistAsk => crate::house::seam::STEP_RELIST_ASK,
+            Action::RelistSend => crate::house::seam::STEP_RELIST_SEND,
+            Action::RelistClose => crate::house::seam::STEP_RELIST_CLOSE,
+            Action::RelistAuto => crate::house::seam::STEP_RELIST_AUTO,
             Action::PeLeave => crate::house::seam::STEP_PE_LEAVE,
             Action::PeAsk => crate::house::seam::STEP_PE_ASK,
             Action::GoodsSearch => crate::house::seam::STEP_GOODS_SEARCH,
@@ -854,6 +889,7 @@ impl Action {
             Action::BoEvidenceJudge => crate::house::seam::STEP_BO_EVIDENCE_JUDGE,
             Action::BoEvidenceJudgeClose => crate::house::seam::STEP_BO_EVIDENCE_JUDGE_CLOSE,
             Action::BoHistory => crate::house::seam::STEP_BO_HISTORY,
+            Action::BoBackPage => crate::house::seam::STEP_BO_BACK_PAGE,
             Action::BoEvidenceSeal => crate::house::seam::STEP_BO_EVIDENCE_SEAL,
             Action::ComplaintOpen => crate::house::seam::STEP_COMPLAINT_OPEN,
             Action::ComplaintWrite => crate::house::seam::STEP_COMPLAINT_WRITE,
@@ -932,6 +968,7 @@ impl Action {
             Action::UpdateInstall => crate::house::seam::STEP_UPDATE_INSTALL,
             Action::SetUpdateCheck => crate::house::seam::STEP_SET_UPDATE_CHECK,
             Action::SetUpdateFetch => crate::house::seam::STEP_SET_UPDATE_FETCH,
+            Action::SetUpdateSmall => crate::house::seam::STEP_SET_UPDATE_SMALL,
             Action::SetCliAlone => crate::house::seam::STEP_SET_CLI_ALONE,
             Action::SetCliAnchor => crate::house::seam::STEP_SET_CLI_ANCHOR,
             Action::SetCliPassAdd => crate::house::seam::STEP_SET_CLI_PASS_ADD,
@@ -1106,6 +1143,8 @@ impl Action {
             Action::PlAttach => crate::house::seam::STEP_PL_ATTACH,
             Action::PlPay => crate::house::seam::STEP_PL_PAY,
             Action::PlBack => crate::house::seam::STEP_PL_BACK,
+            Action::PlCount => crate::house::seam::STEP_PL_COUNT,
+            Action::PlStop => crate::house::seam::STEP_PL_STOP,
             Action::PlFresh => crate::house::seam::STEP_PL_FRESH,
             Action::PlForm => crate::house::seam::STEP_PL_FORM,
             Action::PlCompanyOpen => crate::house::seam::STEP_PL_COMPANY_OPEN,
@@ -1210,6 +1249,15 @@ impl Action {
             Action::PePublishRead => Cli::View,
             Action::PePublishCancel => Cli::View,
             Action::PeImport => Cli::View,
+            Action::PeBundleImport => Cli::Seller(&["product-import"]),
+            Action::PeBundleOpen => Cli::View,
+            Action::PeBundlePublish => Cli::Seller(&["product-publish"]),
+            Action::PeBundleLeave => Cli::View,
+            Action::RelistOpen => Cli::Seller(&["product-updates"]),
+            Action::RelistAsk => Cli::Seller(&["product-updates"]),
+            Action::RelistSend => Cli::Seller(&["product-refresh"]),
+            Action::RelistClose => Cli::View,
+            Action::RelistAuto => Cli::View,
             Action::PeLeave => Cli::View,
             Action::PeAsk => Cli::View,
             Action::GoodsSearch => Cli::View,
@@ -1230,6 +1278,7 @@ impl Action {
             Action::BoEvidenceJudge => Cli::Read(&[]),
             Action::BoEvidenceJudgeClose => Cli::View,
             Action::BoHistory => Cli::Read(&["history"]),
+            Action::BoBackPage => Cli::View,
             Action::BoEvidenceSeal => Cli::Buyer(&["seal"]),
             Action::ComplaintOpen => Cli::Read(&["complaint-open"]),
             Action::ComplaintWrite => Cli::Both(&["complaint-write"]),
@@ -1308,6 +1357,7 @@ impl Action {
             Action::UpdateInstall => Cli::Both(&["update-install"]),
             Action::SetUpdateCheck => Cli::Both(&["settings-update-check"]),
             Action::SetUpdateFetch => Cli::Both(&["settings-update-fetch"]),
+            Action::SetUpdateSmall => Cli::Both(&["settings-update-small"]),
             Action::SetCliAlone => Cli::Window,
             Action::SetCliAnchor => Cli::Window,
             Action::SetCliPassAdd | Action::SetCliPassDrop => Cli::Window,
@@ -1479,8 +1529,10 @@ impl Action {
             Action::PlHistory => Cli::Read(&["history"]),
             Action::PlPayout => Cli::View,
             Action::PlAttach => Cli::Buyer(&["attach"]),
-            Action::PlPay => Cli::Buyer(&["pay"]),
+            Action::PlPay => Cli::Buyer(&["pay", "link-pay"]),
             Action::PlBack => Cli::View,
+            Action::PlCount => Cli::View,
+            Action::PlStop => Cli::View,
             Action::PlFresh => Cli::View,
             Action::PlForm => Cli::View,
             Action::PlCompanyOpen => Cli::Buyer(&["deploy"]),
@@ -1520,7 +1572,7 @@ impl Action {
         if self == Action::FlowList {
             return Some(crate::task::Kind::Flows);
         }
-        if self.posts() && !matches!(self, Action::MsgEvidence) {
+        if self.posts() {
             return Some(crate::task::Kind::Post);
         }
         crate::task::Kind::ALL.iter().copied().find(|k| k.act_page().is_some_and(|page| crate::task::Kind::of_act(page, self) == *k)).map(crate::task::Kind::page_of)
@@ -1607,6 +1659,15 @@ impl Action {
             Action::PePublishRead => p(false, false),
             Action::PePublishCancel => p(false, false),
             Action::PeImport => p(false, false),
+            Action::PeBundleImport => p(false, false),
+            Action::PeBundleOpen => p(false, false),
+            Action::PeBundlePublish => p(true, false),
+            Action::PeBundleLeave => p(false, false),
+            Action::RelistOpen => p(false, false),
+            Action::RelistAsk => p(false, false),
+            Action::RelistSend => p(true, false),
+            Action::RelistClose => p(false, false),
+            Action::RelistAuto => p(false, false),
             Action::PeLeave => p(false, false),
             Action::PeAsk => p(false, false),
             Action::GoodsSearch => p(false, false),
@@ -1627,6 +1688,7 @@ impl Action {
             Action::BoEvidenceJudge => p(false, true),
             Action::BoEvidenceJudgeClose => p(false, false),
             Action::BoHistory => p(false, false),
+            Action::BoBackPage => p(false, false),
             Action::BoEvidenceSeal => p(false, true),
             Action::ComplaintOpen => p(false, true),
             Action::ComplaintWrite => p(true, true),
@@ -1699,7 +1761,7 @@ impl Action {
             Action::ReadCliPath => p(false, false),
             Action::SetCliPath => p(false, false),
             Action::SetCliDesktop => p(false, false),
-            Action::UpdateCheck | Action::UpdateFetch | Action::UpdateCancel | Action::UpdateInstall | Action::SetUpdateCheck | Action::SetUpdateFetch => p(false, false),
+            Action::UpdateCheck | Action::UpdateFetch | Action::UpdateCancel | Action::UpdateInstall | Action::SetUpdateCheck | Action::SetUpdateFetch | Action::SetUpdateSmall => p(false, false),
             Action::SetCliAlone => p(false, false),
             Action::SetCliAnchor => p(false, false),
             Action::SetCliPassAdd => p(false, false),
@@ -1874,6 +1936,8 @@ impl Action {
             Action::PlAttach => p(false, false),
             Action::PlPay => p(true, false),
             Action::PlBack => p(false, false),
+            Action::PlCount => p(false, false),
+            Action::PlStop => p(false, false),
             Action::PlFresh => p(false, false),
             Action::PlForm => p(false, false),
             Action::PlCompanyOpen => p(true, false),
@@ -1972,7 +2036,7 @@ mod tests {
         assert_eq!(held_back(Action::SetBackupRestore, true), None, "restoring a backup works while locked");
         assert_eq!(held_back(Action::DeliverSend, false), None);
         let held: Vec<&str> = Action::ALL.iter().filter(|a| held_back(**a, true).is_some()).map(|a| a.name()).collect();
-        assert_eq!(held.len(), 100, "{held:?}");
+        assert_eq!(held.len(), 102, "{held:?}");
         assert_eq!((held_back(Action::PePublishGo, true), held_back(Action::PePublishSend, true)), (Some(Held::Locked), Some(Held::Locked)), "both publish sheets sign or send, held while locked as pe-publish is");
         assert_eq!(held_back(Action::DoorDecline, true), Some(Held::Locked), "the card's decline is held while locked, as its approve is");
         assert!(Action::ALL.iter().filter(|a| a.name().starts_with("win")).all(|a| held_back(*a, true).is_none()), "window steps go through the window's own gate");
@@ -1989,13 +2053,18 @@ mod tests {
         (Action::BoDispute, "buyer-dispute", "after_company::refund_fee(", include_str!("../../../eravon-after/src/act.rs"), include_str!("../../../eravon-cli/src/buyer/actions.rs")),
         (Action::WlFormerMove, "buyer-wallet-former-move", "former::run(", include_str!("../../../eravon-wallet/src/send.rs"), include_str!("../../../eravon-cli/src/buyer/actions.rs")),
         (Action::BoCommit, "buyer-commit", "evidence::items(", include_str!("buyer_orders/acts.rs"), include_str!("../../../eravon-cli/src/shared.rs")),
-        (Action::BoCommit, "buyer-commit", "outbox::submit(", include_str!("post/evidence.rs"), include_str!("../../../eravon-cli/src/shared.rs")),
-        (Action::EvidenceSend, "seller-commit", "outbox::submit(", include_str!("post/evidence.rs"), include_str!("../../../eravon-cli/src/shared.rs")),
-        (Action::EvidenceSend, "seller-commit", "evidence::commit(", include_str!("orders/dispute.rs"), include_str!("../../../eravon-cli/src/seller/actions.rs")),
+        (Action::BoCommit, "buyer-commit", "evidence_commit(", include_str!("buyer_orders/acts.rs"), include_str!("../../../eravon-cli/src/buyer/actions.rs")),
+        (Action::BoCommit, "buyer-commit", "evidence_commit(", include_str!("post/evidence.rs"), include_str!("../../../eravon-cli/src/buyer/actions.rs")),
+        (Action::EvidenceSend, "seller-commit", "evidence_commit(", include_str!("post/evidence.rs"), include_str!("../../../eravon-cli/src/seller/actions.rs")),
+        (Action::EvidenceSend, "seller-commit", "evidence_commit(", include_str!("orders/dispute.rs"), include_str!("../../../eravon-cli/src/seller/actions.rs")),
         (Action::BoEvidenceSeal, "buyer-seal", "deskops::seal::read(", include_str!("judge_card.rs"), include_str!("../../../eravon-cli/src/deskverbs.rs")),
         (Action::EvidenceSeal, "seller-seal", "deskops::seal::read(", include_str!("judge_card.rs"), include_str!("../../../eravon-cli/src/deskverbs.rs")),
         (Action::PdLeft, "seller-product-left", "limit::set_on_page(", include_str!("seller/goods.rs"), include_str!("../../../eravon-cli/src/seller/goods.rs")),
         (Action::TermsExport, "terms-export", "deskops::terms::export(", include_str!("exec/terms.rs"), include_str!("../../../eravon-cli/src/deskops/terms.rs")),
+        (Action::PeBundleImport, "seller-product-import", "db::import(", include_str!("seller/bundle.rs"), include_str!("../../../eravon-cli/src/seller/bundle.rs")),
+        (Action::PeBundlePublish, "seller-product-publish", "db::sign(", include_str!("seller/bundle.rs"), include_str!("../../../eravon-cli/src/seller/bundle.rs")),
+        (Action::RelistSend, "seller-product-refresh", "rl::run(", include_str!("seller/relist.rs"), include_str!("../../../eravon-cli/src/seller/relist.rs")),
+        (Action::RelistOpen, "seller-product-updates", "rl::items(", include_str!("seller/relist.rs"), include_str!("../../../eravon-cli/src/seller/relist.rs")),
     ];
 
     #[test]
@@ -2047,7 +2116,7 @@ mod tests {
         let client: Vec<&str> = Action::ALL.iter().filter(|a| a.cli() == Cli::Client).map(|a| a.name()).collect();
         assert_eq!(client, ["set-lang", "set-every", "set-look", "set-notify-all", "set-notify-others", "set-autolock", "ex-dir"]);
     }
-    const READ_BY_ONE_SEAT: [&str; 1] = ["buyer-offers"];
+    const READ_BY_ONE_SEAT: [&str; 2] = ["buyer-offers", "seller-product-updates"];
 
     #[test]
     fn a_step_that_writes_names_only_verbs_the_schema_counts_as_writing() {
@@ -2088,13 +2157,13 @@ mod tests {
             .map(|(seat, v)| format!("{seat}-{v}"))
             .collect();
         assert!(only_read.is_empty(), "a verb only read steps name is not a write: {only_read:?}");
-        assert!(READ_BY_ONE_SEAT.iter().all(|f| !eravon_cli::schema::writes("buyer", f.trim_start_matches("buyer-"))), "the one-seat read stays a read");
+        assert!(READ_BY_ONE_SEAT.iter().all(|f| f.split_once('-').is_some_and(|(seat, v)| !eravon_cli::schema::writes(seat, v))), "the one-seat read stays a read");
     }
 
     #[test]
     fn the_steps_with_no_verb_of_their_own_are_a_closed_list() {
         let named = |c: Cli| Action::ALL.iter().filter(|a| a.cli() == c).map(|a| a.name()).collect::<Vec<&str>>();
         assert_eq!(named(Cli::Window), ["skin", "pin", "unlock", "lock", "take-over", "aside", "use-key", "stand", "identity", "passcode", "import", "done", "door-wait", "set-cli-desktop", "set-cli-alone", "set-cli-anchor", "set-cli-pass-add", "set-cli-pass-drop", "seat", "door-approve", "door-decline", "win", "win-page", "win-rail", "win-lock", "win-unlock", "win-key", "win-endpoints", "win-sync", "win-gas", "win-wallet-form", "win-wallet-send", "win-await", "win-release", "win-pick", "win-join", "win-frame", "win-settle", "win-vault", "i18n-miss", "start", "recover-cancel", "door-send"], "a new step is not let into the window-only list");
-        assert_eq!(named(Cli::View), ["forget", "words", "recover", "key-file", "route", "pick", "file-pass", "first", "way", "reveal", "skip", "land", "wizard-exit", "verify", "pick-file", "first-label", "fund", "open-window", "open-auto", "open-buyer", "cands-tab", "cand-open", "cand-tab", "cand-back", "cand-audit", "pe-new", "pe-open", "pe-set", "pe-chains", "pe-chain-token", "pe-every", "pe-series", "pe-tier-add", "pe-tier-del", "pe-tier-set", "pe-cand", "pe-cands", "pe-tab", "pe-publish-read", "pe-publish-cancel", "pe-import", "pe-leave", "pe-ask", "goods-search", "pd-open", "pd-back", "pd-copy", "pd-preview", "pd-qr", "pd-qr-copy", "pd-qr-close", "evidence-judge-close", "bo-evidence-judge-close", "pd-edit", "case-docs", "inner-back", "lapse-open", "pd-doc", "pd-image-check", "pe-image", "pe-image-del", "url-open", "set-new", "set-new-reveal", "set-new-ask", "set-new-close", "set-phrase-close", "queue-direct-open", "set-resetup", "set-section", "set-token", "set-token-close", "set-key", "set-switch-open", "set-key-close", "input", "tick", "home-order", "home-cand", "order-info", "page", "page-marked", "id-open", "id-close", "id-move", "id-hover", "id-enter", "id-item", "mode", "close", "url", "word", "order-open", "deliver-open", "deliver-pick", "deliver-note", "deliver-method", "deliver-close", "todo-copy", "order-back", "order-tab", "order-list-tab", "order-search", "order-search-off", "order-row", "order-terms", "order-paste-open", "order-paste-close", "evidence-own", "note-copy", "home-acts", "refund-open", "refund-close", "evidence-open", "evidence-kit", "evidence-pick", "evidence-note", "evidence-close", "settle-open", "settle-preview", "settle-close", "time-ask", "bo-list-tab", "bo-open", "bo-tab", "bo-confirm-open", "bo-refund-open", "bo-offer", "bo-owed", "bo-evidence-open", "bo-search", "bo-sheet", "bo-sheet-close", "wl-vault-close", "wl-sheet", "wl-tx", "wl-txs", "wl-copy", "wl-swap-form", "ex-tab", "ex-picker", "ex-search", "ex-pick", "order-export", "bo-export", "pl-tab", "pl-pick", "pl-file", "pl-payout", "pl-back", "pl-fresh", "pl-form"], "a new step is not let into the look-only list: what it opens is read by a verb");
+        assert_eq!(named(Cli::View), ["forget", "words", "recover", "key-file", "route", "pick", "file-pass", "first", "way", "reveal", "skip", "land", "wizard-exit", "verify", "pick-file", "first-label", "fund", "open-window", "open-auto", "open-buyer", "cands-tab", "cand-open", "cand-tab", "cand-back", "cand-audit", "pe-new", "pe-open", "pe-set", "pe-chains", "pe-chain-token", "pe-every", "pe-series", "pe-tier-add", "pe-tier-del", "pe-tier-set", "pe-cand", "pe-cands", "pe-tab", "pe-publish-read", "pe-publish-cancel", "pe-import", "pe-bundle-open", "pe-bundle-leave", "relist-close", "relist-auto", "pe-leave", "pe-ask", "goods-search", "pd-open", "pd-back", "pd-copy", "pd-preview", "pd-qr", "pd-qr-copy", "pd-qr-close", "evidence-judge-close", "bo-evidence-judge-close", "bo-back-page", "pd-edit", "case-docs", "inner-back", "lapse-open", "pd-doc", "pd-image-check", "pe-image", "pe-image-del", "url-open", "set-new", "set-new-reveal", "set-new-ask", "set-new-close", "set-phrase-close", "queue-direct-open", "set-resetup", "set-section", "set-token", "set-token-close", "set-key", "set-switch-open", "set-key-close", "input", "tick", "home-order", "home-cand", "order-info", "page", "page-marked", "id-open", "id-close", "id-move", "id-hover", "id-enter", "id-item", "mode", "close", "url", "word", "order-open", "deliver-open", "deliver-pick", "deliver-note", "deliver-method", "deliver-close", "todo-copy", "order-back", "order-tab", "order-list-tab", "order-search", "order-search-off", "order-row", "order-terms", "order-paste-open", "order-paste-close", "evidence-own", "note-copy", "home-acts", "refund-open", "refund-close", "evidence-open", "evidence-kit", "evidence-pick", "evidence-note", "evidence-close", "settle-open", "settle-preview", "settle-close", "time-ask", "bo-list-tab", "bo-open", "bo-tab", "bo-confirm-open", "bo-refund-open", "bo-offer", "bo-owed", "bo-evidence-open", "bo-search", "bo-sheet", "bo-sheet-close", "wl-vault-close", "wl-sheet", "wl-tx", "wl-txs", "wl-copy", "wl-swap-form", "ex-tab", "ex-picker", "ex-search", "ex-pick", "order-export", "bo-export", "pl-tab", "pl-pick", "pl-file", "pl-payout", "pl-back", "pl-count", "pl-stop", "pl-fresh", "pl-form"], "a new step is not let into the look-only list: what it opens is read by a verb");
     }
 }

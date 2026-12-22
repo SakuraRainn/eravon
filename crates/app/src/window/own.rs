@@ -65,6 +65,7 @@ impl Win {
             P::Cancel => Action::CancelUpdate,
             P::AutoCheck(on) => Action::SetUpdateCheck { on },
             P::AutoFetch(on) => Action::SetUpdateFetch { on },
+            P::Small(on) => Action::SetUpdateSmall { on },
         };
         if quiet {
             let _ = apply(&mut self.shell, a);
@@ -144,7 +145,7 @@ fn refused_words(r: &eravon_vault::chains::Refused) -> String {
         Refused::Whole(i) => fill1(Key::ChainCellWhole, &label(*i)),
         Refused::Fixed(i) => fill1(Key::ChainCellFixed, &label(*i)),
         Refused::Address(_) => t(Key::FaultWhatAddressShape).to_string(),
-        Refused::Node(u) => crate::chainx::address_said(u),
+        Refused::Node(u) | Refused::Index(u) => crate::chainx::address_said(u),
         Refused::Rest(_) => t(Key::NetRestBaseBad).to_string(),
         Refused::TestMode => t(Key::FaultWhatTestModeFixed).to_string(),
         Refused::Listed(_) => t(Key::FaultWhatNetworkListed).to_string(),
@@ -167,8 +168,8 @@ impl Win {
             .collect()
     }
 
-    pub(super) fn own_chain_fixed(&self) -> bool {
-        self.shell.settings.test_mode()
+    pub(super) fn own_chain_fixed(&self, chain: u64) -> bool {
+        self.shell.settings.test_mode() && eravon_literals::constants::network_of(chain).is_some()
     }
 
     pub(super) fn own_chain_tags(&self, chain: u64) -> Vec<(String, PillTone)> {
@@ -259,7 +260,7 @@ impl Win {
             return Some(t(Key::NetRpcSpace).to_string());
         }
         let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
-        let e = match crate::chainx::typed(&format!("{chain}={text}")) {
+        let e = match crate::house::settings::node_typed(&format!("{chain}={text}")) {
             Ok(e) => e,
             Err(w) => return Some(w),
         };

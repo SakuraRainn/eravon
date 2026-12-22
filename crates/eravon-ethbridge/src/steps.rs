@@ -36,10 +36,10 @@ fn afford(need: u128, have: u128) -> bool {
 
 
 
-fn provable_now(p: &dyn Proves, lane: &WithdrawLane) -> Result<wd::Facts, Said> {
+fn provable_now(p: &dyn Proves, lane: &WithdrawLane) -> Result<(wd::Facts, Option<wd::Game>), Said> {
     let facts = wd::facts(p, lane)?;
-    wd::pick(p, lane, &facts, None, true)?.ok_or_else(|| (wd::E_FLOW_GAME_TYPE.to_string(), "the portal has no game this version can prove against; nothing was sent".to_string()))?;
-    Ok(facts)
+    let g = wd::pick(p, lane, &facts, None, true)?.ok_or_else(|| (wd::E_FLOW_GAME_TYPE.to_string(), "the portal has no game this version can prove against; nothing was sent".to_string()))?;
+    Ok((facts, Some(g.game)))
 }
 
 pub fn check(p: &dyn Proves, lane: &WithdrawLane, me: &str, token: bool) -> Result<Checked, Said> {
@@ -51,8 +51,9 @@ pub fn check(p: &dyn Proves, lane: &WithdrawLane, me: &str, token: bool) -> Resu
     if !token && p.l1_code(me)? {
         return Err((E_FLOW_L1_CODE.to_string(), format!("{me} has code on mainnet; the claimed ETH could stay in the portal; nothing was sent")));
     }
-    let facts = provable_now(p, lane)?;
-    Ok(Checked { need, have, claim_after: facts.maturity.saturating_add(facts.finality) })
+    let (facts, game) = provable_now(p, lane)?;
+    let claim_after = game.as_ref().map_or(facts.maturity.saturating_add(facts.finality), |g| wd::claim_wait(&facts, g));
+    Ok(Checked { need, have, claim_after })
 }
 
 fn hex(b: &[u8]) -> String {
@@ -85,7 +86,7 @@ pub fn found<X>(dec: &dyn Decimal, me: &str, from: u64, to: u64, tx: &str, got: 
     let w = wd::passed_of(&lane, &got.logs)?;
     let me20 = bytes(me)?;
     let (kind, coin, amount) = match wd::token_of(&lane, me, &got.logs) {
-        Some((coin, amount)) if coin.eq_ignore_ascii_case(eravon_literals::constants::OP_OLD_USDT) => (eb::KIND_TOKEN_WITHDRAW, coin.to_ascii_lowercase(), dec.decimal(&amount)),
+        Some((coin, amount)) if lane.takes(&coin) => (eb::KIND_TOKEN_WITHDRAW, coin.to_ascii_lowercase(), dec.decimal(&amount)),
         Some(_) => return None,
         None if w.sender.as_slice() == me20.as_slice() && w.target.as_slice() == me20.as_slice() => (eb::KIND_ETH_WITHDRAW, eb::COIN_NATIVE.to_string(), dec.decimal(&w.value)),
         None => return None,
@@ -226,8 +227,8 @@ pub fn judge<C: Chains, B: Book>(p: &dyn Proves, chains: &C, book: &B, now: u64,
         }
         Ok(Stage::Reprove { .. }) => Judged::At(State::Reprove, unread),
         Ok(Stage::Proven { game, at }) | Ok(Stage::Finalizable { game, at }) => {
-            let claim_at = at.saturating_add(facts.maturity);
-            put_all(book, f, &[(eb::KEEP_PROVEN_AT, at.to_string()), (eb::KEEP_GAME, game)], Some(claim_at));
+            let claim_at = wd::game_end(p, &game).ok().map(|ends| wd::claim_at(&facts, at, ends));
+            put_all(book, f, &[(eb::KEEP_PROVEN_AT, at.to_string()), (eb::KEEP_GAME, game)], claim_at);
             if sending(f, eb::STEP_FINALIZE) {
                 return Judged::At(State::ClaimSent, unread);
             }

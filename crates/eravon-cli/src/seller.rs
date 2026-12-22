@@ -31,7 +31,12 @@ mod company;
 use company::*;
 mod actions;
 use actions::*;
+pub(crate) use actions::commit_lodged;
+pub(crate) use watch::order_at;
 mod goods;
+mod bundle;
+mod relist;
+pub use relist::{done_out as relist_done_out, gas_out as relist_gas_out};
 pub(crate) use goods::{record_id};
 use goods::*;
 mod cands;
@@ -45,6 +50,7 @@ use desk::*;
 const SEAT: Seat = Seat::Seller;
 
 pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
+    crate::deskport::place(SEAT, verb, f);
     if crate::vaultverbs::VERBS.contains(&verb) {
         let mut c = shared::ctx(f, SEAT)?;
         return Ok(shared::per_chain(&mut c, f, |c, f| crate::vaultverbs::run(verb, c, f).unwrap_or_else(|| Err(crate::fault::Fault::Arg(verb.to_string())))));
@@ -101,6 +107,9 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "zikaron-kits" => Ok(one(f, zikaron_kits)?),
         "product-new" | "product-edit" | "product-save" => Ok(one(f, product_save)?),
         "product-publish" => Ok(one(f, product_publish)?),
+        "product-import" => Ok(one(f, bundle::product_import)?),
+        "product-updates" => Ok(one(f, relist::product_updates)?),
+        "product-refresh" => Ok(one(f, relist::product_refresh)?),
         "product-post" => Ok(one(f, product_post)?),
         "fund-check" => Ok(one(f, fund_check)?),
         "fund-setup" => Ok(one(f, fund_setup)?),

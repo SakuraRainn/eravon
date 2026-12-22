@@ -23,6 +23,16 @@ pub fn items(kit: &Kit, media_type: &str) -> R<Vec<FileItem>> {
     k6::listing::items_from_tree(t.root(), prefix(), media_type).map_err(|e| Fault::Pack(format!("{} 走不成清单项:{e:?}", kit.path)))
 }
 
+#[derive(Clone, Debug)]
+pub struct Packed {
+    pub items: Vec<FileItem>,
+    pub root: String,
+}
+
+pub fn packed(kit: &Kit, media_type: &str) -> R<Packed> {
+    Ok(Packed { items: items(kit, media_type)?, root: kit.path.clone() })
+}
+
 pub struct Tree {
     root: std::path::PathBuf,
     _unpacked: Option<eravon_glue::read::Unpacked>,

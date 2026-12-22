@@ -154,10 +154,16 @@ pub fn wallet_presets_left(s: &Settings) -> Vec<Network> {
 }
 
 fn left_of(s: &Settings, kind: k7::PresetKind) -> Vec<Network> {
-    if s.test_mode() {
-        return Vec::new();
-    }
+    let kind = match (s.test_mode(), kind) {
+        (true, k7::PresetKind::Factory) => k7::PresetKind::Test,
+        (true, _) => return Vec::new(),
+        (false, kind) => kind,
+    };
     k7::presets_of(kind).filter(|n| s.chain(n.chain_id).is_none()).collect()
+}
+
+pub fn main_preset(chain: u64) -> bool {
+    k7::network_of(chain).is_some_and(|n| n.kind != k7::PresetKind::Test)
 }
 
 pub fn home_record(s: &Settings) -> Option<&Chain> {
@@ -360,9 +366,12 @@ pub const CELL_CHAIN: usize = 1;
 pub const CELL_FROM: usize = 2;
 pub const CELL_NODES: usize = 3;
 pub const CELL_REST: usize = 4;
-pub const CELL_CONTRACTS: usize = 5;
+pub const CELL_INDEXES: usize = 5;
+pub const CELL_CONTRACTS: usize = 6;
 pub const CELL_TOKEN: usize = CELL_CONTRACTS + 8;
 pub const CELLS: usize = CELL_TOKEN + 1;
+pub const CELL_INDEX_TAKEN: usize = CELLS;
+pub const CELL_INDEX_OWN: usize = CELLS + 1;
 pub const CELL_COINS: usize = CELL_CONTRACTS;
 pub const WALLET_CELLS: usize = CELL_COINS + 1;
 
@@ -378,6 +387,7 @@ pub enum Refused {
     Fixed(usize),
     Node(String),
     Rest(String),
+    Index(String),
     TestMode,
     Listed(u64),
     Preset(u64),
@@ -421,7 +431,7 @@ pub fn wanted(cells: &[String]) -> Vec<usize> {
 }
 
 pub fn of_wallet_cells(n: &Network) -> Vec<String> {
-    let mut cells = vec![String::new(), n.chain_id.to_string(), String::new(), k7::factory_of(n).join("\n"), String::new()];
+    let mut cells = vec![String::new(), n.chain_id.to_string(), String::new(), k7::factory_of(n).join("\n"), String::new(), String::new()];
     cells.push(n.tokens.iter().map(|t| t.address.to_string()).collect::<Vec<_>>().join("\n"));
     cells
 }
@@ -431,7 +441,7 @@ pub fn blank_wallet_cells() -> Vec<String> {
 }
 
 pub fn of_preset_cells(n: &Network) -> Vec<String> {
-    let mut cells = vec![String::new(), n.chain_id.to_string(), n.lowest_block().to_string(), k7::factory_of(n).join("\n"), String::new()];
+    let mut cells = vec![String::new(), n.chain_id.to_string(), n.lowest_block().to_string(), k7::factory_of(n).join("\n"), String::new(), n.log_indexes.join(" ")];
     cells.extend(fixed().iter().map(|a| (*a).to_string()));
     cells.push(n.tokens.iter().find(|t| t.symbol == k7::SHEET_TOKEN).or(n.tokens.first()).map(|t| t.address.to_string()).unwrap_or_default());
     cells
@@ -442,6 +452,89 @@ pub fn blank_cells() -> Vec<String> {
     cells.extend(fixed().iter().map(|a| (*a).to_string()));
     cells.push(String::new());
     cells
+}
+
+pub fn index_prefilled(cells: &[String]) -> String {
+    let Some(n) = cell(cells, CELL_CHAIN).parse::<u64>().ok().and_then(k7::network_of) else { return String::new() };
+    let nodes: Vec<String> = cell(cells, CELL_NODES).split_whitespace().filter(|u| eravon_net::parse(u).is_some()).map(str::to_string).collect();
+    if !nodes.is_empty() && !eravon_chain::deploy::keeps_its_nodes(n.chain_id, &eravon_chain::deploy::registry(), &nodes) {
+        return String::new();
+    }
+    n.log_indexes.join(" ")
+}
+
+fn presets_in(cells: &[String], text: &str) -> Vec<&'static str> {
+    let Some(n) = cell(cells, CELL_CHAIN).parse::<u64>().ok().and_then(k7::network_of) else { return Vec::new() };
+    n.log_indexes.iter().copied().filter(|p| text.split_whitespace().any(|u| crate::own::same_index(n.chain_id, u, p))).collect()
+}
+
+fn index_taken(cells: &[String]) -> Vec<&str> {
+    cell(cells, CELL_INDEX_TAKEN).split_whitespace().collect()
+}
+
+fn index_filled(cells: &[String]) -> String {
+    let taken = index_taken(cells);
+    index_prefilled(cells).split_whitespace().filter(|u| !taken.contains(u)).collect::<Vec<_>>().join(" ")
+}
+
+const TYPED: &str = "own";
+
+pub fn index_by_hand(cells: &mut Vec<String>, before: &str) -> bool {
+    if cells.len() == WALLET_CELLS || cells.len() <= CELL_INDEXES {
+        return false;
+    }
+    let now = cells[CELL_INDEXES].clone();
+    let (had, has) = (presets_in(cells, before), presets_in(cells, &now));
+    let mut taken: Vec<String> = index_taken(cells).into_iter().filter(|u| !has.contains(u)).map(str::to_string).collect();
+    for u in had.iter().filter(|u| !has.contains(u)) {
+        if !taken.iter().any(|x| x == u) {
+            taken.push(u.to_string());
+        }
+    }
+    if cells.len() <= CELL_INDEX_OWN {
+        cells.resize(CELL_INDEX_OWN + 1, String::new());
+    }
+    cells[CELL_INDEX_TAKEN] = taken.join(" ");
+    let own = !now.trim().is_empty() && now.trim() != index_filled(cells);
+    cells[CELL_INDEX_OWN] = if own { TYPED } else { "" }.to_string();
+    own
+}
+
+pub fn index_follows(cells: &mut Vec<String>) -> bool {
+    let own = cell(cells, CELL_INDEX_OWN) == TYPED;
+    if !own && cells.len() != WALLET_CELLS {
+        let filled = index_filled(cells);
+        if let Some(x) = cells.get_mut(CELL_INDEXES) {
+            *x = filled;
+        }
+    }
+    own
+}
+
+pub fn typed_in(mut cells: Vec<String>, at: usize, value: String) -> Vec<String> {
+    let Some(x) = cells.get_mut(at) else { return cells };
+    let before = std::mem::replace(x, value);
+    if at == CELL_INDEXES {
+        index_by_hand(&mut cells, &before);
+    } else {
+        index_follows(&mut cells);
+    }
+    cells
+}
+
+fn log_indexes_in(cells: &[String], chain_id: u64) -> Result<Vec<String>, Refused> {
+    let mut out: Vec<String> = Vec::new();
+    for u in cell(cells, CELL_INDEXES).split_whitespace() {
+        let refused = || Refused::Index(u.to_string());
+        if eravon_chain::rest::of_lane(u).is_some() {
+            return Err(refused());
+        }
+        let url = crate::chainx::typed(&format!("{chain_id}={u}")).map_err(|_| refused())?.url.for_transport().to_string();
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    Ok(out)
 }
 
 fn nodes_of(cells: &[String]) -> Result<Vec<String>, Refused> {
@@ -517,6 +610,7 @@ pub fn asked_of(cells: &[String]) -> Result<Asked, Refused> {
             rest.push(target.url());
         }
     }
+    let log_indexes = log_indexes_in(cells, chain_id)?;
     let name = match k7::network_of(chain_id) {
         Some(_) => None,
         None => Some(cell(cells, CELL_NAME).to_string()).filter(|n| !n.is_empty()),
@@ -524,7 +618,9 @@ pub fn asked_of(cells: &[String]) -> Result<Asked, Refused> {
     let preset = k7::network_of(chain_id);
     let from_block = preset.map_or(from_block, |n| n.lowest_block());
     let base = preset.map_or_else(|| of_logic(chain_id, from_block), |n| of_preset(&n));
-    Ok(Asked { chain: Chain { name, nodes, rest, ..base }, token, kind: Kind::Trade, coins: Vec::new() })
+    let mut chain = Chain { name, nodes, rest, log_indexes, ..base };
+    crate::own::index_offered(&mut chain, &index_taken(cells));
+    Ok(Asked { chain, token, kind: Kind::Trade, coins: Vec::new() })
 }
 
 fn of_logic(chain_id: u64, from_block: u64) -> Chain {
@@ -533,7 +629,7 @@ fn of_logic(chain_id: u64, from_block: u64) -> Chain {
 }
 
 pub fn may_add(s: &Settings, chain: u64) -> Result<(), Refused> {
-    if s.test_mode() {
+    if s.test_mode() && main_preset(chain) {
         return Err(Refused::TestMode);
     }
     if s.chain(chain).is_some() {
@@ -557,7 +653,7 @@ pub fn open_on(s: &Settings, chain: u64) -> Result<(), Closed> {
     if s.chain(chain).is_some() {
         return Ok(());
     }
-    if s.test_mode() { Err(Closed::TestMode(chain)) } else { Err(Closed::NotAdded(chain)) }
+    if s.test_mode() && main_preset(chain) { Err(Closed::TestMode(chain)) } else { Err(Closed::NotAdded(chain)) }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -742,8 +838,8 @@ mod tests {
         let mut s = Settings::default();
         only(&mut s, factory(&k7::NETWORK_MAINNET));
         let main = record(&s, 1).expect("the home's chain");
-        assert_eq!((main.floor(), main.guild_lane(), main.block_ms(), main.pace_ms()), (0, true, Some(12_000), Some(12_000)));
-        assert_eq!(main.chain.from_block, 0, "the record starts at the chain's lowest block");
+        assert_eq!((main.floor(), main.guild_lane(), main.block_ms(), main.pace_ms()), (k7::NETWORK_MAINNET.records_first_block, true, Some(12_000), Some(12_000)));
+        assert_eq!(main.chain.from_block, k7::NETWORK_MAINNET.lowest_block(), "the record starts at the chain's lowest block");
         assert!(record(&s, 10).is_none(), "a chain not in the set has no record");
         put(&mut s, custom(7_453), Measured { guild_lane: Some(true), block_ms: Some(2_000), wallet: false });
         put(&mut s, custom(4_161), Measured::default());
@@ -803,13 +899,126 @@ mod tests {
     }
 
     #[test]
-    fn a_test_mode_home_adds_no_chain_and_a_chain_is_added_once() {
+    fn the_log_index_cell_follows_the_chain_and_the_nodes_and_an_index_that_is_no_address_is_refused_there() {
+        let given = k7::NETWORK_OP.log_indexes.join(" ");
+        assert!(!given.is_empty());
+        let filled = |chain: &str, nodes: &str| {
+            let mut c = sheet();
+            c[CELL_CHAIN] = chain.into();
+            c[CELL_NODES] = nodes.into();
+            index_prefilled(&c)
+        };
+        assert_eq!(of_preset_cells(&k7::NETWORK_OP)[CELL_INDEXES], given);
+        for (chain, nodes, want) in [
+            ("10", "", given.as_str()),
+            ("10", "https://own.example", given.as_str()),
+            ("10", "http://127.0.0.1:1 https://own.example", given.as_str()),
+            ("10", "http://127.0.0.1:1", ""),
+            ("10", "http://192.168.1.7:8545", ""),
+            ("4242", "https://own.example", ""),
+            ("", "https://own.example", ""),
+        ] {
+            assert_eq!(filled(chain, nodes), want, "victim: one on a fork at a known chain number whose logs would come from the real chain: {chain} {nodes}");
+        }
+        let mut c = of_preset_cells(&k7::NETWORK_OP);
+        assert!(!index_by_hand(&mut c, &given));
+        c = typed_in(c, CELL_INDEXES, String::new());
+        assert!(asked_of(&c).expect("cleared").chain.log_indexes.is_empty(), "victim: one who cleared the index and is still read by it");
+        c[CELL_INDEXES] = "https://logs.example/a https://logs.example/a".into();
+        assert_eq!(asked_of(&c).expect("one's own").chain.log_indexes, vec!["https://logs.example/a".to_string()]);
+        for bad in ["not-a-node", "http://logs.example/a b"] {
+            c[CELL_INDEXES] = bad.into();
+            assert!(matches!(asked_of(&c), Err(Refused::Index(_))), "{bad}");
+        }
+    }
+
+    const MINE: &str = "https://logs.mine.example/x";
+    const NEAR: &str = "http://127.0.0.1:8545";
+    const PUBLIC: &str = "https://own.example";
+
+    fn on_public() -> Vec<String> {
+        typed_in(of_preset_cells(&k7::NETWORK_OP), CELL_NODES, PUBLIC.into())
+    }
+
+    fn index_typed(cells: Vec<String>, v: &str) -> Vec<String> {
+        typed_in(cells, CELL_INDEXES, v.into())
+    }
+
+    fn nodes_typed(cells: Vec<String>, v: &str) -> Vec<String> {
+        typed_in(cells, CELL_NODES, v.into())
+    }
+
+    fn landed(cells: Vec<String>) -> Chain {
+        let mut s = Settings::default();
+        only(&mut s, factory(&k7::NETWORK_MAINNET));
+        put(&mut s, asked_of(&cells).expect("a whole sheet").chain, Measured::default());
+        s.chain(10).cloned().expect("added")
+    }
+
+    fn later(c: Chain) -> Vec<String> {
+        let mut s = Settings::default();
+        only(&mut s, Chain { nodes: vec![PUBLIC.to_string()], ..c });
+        fill_log_indexes(&mut s);
+        s.chain(10).cloned().expect("there").log_indexes
+    }
+
+    #[test]
+    fn a_preset_index_is_marked_as_one_by_its_address_and_an_empty_cell_says_whether_a_person_emptied_it() {
+        let given = k7::NETWORK_OP.log_indexes[0].to_string();
+        let on = |c: &Chain, u: &str| crate::chainx::log_index_in_use(c, u);
+        let both = landed(nodes_typed(index_typed(on_public(), &format!("{given} {MINE}")), NEAR));
+        assert_eq!(both.log_indexes, vec![given.clone(), MINE.to_string()]);
+        assert_eq!((both.log_indexes_seeded.clone(), on(&both, &given), on(&both, MINE)), (vec![given.clone()], false, true), "victim: one on a local fork who added an index of their own beside the preset one, the fork's logs asked of the real chain");
+        let slashed = landed(index_typed(on_public(), &format!("{given}/")));
+        assert_eq!((slashed.log_indexes, slashed.log_indexes_seeded), (vec![given.clone()], vec![given.clone()]), "the same address written with a slash is the preset one");
+        let emptied = landed(nodes_typed(index_typed(on_public(), ""), NEAR));
+        assert_eq!((emptied.log_indexes.clone(), later(emptied)), (Vec::new(), Vec::new()), "victim: one who cleared the index, whose clearing is undone once the chain reads a public node");
+        let followed = landed(nodes_typed(on_public(), NEAR));
+        assert_eq!((followed.log_indexes.clone(), followed.log_indexes_seeded.clone()), (Vec::new(), Vec::new()), "nobody cleared it: nothing is noted as given");
+        assert_eq!(later(followed), vec![given.clone()], "and it comes back with a public node");
+        let cleared = landed(index_typed(on_public(), ""));
+        assert_eq!((cleared.log_indexes.clone(), later(cleared)), (Vec::new(), Vec::new()), "one cleared stays cleared");
+        let back = index_typed(index_typed(on_public(), ""), &given);
+        assert_eq!(nodes_typed(back, NEAR)[CELL_INDEXES], "", "put back as it was, it follows the nodes again");
+        let wallet = typed_in(blank_wallet_cells(), CELL_CHAIN, "10".into());
+        assert_eq!((wallet.len(), wallet[CELL_INDEXES].as_str()), (WALLET_CELLS, ""), "a wallet sheet has no index");
+    }
+
+    #[test]
+    fn an_index_of_ones_own_added_where_the_nodes_took_the_preset_one_away_does_not_count_as_clearing_it() {
+        let given = k7::NETWORK_OP.log_indexes[0].to_string();
+        let mine = landed(index_typed(nodes_typed(on_public(), NEAR), MINE));
+        assert_eq!((mine.log_indexes.clone(), mine.log_indexes_seeded.clone()), (vec![MINE.to_string()], Vec::new()));
+        assert_eq!(later(mine), vec![MINE.to_string(), given.clone()], "victim: one on a local fork who added an index of their own, whose chain never gets the preset one back on a public node");
+        assert_eq!(later(landed(index_typed(index_typed(nodes_typed(on_public(), NEAR), MINE), ""))), vec![given], "a word typed and wiped where nothing was cleared clears nothing");
+    }
+
+    #[test]
+    fn a_clearing_is_not_forgotten_by_a_word_typed_and_wiped_afterwards() {
+        let gone = landed(index_typed(index_typed(nodes_typed(index_typed(on_public(), ""), NEAR), MINE), ""));
+        assert_eq!((gone.log_indexes.clone(), later(gone)), (Vec::new(), Vec::new()), "victim: one who cleared the index, whose clearing is undone once the chain reads a public node");
+    }
+
+    #[test]
+    fn a_clearing_counts_for_the_chain_it_was_made_on() {
+        let other = typed_in(index_typed(on_public(), ""), CELL_CHAIN, "1".into());
+        assert_eq!(other[CELL_INDEXES], k7::NETWORK_MAINNET.log_indexes[0], "victim: one who corrected the chain number after clearing, the other chain left with no index in sight");
+        assert_eq!(typed_in(other, CELL_CHAIN, "10".into())[CELL_INDEXES], "", "the one cleared stays cleared");
+    }
+
+    #[test]
+    fn a_test_mode_home_adds_a_custom_chain_and_no_main_network_and_a_chain_is_added_once() {
         let mut s = Settings::default();
         only(&mut s, factory(&k7::NETWORK_SEPOLIA));
         assert_eq!(may_add(&s, 4242), Ok(()), "a home on Sepolia made by custom is a home like any");
         assert_eq!(may_add(&s, 11_155_111), Err(Refused::Listed(11_155_111)));
         s.testing = true;
-        assert_eq!(may_add(&s, 4242), Err(Refused::TestMode), "victim: a test home that would read a chain its page does not show");
+        assert_eq!(may_add(&s, 4242), Ok(()), "victim: one testing on a chain beside the preset test chains, refused for test mode");
+        assert_eq!(may_add(&s, 11_155_420), Ok(()), "a preset test chain not yet there is added");
+        for c in [1, 10, 8453, 42_161] {
+            assert_eq!(may_add(&s, c), Err(Refused::TestMode), "victim: a test home that would send real money on a main network: {c}");
+        }
+        assert_eq!(may_add(&s, 11_155_111), Err(Refused::Listed(11_155_111)));
     }
 
     #[test]
@@ -840,7 +1049,7 @@ mod tests {
     }
 
     #[test]
-    fn a_home_laid_out_by_the_factory_stands_on_mainnet_then_op_or_on_the_two_test_chains_when_testing() {
+    fn a_home_laid_out_by_the_factory_stands_on_mainnet_then_op_or_on_the_test_chains_when_testing() {
         let mut s = Settings::default();
         only(&mut s, custom(4242));
         assert!(!is_factory_set(&s, false));
@@ -856,12 +1065,12 @@ mod tests {
         put(&mut s, factory(&k7::NETWORK_MAINNET), Measured::default());
         assert!(is_factory_set(&s, false), "victim: one who removed the mainnet and added it back, whose home a second wizard run would turn round");
         lay_factory(&mut s, true);
-        assert_eq!(s.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420]);
+        assert_eq!(s.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420, 84_532]);
         assert!(s.testing && is_factory_set(&s, true));
         for asked in [11_155_111, 11_155_420] {
             let mut t = Settings::default();
             lay(&mut t, Ground::On(asked), true);
-            assert_eq!((all_chains(&t), t.testing), (vec![11_155_111, 11_155_420], true), "victim: one who named either test chain and got a test home on one of them");
+            assert_eq!((all_chains(&t), t.testing), (vec![11_155_111, 11_155_420, 84_532], true), "victim: one who named either test chain and got a test home on one of them");
         }
         assert_eq!((Ground::of(None), Ground::of(Some(10))), (Ground::Factory, Ground::On(10)));
     }
@@ -878,7 +1087,7 @@ mod tests {
         lay(&mut s, Ground::On(42_161), false);
         assert_eq!(all_chains(&s), vec![1, 10, 8453, 42_161, 59_144], "a wallet chain is never a home alone");
         lay_factory(&mut s, true);
-        assert_eq!(all_chains(&s), vec![11_155_111, 11_155_420], "a test home stands on Sepolia and OP Sepolia");
+        assert_eq!(all_chains(&s), vec![11_155_111, 11_155_420, 84_532], "a test home stands on Sepolia, OP Sepolia and Base Sepolia");
     }
 
     #[test]
@@ -905,7 +1114,7 @@ mod tests {
         assert!(is_wallet(&w, 42_161) && !is_wallet(&w, 10) && !is_wallet(&w, 8453));
         assert_eq!((wallet_presets_left(&w).iter().map(|n| n.chain_id).collect::<Vec<_>>(), presets_left(&w).iter().map(|n| n.chain_id).collect::<Vec<_>>()), (vec![], vec![1, 8453]), "each sheet offers its own kind not yet added");
         w.testing = true;
-        assert!(wallet_presets_left(&w).is_empty(), "a test home adds no chain");
+        assert!(wallet_presets_left(&w).is_empty() && presets_left(&w).iter().all(|n| n.kind == k7::PresetKind::Test), "a test home is offered no main network");
     }
 
     #[test]
@@ -972,11 +1181,12 @@ mod tests {
         only(&mut t, factory(&k7::NETWORK_SEPOLIA));
         t.testing = true;
         assert_eq!(open_on(&t, 11_155_111), Ok(()));
-        assert_eq!(open_on(&t, 1), Err(Closed::TestMode(1)), "a test home stays on its test chains");
+        assert_eq!(open_on(&t, 1), Err(Closed::TestMode(1)), "a test home stays off the main networks");
+        assert_eq!(open_on(&t, 4242), Err(Closed::NotAdded(4242)), "a custom chain not added is named as not added, which a test home may now do");
     }
 
     #[test]
-    fn a_test_home_neither_adds_nor_removes_nor_moves_its_home_and_names_test_mode_each_time() {
+    fn a_test_home_keeps_its_test_chains_and_its_home_and_names_test_mode_each_time() {
         let mut t = Settings::default();
         lay_factory(&mut t, true);
         let free = Some(Left { orders: 0, selling: 0, owed: Some(false), rotating: false });
@@ -984,8 +1194,14 @@ mod tests {
             assert_eq!(removable(&t, c, Here::default(), free), Err(Kept::TestMode), "victim: one whose test home would lose a chain it can never add back");
             assert_eq!(set_home(&mut t.clone(), c), Err(Unhomed::TestMode));
         }
-        assert_eq!(may_add(&t, 4242), Err(Refused::TestMode));
+        assert_eq!(may_add(&t, 1), Err(Refused::TestMode));
         assert_eq!(Kept::TestMode.word(), "test-mode");
+        assert_eq!(may_add(&t, 4242), Ok(()));
+        put(&mut t, custom(4242), Measured::default());
+        assert_eq!(removable(&t, 4242, Here::default(), free), Ok(()), "victim: one who added a custom chain to a test home and cannot take it off");
+        assert_eq!(set_home(&mut t.clone(), 4242), Err(Unhomed::TestMode), "the home chain stays a test chain");
+        remove(&mut t, 4242);
+        assert_eq!(all_chains(&t), vec![11_155_111, 11_155_420, 84_532]);
     }
 
     #[test]
@@ -1013,7 +1229,7 @@ mod tests {
         only(&mut old, Chain { nodes: vec!["http://127.0.0.1:8545".into()], ..factory(&k7::NETWORK_SEPOLIA) });
         old.testing = true;
         assert!(fill_test_set(&mut old), "victim: an old test home that stays on one chain and can never add the second");
-        assert_eq!(all_chains(&old), vec![11_155_111, 11_155_420]);
+        assert_eq!(all_chains(&old), vec![11_155_111, 11_155_420, 84_532]);
         assert_eq!(old.chain(11_155_111).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:8545".to_string()]), "victim: a driver whose Sepolia row points at its own node, flushed back to the factory");
         assert_eq!(old.chain(11_155_420).map(|c| c.nodes.len()), Some(3), "the row filled is the factory's");
         assert!(!fill_test_set(&mut old), "filled once");
@@ -1024,5 +1240,35 @@ mod tests {
         only(&mut local, custom(31_337));
         local.testing = true;
         assert!(!fill_test_set(&mut local), "victim: a driver's test home on a local chain reading public OP Sepolia nodes");
+    }
+
+    #[test]
+    fn a_known_chain_on_the_owners_own_nodes_takes_the_preset_log_index_when_added_and_an_old_home_at_its_next_opening() {
+        let index = k7::NETWORK_OP.log_indexes[0].to_string();
+        let own = |url: &str| Chain { nodes: vec![url.into()], ..factory(&k7::NETWORK_OP) };
+        let indexes = |s: &Settings| s.chain(10).map(|c| c.log_indexes.clone()).unwrap_or_default();
+        let added = |url: &str| {
+            let mut s = Settings::default();
+            only(&mut s, factory(&k7::NETWORK_MAINNET));
+            put(&mut s, own(url), Measured::default());
+            s
+        };
+        assert_eq!(indexes(&added("https://own.example/v2/key")), [index.clone()], "victim: one who added a chain by their own node and reads its logs a piece at a time");
+        for near in ["http://127.0.0.1:8545", "http://192.168.1.7:8545"] {
+            assert!(indexes(&added(near)).is_empty(), "{near}");
+        }
+        let mut old = added("https://own.example/v2/key");
+        for c in old.chains.iter_mut() {
+            c.log_indexes.clear();
+            c.log_indexes_seeded.clear();
+        }
+        assert!(fill_log_indexes(&mut old));
+        assert_eq!(indexes(&old), [index.clone()], "victim: one whose home was made before this and reads as slowly as it did");
+        assert!(!fill_log_indexes(&mut old), "once");
+        old.chains.iter_mut().for_each(|c| c.log_indexes.clear());
+        assert!(!fill_log_indexes(&mut old) && indexes(&old).is_empty(), "victim: one who removed it and finds it back at each opening");
+        let again = old.chain(10).cloned().expect("kept");
+        put(&mut old, again, Measured::default());
+        assert!(indexes(&old).is_empty(), "nor when the chain is written again");
     }
 }

@@ -2,12 +2,14 @@ use eravon_casepost::host::Said;
 use eravon_casepost::member::{Members, Reading, SeatRead};
 
 pub use eravon_casepost::outbox::{
-    received as received_in, record_id, File, Staged, Stations, DELIVERED, HELD, ON, RECEIVED, STAGED, WAITING, WHY_CONFLICT, WHY_FILES_DOWN, WHY_FILES_MEDIA, WHY_JUDGE_CLOSED, WHY_JUDGE_NOT_SET_UP, WHY_NOT_MEMBER, WHY_NO_JUDGE, WHY_NO_RECEIVE_KEY, WHY_RELAY_DOWN, WHY_RESELECT, WHY_TOO_LARGE,
+    received as received_in, record_id, File, Sealed, Staged, Stations, DELIVERED, ENDED, FROM_DELIVERY, FROM_EVIDENCE, HELD, JUDGE_WHYS, ON, RECEIVED, STAGED, WAITING, WHY_CASE_ENDED, WHY_CONFLICT, WHY_FILES_DOWN, WHY_FILES_MEDIA, WHY_JUDGE_CLOSED, WHY_JUDGE_KEY_UNUSABLE,
+    WHY_JUDGE_LEDGER_HOLES, WHY_JUDGE_LEDGER_UNREAD, WHY_JUDGE_NOT_SET_UP, WHY_JUDGE_NO_DOCUMENT, WHY_NOT_MEMBER, WHY_NO_JUDGE, WHY_NO_RECEIVE_KEY, WHY_RELAY_DOWN, WHY_RESELECT, WHY_TOO_LARGE,
 };
+use eravon_casepost::host::Known;
 
 use crate::host::{Keyed, Kept};
 
-use crate::seal::{Origins, Pick};
+use crate::seal::{Held, Origins, Pick};
 use crate::{Why, Wire, why};
 
 fn kept_why((n, d): Said) -> Why {
@@ -23,9 +25,9 @@ pub fn origins_of(o: &eravon_casepost::outbox::Origins) -> Origins {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn stage(data: &str, writer: &str, now: u64, me: &str, instance: &str, chain: u64, case_id: &str, manifest_bytes: &[u8], origins: &Origins, files: &[File], seats: Option<&[Pick]>, hold: bool) -> Result<Staged, Why> {
-    let sealed = seats.and_then(|p| crate::seal::seal_bytes(manifest_bytes, files, p).ok());
-    eravon_casepost::outbox::stage(&Kept { data, writer, now }, me, instance, chain, case_id, manifest_bytes, &kept_origins(origins), files, sealed, hold, now).map_err(kept_why)
+pub fn stage(data: &str, writer: &str, now: u64, me: &str, instance: &str, chain: u64, case_id: &str, manifest_bytes: &[u8], origins: &Origins, files: &[File], seats: Option<&[Pick]>, from: &str) -> Result<Staged, Why> {
+    let sealed = seats.filter(|p| p.len() == 1 && crate::seal::sealing_why(&Ok(p[0].clone())).is_none()).and_then(|p| crate::seal::seal_bytes(manifest_bytes, files, p).ok());
+    eravon_casepost::outbox::stage(&Kept { data, writer, now }, me, instance, chain, case_id, manifest_bytes, &kept_origins(origins), files, sealed, from, now).map_err(kept_why)
 }
 
 pub fn counted(data: &str, writer: &str, now: u64, me: &str, id: &str, messages: u64) -> Result<(), Why> {
@@ -33,15 +35,17 @@ pub fn counted(data: &str, writer: &str, now: u64, me: &str, id: &str, messages:
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn submit(data: &str, writer: &str, now: u64, me: &str, instance: &str, chain: u64, case_id: &str, ev: &crate::evidence::Evidence, origins: &Origins, seats: Option<&[Pick]>) -> Result<Staged, Why> {
-    let files = crate::seal::originals(origins, &ev.bytes)?;
-    stage(data, writer, now, me, instance, chain, case_id, &ev.bytes, origins, &files, seats, false)
+pub fn submit(data: &str, writer: &str, now: u64, me: &str, instance: &str, chain: u64, case_id: &str, held: &Held, seats: Option<&[Pick]>) -> Result<Staged, Why> {
+    stage(data, writer, now, me, instance, chain, case_id, held.manifest(), held.origins(), held.files(), seats, FROM_EVIDENCE)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn hold_delivery(data: &str, writer: &str, now: u64, me: &str, instance: &str, chain: u64, case_id: &str, manifest_bytes: &[u8], origins: &Origins) -> Result<Staged, Why> {
-    let files = crate::seal::originals(origins, manifest_bytes)?;
-    stage(data, writer, now, me, instance, chain, case_id, manifest_bytes, origins, &files, None, true)
+pub fn hold_delivery(data: &str, writer: &str, now: u64, me: &str, instance: &str, chain: u64, case_id: &str, held: &Held) -> Result<Staged, Why> {
+    stage(data, writer, now, me, instance, chain, case_id, held.manifest(), held.origins(), held.files(), None, FROM_DELIVERY)
+}
+
+pub fn after_send(tx: &str, s: Result<Staged, Why>) -> Result<Staged, Why> {
+    s.or_else(|e| Err(eravon_watch::send::after_send(tx.to_string(), Err(e)).err().unwrap_or_default()))
 }
 
 pub fn rows(s: &Result<Staged, Why>) -> eravon_literals::json::Out {
@@ -64,6 +68,7 @@ pub fn state_out(s: &Staged) -> eravon_literals::json::Out {
         ("sealed", Out::B(s.is_sealed())),
         ("state", Out::S(s.state.clone())),
         ("why", Out::S(s.why.clone())),
+        ("whyName", Out::S(s.why_name.clone())),
     ])
 }
 
@@ -140,30 +145,39 @@ pub struct Chain<'a> {
     pub pick: &'a dyn Fn(&str) -> Result<Pick, Why>,
 }
 
+fn known<T>(r: Result<T, Why>) -> Known<T> {
+    match r {
+        Ok(v) => Known::Is(v),
+        Err(e) => Known::No(e),
+    }
+}
+
 impl eravon_casepost::outbox::Outbox for Chain<'_> {
-    fn phase(&self, _owner: &str, s: &Staged) -> Result<u64, Said> {
-        self.w.phase(s)
+    fn phase(&self, _owner: &str, s: &Staged) -> Known<u64> {
+        known(self.w.phase(s))
     }
 
-    fn committed(&self, _owner: &str, s: &Staged, mine: &[String]) -> Result<bool, Said> {
-        self.w.committed(s, mine)
+    fn committed(&self, _owner: &str, s: &Staged, mine: &[String]) -> Known<bool> {
+        known(self.w.committed(s, mine))
     }
 
-    fn reading(&self, _owner: &str, s: &Staged) -> Result<Option<(Members, String)>, Said> {
-        let Some(r) = self.w.read(s)? else { return Ok(None) };
-        let case = eravon_casepost::letter::Case::new(s.chain, &s.instance, &s.case_id).ok_or_else(|| why("E_MSG_NO_CASE", s.instance.clone()))?;
+    fn reading(&self, _owner: &str, s: &Staged) -> Known<(Members, String)> {
+        let r = match self.w.read(s) {
+            Ok(Some(r)) => r,
+            Ok(None) => return Known::No(why("E_MSG_NO_CASE", s.instance.clone())),
+            Err(e) => return Known::No(e),
+        };
+        let Some(case) = eravon_casepost::letter::Case::new(s.chain, &s.instance, &s.case_id) else { return Known::No(why("E_MSG_NO_CASE", s.instance.clone())) };
         let judge = r.seats.last().map(|(j, _)| j.to_ascii_lowercase()).unwrap_or_default();
-        let m = reading_of(r, case).members().map_err(|r| why(r.name, r.detail))?;
-        Ok(Some((m, judge)))
+        known(reading_of(r, case).members().map(|m| (m, judge)).map_err(|r| why(r.name, r.detail)))
     }
 
     fn originals(&self, s: &Staged) -> Option<Vec<File>> {
         crate::seal::originals(&origins_of(&s.origins), &s.manifest_bytes).ok()
     }
 
-    fn seal(&self, _owner: &str, s: &Staged, files: &[File], judge: &str) -> Option<Vec<(String, Vec<u8>)>> {
-        let p = (self.pick)(judge).ok()?;
-        crate::seal::seal_bytes(&s.manifest_bytes, files, &[p]).ok()
+    fn seal(&self, _owner: &str, s: &Staged, files: &[File], judge: &str) -> Sealed {
+        crate::seal::seal_for(&s.manifest_bytes, files, (self.pick)(judge))
     }
 
     fn mine(&self, _owner: &str) -> Vec<String> {
@@ -171,9 +185,9 @@ impl eravon_casepost::outbox::Outbox for Chain<'_> {
     }
 }
 
-pub fn sealed_for_judge(s: &mut Staged, judge: &str, pick: &dyn Fn(&str) -> Result<Pick, Why>) -> Result<(), &'static str> {
+pub fn sealed_for_judge(s: &mut Staged, judge: &str, pick: &dyn Fn(&str) -> Result<Pick, Why>) -> Result<bool, (&'static str, String)> {
     let manifest = s.manifest_bytes.clone();
-    eravon_casepost::outbox::sealed_for_judge(s, judge, &|x| crate::seal::originals(&origins_of(&x.origins), &x.manifest_bytes).ok(), &|files, j| pick(j).ok().and_then(|p| crate::seal::seal_bytes(&manifest, files, &[p]).ok()))
+    eravon_casepost::outbox::sealed_for_judge(s, judge, &|x| crate::seal::originals(&origins_of(&x.origins), &x.manifest_bytes).ok(), &|files, j| crate::seal::seal_for(&manifest, files, pick(j)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -188,4 +202,14 @@ pub fn keys_of(session: &eravon_vault::session::Session) -> Keyed<'_> {
 
 pub fn received(data: &str, writer: &str, now: u64, me: &str, manifest: &str, letter: &str) -> Result<bool, Why> {
     received_in(&Kept { data, writer, now }, me, manifest, letter).map_err(kept_why)
+}
+
+#[cfg(test)]
+mod after_send_tests {
+    #[test]
+    fn a_copy_not_kept_after_the_send_names_the_transaction_and_says_not_to_send_again() {
+        let e = super::after_send("0xabc", Err(("E_STORE_IO".into(), "disk full".into()))).expect_err("not kept");
+        assert_eq!(e.0, "E_LOCAL_AFTER_SEND");
+        assert!(e.1.contains("0xabc") && e.1.contains("E_STORE_IO") && e.1.contains("disk full") && e.1.contains("请勿重复发送"), "victim: one whose evidence is on chain and who sends it again: {}", e.1);
+    }
 }

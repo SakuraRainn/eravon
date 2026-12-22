@@ -73,6 +73,7 @@ pub const UNANSWERED: &[&str] = &[
     "E_CHAIN_WRONG",
     "E_CHAIN_ECHO",
     "E_CHAIN_OVER_ASKS",
+    "E_CHAIN_LOG_INDEX",
     "E_CHAIN_UNREAD",
     "E_STORE_IO",
     "E_STORE_LOCKED",

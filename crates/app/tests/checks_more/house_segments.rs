@@ -158,7 +158,7 @@ fn the_network_step_puts_the_home_on_the_row_and_keeps_the_nodes_on_disk() {
         app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", &chain.to_string())])).expect("the network step again");
         assert_eq!(std::fs::read(&file).expect("the settings file"), before, "{}: nothing written", n.name);
     }
-    for (test, want) in [(false, vec![1, 10, 8453]), (true, vec![11_155_111, 11_155_420])] {
+    for (test, want) in [(false, vec![1, 10, 8453]), (true, vec![11_155_111, 11_155_420, 84_532])] {
         let args: &[(&str, &str)] = if test { &[("test", "on")] } else { &[] };
         app::house::act::apply(&mut s, Act::with(Step::Network, args)).expect("the network step with no chain");
         for t in 0..4 {
@@ -229,7 +229,7 @@ fn the_network_step_chosen_again_before_the_wizard_ends_is_what_stands_on_disk()
         (h.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), h.testing)
     };
     app::house::act::apply(&mut s, Act::with(Step::Network, &[("test", "on")])).expect("test mode chosen");
-    assert_eq!(stands(&data), (vec![eravon_literals::constants::NETWORK_SEPOLIA.chain_id, eravon_literals::constants::NETWORK_OP_SEPOLIA.chain_id], true));
+    assert_eq!(stands(&data), (vec![eravon_literals::constants::NETWORK_SEPOLIA.chain_id, eravon_literals::constants::NETWORK_OP_SEPOLIA.chain_id, eravon_literals::constants::NETWORK_BASE_SEPOLIA.chain_id], true));
     app::house::act::apply(&mut s, Act::with(Step::Network, &[("chain", "1")])).expect("the mainnet chosen instead");
     assert_eq!(stands(&data), (vec![1], false), "victim: one who turned test mode on by a slip and chose again before the wizard ended");
 }
@@ -252,6 +252,52 @@ fn a_chain_added_shows_at_once_on_the_settings_page_and_its_token_section() {
     assert!(chains.contains(&4_242), "victim: a seller adding coins to the chain just added, its section not there: {chains:?}");
     let rows = face.member("tokens").and_then(|t| t.member("rows")).and_then(|v| v.as_arr()).cloned().unwrap_or_default();
     assert!(rows.iter().any(|r| r.member("chainId").and_then(|c| c.as_int()) == Some(4_242)), "the token rows have the new chain's");
+}
+
+#[test]
+fn a_known_chain_added_on_a_public_node_takes_its_log_index_in_sight_and_one_cleared_is_not_put_back() {
+    if super::alone_in(module_path!(), "a_known_chain_added_on_a_public_node_takes_its_log_index_in_sight_and_one_cleared_is_not_put_back") {
+        return;
+    }
+    use eravon_vault::chains as cs;
+    const MINE: &str = "https://logs.mine.example/x";
+    let row = eravon_literals::constants::NETWORK_OP;
+    let given = row.log_indexes[0];
+    let mut s = seller_shell("indexdefault");
+    let (data, me) = (s.desk.data.clone(), s.desk.addr.clone());
+    let cells_on = |nodes: &str, index: Option<&str>| {
+        let mut cells = cs::of_preset_cells(&row);
+        cells[cs::CELL_NODES] = nodes.to_string();
+        match index {
+            Some(x) => cs::typed_in(cells, cs::CELL_INDEXES, x.to_string()),
+            None => cs::typed_in(cells, cs::CELL_NODES, nodes.to_string()),
+        }
+    };
+    let forms: [(&str, &str, Option<&str>, Vec<&str>); 6] = [
+        ("the owner's own public node", "https://own.example", None, vec![given]),
+        ("a public node beside one on this machine", "http://127.0.0.1:8545 https://own.example", None, vec![given]),
+        ("a node on this machine", "http://127.0.0.1:8545", None, Vec::new()),
+        ("a node on a private network", "http://192.168.1.7:8545", None, Vec::new()),
+        ("the cell cleared", "https://own.example", Some(""), Vec::new()),
+        ("one of the owner's in its place", "https://own.example", Some(MINE), vec![MINE]),
+    ];
+    for (form, nodes, index, want) in forms {
+        s.commit_settings(|x| {
+            cs::take_out(x, row.chain_id);
+        })
+        .expect("the chain taken out");
+        let cells = cells_on(nodes, index);
+        let token = cells[cs::CELL_TOKEN].clone();
+        app::action::chain::checked(&mut s, checked(cells, &token, app::action::chain::Then::Add));
+        assert!(matches!(s.desk.chain_saved, Some(Ok(10))), "{form}: {:?} {:?}", s.desk.chain_saved, s.faults);
+        let mut opened = eravon_vault::store::home_settings(&data, &me).expect("reads").expect("the home").chain(row.chain_id).cloned().expect("on disk");
+        assert_eq!(opened.log_indexes, want, "{form}; victim: one whose node refuses a wide log read, and one on a local fork whose logs would come from the real chain");
+        if nodes.contains("https://") {
+            assert!(!eravon_vault::own::seed_log_indexes(&mut opened) && opened.log_indexes == want, "{form}: nothing put back at the next opening; victim: one whose removal is undone behind their back");
+        }
+    }
+    let refused = app::action::apply(&mut s, app::action::Action::AddChain { cells: cells_on("https://own.example", Some("not a node")) });
+    assert!(matches!(&refused, app::action::Applied::Trouble(f) if f.said().starts_with("SETTINGS_SHAPE")), "an index that is no address is refused by name, nothing asked: {refused:?}");
 }
 
 struct WalletTap {
@@ -365,4 +411,122 @@ fn the_network_sheet_keeps_its_max_through_the_frames() {
     let (_, fill, sent) = app::window::probe_net_fill(&ctx, seller_shell("net-max"), 3);
     assert!(fill, "victim: one who pressed Max on the network sheet and saw it turn into a fixed amount the next frame");
     assert_eq!(sent, 0, "drawing the sheet sends nothing");
+}
+
+const OWN_PUBLIC: &str = "https://own.example";
+
+fn bare_shell(name: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    super::vault_open();
+    let dir = std::env::temp_dir().join(format!("eravon-sheet-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ctx = egui::Context::default();
+    let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
+    let home = app::home::Home::open_or_create(&dir).expect("a home");
+    shell.lock = Some(app::lock::take(&home).expect("the lock"));
+    shell.home = Some(home);
+    (shell, dir)
+}
+
+fn walked(name: &str, chains: &[u64], steps: &[app::window::Walk]) -> (Vec<Vec<String>>, Vec<String>) {
+    let (mut shell, dir) = bare_shell(name);
+    shell
+        .commit_settings(|s| {
+            for c in chains {
+                eravon_vault::chains::put(s, eravon_vault::chains::factory(&eravon_literals::constants::network_of(*c).expect("a known chain")), eravon_vault::chains::Measured::default());
+            }
+        })
+        .expect("the home's chains");
+    let ctx = eravon_ui::egui::Context::default();
+    eravon_ui::skin::dress(&ctx);
+    let (_, said, cells) = app::window::probe_walk_cells(&ctx, shell, app::nav::Place::Settings(app::nav::Section::Network), steps, 1100.0, 900.0);
+    let _ = std::fs::remove_dir_all(&dir);
+    (said, cells)
+}
+
+fn landed_chain(cells: &[String]) -> eravon_seal::ground::Chain {
+    let mut s = app::settings::Settings::default();
+    let asked = eravon_vault::chains::asked_of(cells).expect("a whole sheet");
+    let chain = asked.chain.chain_id;
+    eravon_vault::chains::put(&mut s, asked.chain, eravon_vault::chains::Measured::default());
+    s.chain(chain).cloned().expect("added")
+}
+
+fn retype(from: &str, to: &str) -> app::window::Walk {
+    app::window::Walk::Retype(from.to_string(), to.to_string())
+}
+
+const NEAR: &str = "http://127.0.0.1:8545";
+
+#[test]
+fn a_sheet_opened_from_a_payment_link_starts_with_its_log_index_whatever_the_last_sheet_was_left_at() {
+    use app::lang::{t, Key};
+    use app::window::Walk;
+    let row = eravon_literals::constants::NETWORK_MAINNET;
+    let given = row.log_indexes[0];
+    let nodes = eravon_vault::chains::of_preset_cells(&row)[app::chainpages::NODES].clone();
+    let steps = [Walk::Press(t(Key::ChainAddNetwork).to_string()), retype(given, ""), Walk::Press(t(Key::CfBack).to_string()), Walk::FromLink(row.chain_id), retype(&nodes, NEAR)];
+    let (said, cells) = walked("index-link", &[], &steps);
+    let shows = |i: usize| said[i].iter().any(|x| x == given);
+    assert!(shows(0) && !shows(1), "cleared on the first sheet: {:?}", said[1]);
+    assert!(shows(3), "the sheet from the link has the preset index: {:?}", said[3]);
+    assert_eq!(cells[app::chainpages::NODES], NEAR);
+    assert!(!shows(4) && cells[app::chainpages::INDEXES].is_empty(), "victim: one on a local fork who opens the sheet from a link after a cancelled one, the fork's logs asked of the real chain: {:?}", said[4]);
+}
+
+#[test]
+fn a_chain_named_by_a_link_that_has_no_preset_page_brings_its_log_index_and_keeps_it() {
+    use app::window::Walk;
+    let row = eravon_literals::constants::NETWORK_SEPOLIA;
+    let given = row.log_indexes[0];
+    let (said, mut cells) = walked("index-link-test", &[1], &[Walk::FromLink(row.chain_id)]);
+    assert!(said[0].iter().any(|x| x == given), "victim: one adding a test network from a link, whose chain has no log index though they never cleared it: {:?}", said[0]);
+    let preset = eravon_vault::chains::of_preset_cells(&row);
+    for i in [app::chainpages::FROM, eravon_vault::chains::CELL_TOKEN] {
+        cells[i] = preset[i].clone();
+    }
+    cells[app::chainpages::NODES] = OWN_PUBLIC.to_string();
+    let c = landed_chain(&cells);
+    assert_eq!((c.log_indexes, c.log_indexes_seeded), (vec![given.to_string()], vec![given.to_string()]));
+}
+
+fn on_public_then(name: &str, last: Vec<app::window::Walk>) -> eravon_seal::ground::Chain {
+    use app::lang::{t, Key};
+    use app::window::Walk;
+    let mut start = eravon_vault::chains::of_preset_cells(&eravon_literals::constants::NETWORK_MAINNET);
+    start[app::chainpages::NODES] = OWN_PUBLIC.to_string();
+    let mut steps = vec![Walk::Press(t(Key::ChainAddNetwork).to_string()), Walk::Press(t(Key::SetTokensCustom).to_string()), Walk::Cells(start)];
+    steps.extend(last);
+    landed_chain(&walked(name, &[], &steps).1)
+}
+
+fn reopened_on_public(c: eravon_seal::ground::Chain) -> Vec<String> {
+    let mut c = eravon_seal::ground::Chain { nodes: vec![OWN_PUBLIC.to_string()], ..c };
+    eravon_vault::own::seed_log_indexes(&mut c);
+    c.log_indexes
+}
+
+#[test]
+fn an_index_added_beside_the_preset_one_leaves_the_preset_one_off_once_the_nodes_are_on_this_machine() {
+    let given = eravon_literals::constants::NETWORK_MAINNET.log_indexes[0];
+    let own = "https://logs.mine.example/x";
+    let c = on_public_then("index-beside", vec![retype(given, &format!("{given} {own}")), retype(OWN_PUBLIC, NEAR)]);
+    assert_eq!((c.nodes.clone(), c.log_indexes.clone()), (vec![NEAR.to_string()], vec![given.to_string(), own.to_string()]));
+    let on = |u: &str| app::chainx::log_index_in_use(&c, u);
+    assert_eq!((on(given), on(own)), (false, true), "victim: one on a local fork of a known chain with an index of their own beside, the fork's logs asked of the real chain: {:?}", c.log_indexes_seeded);
+}
+
+#[test]
+fn an_index_cleared_by_hand_before_the_nodes_moved_to_this_machine_stays_cleared_on_a_public_node() {
+    let given = eravon_literals::constants::NETWORK_MAINNET.log_indexes[0];
+    let c = on_public_then("index-cleared", vec![retype(given, ""), retype(OWN_PUBLIC, NEAR)]);
+    assert!(c.log_indexes.is_empty());
+    assert_eq!(reopened_on_public(c), Vec::<String>::new(), "victim: one who cleared the index, whose clearing is undone once the chain reads a public node");
+}
+
+#[test]
+fn an_index_taken_away_by_the_nodes_alone_comes_back_with_a_public_node() {
+    let given = eravon_literals::constants::NETWORK_MAINNET.log_indexes[0];
+    let c = on_public_then("index-followed", vec![retype(OWN_PUBLIC, NEAR)]);
+    assert!(c.log_indexes.is_empty() && c.log_indexes_seeded.is_empty(), "nobody cleared it");
+    assert_eq!(reopened_on_public(c), vec![given.to_string()]);
 }

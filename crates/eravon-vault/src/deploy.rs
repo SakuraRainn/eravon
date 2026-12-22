@@ -84,7 +84,7 @@ pub struct Custom {
     pub revocations: Option<crate::key::Address>,
     pub book: Option<crate::key::Address>,
     pub rest: Vec<String>,
-    pub log_indexes: Vec<String>,
+    pub log_indexes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -175,11 +175,11 @@ mod tests {
     #[test]
     fn each_kind_is_read_by_its_kind_and_every_name_stays_known() {
         assert_eq!(of_kind(Kind::Wizard).map(|d| d.name).collect::<Vec<_>>(), vec![DEFAULT], "the wizard lists the default row");
-        assert_eq!(of_kind(Kind::Preset).map(|d| d.chain_id).collect::<Vec<_>>(), vec![10, 8453], "the two presets");
+        assert_eq!(of_kind(Kind::Preset).map(|d| d.chain_id).collect::<Vec<_>>(), vec![10, 8_453], "OP Mainnet and Base; victim: one looking for Base among the presets");
         assert_eq!(test_row().map(|d| d.chain_id), Some(11_155_111), "test mode writes to Sepolia");
-        assert_eq!(test_set().map(|d| d.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420], "test mode is Sepolia and OP Sepolia; victim: one trying an L2 in test mode");
-        assert_eq!(test_watched().map(|d| d.chain_id).collect::<Vec<_>>(), vec![11_155_420], "OP Sepolia is watched");
-        assert!(in_test_set(11_155_111) && in_test_set(11_155_420) && !in_test_set(1) && !in_test_set(10));
+        assert_eq!(test_set().map(|d| d.chain_id).collect::<Vec<_>>(), vec![11_155_111, 11_155_420, 84_532], "test mode is Sepolia, OP Sepolia and Base Sepolia, as the three main chains; victim: one trying Base in test mode");
+        assert_eq!(test_watched().map(|d| d.chain_id).collect::<Vec<_>>(), vec![11_155_420, 84_532], "OP Sepolia and Base Sepolia are watched");
+        assert!(in_test_set(11_155_111) && in_test_set(11_155_420) && in_test_set(84_532) && !in_test_set(1) && !in_test_set(10) && !in_test_set(8_453));
         assert_eq!((as_chosen("op-sepolia"), as_chosen("sepolia"), as_chosen("mainnet"), as_chosen(CUSTOM)), ("sepolia", "sepolia", "mainnet", CUSTOM), "any row of the set by name is test mode");
         assert_eq!(of_kind(Kind::Legacy).map(|d| d.name).collect::<Vec<_>>(), vec!["arbitrum-one"], "read for old data alone");
         for d in KNOWN {
@@ -218,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn five_rows_carry_one_log_index_node_and_the_row_is_judged_by_its_public_nodes_alone() {
+    fn six_rows_carry_one_log_index_node_and_the_row_is_judged_by_its_public_nodes_alone() {
         let indexed: Vec<(&str, Vec<&str>)> = KNOWN.iter().map(|d| (d.name, d.log_indexes.to_vec())).collect();
         assert_eq!(
             indexed,
@@ -229,8 +229,9 @@ mod tests {
                 ("arbitrum-one", vec![]),
                 ("op-mainnet", vec!["https://logs.galeed.xyz/optimism"]),
                 ("base", vec!["https://logs.galeed.xyz/base"]),
+                ("base-sepolia", vec!["https://logs.galeed.xyz/base-sepolia"]),
             ],
-            "the five chains the service keeps; Arbitrum One reads as today; victim: one whose wide log reads public nodes refuse"
+            "the six chains the service keeps; Arbitrum One reads as today; victim: one whose wide log reads public nodes refuse"
         );
         for d in KNOWN {
             assert!(d.log_indexes.iter().all(|u| !d.nodes.contains(u)), "{}: a log index node is never one of the public nodes", d.name);
@@ -244,7 +245,11 @@ mod tests {
         let d = named("sepolia").expect("a row");
         let mut c = eravon_seal::ground::Chain { nodes: vec![d.nodes[1].to_string(), "https://own.example".into()], ..eravon_seal::ground::Chain::new(d.chain_id, eravon_seal::ground::Standing::Write, logic, d.from_block) };
         let mut own = eravon_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8545".into()], ..c.clone() };
-        assert!(!crate::own::seed_log_indexes(&mut own) && own.log_indexes.is_empty() && own.log_indexes_seeded.is_empty(), "a chain read through the owner's own nodes alone takes none; victim: one on a local fork of the chain whose logs would come from the real chain");
+        assert!(!crate::own::seed_log_indexes(&mut own) && own.log_indexes.is_empty() && own.log_indexes_seeded.is_empty(), "a chain read through nodes on this machine alone takes none; victim: one on a local fork of the chain whose logs would come from the real chain");
+        let mut near = eravon_seal::ground::Chain { nodes: vec!["http://192.168.1.7:8545".into()], ..c.clone() };
+        assert!(!crate::own::seed_log_indexes(&mut near) && near.log_indexes.is_empty(), "nor one read through a private network alone");
+        let mut public = eravon_seal::ground::Chain { nodes: vec!["https://own.example".into()], ..c.clone() };
+        assert!(crate::own::seed_log_indexes(&mut public) && public.log_indexes == d.log_indexes, "one read through the owner's own public node takes it; victim: one whose node refuses a wide log read and who is never told of the index");
         assert!(crate::own::seed_log_indexes(&mut c), "an old home's chain takes the row's log index node");
         assert_eq!(c.log_indexes, ["https://logs.galeed.xyz/sepolia".to_string()]);
         assert!(!crate::own::seed_log_indexes(&mut c), "once");

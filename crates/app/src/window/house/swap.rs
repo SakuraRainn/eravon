@@ -73,8 +73,7 @@ impl Win {
         });
         let Some(k) = press else { return };
         if k.act == "to-net" {
-            self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS)]);
-            self.step(Step::SetSection, &[("s", "network")]);
+            self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS), ("section", "network")]);
             return;
         }
         let refs: Vec<(&str, &str)> = k.args.iter().map(|(n, v)| (*n, v.as_str())).collect();
@@ -119,7 +118,7 @@ impl Win {
             },
             |ui, _me| {
                 go = key::key(ui, &tt(Key::FindGo), Role::Commit, shaped && !busy).clicked();
-                close = key::key(ui, &tt(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if let Some(c) = pick {
@@ -157,7 +156,6 @@ impl Win {
             (None, None, Some(n)) if v.no_mev.is_none() => (n.clone(), false),
             _ => (String::new(), false),
         };
-        let cancel = tt(Key::CfBack);
         let spec = sheet::Spec::new("wl-swap", eravon_ui::metrics::MODAL_WIDE_W);
         let (_, hit, back) = Self::sheet_pick_as(ctx, spec, |ui, keys| {
             Self::sheet_head(ui, &tt(Key::WlSwap), v.sub.as_deref().unwrap_or(""));
@@ -258,9 +256,9 @@ impl Win {
                 }
             }
             if v.no_mev.is_some() {
-                Self::sheet_keys_sides(keys, "", &[(&tt(Key::WlByTable), Role::Commit, !v.busy), (&tt(Key::WlAddBack), Role::Secondary, true)], &[(&cancel, Role::Secondary, true)]);
+                Self::sheet_keys_n(keys, &tt(Key::CfBack), &[(&tt(Key::WlByTable), Role::Commit, !v.busy), (&tt(Key::WlAddBack), Role::Secondary, true)]);
             } else {
-                Self::sheet_keys(keys, &cancel, Some((&v.main.word, Role::Commit, v.main.lit)));
+                Self::sheet_keys(keys, &tt(Key::CfBack), Some((&v.main.word, Role::Commit, v.main.lit)));
             }
             keys.note = if v.gasless.as_ref().is_some_and(|g| g.on) && v.main.why.is_none() && v.said.is_none() { (tt(Key::GlFoot), false) } else { foot.clone() };
         });
@@ -271,7 +269,6 @@ impl Win {
             (Some(0), false) => press = Some(Press::Go),
             (Some(0), true) => press = Some(Press::ByTable),
             (Some(1), true) => press = Some(Press::AddBack),
-            (Some(_), true) => press = Some(Press::Close),
             _ => {}
         }
         if back {
@@ -323,8 +320,7 @@ impl Win {
                     self.typed.node_new.insert(v.chain, url);
                 }
                 self.step(Step::WlSwapForm, &[("open", "false")]);
-                self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS)]);
-                self.step(Step::SetSection, &[("s", "network")]);
+                self.step(Step::Page, &[("to", crate::house::seam::PAGE_SETTINGS), ("section", "network")]);
             }
             Some(Press::Close) => self.step(Step::WlSwapForm, &[("open", "false")]),
             None => {}

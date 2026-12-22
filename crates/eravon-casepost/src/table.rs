@@ -19,12 +19,21 @@ pub fn set_stations(s: Option<Stations>) {
     }
 }
 
+#[cfg_attr(any(test, feature = "testing"), track_caller)]
 pub fn stations() -> Stations {
     if let Some(s) = OVERRIDE.read().ok().and_then(|g| g.clone()) {
         return s;
     }
+    #[cfg(any(test, feature = "testing"))]
+    unset();
     let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
     Stations { directory: own(&DIRECTORY), inbox: own(&INBOX), files: own(&FILES) }
+}
+
+#[cfg(any(test, feature = "testing"))]
+#[track_caller]
+fn unset() {
+    panic!("a test read the case post stations without setting them, at {}: set them to a station on this machine (table::set_stations)", std::panic::Location::caller());
 }
 
 pub fn read_override(text: &str) -> Option<Stations> {
@@ -44,6 +53,16 @@ pub fn read_override(text: &str) -> Option<Stations> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn in_a_test_build_the_stations_unset_are_never_the_shipped_public_ones() {
+        let read = std::panic::catch_unwind(super::stations);
+        assert!(read.is_err(), "victim: one running the tests outside the loopback sandbox whose test letters go to the public relays: {read:?}");
+        let here = super::Stations { directory: vec!["ws://127.0.0.1:1".into()], inbox: vec!["ws://127.0.0.1:1".into()], files: vec!["http://127.0.0.1:2".into()] };
+        super::set_stations(Some(here.clone()));
+        assert_eq!(super::stations(), here);
+        super::set_stations(None);
+    }
+
     #[test]
     fn every_listed_station_is_a_usable_address() {
         for r in super::DIRECTORY.iter().chain(super::INBOX.iter()) {

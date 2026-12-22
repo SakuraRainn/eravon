@@ -41,6 +41,11 @@ impl Win {
             (Route::Root(Place::View(View::Orders, _)) | Route::House(crate::nav::Detail::BuyerOrder(_)), Seat::Buyer) => self.buyer_orders_page(ui),
             _ => {}
         }
+        if seat == Seat::Seller
+            && let Some(m) = self.shell.desk.sh.seller.pay.as_ref().and_then(|p| p.relist_moved.clone())
+        {
+            self.relist_moved_sheet(ui.ctx(), &m);
+        }
         self.book_sheet(ui.ctx());
     }
 
@@ -123,11 +128,20 @@ impl Win {
         }
         if seat == Seat::Seller && page == Some(HPage::Goods) {
             let Some(gd) = self.shell.desk.sh.seller.goods.clone() else { return };
+            if gd.updates.is_some() && gd.edit.is_none() {
+                return;
+            }
             ui.scope(|ui| {
                 if let Some(e) = &gd.edit {
                     let saving = e.saving || self.shell.key_busy(crate::task::Kind::Goods, Step::PePublish);
                     let leaving = e.saving || self.shell.key_busy(crate::task::Kind::Goods, Step::PeSave) || saving;
-                    let publish_word = if e.chains.len() > 1 { crate::house::i18n::filln(crate::house::i18n::Key::GoodsPublishToN, &[&e.chains.len().to_string()]) } else { t(crate::house::i18n::Key::GoodsPublish) };
+                    let publish_word = if e.fees_moved.is_some() {
+                        t(crate::house::i18n::Key::GoodsPublishNewFees)
+                    } else if e.chains.len() > 1 {
+                        crate::house::i18n::filln(crate::house::i18n::Key::GoodsPublishToN, &[&e.chains.len().to_string()])
+                    } else {
+                        t(crate::house::i18n::Key::GoodsPublish)
+                    };
                     let publish = key::show(ui, key::Key::new(&publish_word, Role::Primary).enabled(!saving).phase(self.shell.key_phase(crate::task::Kind::Goods, Step::PePublish)));
                     if publish.clicked() {
                         self.shell.desk.goods_publish = true;
@@ -154,7 +168,15 @@ impl Win {
                     }
                     return;
                 }
-                if key::key(ui, &t(crate::house::i18n::Key::GoodsNew), Role::Primary, true).clicked() {
+                if gd.bundle.is_some() {
+                    return;
+                }
+                let importing = self.shell.key_busy(crate::task::Kind::Goods, Step::PeBundleImport);
+                let asked = key::show(ui, key::Key::new(&t(crate::house::i18n::Key::GoodsImportBundle), Role::Primary).enabled(!importing).phase(if importing { key::Phase::Busy { frac: None } } else { key::Phase::Idle })).clicked();
+                if let Some(p) = super::super::common::path_answer(ui.ctx(), egui::Id::new("goods-bundle-pick"), asked, crate::platform::Pick::File) {
+                    self.step(Step::PeBundleImport, &[("file", &p)]);
+                }
+                if key::key(ui, &t(crate::house::i18n::Key::GoodsNew), Role::Secondary, true).clicked() {
                     self.step(Step::PeNew, &[]);
                 }
             });
@@ -181,11 +203,16 @@ impl Win {
         let on_import = self.shell.desk.sh.seller.page() == Some(HPage::PayLink)
             && self.shell.desk.sh.paylink.as_ref().is_some_and(|p| p.tab == crate::house::paylink::Tab::Import || (p.tab == crate::house::paylink::Tab::Pay && p.takes_drop()));
         let buyer = self.shell.desk.seat() == Seat::Buyer;
+        let goods_drop = !buyer && self.shell.desk.sh.seller.page() == Some(HPage::Goods) && self.shell.desk.sh.seller.goods.as_ref().is_some_and(|g| g.edit.is_none() && g.shown.is_none() && g.bundle.is_none());
         let covered = self.any_sheet() || sheet::up(ctx) || self.shell.desk.set_card.is_some();
-        let open = open && buyer && !on_import && !covered;
+        let open = open && (buyer || goods_drop) && !on_import && !covered;
         let lang = crate::lang::lang();
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-        drop::veil(ctx, open && drop::dragging(ctx), &t(crate::house::i18n::Key::DropOrderTitle), &t(crate::house::i18n::Key::DropOrderNote));
+        if goods_drop {
+            drop::veil(ctx, open && drop::dragging(ctx), &t(crate::house::i18n::Key::GoodsImportBundle), "");
+        } else {
+            drop::veil(ctx, open && drop::dragging(ctx), &t(crate::house::i18n::Key::DropOrderTitle), &t(crate::house::i18n::Key::DropOrderNote));
+        }
         if !sheet::up(ctx) && ctx.memory(|m| m.focused().is_none()) {
             let pasted = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(s) = e { Some(s.trim().to_string()) } else { None }));
             if let Some(u) = pasted.filter(|u| crate::house::paylink::open_plan(u).is_ok()) {
@@ -209,6 +236,7 @@ impl Win {
         }
         match got.as_slice() {
             [] => {}
+            [one] if goods_drop => self.step(Step::PeBundleImport, &[("file", one)]),
             [one] => {
                 self.house_go(Some(HPage::PayLink));
                 self.step(Step::PlTab, &[("v", "import")]);

@@ -192,6 +192,7 @@ pub fn fault_toast_on(e: &a2::fault::Fault, name: &str) -> Toast {
 pub fn fault_toast(e: &a2::fault::Fault) -> Toast {
     let head = match e {
         a2::fault::Fault::Execution(_) => execution_head(e),
+        a2::fault::Fault::LogIndex(_) => crate::house::i18n::t(crate::house::i18n::Key::TokLogIndexUnread),
         _ => crate::house::i18n::t(crate::house::i18n::Key::SyncReadFail),
     };
     Toast { tone: crate::house::seller::Tone::Bad, head, next: next_step(e), detail: Some(format!("{} · {}", e.name(), e.detail())) }
@@ -236,6 +237,7 @@ pub fn chain_class(name: &str) -> Option<a2::fault::Fault> {
         a2::fault::Fault::Unread(String::new()),
         a2::fault::Fault::Echo(String::new()),
         a2::fault::Fault::OverAsks(String::new()),
+        a2::fault::Fault::LogIndex(String::new()),
     ];
     every.into_iter().find(|f| f.name() == name)
 }
@@ -255,7 +257,15 @@ pub fn unfold(name: &str, detail: &str) -> Option<a2::fault::Fault> {
         a2::fault::Fault::Unread(_) => a2::fault::Fault::Unread(detail.to_string()),
         a2::fault::Fault::Echo(_) => a2::fault::Fault::Echo(detail.to_string()),
         a2::fault::Fault::OverAsks(_) => a2::fault::Fault::OverAsks(detail.to_string()),
+        a2::fault::Fault::LogIndex(_) => a2::fault::Fault::LogIndex(detail.to_string()),
     })
+}
+
+pub fn unsynced_next(s: &crate::house::seller::Said) -> crate::house::i18n::Key {
+    match unfold(&s.name, &s.detail) {
+        Some(a2::fault::Fault::LogIndex(_)) => crate::house::i18n::Key::FaultNextLogIndex,
+        _ => crate::house::i18n::Key::HomeUnsyncedNext,
+    }
 }
 
 pub fn said_next(s: &crate::house::seller::Said) -> Option<String> {
@@ -298,6 +308,7 @@ fn next_step(e: &a2::fault::Fault) -> String {
         a2::fault::Fault::Unread(_) => crate::house::i18n::Key::SyncNextUnread,
         a2::fault::Fault::Echo(_) => crate::house::i18n::Key::SyncNextEcho,
         a2::fault::Fault::OverAsks(_) => crate::house::i18n::Key::FaultNextOverAsks,
+        a2::fault::Fault::LogIndex(_) => crate::house::i18n::Key::FaultNextLogIndex,
     })
 }
 
@@ -515,6 +526,20 @@ mod tests {
             assert_eq!(&next_of(&down), want, "{detail}");
         }
         assert_eq!(next_of(&crate::house::seller::Said::bad("E_V_ARG", "金额不对")), "");
+    }
+
+    #[test]
+    fn a_read_the_log_index_did_not_serve_says_so_and_what_to_do_not_that_a_node_answered_wrongly() {
+        use crate::house::i18n::{t, Key};
+        let detail = "日志索引读不成,不带合约地址的日志未向公共节点读取:http://127.0.0.1:1 http://127.0.0.1:1 LOG_INDEX eth_getLogs HTTP_503";
+        let folded = crate::house::seller::Said::bad("E_CHAIN_LOG_INDEX", detail);
+        let toast = said_toast(&folded);
+        assert_eq!((toast.head.as_str(), toast.next.as_str()), (t(Key::TokLogIndexUnread).as_str(), t(Key::FaultNextLogIndex).as_str()), "victim: one told a node answered abnormally and to change nodes while the log index node failed");
+        assert_ne!(toast.next, t(Key::SyncNextEndpoint));
+        let down = crate::house::seller::Said::bad("E_V_DOWN", &format!("A2 说 E_CHAIN_LOG_INDEX:{detail}"));
+        assert_eq!(next_of(&down), t(Key::FaultNextLogIndex), "the same words through a lower layer");
+        assert_eq!((unsynced_next(&folded), unsynced_next(&down)), (Key::FaultNextLogIndex, Key::FaultNextLogIndex), "an order list not scanned for this says what to do about the log index");
+        assert_eq!(unsynced_next(&crate::house::seller::Said::bad("E_CHAIN_TRANSPORT", "connect")), Key::HomeUnsyncedNext);
     }
 
     #[test]

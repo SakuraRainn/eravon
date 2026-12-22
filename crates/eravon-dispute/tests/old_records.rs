@@ -60,7 +60,7 @@ fn a_case_book_the_post_state_and_a_staged_package_written_by_the_last_build_rea
     let staged = eravon_casepost::outbox::list(&kept, me).expect("the outbox reads");
     assert_eq!(staged.len(), 1, "victim: a party whose staged evidence was never sent after the update");
     let x = &staged[0];
-    assert_eq!((x.instance.as_str(), x.state.as_str(), x.hold, x.origins.kit.as_deref(), x.plain.len(), x.manifest_bytes.as_slice()), ("0xi", "staged", true, Some("k"), 1, b"manifest".as_slice()));
+    assert_eq!((x.instance.as_str(), x.state.as_str(), x.delivery(), x.origins.kit.as_deref(), x.plain.len(), x.manifest_bytes.as_slice()), ("0xi", "staged", true, Some("k"), 1, b"manifest".as_slice()), "a record written with the old hold mark still reads as a delivery");
     let _ = std::fs::remove_dir_all(&d);
 }
 

@@ -58,6 +58,7 @@ class Host(private val app: Context) : Listener {
     private var next: ScheduledFuture<*>? = null
     private var engine: Engine? = null
     var picking: ((Picked?) -> Unit)? = null
+    var pickCap: Long? = null
     var activity: MainActivity? = null
     var storing: Pair<File, (Boolean?) -> Unit>? = null
 
@@ -176,6 +177,7 @@ class Host(private val app: Context) : Listener {
 
     fun pushUrl(url: String) {
         if (uniffi.eravon_mobile.isPayLink(url)) ui.payPage = ""
+        ui.orderLinkTab = uniffi.eravon_mobile.orderLinkTab(url)
         run { e -> e.pushUrl(url) }
     }
 
@@ -237,6 +239,13 @@ class Host(private val app: Context) : Listener {
                 "addrbook" -> ui.addrbook = page
                 "post" -> ui.post = page
                 "settings" -> ui.settings = page
+            }
+            if (face == "orders" && ui.orderLinkTab != null && ui.orders?.optJSONObject("shown")?.optJSONObject("open") != null) {
+                if (ui.orderLinkTab == "messages") {
+                    ui.chatFrom = "overview"
+                    ui.page = "chat"
+                }
+                ui.orderLinkTab = null
             }
             val said = ui.settings?.optJSONObject("shown")?.optJSONObject("said")
             ui.strip = Strips.seen(ui.strip, unlocked, snap == "settings" && ui.stripLanded == ui.stripAsked && !ui.reading("settings"), said?.optString("text"), said?.optString("tone"), System.currentTimeMillis())

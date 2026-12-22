@@ -268,6 +268,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_read_that_tells_an_order_nobody_touched_is_the_contracts_own() {
+        assert_eq!(eravon_chain::read::STAGE, STAGE.sig, "victim: a buyer who paid and waits, whose every refresh reads the public nodes from the chain's first block because the stage asked is another function's");
+    }
+
+    #[test]
     fn the_guild_face_has_no_door_here() {
         for n in GUILD_ONLY {
             assert!(

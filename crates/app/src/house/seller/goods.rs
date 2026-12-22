@@ -44,7 +44,10 @@ pub struct GoodsEdit {
     pub open_cells: Option<[String; 3]>,
     pub orders_left: Option<eravon_watch::limit::Left>,
     pub left_cell: Option<String>,
+    pub fees_moved: Option<Vec<(u64, Vec<crate::house::seller::fees::Shown>)>>,
 }
+
+pub const CONFIRM_TAB: usize = 4;
 
 static SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -81,6 +84,7 @@ impl GoodsEdit {
         live.last = got.last;
         live.pieces = got.pieces;
         live.piece_sets = got.piece_sets;
+        live.fees_moved = got.fees_moved;
         if live.piece_tokens == from.piece_tokens {
             live.piece_tokens = got.piece_tokens;
         }
@@ -401,6 +405,10 @@ pub struct Goods {
     pub ask: Option<crate::house::ask::TimeAsk>,
     pub me: String,
     pub pass: Option<Pass>,
+    pub bundle: Option<super::bundle::View>,
+    pub bundle_again: Option<super::bundle::Again>,
+    pub bundle_refused: Option<(String, Vec<String>)>,
+    pub updates: Option<super::relist::Updates>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,6 +417,49 @@ pub struct Short {
     pub deposit: String,
     pub token: String,
     pub decimals: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChainGas {
+    pub chain: u64,
+    pub pieces: usize,
+    pub need: String,
+    pub balance: String,
+    pub failed: Option<Said>,
+}
+
+impl ChainGas {
+    pub fn covered(&self) -> bool {
+        let n = |x: &str| eravon_terms::u256::U256::from_dec(x);
+        self.failed.is_none() && matches!((n(&self.balance), n(&self.need)), (Some(b), Some(w)) if w.cmp_u(&b) != std::cmp::Ordering::Greater)
+    }
+}
+
+pub fn gas_by_chain(rows: &[GasRow]) -> Vec<ChainGas> {
+    let mut out: Vec<ChainGas> = Vec::new();
+    for r in rows {
+        let at = match out.iter().position(|c| c.chain == r.chain) {
+            Some(i) => i,
+            None => {
+                out.push(ChainGas { chain: r.chain, pieces: 0, need: "0".into(), balance: String::new(), failed: None });
+                out.len() - 1
+            }
+        };
+        let c = &mut out[at];
+        c.pieces += 1;
+        match &r.got {
+            Ok(cost) => {
+                let add = |a: &str, b: &str| {
+                    let (x, y) = (eravon_terms::u256::U256::from_dec(a).unwrap_or(eravon_terms::u256::U256::ZERO), eravon_terms::u256::U256::from_dec(b).unwrap_or(eravon_terms::u256::U256::ZERO));
+                    x.overflowing_add(&y).0.to_dec()
+                };
+                c.need = add(&c.need, &cost.need);
+                c.balance = cost.balance.clone();
+            }
+            Err(s) => c.failed = c.failed.clone().or_else(|| Some(s.clone())),
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -523,7 +574,7 @@ fn first_bad(all: &[(u64, Result<(), Said>)]) -> Option<Said> {
 
 impl Goods {
     pub fn blank(addr: &str) -> Goods {
-        Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string(), pass: None }
+        Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: addr.to_string(), pass: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None }
     }
 
     pub fn open(data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer) -> Goods {
@@ -587,11 +638,12 @@ impl Goods {
                 Err(e) => self.said = Some(piece_word(&Said::bad(e.name(), e.detail()), chain)),
             }
         }
+        let _ = eravon_payways::ways::mark_swept(data, crate::house::seam::WRITER, now, addr);
         self.reload(data, addr);
         self.refresh(data, addr, now);
     }
 
-    fn reload(&mut self, data: &str, addr: &str) {
+    pub(super) fn reload(&mut self, data: &str, addr: &str) {
         self.order = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
         self.rows = g1::list(data, addr, &self.query).map_err(|e| Said::bad(e.name(), e.detail()));
         self.groups = self.rows.as_ref().map(|r| g1::groups(r.clone(), &self.order)).unwrap_or_default();
@@ -887,6 +939,7 @@ impl Goods {
             open_cells: None,
             orders_left: None,
             left_cell: None,
+            fees_moved: None,
         });
     }
 
@@ -928,6 +981,7 @@ impl Goods {
                     open_cells: None,
                     orders_left,
                     left_cell: None,
+            fees_moved: None,
                 })
             }
             Err(e) => self.said = Some(Said::bad(e.name(), e.detail())),
@@ -960,6 +1014,7 @@ impl Goods {
         board: bool,
         ok_word: &str,
         draft_word: &str,
+        screen: &Option<Vec<(u64, Vec<crate::house::seller::fees::Shown>)>>,
     ) {
         self.pass = None;
         if self.left_refused(data, addr) {
@@ -973,6 +1028,10 @@ impl Goods {
             }
             return;
         }
+        if self.fees_moved(screen) {
+            return;
+        }
+        let Some(e) = self.edit.as_mut() else { return };
         let short = deposit_short(data, addr, now, &e.pieces);
         self.store(data, addr, f, now, signer, ok_word, draft_word, true);
         if !board || !key.is_open() {
@@ -1001,6 +1060,7 @@ impl Goods {
         board: bool,
         ok_word: &str,
         draft_word: &str,
+        screen: &Option<Vec<(u64, Vec<crate::house::seller::fees::Shown>)>>,
     ) {
         self.pass = None;
         if self.left_refused(data, addr) {
@@ -1011,12 +1071,31 @@ impl Goods {
         if !publishable(&e.pieces) {
             return;
         }
+        if self.fees_moved(screen) {
+            return;
+        }
         self.store(data, addr, f, now, signer, ok_word, draft_word, true);
         if !board || !key.is_open() {
             return;
         }
         let ready = self.ready(data, addr);
         self.post_all(data, addr, f, now, signer, key, ready, ok_word);
+    }
+
+    fn fees_moved(&mut self, screen: &Option<Vec<(u64, Vec<crate::house::seller::fees::Shown>)>>) -> bool {
+        let Some(screen) = screen else { return false };
+        let Some(e) = self.edit.as_mut() else { return true };
+        let signing: Vec<(u64, Vec<eravon_goods::resolve::Fee>)> = e.pieces.iter().filter_map(|(c, r)| r.as_ref().ok().map(|sv| (*c, sv.resolved.fees.clone()))).collect();
+        let moved = crate::house::seller::fees::moved(screen, &signing);
+        if moved.is_empty() {
+            e.fees_moved = None;
+            return false;
+        }
+        let unseen = moved.iter().all(|(_, v)| v.iter().all(|s| s.quote.is_none()));
+        e.fees_moved = Some(moved);
+        e.tab = CONFIRM_TAB;
+        self.said = Some(Said { tone: crate::house::seller::Tone::Bad, name: if unseen { eravon_goods::goods::E_GOODS_FEES_UNSEEN } else { eravon_goods::goods::E_GOODS_FEES_MOVED }.into(), detail: String::new() });
+        true
     }
 
     pub fn post_ask(&mut self, data: &str, addr: &str, f: &Field, now: u64, signer: &eravon_goods::sign::Signer, chain: Option<u64>) {
@@ -1079,6 +1158,11 @@ impl Goods {
             return;
         }
         self.post_all(data, addr, f, now, signer, key, ready, ok_word);
+        if self.bundle.is_some() && reopens() {
+            let said = self.said.clone();
+            self.bundle_refresh(data, addr, f, now, signer);
+            self.said = said;
+        }
     }
 
 
@@ -1417,6 +1501,9 @@ impl Goods {
             }
             m.push(("edit", Out::O(x)));
         }
+        if let Some(Out::O(b)) = super::bundle::out(self) {
+            m.extend(b);
+        }
         m.push(("query", Out::S(self.query.clone())));
         if let Some(s) = &self.shown {
             m.push(("shown", shown_out(s)));
@@ -1438,6 +1525,9 @@ impl Goods {
         ));
         if let Some(x) = crate::house::ask::out(&self.ask) {
             m.push(("timeAsk", x));
+        }
+        if let Some(u) = &self.updates {
+            m.push(("relist", super::relist::out(u)));
         }
         if let Some(s) = &self.said {
             m.push(("said", s.out()));
@@ -1864,7 +1954,7 @@ mod qr_way_out {
 crate::house::merge::lands!(Goods {
     whole: [me],
     data: [rows, groups, order, names, stages, swept, ask],
-    page: [query, shown, pass],
+    page: [query, shown, pass, bundle, bundle_again, bundle_refused, updates],
     keyed(|_: &Goods| ()): [],
     nested: [edit],
     said: [said],
@@ -2000,5 +2090,25 @@ mod one_session {
         let from = read.clone();
         <super::GoodsEdit as Lands>::land(&mut read, &from, got, true);
         assert_eq!(read.id, None, "a read lands nothing into the edit");
+    }
+}
+
+fn reopens() -> bool {
+    true
+}
+
+
+#[cfg(test)]
+mod gas_tests {
+    #[test]
+    fn the_confirmation_counts_chains_and_sums_each_chains_pieces() {
+        let cost = |need: &str| Ok(eravon_cli::send::Cost { gas_limit: 0, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", balance: "100".into(), need: need.into(), l1_fee: [0; 32] });
+        let rows = vec![super::GasRow { chain: 1, id: "a".into(), got: cost("30") }, super::GasRow { chain: 1, id: "b".into(), got: cost("40") }, super::GasRow { chain: 10, id: "c".into(), got: cost("5") }];
+        let per = super::gas_by_chain(&rows);
+        assert_eq!(per.len(), 2, "victim: a seller told two chains when two products go to one");
+        assert_eq!((per[0].chain, per[0].pieces, per[0].need.as_str()), (1, 2, "70"));
+        assert!(per[0].covered());
+        let rows = vec![super::GasRow { chain: 1, id: "a".into(), got: cost("60") }, super::GasRow { chain: 1, id: "b".into(), got: cost("60") }];
+        assert!(!super::gas_by_chain(&rows)[0].covered(), "each piece is covered alone but not together");
     }
 }

@@ -224,7 +224,7 @@ fn frozen_quote(_data: &str, _me: &str, w: &eravon_cli::shared::Wire, instance: 
 
 fn opening_init(w: &eravon_cli::shared::Wire, instance: &str, case_id: &str) -> Result<eravon_standard::order::Init, Said> {
     let bad = |n: &str, d: String| Said::bad(n, d);
-    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(instance, 0, eravon_chain::seam::Upto::Latest)).map_err(|e| bad(&e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(instance, eravon_chain::read::Deployed::Look, 0, eravon_chain::seam::Upto::Latest)).map_err(|e| bad(&e.name(), e.detail()))?;
     let t0 = eravon_standard::sol::OPENED.topic0();
     let opened = rows
         .iter()

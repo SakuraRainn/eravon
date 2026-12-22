@@ -503,7 +503,7 @@ fn read_now(r: &Reach, orders: &[&Entry], at: u64) -> Result<Vec<Now>, String> {
     let (t, table) = chain_now_of(r)?;
     let regs: Vec<String> = Vec::new();
     let w = eravon_watch::Wire { t: &t, table: &table, chain_id: r.chain, logic: &r.logic, registries: &regs };
-    let asks: Vec<(String, u64)> = orders.iter().map(|e| (e.instance.clone(), e.from)).collect();
+    let asks: Vec<eravon_dispute::view::Sought> = orders.iter().map(|e| eravon_dispute::view::Sought { instance: e.instance.clone(), from: e.from, deployed: if e.phase >= 1 { eravon_chain::read::Deployed::Known } else { eravon_chain::read::Deployed::Look } }).collect();
     let logs = eravon_dispute::view::events_of_many(&w, &asks).map_err(|(n, d)| format!("{n} · {d}"))?;
     let mut out = Vec::new();
     for (e, logs) in orders.iter().zip(logs) {
@@ -542,6 +542,7 @@ pub fn round(list: &List, at: u64) -> (Vec<Notice>, List, Vec<String>) {
             continue;
         }
         let orders: Vec<&Entry> = idx.iter().map(|i| &list.orders[*i]).collect();
+        let _action = eravon_chain::action::open(None);
         match read_now(r, &orders, at) {
             Ok(nows) => {
                 for (i, now) in idx.iter().zip(nows) {

@@ -1,5 +1,5 @@
 use crate::book::{self, Find, Me, Session};
-use crate::host::{said, Host, Keys, Said, Set, Shelf, Store};
+use crate::host::{said, Host, Keys, Known, Said, Set, Shelf, Store};
 use crate::letter::{Case, Draft, Line, Type};
 use crate::member::Members;
 
@@ -9,6 +9,10 @@ pub const ON: &str = "on";
 pub const DELIVERED: &str = "delivered";
 pub const RECEIVED: &str = "received";
 pub const HELD: &str = "held";
+pub const ENDED: &str = "ended";
+
+pub const FROM_EVIDENCE: &str = "evidence";
+pub const FROM_DELIVERY: &str = "delivery";
 
 pub const WHY_NO_JUDGE: &str = "noJudge";
 pub const WHY_NO_RECEIVE_KEY: &str = "noReceiveKey";
@@ -20,7 +24,15 @@ pub const WHY_CONFLICT: &str = "conflict";
 pub const WHY_RELAY_DOWN: &str = "relayDown";
 pub const WHY_FILES_MEDIA: &str = "filesMedia";
 pub const WHY_TOO_LARGE: &str = "tooLarge";
+pub const WHY_FILES_TOO_LARGE: &str = "filesTooLarge";
 pub const WHY_FILES_DOWN: &str = "filesDown";
+pub const WHY_CASE_ENDED: &str = "caseEnded";
+pub const WHY_JUDGE_NO_DOCUMENT: &str = "judgeNoDocument";
+pub const WHY_JUDGE_LEDGER_UNREAD: &str = "judgeLedgerUnread";
+pub const WHY_JUDGE_LEDGER_HOLES: &str = "judgeLedgerHoles";
+pub const WHY_JUDGE_KEY_UNUSABLE: &str = "judgeKeyUnusable";
+
+pub const JUDGE_WHYS: [&str; 5] = [WHY_JUDGE_NO_DOCUMENT, WHY_JUDGE_LEDGER_UNREAD, WHY_JUDGE_LEDGER_HOLES, WHY_JUDGE_KEY_UNUSABLE, WHY_NO_RECEIVE_KEY];
 
 pub type File = (String, String, Vec<u8>);
 
@@ -46,23 +58,36 @@ pub struct Staged {
     pub why: String,
     pub judge: String,
     pub letter: String,
-    pub hold: bool,
+    pub from: String,
     pub at: u64,
     pub messages: u64,
+    pub why_name: String,
+    pub was_judge: String,
 }
 
 impl Staged {
     pub fn is_sealed(&self) -> bool {
         !self.sealed.is_empty()
     }
+
+    pub fn delivery(&self) -> bool {
+        self.from == FROM_DELIVERY
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sealed {
+    Parts(Vec<(String, Vec<u8>)>),
+    NotYet,
+    No { why: &'static str, name: String },
 }
 
 pub trait Outbox {
-    fn phase(&self, owner: &str, s: &Staged) -> Result<u64, Said>;
-    fn committed(&self, owner: &str, s: &Staged, mine: &[String]) -> Result<bool, Said>;
-    fn reading(&self, owner: &str, s: &Staged) -> Result<Option<(Members, String)>, Said>;
+    fn phase(&self, owner: &str, s: &Staged) -> Known<u64>;
+    fn committed(&self, owner: &str, s: &Staged, mine: &[String]) -> Known<bool>;
+    fn reading(&self, owner: &str, s: &Staged) -> Known<(Members, String)>;
     fn originals(&self, s: &Staged) -> Option<Vec<File>>;
-    fn seal(&self, owner: &str, s: &Staged, files: &[File], judge: &str) -> Option<Vec<(String, Vec<u8>)>>;
+    fn seal(&self, owner: &str, s: &Staged, files: &[File], judge: &str) -> Sealed;
     fn mine(&self, owner: &str) -> Vec<String>;
 }
 
@@ -82,11 +107,11 @@ pub fn record_id(instance: &str, manifest: &str) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn stage(st: &dyn Store, me: &str, instance: &str, chain: u64, case_id: &str, manifest_bytes: &[u8], origins: &Origins, files: &[File], sealed: Option<Vec<(String, Vec<u8>)>>, hold: bool, at: u64) -> Result<Staged, Said> {
+pub fn stage(st: &dyn Store, me: &str, instance: &str, chain: u64, case_id: &str, manifest_bytes: &[u8], origins: &Origins, files: &[File], sealed: Option<Vec<(String, Vec<u8>)>>, from: &str, at: u64) -> Result<Staged, Said> {
     let manifest = format!("0x{}", crate::hexs::lower(&crate::file::sha256(manifest_bytes)));
-    let (sealed, plain, why_now) = match sealed {
-        Some(p) => (p, Vec::new(), String::new()),
-        None => (Vec::new(), files.to_vec(), WHY_NO_RECEIVE_KEY.to_string()),
+    let (sealed, plain) = match sealed {
+        Some(p) => (p, Vec::new()),
+        None => (Vec::new(), files.to_vec()),
     };
     let s = Staged {
         id: record_id(instance, &manifest),
@@ -99,13 +124,15 @@ pub fn stage(st: &dyn Store, me: &str, instance: &str, chain: u64, case_id: &str
         plain,
         sealed,
         sealed_for: String::new(),
-        state: if hold { HELD.into() } else { STAGED.into() },
-        why: why_now,
+        state: if from == FROM_DELIVERY { HELD.into() } else { STAGED.into() },
+        why: String::new(),
         judge: String::new(),
         letter: String::new(),
-        hold,
+        from: from.to_string(),
         at,
         messages: 0,
+        why_name: String::new(),
+        was_judge: String::new(),
     };
     save(st, me, &s)?;
     Ok(s)
@@ -127,7 +154,10 @@ pub fn save(st: &dyn Store, me: &str, s: &Staged) -> Result<(), Said> {
         ("why".into(), s.why.clone()),
         ("judge".into(), s.judge.clone()),
         ("letter".into(), s.letter.clone()),
-        ("hold".into(), if s.hold { "1" } else { "0" }.into()),
+        ("hold".into(), if s.delivery() { "1" } else { "0" }.into()),
+        ("from".into(), s.from.clone()),
+        ("whyName".into(), s.why_name.clone()),
+        ("was".into(), s.was_judge.clone()),
         ("at".into(), s.at.to_string()),
         ("messages".into(), s.messages.to_string()),
         (FIELD_PLAIN.into(), s.plain.iter().map(|(n, m, _)| format!("{n}\t{m}")).collect::<Vec<_>>().join("\n")),
@@ -171,9 +201,15 @@ pub fn list(st: &dyn Store, me: &str) -> Result<Vec<Staged>, Said> {
             why: f("why"),
             judge: f("judge"),
             letter: f("letter"),
-            hold: f("hold") == "1",
+            from: match f("from") {
+                x if !x.is_empty() => x,
+                _ if f("hold") == "1" => FROM_DELIVERY.to_string(),
+                _ => FROM_EVIDENCE.to_string(),
+            },
             at: f("at").parse().unwrap_or(0),
             messages: f("messages").parse().unwrap_or(0),
+            why_name: f("whyName"),
+            was_judge: f("was"),
         });
     }
     Ok(out)
@@ -192,54 +228,99 @@ pub fn of_letter(st: &dyn Store, me: &str, letter: &str) -> Option<Staged> {
 fn stop(s: &mut Staged, why_now: &str) {
     s.state = ON.into();
     s.why = why_now.into();
+    s.why_name.clear();
 }
 
-pub fn sealed_for_judge(s: &mut Staged, judge: &str, originals: &dyn Fn(&Staged) -> Option<Vec<File>>, seal: &dyn Fn(&[File], &str) -> Option<Vec<(String, Vec<u8>)>>) -> Result<(), &'static str> {
+fn stop_named(s: &mut Staged, why_now: &str, name: &str) {
+    stop(s, why_now);
+    s.why_name = name.to_string();
+}
+
+pub fn sealed_for_judge(s: &mut Staged, judge: &str, originals: &dyn Fn(&Staged) -> Option<Vec<File>>, seal: &dyn Fn(&[File], &str) -> Sealed) -> Result<bool, (&'static str, String)> {
     if s.is_sealed() && (s.sealed_for.is_empty() || s.sealed_for.eq_ignore_ascii_case(judge)) {
         s.sealed_for = judge.to_ascii_lowercase();
-        return Ok(());
+        return Ok(true);
     }
     let files = if s.plain.is_empty() {
         match originals(s) {
             Some(f) => f,
             None => {
                 s.sealed.clear();
-                return Err(WHY_RESELECT);
+                return Err((WHY_RESELECT, String::new()));
             }
         }
     } else {
         s.plain.clone()
     };
     match seal(&files, judge) {
-        Some(parts) => {
+        Sealed::Parts(parts) => {
             s.sealed = parts;
             s.sealed_for = judge.to_ascii_lowercase();
             s.plain.clear();
-            Ok(())
+            Ok(true)
         }
-        None => {
+        Sealed::NotYet => {
+            s.plain = files;
+            Ok(false)
+        }
+        Sealed::No { why, name } => {
             s.plain = files;
             s.sealed.clear();
             s.sealed_for.clear();
-            Err(WHY_NO_RECEIVE_KEY)
+            Err((why, name))
         }
     }
 }
 
+fn unread(st: &dyn Store, me: &str, s: &mut Staged, e: Said) -> Result<(), Said> {
+    s.why_name = e.0;
+    save(st, me, s)
+}
+
 pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me: &str, s: &mut Staged, now: u64) -> Result<(), Said> {
-    let phase = ob.phase(me, s)?;
-    if s.hold {
+    let phase = match ob.phase(me, s) {
+        Known::Is(p) => p,
+        Known::NotYet => return Ok(()),
+        Known::No(e) => return unread(st, me, s, e),
+    };
+    if s.delivery() {
         if matches!(phase, 4..=9) {
-            return st.delete(me, Shelf::Outbox, &s.id);
+            if matches!(s.state.as_str(), DELIVERED | RECEIVED | ENDED) {
+                return Ok(());
+            }
+            s.state = ENDED.into();
+            s.why = WHY_CASE_ENDED.into();
+            s.why_name.clear();
+            s.plain.clear();
+            s.sealed.clear();
+            return save(st, me, s);
         }
         if phase != 3 {
-            return Ok(());
+            if s.state == HELD && s.why.is_empty() && s.why_name.is_empty() {
+                return Ok(());
+            }
+            s.state = HELD.into();
+            s.why.clear();
+            s.why_name.clear();
+            return save(st, me, s);
         }
-    } else if !matches!(s.state.as_str(), DELIVERED | RECEIVED) && !ob.committed(me, s, &ob.mine(me))? {
-        s.state = WAITING.into();
-        return save(st, me, s);
+    } else if !matches!(s.state.as_str(), DELIVERED | RECEIVED) {
+        match ob.committed(me, s, &ob.mine(me)) {
+            Known::Is(true) => {}
+            Known::Is(false) => {
+                s.state = WAITING.into();
+                s.why_name.clear();
+                return save(st, me, s);
+            }
+            Known::NotYet => return Ok(()),
+            Known::No(e) => return unread(st, me, s, e),
+        }
     }
-    let Some((members, judge)) = ob.reading(me, s)? else { return Ok(()) };
+    let (members, judge) = match ob.reading(me, s) {
+        Known::Is(x) => x,
+        Known::NotYet => return Ok(()),
+        Known::No(e) => return unread(st, me, s, e),
+    };
     let judge = judge.to_ascii_lowercase();
     if judge.is_empty() {
         stop(s, WHY_NO_JUDGE);
@@ -249,9 +330,13 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
         return Ok(());
     }
     let before = s.clone();
-    if let Err(w) = sealed_for_judge(s, &judge, &|x| ob.originals(x), &|files, j| ob.seal(me, &before, files, j)) {
-        stop(s, w);
-        return save(st, me, s);
+    match sealed_for_judge(s, &judge, &|x| ob.originals(x), &|files, j| ob.seal(me, &before, files, j)) {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err((w, name)) => {
+            stop_named(s, w, &name);
+            return save(st, me, s);
+        }
     }
     let mine_party = members.parties.iter().find(|p| p.address.eq_ignore_ascii_case(me)).map(|p| p.stands_for.clone());
     let Some(party) = mine_party else {
@@ -259,7 +344,7 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
         return save(st, me, s);
     };
     let me_key = Me::of(keys, me)?;
-    let mut dir = Session::new(&at.directory, now);
+    let mut dir = Session::directory(&at.directory, now);
     let found = dir.find(&judge);
     dir.close();
     let (key, inbox) = match found {
@@ -289,9 +374,10 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
                 let w = match r.name {
                     crate::refuse::FILES_MEDIA => WHY_FILES_MEDIA,
                     crate::refuse::TOO_LARGE => WHY_TOO_LARGE,
+                    crate::refuse::FILES_TOO_LARGE => WHY_FILES_TOO_LARGE,
                     _ => WHY_FILES_DOWN,
                 };
-                stop(s, w);
+                stop_named(s, w, r.name);
                 return save(st, me, s);
             }
         }
@@ -302,12 +388,16 @@ pub fn tick(st: &dyn Store, keys: &dyn Keys, ob: &dyn Outbox, at: &Stations, me:
     let sent = book::deliver(&letter, &fkeys, &key, &relays, &me_key.comm, now).map_err(said)?;
     let _ = book::deliver(&letter, &fkeys, &me_key.key, &book::targets(&at.directory, &at.inbox), &me_key.comm, now);
     if sent.delivered() {
+        if !s.judge.is_empty() && !s.judge.eq_ignore_ascii_case(&judge) {
+            s.was_judge = std::mem::take(&mut s.judge);
+        }
         s.state = DELIVERED.into();
         s.why.clear();
+        s.why_name.clear();
         s.judge = judge;
         s.letter = letter.id_hex();
     } else {
-        stop(s, WHY_RELAY_DOWN);
+        stop_named(s, WHY_RELAY_DOWN, sent.why().map_or(crate::refuse::RELAY_DOWN, |r| r.name));
     }
     save(st, me, s)
 }
@@ -316,8 +406,14 @@ pub fn tick_all(h: &dyn Host, ob: &dyn Outbox, me: &str, set: &Set) {
     let Ok(staged) = list(h, me) else { return };
     let at = stations(set.inbox.clone(), set.files.clone());
     let now = h.now();
-    for mut s in staged.into_iter().filter(|s| s.state != RECEIVED) {
-        let _ = tick(h, h, ob, &at, me, &mut s, now);
+    for mut s in staged.into_iter().filter(|s| s.state != ENDED) {
+        if crate::halt::on() {
+            return;
+        }
+        if let Err(e) = tick(h, h, ob, &at, me, &mut s, now) {
+            s.why_name = e.0;
+            let _ = save(h, me, &s);
+        }
     }
 }
 

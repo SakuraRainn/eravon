@@ -17,7 +17,7 @@ impl Win {
         }
         let mut open: Option<String> = None;
         match &c.rows {
-            Err(s) => states::err_box(ui, "cands", &t(crate::house::i18n::Key::CandsTableFailed), &t(crate::house::i18n::Key::HomeUnsyncedNext), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
+            Err(s) => states::err_box(ui, "cands", &t(crate::house::i18n::Key::CandsTableFailed), &t(crate::house::sync::unsynced_next(s)), &t(crate::house::i18n::Key::U3RawError), &raw_of(&s.name, &s.detail)),
             Ok(rows) => {
                 let mine: Vec<_> = rows.iter().filter(|b| b.row.kind == c.tab.word() || Side::of(&b.row.kind).is_none()).collect();
                 let heads = [t(if c.tab == Side::Judge { crate::house::i18n::Key::PlCands } else { crate::house::i18n::Key::CandsGuild }), t(crate::house::i18n::Key::SetZkState)];
@@ -59,6 +59,9 @@ impl Win {
                         }
                         if let Some(f) = &b.flaw {
                             sub = format!("{f} · {sub}");
+                        }
+                        if let Some(from) = &b.row.from {
+                            sub = format!("{} · {} · {sub}", t(crate::house::i18n::Key::BundleAdded), from.site);
                         }
                         let pill = cand_pill(b, lang);
                         table::Row { cells: vec![table::Cell::Text(format!("{} · {} · {}", b.row.label.clone(), short(&b.row.address), sub)), table::Cell::Pill(pill.0, pill.1), table::Cell::Chev], click: true, gone: false, on: false }
@@ -175,6 +178,7 @@ impl Win {
                     let audited = crate::house::audits::state(&key);
                     let avail = match &j.ledger {
                         Ok(l) if l.broken => t(crate::house::i18n::Key::ErrEACTLEDGERBROKEN),
+                        Ok(l) if l.guild_track => t(crate::house::i18n::Key::ErrEACTGUILDTRACK),
                         Ok(l) => match &l.undecided {
                             Some(u) => format!("{} · {}", t(crate::house::i18n::Key::LedgerUndecided), undecided_word(lang, u)),
                             None => t(if j.offers() { crate::house::i18n::Key::CandsAvailOk } else { crate::house::i18n::Key::CandsAvailBad }),
@@ -430,6 +434,7 @@ fn unread_word(lang: crate::lang::Lang, u: &eravon_cands::judge::Unread) -> Stri
             Unread::Undecided => crate::house::i18n::Key::CandsUnreadNotIn,
             Unread::Broken => crate::house::i18n::Key::CandsUnreadBroken,
             Unread::Discarded => crate::house::i18n::Key::CandsUnreadDiscarded,
+            Unread::GuildTrack => crate::house::i18n::Key::ErrEACTGUILDTRACK,
             Unread::NoVersion => crate::house::i18n::Key::CandsUnreadNoVersion,
         },
     )
@@ -534,7 +539,7 @@ impl Win {
             },
             |ui, _| {
                 let go = page::Pen::new().press(ui, &t(crate::house::i18n::Key::KitRemove), true).clicked();
-                let back = key::key(ui, &t(crate::house::i18n::Key::CfBack), Role::Secondary, true).clicked();
+                let back = foot_cancel(ui, true);
                 (go, back)
             },
         );
@@ -612,7 +617,7 @@ mod home_pill_tests {
     use eravon_cands::view::Brief;
 
     fn brief(address: &str, state: Result<eravon_cands::view::Summary, eravon_cands::fault::Absent>) -> Brief {
-        let row = eravon_store::record::Candidate { kind: "judge".into(), address: address.into(), label: "甲".into(), added_at: 0, seen: String::new() };
+        let row = eravon_store::record::Candidate { kind: "judge".into(), address: address.into(), label: "甲".into(), added_at: 0, seen: String::new(), from: None };
         Brief { row, state, warn: None, flaw: None, on: Vec::new() }
     }
 

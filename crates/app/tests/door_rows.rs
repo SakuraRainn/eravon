@@ -69,7 +69,7 @@ fn a_verb_off_the_door_answers_locked_and_one_on_it_needs_the_vault() {
             sealed += 1;
         }
     }
-    assert_eq!((here, sealed), (11, 54), "eleven run here; the reads of sealed data, the chain list and check, the wallet, quote, notice, address book and case message reads, the countersignatures, the complaints and the rotations need the vault");
+    assert_eq!((here, sealed), (11, 55), "eleven run here; the reads of sealed data, the chain list and check, the wallet, quote, notice, address book and case message reads, the countersignatures, the complaints and the rotations need the vault");
 }
 
 fn chains_of(h: &Home, seat: &str) -> (Vec<u64>, bool) {

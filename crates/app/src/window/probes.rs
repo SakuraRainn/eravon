@@ -117,6 +117,68 @@ pub fn probe_network_press(ctx: &egui::Context, shell: Shell, press: NetPress, w
     (win.shell, before, after)
 }
 
+#[derive(Clone, Debug)]
+pub enum Walk {
+    Press(String),
+    Retype(String, String),
+    Cells(Vec<String>),
+    FromLink(u64),
+}
+
+pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, walk: &[Walk], width: f32, height: f32) -> (Shell, Vec<Vec<String>>) {
+    let (shell, said, _) = probe_walk_cells(ctx, shell, place, walk, width, height);
+    (shell, said)
+}
+
+pub fn probe_walk_cells(ctx: &egui::Context, shell: Shell, place: Place, walk: &[Walk], width: f32, height: f32) -> (Shell, Vec<Vec<String>>, Vec<String>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(place, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, events: Vec<egui::Event>| -> egui::FullOutput {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() };
+        ctx.run_ui(input, |ui| win.draw(ui))
+    };
+    let mut out = run(&mut win, Vec::new());
+    for _ in 0..8 {
+        out = run(&mut win, Vec::new());
+    }
+    let click = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let mut said: Vec<Vec<String>> = Vec::new();
+    for step in walk {
+        match step {
+            Walk::Press(words) => {
+                if let Some(at) = texts_of(&out).iter().filter(|d| d.text == *words).min_by(|a, b| a.rect.top().total_cmp(&b.rect.top())).map(|d| d.rect.center()) {
+                    let _ = run(&mut win, vec![egui::Event::PointerMoved(at), click(at, true)]);
+                    let _ = run(&mut win, vec![click(at, false)]);
+                }
+            }
+            Walk::Retype(words, typed) => {
+                if let Some(at) = texts_of(&out).iter().find(|d| d.text == *words).map(|d| d.rect.left_center() + egui::vec2(2.0, 0.0)) {
+                    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                    let _ = run(&mut win, vec![egui::Event::PointerMoved(at), click(at, true)]);
+                    let _ = run(&mut win, vec![click(at, false)]);
+                    let _ = run(&mut win, vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+                    let _ = run(&mut win, vec![if typed.is_empty() { key(egui::Key::Backspace, egui::Modifiers::NONE) } else { egui::Event::Text(typed.clone()) }]);
+                }
+            }
+            Walk::Cells(cells) => win.chain_cells_put(chainpages::CellsAt::Sheet, cells.clone()),
+            Walk::FromLink(chain) => win.open_add_chain(*chain, 0.0),
+        }
+        for _ in 0..6 {
+            out = run(&mut win, Vec::new());
+        }
+        said.push(texts_of(&out).into_iter().map(|d| d.text).collect());
+    }
+    let cells = std::mem::take(&mut win.typed.chain_cells);
+    (win.shell, said, cells)
+}
+
 pub fn probe_proxy_cells(ctx: &egui::Context, shell: Shell, cells: crate::proxycells::Cells, width: f32, height: f32) -> (Shell, crate::proxycells::Cells, Vec<String>) {
     let role = shell.settings.role;
     let mut ux = Ux::default();
@@ -641,6 +703,7 @@ pub struct UpdateKeyReading {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateRowReading {
     pub line: String,
+    pub small: String,
     pub key: Option<UpdateKeyReading>,
 }
 
@@ -651,8 +714,25 @@ pub fn probe_update_row(shell: Shell) -> (Shell, UpdateRowReading) {
         let (enabled, busy) = win.update_key_on(p);
         UpdateKeyReading { word: t(k).to_string(), press: format!("{p:?}"), enabled, busy }
     });
-    let line = row.line;
-    (win.shell, UpdateRowReading { line, key })
+    let (line, small) = (row.line, row.small);
+    (win.shell, UpdateRowReading { line, small, key })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateSwitchReading {
+    pub title: String,
+    pub sub: String,
+    pub on: bool,
+    pub enabled: bool,
+}
+
+pub fn probe_update_switches(shell: Shell, press: Option<usize>) -> (Shell, Vec<UpdateSwitchReading>) {
+    let mut win = fresh_win(shell, Typed::default(), Ux::default());
+    if let Some(p) = press.and_then(|i| win.update_turns().get(i).map(|s| s.press)) {
+        win.own_update_go(p, 0.1, false);
+    }
+    let seen = win.update_turns().iter().map(|s| UpdateSwitchReading { title: s.title.to_string(), sub: s.sub.to_string(), on: s.on, enabled: s.enabled }).collect();
+    (win.shell, seen)
 }
 
 #[derive(Clone, Debug)]
@@ -662,6 +742,7 @@ pub enum NoticeStep {
     Other(String),
     Wait(f64),
     Away,
+    Relined(bool),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -707,6 +788,7 @@ pub fn probe_update_notice(ctx: &egui::Context, shell: Shell, steps: Vec<NoticeS
             NoticeStep::Wait(secs) => {
                 let _ = run(&mut win, &mut t, secs, None);
             }
+            NoticeStep::Relined(on) => win.shell.update.relined(on, false),
             NoticeStep::Away => {
                 let mut rects = Vec::new();
                 for _ in 0..20 {

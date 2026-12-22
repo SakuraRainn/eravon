@@ -96,7 +96,8 @@ impl BHome {
                 self.notes = Some(Err(e));
                 return self;
             }
-            _ => Vec::new(),
+            Some(Err(e)) => vec![notes::chain_unread(self.chain, &e.name, &e.detail, crate::house::i18n::filln)],
+            None => Vec::new(),
         };
         v.extend(claims);
         for o in others {
@@ -125,6 +126,13 @@ impl BHome {
         let short = crate::house::home::short_of(&parts.iter().map(|h| (h.chain, matches!(h.active, Some(Ok(_))) && matches!(h.done, Some(Ok(_))))).collect::<Vec<_>>(), trade);
         let order: Vec<u64> = parts.iter().map(|h| h.chain).collect();
         let at = parts.iter().position(|h| trade.contains(&h.chain)).unwrap_or(0);
+        if many {
+            for h in &mut parts {
+                if let Some(Err(e)) = &h.notes {
+                    h.notes = Some(Ok(vec![notes::chain_unread(h.chain, &e.name, &e.detail, crate::house::i18n::filln)]));
+                }
+            }
+        }
         let mut base = if parts.is_empty() { return BHome::default() } else { parts.remove(at) };
         base.short = short;
         base.balances = vec![(base.chain, base.balance.clone())];
@@ -143,7 +151,7 @@ impl BHome {
                     a.extend(b);
                     Some(Ok(a))
                 }
-                (Some(Ok(a)), _) | (_, Some(Ok(a))) => Some(Ok(a)),
+                (Some(Err(e)), _) | (_, Some(Err(e))) => Some(Err(e)),
                 (a, b) => a.or(b),
             };
             base.notes = match (base.notes.take(), h.notes) {
@@ -151,7 +159,7 @@ impl BHome {
                     a.extend(b);
                     Some(Ok(a))
                 }
-                (Some(Ok(a)), _) | (_, Some(Ok(a))) => Some(Ok(a)),
+                (Some(Err(e)), _) | (_, Some(Err(e))) => Some(Err(e)),
                 (a, b) => a.or(b),
             };
             base.now = base.now.max(h.now);
@@ -237,6 +245,9 @@ impl BHome {
         let ns = rows.as_ref().map_err(Clone::clone).and_then(|v| now.clone().and_then(|t| gather(&wire, v, t, &offered)));
         let others = if eravon_vault::store::others_on(data) { others_pending(s, data, me, chain, &wire, now.as_ref().ok().copied()) } else { Others::default() };
         h.others = others.pending;
+        let ns = ns.map(|v| crate::house::refresh::with_unread(v, chain));
+        let unread = ns.as_ref().err().cloned();
+        let ns = ns.or_else(|e| Ok::<Vec<Note>, Said>(vec![notes::chain_unread(chain, &e.name, &e.detail, crate::house::i18n::filln)]));
         let ns = ns.map(|mut v| {
             v.extend(h.others.iter().map(|(id, name, n)| other_note(id, name, *n)));
             v
@@ -270,7 +281,7 @@ impl BHome {
         h.badge = badge;
         h.system = system;
         if h.toast.is_none() {
-            h.toast = ns.as_ref().err().cloned().or(local_err);
+            h.toast = unread.or(local_err);
         }
         h.notes = Some(ns);
         h
@@ -574,7 +585,7 @@ fn paid_note(name: &str, instance: &str, buyer_opens: bool) -> Note {
 fn row_notes(name: &str, instance: &str, r: Result<Vec<Note>, Said>) -> Vec<Note> {
     match r {
         Ok(v) => v,
-        Err(e) => vec![notes::note(Kind::Unread, name, instance, crate::fill!(crate::house::i18n::Key::BhNoteUnread; name.to_string(), e.name, e.detail), 0)],
+        Err(e) => vec![notes::unread(0, name, instance, &e.name, &e.detail, crate::house::i18n::filln)],
     }
 }
 

@@ -26,7 +26,7 @@ fn a_hung_chain_lands_late_and_alone_while_the_other_lands_read_and_only_its_act
     let within = Duration::from_millis(800);
     let start = Instant::now();
     let mut landed = Vec::new();
-    app::house::refresh::trip(vec![leg(GOOD, &good.url, "本机链"), leg(HUNG, &hung.url, "挂住的链")], within, reading.clone(), "0xme".to_string(), |chain, name, tick, fault, late| {
+    app::house::refresh::trip(vec![leg(GOOD, &good.url, "本机链"), leg(HUNG, &hung.url, "挂住的链")], within, reading.clone(), "0xme".to_string(), Arc::new(Mutex::new(Vec::new())), &|| true, |chain, name, tick, fault, late| {
         landed.push((chain, name, tick, fault, late, start.elapsed()));
     });
     let took = start.elapsed();

@@ -29,6 +29,7 @@ pub struct Draft {
     pub stage: String,
     pub stages: String,
     pub auto_open: Option<bool>,
+    pub auto_relist: Option<bool>,
     pub buyer_may_open: Option<bool>,
     pub open_window: Option<u64>,
     pub limit_orders: bool,
@@ -66,6 +67,7 @@ impl Default for Draft {
             stage: String::new(),
             stages: String::new(),
             auto_open: None,
+            auto_relist: None,
             buyer_may_open: None,
             open_window: None,
             limit_orders: false,
@@ -82,6 +84,7 @@ pub fn pct_of(bps: u16) -> String {
 pub const PAGE: &str = "goodsPage";
 
 pub const AUTO_OPEN: &str = "autoOpen";
+pub const AUTO_RELIST: &str = "autoRelist";
 pub const BUYER_MAY_OPEN: &str = "buyerMayOpen";
 pub const OPEN_WINDOW: &str = "openWindow";
 pub const LIMIT_ORDERS: &str = "limitOrders";
@@ -106,6 +109,7 @@ impl Draft {
     pub fn set(&mut self, k: &str, v: &str) -> bool {
         if let Some(b) = match k {
             AUTO_OPEN => Some(&mut self.auto_open),
+            AUTO_RELIST => Some(&mut self.auto_relist),
             BUYER_MAY_OPEN => Some(&mut self.buyer_may_open),
             _ => None,
         } {
@@ -192,6 +196,7 @@ impl Draft {
         let opt = |b: Option<bool>| b.map_or("", word);
         Some(match k {
             AUTO_OPEN => opt(self.auto_open),
+            AUTO_RELIST => opt(self.auto_relist),
             BUYER_MAY_OPEN => opt(self.buyer_may_open),
             LIMIT_ORDERS => word(self.limit_orders),
             "name" => &self.name,
@@ -304,6 +309,9 @@ impl Draft {
         if let Some(b) = self.auto_open {
             own.push((AUTO_OPEN, Out::B(b)));
         }
+        if let Some(b) = self.auto_relist {
+            own.push((AUTO_RELIST, Out::B(b)));
+        }
         if let Some(b) = self.buyer_may_open {
             own.push((BUYER_MAY_OPEN, Out::B(b)));
         }
@@ -400,6 +408,7 @@ impl Draft {
             stage: more("stage"),
             stages: more("stages"),
             auto_open: own(AUTO_OPEN)?,
+            auto_relist: own(AUTO_RELIST)?,
             buyer_may_open: own(BUYER_MAY_OPEN)?,
             open_window,
             limit_orders,

@@ -20,6 +20,7 @@ pub(super) fn candidate_out(r: &eravon_store::record::Candidate) -> Out {
     Out::O(vec![
         ("addedAt", Out::N(r.added_at)),
         ("address", Out::S(r.address.clone())),
+        ("from", r.from.as_ref().map_or(Out::Null, |f| Out::O(vec![("bundle", Out::S(f.bundle.clone())), ("site", Out::S(f.site.clone()))]))),
         ("kind", Out::S(r.kind.clone())),
         ("label", Out::S(r.label.clone())),
     ])

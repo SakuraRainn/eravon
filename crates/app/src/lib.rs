@@ -31,6 +31,7 @@ pub mod notifier;
 pub mod own;
 pub mod probe;
 pub mod proxycells;
+pub mod same_power;
 pub use eravon_qr as qr;
 pub mod shell;
 pub mod steps;

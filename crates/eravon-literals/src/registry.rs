@@ -166,6 +166,7 @@ const S_SALT_VERIFIER: &[&str] =
 const S_SALT_BOARD: &[&str] = &["eravon-standard-v1.md §7b", "base/eravon-standard/CODEHASH.md"];
 const S_PLATFORM: &[&str] = &["chosen by this product: URL scheme and bundle identifier"];
 const S_LAUNCH: &[&str] = &["chosen by this product: how another app calls it to pay and is returned to"];
+const S_ORDER: &[&str] = &["chosen by this product: how another app opens one order by its address"];
 const S_NAMES: &[&str] = &["chosen by this product: key store format and file name derivation"];
 const S_COMPANY_VIEW: &[&str] =
     &["CHELEK standard (Chelek.sol)", "chosen by this product: company mode views"];
@@ -173,6 +174,7 @@ const S_LOCAL: &[&str] = &["chosen by this product: local data encryption and ba
 const S_HOME_OWN: &[&str] = &["chosen by this product: its own member in a home's settings, by chain"];
 const S_PRODUCT: &[&str] = &["chosen by this product: its names"];
 const S_LOWER_NAME: &[&str] = &["chosen by this product: its names", "chosen by this product: URL scheme and bundle identifier"];
+const S_NEXT_TOPIC: &[&str] = &["chosen by this product: the board topic of one seller's successor records is sha256 of this name, a line feed and the seller key in lower-case hex"];
 const S_FORMS: &[&str] = &["chosen by this product: the format of its own files"];
 const S_LAYOUT: &[&str] = &["chosen by this product: the data root's layout and the single-writer lock"];
 const S_ENV: &[&str] = &["chosen by this product: environment variables it reads or passes"];
@@ -261,6 +263,7 @@ const FULL_ENTRIES: &[Entry] = &[
     e_at(lit::URL_SCHEME, "eravon_literals::literals::URL_SCHEME", &["eravon_os::cli_path::NAME", "eravon_vault::backup::EXT", "eravon_cli::verbs_own::PROGRAM"], Role::ProductName, S_LOWER_NAME),
     e(lit::BUNDLE_ID, "eravon_literals::literals::BUNDLE_ID", Role::PlatformIdentifier, S_PLATFORM),
     e(lit::PREFIX_LAUNCH, "eravon_literals::literals::PREFIX_LAUNCH", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::PREFIX_ORDER, "eravon_literals::literals::PREFIX_ORDER", Role::PlatformIdentifier, S_ORDER),
     e(lit::LAUNCH_BACK, "eravon_literals::literals::LAUNCH_BACK", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_STATUS, "eravon_literals::literals::BACK_STATUS", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_RECEIPT, "eravon_literals::literals::BACK_RECEIPT", Role::PlatformIdentifier, S_LAUNCH),
@@ -269,6 +272,9 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::BACK_OPEN_TX, "eravon_literals::literals::BACK_OPEN_TX", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_OPENED, "eravon_literals::literals::BACK_OPENED", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_PAID, "eravon_literals::literals::BACK_PAID", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_COUNT, "eravon_literals::literals::BACK_COUNT", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::BACK_ORDERS, "eravon_literals::literals::BACK_ORDERS", Role::PlatformIdentifier, S_LAUNCH),
+    e(lit::PREFIX_RECEIPTS, "eravon_literals::literals::PREFIX_RECEIPTS", Role::TransportPrefix, S_LAUNCH),
     e_at(lit::LOCAL_KEY_INFO, "eravon_literals::literals::LOCAL_KEY_INFO", &["eravon_seal::keybox::LOCAL_INFO"], Role::LocalData, S_LOCAL),
     e(lit::BACKUP_SUFFIX, "eravon_literals::literals::BACKUP_SUFFIX", Role::LocalData, S_LOCAL),
     e_at(lit::BACKUP_MAGIC, "eravon_literals::literals::BACKUP_MAGIC", &["eravon_vault::backup::MAGIC"], Role::LocalData, S_LOCAL),
@@ -325,6 +331,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e("eravon-key-roster", "eravon_vault::seam::SLOT_ROSTER", Role::ProductName, S_NAMES),
     e("eravon.vault.roster/1", "eravon_vault::seam::V_ROSTER", Role::DocumentForm, S_FORMS),
     e("eravon.goods-refs/1", "eravon_goods::refs::FENCE_INFO", Role::DocumentForm, S_FORMS),
+    e("eravon.next/1", "eravon_goods::next::DOC_NEXT", Role::DocumentForm, S_FORMS),
+    e("eravon.next-topic/1", "eravon_goods::next::NEXT_TOPIC", Role::DocumentForm, S_NEXT_TOPIC),
     e("eravon-desk/update/1", "app::update::FORM", Role::DocumentForm, S_FORMS),
     e("eravon-mobile/update/1", "app::update_phone::RECORD_FORM", Role::DocumentForm, S_FORMS),
     e("ERAVON-{v}-android-arm64.apk", "app::update_phone::APK_NAME", Role::FileName, S_NAMES),
@@ -401,6 +409,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e("eravon.app.launch/1", "app::house::bundle::V_LAUNCH", Role::DocumentForm, S_FORMS),
     e("eravon.chain.endpoints/1", "eravon_chain::table::V_TABLE", Role::DocumentForm, S_FORMS),
     e("eravon.goods.draft/1", "eravon_goods::draft::V_DRAFT", Role::DocumentForm, S_FORMS),
+    e("eravon.goods.bundle/1", "eravon_goods::bundle::V_BUNDLE", Role::DocumentForm, S_FORMS),
+    e("eravon.receipts/1", "eravon_cli::deskops::batch::DOC_RECEIPTS", Role::DocumentForm, S_FORMS),
     e("eravon.statement/1", "eravon_statement::V_STATEMENT", Role::DocumentForm, S_FORMS),
     e("eravon.compliance/1", "eravon_statement::V_COMPLIANCE", Role::DocumentForm, S_FORMS),
     e("eravon.vault/2", "eravon_vault::seam::V2_FORM", Role::DocumentForm, S_FORMS),
@@ -414,6 +424,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e("ERAVON_TIMEOUT_MS", "eravon_net::env::TIMEOUT_MS", Role::Environment, S_ENV),
     e("ERAVON_MAX_ANSWER_BYTES", "eravon_net::env::MAX_ANSWER_BYTES", Role::Environment, S_ENV),
     e("ERAVON_PATIENCE_MS", "eravon_chain::ask::ENV_PAUSE_MS", Role::Environment, S_ENV),
+    e("ERAVON_ASKS_OUT", "eravon::asks::VAR", Role::Environment, S_ENV),
+    e("ERAVON_LOOPBACK_ONLY", "eravon_net::dial::LOOPBACK_ONLY_VAR", Role::Environment, S_ENV),
     e("ERAVON_NET_ALONE", "eravon_net::keep::CHILD", Role::Environment, S_ENV),
     e("ERAVON_LAUNCH", "app::house::seam::ENV_LAUNCH", Role::Environment, S_ENV),
     e("ERAVON_DESK_HOME", "eravon_vault::home::HOME_ENV", Role::Environment, S_ENV),
@@ -547,12 +559,12 @@ mod tests {
         let n = |r: Role| ENTRIES.iter().filter(|x| x.role == r).count();
         assert_eq!(n(Role::DocumentVersion), 9, "七文书字面、公司提案文件字面与投诉档字面");
         assert_eq!(n(Role::TypedDataType), 10, "十类型串");
-        assert_eq!(n(Role::TransportPrefix), 2, "运输两前缀");
+        assert_eq!(n(Role::TransportPrefix), 3, "运输三前缀:付款链接、回执与一批回执");
         assert_eq!(n(Role::TransactionKind), 23, "卷宗二十三个交易 kind");
         assert_eq!(n(Role::TerminalName), 6, "六终端名");
         assert_eq!(n(Role::ZikaronSeam), 10, "ZIKARON 接点十条字面(借读,进 foreign 节):六条发现与索引,单档记录包的首行,更新读的发布页、发布者根与标准登记处");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
-        assert_eq!(n(Role::PlatformIdentifier), 10, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数九条");
+        assert_eq!(n(Role::PlatformIdentifier), 13, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数十一条,订单链接的前缀一条");
         assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");
         assert_eq!(n(Role::LocalDataKind), lit::LOCAL_DATA_KINDS.len(), "档种类名表逐条登记");
         assert_eq!(n(Role::NameKind), lit::NAME_KINDS.len(), "出名函数的种类标签表逐条登记");

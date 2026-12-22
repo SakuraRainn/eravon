@@ -16,3 +16,6 @@ eravon-vault = { path = "../eravon-vault" }
 [[bin]]
 name = "era"
 path = "src/bin/era.rs"
+
+[dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }

@@ -12,6 +12,14 @@ pub fn routed_draw_cost(route_gas: u64) -> u64 {
     1_000_000u64.saturating_add(route_gas)
 }
 
+pub fn open_cost(n: u64, routed: bool) -> u64 {
+    let law = u64::from(eravon_literals::constants::ROUTE_GAS);
+    let route = if routed { law + law / 63 + ROUTE_SPARE } else { 0 };
+    init_cost(n).max(eravon_literals::constants::OPEN_GAS).saturating_add(route)
+}
+
+const ROUTE_SPARE: u64 = 20_000;
+
 pub fn fits(n: u64, routed: bool) -> Result<(), String> {
     let init = init_cost(n);
     if init > TX_CAP {
@@ -39,6 +47,13 @@ mod tests {
         for (n, g) in draw {
             assert!(draw_cost(n) >= g, "draw {n}");
         }
+    }
+
+    #[test]
+    fn what_an_opening_may_cost_covers_the_routed_one_seen_on_chain_and_a_long_roster() {
+        assert!(open_cost(5, true) >= 2_015_369, "the least an opening through a router was seen to need");
+        assert!(open_cost(200, false) >= 5_725_818, "victim: a buyer on a long roster told the fee is covered when the opening alone takes more");
+        assert_eq!(open_cost(1, false), eravon_literals::constants::OPEN_GAS);
     }
 
     #[test]

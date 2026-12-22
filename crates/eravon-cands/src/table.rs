@@ -127,10 +127,45 @@ pub fn add(data: &str, writer: &str, now: u64, me: &str, side: Side, input: &str
     if rows.iter().any(|r| r.address == address) {
         return Err(Fault::Exists(address));
     }
-    let row = Candidate { kind: side.word().to_string(), address, label, added_at: now, seen: seen.to_string() };
+    let row = Candidate { kind: side.word().to_string(), address, label, added_at: now, seen: seen.to_string(), from: None };
     rows.push(row.clone());
     s.put_candidates_seen(me, &rows, now)?;
     Ok(row)
+}
+
+pub struct Adding {
+    pub side: Side,
+    pub input: String,
+    pub label: String,
+    pub seen: String,
+    pub from: Option<eravon_store::record::From>,
+}
+
+pub fn add_all(data: &str, writer: &str, now: u64, me: &str, adding: &[Adding]) -> R<Vec<Candidate>> {
+    crate::mark::mark(crate::mark::FEATURE);
+    let chains = home_chains(data, me)?;
+    let mut fresh: Vec<Candidate> = Vec::new();
+    for a in adding {
+        let address = target(a.side, &chains, &a.input)?;
+        let label = need_label(&a.label)?;
+        if fresh.iter().any(|r| r.address == address) {
+            return Err(Fault::Exists(address));
+        }
+        fresh.push(Candidate { kind: a.side.word().to_string(), address, label, added_at: now, seen: a.seen.clone(), from: a.from.clone() });
+    }
+    let s = eravon_vault::store::open_write(data, writer, now)?;
+    let mut rows = match s.candidates_seen(me) {
+        Ok(r) => r,
+        Err(eravon_store::fault::Fault::Missing(_)) => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(r) = fresh.iter().find(|f| rows.iter().any(|r| r.address == f.address)) {
+        return Err(Fault::Exists(r.address.clone()));
+    }
+    eravon_vault::store::candidates_fit(rows.len() + fresh.len())?;
+    rows.extend(fresh.iter().cloned());
+    s.put_candidates_seen(me, &rows, now)?;
+    Ok(fresh)
 }
 
 pub fn rename(data: &str, writer: &str, now: u64, me: &str, address: &str, label: &str) -> R<()> {

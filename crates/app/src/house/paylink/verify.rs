@@ -12,11 +12,33 @@ pub fn verify(text: &str, buyer: &str, chain: Result<&eravon_pay::check::Chain, 
     crate::house::mark::mark(crate::house::mark::FEATURE_P1);
     let (link, _) = k3::transport::decode_link(text.trim().as_bytes())
         .map_err(|e| Said::bad(e.token.name(), crate::house::i18n::t(crate::house::i18n::Key::PlNotPayLink)))?;
-    let listing = match chain {
-        Ok(c) => eravon_cli::buyer::posted(&c.w, &link).map_err(|f| Said::bad(f.name(), f.detail()))?,
+    let ((listing, at), c) = match chain {
+        Ok(c) => (eravon_cli::buyer::posted_at(&c.w, &link).map_err(|f| Said::bad(f.name(), f.detail()))?, c),
         Err(f) => return Err(Said::bad(&f.token, f.detail.clone())),
     };
-    verify_listing(&link, &listing, buyer, chain, land)
+    let o = verify_listing(&link, &listing, buyer, chain, land)?;
+    if !eravon_cli::deskops::follow::stale(&o, c.now) {
+        return Ok(o);
+    }
+    land(&Opened { seeking: true, ..o.clone() });
+    let found = match eravon_cli::deskops::follow::after(&o, &c.w, &listing, at, c.now) {
+        Ok(f) => f,
+        Err(e) => return Ok(Opened { unfollowed: Some(e), ..o }),
+    };
+    let mut tried: Vec<Opened> = Vec::new();
+    for f in &found {
+        let mut n = verify_listing(&f.link, &f.listing, buyer, chain, &|_| {})?;
+        n.followed = Some(f.followed.clone());
+        let ok = eravon_cli::deskops::follow::payable(&n, c.now);
+        tried.push(n);
+        if ok {
+            break;
+        }
+    }
+    Ok(match eravon_cli::deskops::follow::chosen(&o, &tried, c.now) {
+        Some(i) => tried.swap_remove(i),
+        None => o,
+    })
 }
 
 pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&eravon_pay::check::Chain, &eravon_pay::fault::Fault>, land: &dyn Fn(&Opened)) -> Result<Opened, Said> {

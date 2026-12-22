@@ -121,11 +121,26 @@ fn a_cross_chain_sheet_from_base_says_where_eth_and_the_other_tokens_go() {
         (match s.member("ethLine") { Some(eravon::json::Value::Bool(b)) => Some(*b), _ => None }, s.member("routeNote").and_then(|x| x.as_str()).map(str::to_string))
     };
     let (eth, note) = open("8453", "1", "zh");
-    assert_eq!(eth, Some(false), "victim: a seller on Base sent to Settings › Network, where Base has no bridge key");
-    assert!(note.as_deref().is_some_and(|n| n.contains("Base") && n.contains("ETH") && n.contains("USDC")), "victim: a seller holding USDT or ETH on Base told nothing: {note:?}");
+    assert_eq!(eth, Some(true), "victim: a seller on Base told ETH cannot go back to mainnet, where Base's official bridge now takes it");
+    assert!(note.as_deref().is_some_and(|n| n.contains("Base") && !n.contains("ETH") && n.contains("USDC")), "victim: a seller holding another token on Base told nothing, or told ETH has no road: {note:?}");
     let (eth, note) = open("8453", "1", "en");
-    assert!(eth == Some(false) && note.as_deref().is_some_and(|n| n.contains("Base") && n.contains("USDC")), "the English sheet says the same: {note:?}");
+    assert!(eth == Some(true) && note.as_deref().is_some_and(|n| n.contains("Base") && n.contains("USDC")), "the English sheet says the same: {note:?}");
     let (eth, note) = open("1", "10", "zh");
     assert!(eth == Some(true) && note.as_deref().is_some_and(|n| !n.contains("ETH")), "mainnet keeps its ETH road; only the other tokens are pointed to a swap: {note:?}");
 }
 
+
+#[test]
+fn a_refused_vault_init_and_a_read_at_a_wrong_folder_leave_no_lock_and_no_folder_behind() {
+    let h = Home::new("move-no-lock");
+    let target = h.root.join("target");
+    std::fs::create_dir_all(&target).expect("an empty folder");
+    let r = h.run(&["seller-vault-init", "--data", target.to_str().expect("utf-8"), "--writer", "t", "--now", "1758412800", "--passcode", PIN, "--chain", "42161", "--phrase", "test test test test test test test test test test test junk"], |_| {});
+    assert_ne!(r.code, 0, "an init on a wallet chain is refused: {} {}", r.text, r.err);
+    assert!(std::fs::read_dir(&target).expect("the folder lists").next().is_none(), "victim: one who tried the command line first and then picks the same folder to move into, told it is not empty");
+    let moved_to = moved(&h, &target);
+    assert_eq!(moved_to.code, 0, "the folder the refused init left untouched takes the move: {} {}", moved_to.text, moved_to.err);
+    let typo = h.root.join("no-such-folder");
+    let r = h.run(&["buyer-vault-list", "--data", typo.to_str().expect("utf-8"), "--now", "1758412800", "--passcode", PIN], |_| {});
+    assert!(!typo.exists(), "victim: one who mistyped --data and finds the mistyped folder made with a lock in it: {}", r.text);
+}

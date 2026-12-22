@@ -25,12 +25,12 @@ pub enum SheetRow {
     Arrive { arb: bool },
     Txs(u64),
     Wait,
-    TwoMore(u64),
+    TwoMore { from: u64, to: u64 },
 }
 
 pub fn sheet(from: u64, to: u64) -> [SheetRow; 5] {
     if eravon_literals::ethbridge::withdraw_lane(from, to).is_some() {
-        return [SheetRow::From(from), SheetRow::To(to), SheetRow::Route(from), SheetRow::Wait, SheetRow::TwoMore(to)];
+        return [SheetRow::From(from), SheetRow::To(to), SheetRow::Route(from), SheetRow::Wait, SheetRow::TwoMore { from, to }];
     }
     [SheetRow::From(from), SheetRow::To(to), SheetRow::Route(to), SheetRow::Arrive { arb: arb(from, to) }, SheetRow::Txs(from)]
 }

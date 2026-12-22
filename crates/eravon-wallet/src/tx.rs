@@ -183,6 +183,7 @@ fn facts(w: &Wire, hash: &str) -> R<Option<Facts>> {
     let q = |v: &In, k: &str| v.get(k).and_then(|x| x.as_str()).and_then(|x| seam::read_quantity(x).ok());
     let shape = || Fault::new("E_P7_RECEIPT", format!("交易 {hash} 的回执缺栏位"));
     let block = q(&r.value, "blockNumber").ok_or_else(shape)?;
+    eravon_cli::send::landed(w, block);
     let status = q(&r.value, "status").ok_or_else(shape)?;
     let gas_used = q(&r.value, "gasUsed").ok_or_else(shape)?;
     let price = r.value.get("effectiveGasPrice").and_then(|x| x.as_str()).and_then(|x| seam::read_big_decimal(x).ok()).and_then(|d| U256::from_dec(&d)).ok_or_else(shape)?;

@@ -56,18 +56,21 @@ impl Win {
         self.ux.wiz_tab = 0;
         let s = &self.shell.settings;
         let own = eravon_vault::chains::home_record(s).filter(|c| eravon_literals::constants::network_of(c.chain_id).is_none() && !s.test_mode());
-        self.typed.wiz_cells = match own {
+        let cells = match own {
             Some(c) => {
                 let mut cells = eravon_vault::chains::blank_cells();
                 cells[eravon_vault::chains::CELL_NAME] = c.name.clone().unwrap_or_default();
                 cells[eravon_vault::chains::CELL_CHAIN] = c.chain_id.to_string();
                 cells[eravon_vault::chains::CELL_FROM] = c.from_block.to_string();
                 cells[eravon_vault::chains::CELL_NODES] = c.nodes.join("\n");
+                cells[eravon_vault::chains::CELL_INDEXES] = c.log_indexes.join(" ");
                 cells[eravon_vault::chains::CELL_TOKEN] = eravon_vault::tokens::on_chain(&eravon_vault::tokens::list(&self.shell.desk.data), c.chain_id).first().map(|r| r.address.clone()).unwrap_or_default();
+                crate::own::index_by_hand(&mut cells, "");
                 cells
             }
             None => eravon_vault::chains::blank_cells(),
         };
+        self.chain_cells_put(super::super::chainpages::CellsAt::Wizard, cells);
     }
 
     pub(in crate::window) fn house_wiz_network(&mut self, ui: &mut egui::Ui) {

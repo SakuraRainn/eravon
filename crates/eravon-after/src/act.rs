@@ -19,7 +19,7 @@ pub const PAST_LACKS: &str = "E_P6_PAST_LACKS";
 
 pub use eravon_cli::deskops::buyerpage::PAST_LACKS_ACTS;
 
-fn guard(c: &Case) -> R<()> {
+pub fn guard(c: &Case) -> R<()> {
     past_gate(c)?;
     if c.access != Access::Key {
         return Err(Fault::new("E_P6_READONLY", c.access.note()));
@@ -36,7 +36,7 @@ fn guard_any(c: &Case) -> R<()> {
     guard(c)
 }
 
-fn chain(c: &Case) -> R<&CaseView> {
+pub fn chain(c: &Case) -> R<&CaseView> {
     c.chain.as_ref().filter(|v| v.phase != 0).ok_or_else(|| Fault::new("E_P6_NOT_OPEN", "订单尚未开启"))
 }
 
@@ -279,7 +279,7 @@ fn ruling_kind(state: u64) -> Ruling {
 }
 
 fn ruled_rung(w: &Wire, c: &Case) -> R<Option<u64>> {
-    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c, &w.table), eravon_chain::seam::Upto::Latest)).map_err(|e| Fault::new(e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, eravon_chain::read::Deployed::by(events_from(c, &w.table)), events_from(c, &w.table), eravon_chain::seam::Upto::Latest)).map_err(|e| Fault::new(e.name(), e.detail()))?;
     for r in &rows {
         let Ok(l) = eravon_scan::log::Log::read(r) else { continue };
         let Ok(d) = a1::event::decode(&l.topics, &l.data) else { continue };
@@ -301,7 +301,7 @@ fn share_of(amount: &U256, bps: u64) -> U256 {
 }
 
 fn lapse_split(w: &Wire, c: &Case) -> Result<(u64, u64, u64), String> {
-    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, events_from(c, &w.table), eravon_chain::seam::Upto::Latest)).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
+    let (rows, _) = eravon_chain::read::logs_asked(&w.t, &w.table, &eravon_chain::read::LogAsk::instance(&c.instance, eravon_chain::read::Deployed::by(events_from(c, &w.table)), events_from(c, &w.table), eravon_chain::seam::Upto::Latest)).map_err(|e| format!("{}:{}", e.name(), e.detail()))?;
     let t0 = a1::sol::OPENED.topic0();
     let opened = rows
         .iter()
@@ -379,17 +379,6 @@ pub fn dispute_pull(w: &Wire, b: &By<'_>, c: &Case) -> R<String> {
         last = then(&mut done, post(w, b, b.me, call, &tag))?;
     }
     Ok(last)
-}
-
-pub fn commit(w: &Wire, b: &By<'_>, c: &Case, items: Vec<eravon_evidence::sheet::FileItem>, source: String, note: Option<String>) -> R<(String, eravon_dispute::evidence::Evidence)> {
-    crate::mark::mark(crate::mark::FEATURE);
-    guard(c)?;
-    chain(c)?;
-    let ev = eravon_dispute::evidence::sheet_for(items, source, &c.buyer_key, &c.instance, &c.case_id, w.chain_id, &w.logic, note)?;
-    a1::chain::code_matches(&w.t, &w.table, &c.instance, &w.logic)?;
-    let case_id = a1::order::b32_of("案号", &c.case_id)?;
-    let tx = post(w, b, b.me, &a1::call::Action::Commit { case_id, manifest: ev.manifest }.call(&c.instance)?, &Tag::of(Kind::Commit, &c.instance))?;
-    Ok((tx, ev))
 }
 
 pub fn redraw(w: &Wire, b: &By<'_>, c: &Case) -> R<Option<String>> {

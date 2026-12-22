@@ -78,7 +78,7 @@ pub fn run(s: &Session, me: &str, bytes: &[u8], writer: &str, now: u64) -> R<Don
     if let Some(home) = eravon_vault::store::home_settings(s.data(), me)? {
         eravon_vault::chains::open_on(&home, pk.chain_id).map_err(|x| match x {
             eravon_vault::chains::Closed::NotAdded(c) => Fault::new(E_CHAIN_NOT_ADDED, format!("这份订单文件在链 {c},这个家没添过它:先添这条链再导入")),
-            eravon_vault::chains::Closed::TestMode(c) => Fault::new(E_TEST_MODE_FIXED, format!("这份订单文件在链 {c},测试模式的家只在 Sepolia 与 OP Sepolia 上,不添别的链")),
+            eravon_vault::chains::Closed::TestMode(c) => Fault::new(E_TEST_MODE_FIXED, format!("这份订单文件在正式网络(链 {c})上,测试模式的家不能添加正式网络")),
         })?;
     }
     let buyer = pk.receipt.buyer_key.to_ascii_lowercase();

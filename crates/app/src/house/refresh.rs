@@ -153,6 +153,7 @@ fn back(name: &str, detail: String) -> a2::fault::Fault {
         Some(F::Unread(_)) => F::Unread(detail),
         Some(F::Echo(_)) => F::Echo(detail),
         Some(F::OverAsks(_)) => F::OverAsks(detail),
+        Some(F::LogIndex(_)) => F::LogIndex(detail),
         None => F::Endpoint(format!("{name}:{detail}")),
     }
 }
@@ -175,6 +176,13 @@ fn keys_of(p: &Plan) -> Result<(Side, Vec<String>), a2::fault::Fault> {
 
 pub fn shown(book: Option<&Book>) -> Arc<Recall> {
     Recall::over(book.map_or_else(|| Arc::new(Store::default()), |b| b.kept.clone()))
+}
+
+pub fn with_unread(mut notes: Vec<eravon_home::notes::Note>, chain: u64) -> Vec<eravon_home::notes::Note> {
+    if let Some(f) = recall::current_on(chain).and_then(|r| r.failed().cloned()) {
+        notes.push(eravon_home::notes::chain_unread(chain, f.name(), &f.detail(), crate::house::i18n::filln));
+    }
+    eravon_home::notes::dedupe(notes)
 }
 
 pub fn shown_on(sh: &crate::house::shell::Shell, key: &str, chain: u64) -> Arc<Recall> {
@@ -703,40 +711,25 @@ pub struct Leg {
 }
 
 pub const TRIP_WITHIN_SECS: u64 = 120;
-pub const TRIP_EARLY_SECS: u64 = 10;
 pub const SYNC_SAID_SECS: u64 = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Trip {
     pub started: u64,
-    pub fresh: bool,
-    pub early: bool,
+    due: bool,
 }
 
 impl Trip {
     pub fn begun(at: u64) -> Trip {
-        Trip { started: at, fresh: false, early: false }
+        Trip { started: at, due: false }
     }
 
     pub fn landed(&mut self, fresh: bool) {
-        self.fresh |= fresh;
+        self.due |= fresh;
     }
 
-    pub fn early_due(&self, now: u64) -> bool {
-        self.fresh && !self.early && now.saturating_sub(self.started) >= TRIP_EARLY_SECS
-    }
-
-    pub fn shown_early(&mut self) {
-        self.early = true;
-        self.fresh = false;
-    }
-
-    pub fn ends_shown(&self) -> bool {
-        self.fresh
-    }
-
-    pub fn early_in(&self, now: u64) -> Option<u64> {
-        (self.fresh && !self.early).then(|| self.started.saturating_add(TRIP_EARLY_SECS).saturating_sub(now))
+    pub fn take_due(&mut self) -> bool {
+        std::mem::take(&mut self.due)
     }
 }
 
@@ -756,29 +749,78 @@ impl Drop for InRead {
 
 type Landing<'a> = dyn FnMut(u64, String, Option<Tick>, Option<a2::fault::Fault>, bool) + 'a;
 
-pub fn trip(legs: Vec<Leg>, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, mut land: impl FnMut(u64, String, Option<Tick>, Option<a2::fault::Fault>, bool)) {
-    trip_in(legs, within, reading, me, &mut land);
+pub type More = Arc<std::sync::Mutex<Vec<Leg>>>;
+
+pub fn trip(legs: Vec<Leg>, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, more: More, live: &dyn Fn() -> bool, mut land: impl FnMut(u64, String, Option<Tick>, Option<a2::fault::Fault>, bool)) {
+    trip_in(legs, within, reading, me, more, live, &mut land);
 }
 
-fn trip_in(legs: Vec<Leg>, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, land: &mut Landing<'_>) {
-    let names: Vec<(u64, String)> = legs.iter().map(|l| (l.table.on, l.name.clone())).collect();
-    let name_of = |c: u64| names.iter().find(|(x, _)| *x == c).map(|(_, n)| n.clone()).unwrap_or_default();
-    let each: Vec<eravon_chain::endpoints::Each<Leg>> = legs.into_iter().map(|l| eravon_chain::endpoints::Each::new(l.table.on, l, Some(within))).collect();
-    eravon_chain::endpoints::each_chain(
-        each,
-        move |chain, leg: Leg| {
-            if let Ok(mut r) = reading.lock() {
-                r.push((me.clone(), chain));
+type Back = (u64, String, eravon_chain::endpoints::Got<(Option<Tick>, Option<a2::fault::Fault>), ()>);
+
+pub(crate) fn start_carrying(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<std::thread::JoinHandle<()>> {
+    let held = eravon_chain::action::current().map(|a| a.worker());
+    crate::task::start_named(name, move || eravon_chain::action::within(held, work))
+}
+
+fn leg_off(leg: Leg, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, tx: std::sync::mpsc::Sender<Back>) -> bool {
+    let (chain, name) = (leg.table.on, leg.name.clone());
+    let started = start_carrying("sync-leg", move || {
+        let each = vec![eravon_chain::endpoints::Each::new(chain, leg, Some(within))];
+        let got = eravon_chain::endpoints::each_chain(
+            each,
+            move |chain, leg: Leg| {
+                if let Ok(mut r) = reading.lock() {
+                    r.push((me.clone(), chain));
+                }
+                let _done = InRead(reading.clone(), me.clone(), chain);
+                Ok::<_, ()>(crate::house::sync::read(leg.table, leg.refresh))
+            },
+            |_, _| {},
+        );
+        let g = got.into_iter().next().map(|(_, g)| g).unwrap_or(eravon_chain::endpoints::Got::Lost);
+        let _ = tx.send((chain, name, g));
+    });
+    started.is_ok()
+}
+
+fn trip_in(legs: Vec<Leg>, within: std::time::Duration, reading: Arc<std::sync::Mutex<Vec<(String, u64)>>>, me: String, more: More, live: &dyn Fn() -> bool, land: &mut Landing<'_>) {
+    let (tx, rx) = std::sync::mpsc::channel::<Back>();
+    let mut out = 0usize;
+    let off = |leg: Leg, out: &mut usize, land: &mut Landing<'_>| {
+        let (chain, name) = (leg.table.on, leg.name.clone());
+        if leg_off(leg, within, reading.clone(), me.clone(), tx.clone()) {
+            *out += 1;
+        } else {
+            land(chain, name, None, Some(a2::fault::Fault::Unread(format!("链 {chain} 那一趟读起不了线程"))), false);
+        }
+    };
+    for leg in legs {
+        off(leg, &mut out, land);
+    }
+    loop {
+        let joined: Vec<Leg> = more.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default();
+        for leg in joined {
+            let busy = reading.lock().map(|r| r.iter().any(|(k, c)| *k == me && *c == leg.table.on)).unwrap_or(false);
+            if !busy {
+                off(leg, &mut out, land);
             }
-            let _done = InRead(reading.clone(), me.clone(), chain);
-            Ok::<_, ()>(crate::house::sync::read(leg.table, leg.refresh))
-        },
-        |chain, got| match got {
-            eravon_chain::endpoints::Got::Read((tick, failed)) => land(chain, name_of(chain), tick.clone(), failed.clone(), false),
-            eravon_chain::endpoints::Got::Late => land(chain, name_of(chain), None, None, true),
-            eravon_chain::endpoints::Got::Failed(()) | eravon_chain::endpoints::Got::Lost => land(chain, name_of(chain), None, Some(a2::fault::Fault::Unread(format!("链 {chain} 那一趟读没交回"))), false),
-        },
-    );
+        }
+        if out == 0 || !live() {
+            return;
+        }
+        match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+            Ok((chain, name, got)) => {
+                out -= 1;
+                match got {
+                    eravon_chain::endpoints::Got::Read((tick, failed)) => land(chain, name, tick, failed, false),
+                    eravon_chain::endpoints::Got::Late => land(chain, name, None, None, true),
+                    eravon_chain::endpoints::Got::Failed(()) | eravon_chain::endpoints::Got::Lost => land(chain, name.clone(), None, Some(a2::fault::Fault::Unread(format!("链 {chain} 那一趟读没交回"))), false),
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
 }
 
 pub const KEPT_PASSES: usize = 16;
@@ -932,33 +974,18 @@ mod tests {
 
 #[cfg(test)]
 mod trip_tests {
-    use super::{Trip, TRIP_EARLY_SECS};
-
-    fn shows(lands: &[(u64, bool)], ticks: &[u64], end: u64) -> usize {
-        let mut t = Trip::begun(0);
-        let mut n = 0;
-        let mut events: Vec<(u64, Option<bool>)> = lands.iter().map(|(at, f)| (*at, Some(*f))).chain(ticks.iter().map(|at| (*at, None))).collect();
-        events.sort_by_key(|(at, _)| *at);
-        for (at, e) in events.into_iter().filter(|(at, _)| *at < end) {
-            match e {
-                Some(f) => t.landed(f),
-                None if t.early_due(at) => {
-                    n += 1;
-                    t.shown_early();
-                }
-                None => {}
-            }
-        }
-        n + usize::from(t.ends_shown())
-    }
+    use super::Trip;
 
     #[test]
-    fn a_sync_shows_the_home_once_and_twice_only_when_a_chain_is_late() {
-        let every_second: Vec<u64> = (0..40).collect();
-        assert_eq!(shows(&[(1, true), (2, true)], &every_second, 3), 1, "victim: a person watching the home flicker once per chain on every sync");
-        assert_eq!(shows(&[(1, true), (30, true)], &every_second, 31), 2, "a chain past ten seconds: the ones read are shown, the late one once more");
-        assert_eq!(shows(&[(1, true), (30, false)], &every_second, 31), 1, "the late chain brought nothing new: no second change");
-        assert_eq!(shows(&[(1, false), (2, false)], &every_second, 3), 0, "nothing new: the page stays as it is");
-        assert_eq!(shows(&[(TRIP_EARLY_SECS + 5, true)], &every_second, TRIP_EARLY_SECS + 6), 1, "the only chain is the late one: one change, when it lands");
+    fn each_chain_that_lands_fresh_redraws_once_per_frame_and_none_waits_for_another() {
+        let mut t = Trip::begun(0);
+        t.landed(true);
+        t.landed(true);
+        assert!(t.take_due(), "victim: one whose orders on a quick chain wait behind a chain that cannot be read");
+        assert!(!t.take_due(), "two chains landed in one frame draw once");
+        t.landed(false);
+        assert!(!t.take_due(), "a chain that brought nothing new does not redraw");
+        t.landed(true);
+        assert!(t.take_due(), "a later chain draws on its own landing");
     }
 }

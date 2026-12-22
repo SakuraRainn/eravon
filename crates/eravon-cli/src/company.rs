@@ -314,6 +314,7 @@ mod tests {
                             Answers::ByHolder => format!("\"0x{:064x}\"", u8::from(req.contains(&HOLDER[2..]))),
                         },
                         "eth_getLogs" => opened.clone(),
+                        "eth_getCode" => "\"0x6001\"".to_string(),
                         _ => "null".to_string(),
                     };
                     let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}");

@@ -86,9 +86,9 @@ impl Shown<'_> {
             if let (true, Some(r), Some(at)) = (e.mine, rec, m.iter().position(|(k, _)| *k == "id")) {
                 m[at] = ("id", s(&r.id));
             }
-            m.push(("evidence", self.evidence_out(l.manifest.clone().unwrap_or_default(), files_of(l.blobs.iter().map(|b| b.name.as_str())), rec.map_or(0, |r| r.messages), &state, &why)));
+            m.push(("evidence", self.evidence_out(l.manifest.clone().unwrap_or_default(), files_of(l.blobs.iter().map(|b| b.name.as_str())), rec.map_or(0, |r| r.messages), &state, &why, rec)));
             if e.mine {
-                m.push(("delivery", self.evidence_delivery(&judge, &state, &why)));
+                m.push(("delivery", self.evidence_delivery(&judge, &state, &why, rec)));
             }
         }
         if matches!(l.kind, Type::Added | Type::Closed | Type::Opened) {
@@ -129,26 +129,42 @@ impl Shown<'_> {
 
     fn to_out(&self, address: &str, seat: &str, state: &str, why: &str, said: Option<super::words::Said>) -> Out {
         let (words, hard, resend, settings) = said.map_or((String::new(), false, false, false), |x| (x.words, x.hard, x.resend, x.settings));
-        o(vec![("address", s(address)), ("label", s(&self.label(address))), ("seat", s(seat)), ("state", s(state)), ("why", if why.is_empty() { Out::Null } else { s(why) }), ("resend", Out::B(resend)), ("said", s(&words)), ("hard", Out::B(hard)), ("settings", Out::B(settings))])
+        o(vec![("address", s(address)), ("label", s(&self.label(address))), ("seat", s(seat)), ("state", s(state)), ("why", if why.is_empty() { Out::Null } else { s(why) }), ("resend", Out::B(resend)), ("said", s(&words)), ("line", s(&if matches!(state, "sending" | "delivered" | "received" | "none" | "off" | "closed" | "failed") { super::words::delivery_line(state, why) } else { words.clone() })), ("hard", Out::B(hard)), ("settings", Out::B(settings))])
     }
 
-    fn evidence_out(&self, manifest: String, files: u64, messages: u64, state: &str, why: &str) -> Out {
-        o(vec![("manifest", s(&manifest)), ("files", Out::N(files)), ("messages", Out::N(messages)), ("state", s(state)), ("why", s(why)), ("chained", Out::B(super::words::chained(state)))])
+    fn evidence_out(&self, manifest: String, files: u64, messages: u64, state: &str, why: &str, rec: Option<&eravon_dispute::outbox::Staged>) -> Out {
+        let from = rec.map_or(eravon_dispute::outbox::FROM_EVIDENCE, |r| r.from.as_str());
+        o(vec![
+            ("manifest", s(&manifest)),
+            ("files", Out::N(files)),
+            ("messages", Out::N(messages)),
+            ("state", s(state)),
+            ("why", s(why)),
+            ("whyName", s(&rec.map(|r| r.why_name.clone()).unwrap_or_default())),
+            ("from", s(from)),
+            ("chained", Out::B(super::words::chained(state))),
+        ])
     }
 
-    fn evidence_delivery(&self, judge: &str, state: &str, why: &str) -> Out {
+    fn evidence_delivery(&self, judge: &str, state: &str, why: &str, rec: Option<&eravon_dispute::outbox::Staged>) -> Out {
         if !super::words::chained(state) {
             return o(vec![("sending", Out::B(false)), ("to", Out::A(Vec::new()))]);
         }
         let (st, said) = super::words::evidence(state, why);
-        o(vec![("sending", Out::B(false)), ("to", Out::A(vec![self.to_out(judge, "judge", st, why, said)]))])
+        let said = said.or_else(|| super::words::redirected(state, &rec.map(|r| r.was_judge.clone()).unwrap_or_default()));
+        let mut row = self.to_out(judge, "judge", st, why, said);
+        if let (Out::O(m), Some(r)) = (&mut row, rec) {
+            m.push(("whyName", s(&r.why_name)));
+            m.sort_by(|a, b| a.0.cmp(b.0));
+        }
+        o(vec![("sending", Out::B(false)), ("to", Out::A(vec![row]))])
     }
 
     fn pending(&self) -> Vec<Out> {
         let venue = self.book.case.as_ref().map(|c| c.venue.clone()).unwrap_or_default();
         self.outbox
             .iter()
-            .filter(|r| !r.hold && r.instance.eq_ignore_ascii_case(&venue) && (r.letter.is_empty() || !self.book.entries.iter().any(|e| e.letter.id_hex().eq_ignore_ascii_case(&r.letter))))
+            .filter(|r| r.instance.eq_ignore_ascii_case(&venue) && (r.letter.is_empty() || !self.book.entries.iter().any(|e| e.letter.id_hex().eq_ignore_ascii_case(&r.letter))))
             .map(|r| {
                 let files = files_of(r.plain.iter().map(|(n, _, _)| n.as_str())).max(files_of(r.sealed.iter().map(|(n, _)| n.as_str())));
                 o(vec![
@@ -158,8 +174,8 @@ impl Shown<'_> {
                     ("text", s("")),
                     ("unread", Out::B(false)),
                     ("at", if r.at > 0 { Out::N(r.at) } else { Out::Null }),
-                    ("evidence", self.evidence_out(r.manifest.clone(), files, r.messages, &r.state, &r.why)),
-                    ("delivery", self.evidence_delivery(&r.judge, &r.state, &r.why)),
+                    ("evidence", self.evidence_out(r.manifest.clone(), files, r.messages, &r.state, &r.why, Some(r))),
+                    ("delivery", self.evidence_delivery(&r.judge, &r.state, &r.why, Some(r))),
                 ])
             })
             .collect()
@@ -288,6 +304,10 @@ pub fn num(o: &Out, k: &str) -> u64 {
         Some(Out::N(n)) => *n,
         _ => 0,
     }
+}
+
+pub fn refused_in(o: &Out, k: &str) -> Option<String> {
+    get(o, k).and_then(|x| get(x, "refused")).map(|r| text(r, "name")).filter(|n| !n.is_empty())
 }
 
 pub fn flag(o: &Out, k: &str) -> bool {

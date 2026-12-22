@@ -7,6 +7,13 @@ pub(crate) struct Unlocked {
     pub(crate) account: String,
 }
 
+pub(crate) const UNFOUND: &str = "\u{0}machine unfound\u{0}";
+
+pub(crate) fn unfound(e: &eravon_os::machine::Unread) -> String {
+    let (token, detail) = unread_word(e);
+    format!("{UNFOUND}{token}\u{0}{detail}")
+}
+
 fn unlock(now: u64, open: &mut dyn FnMut(u64, Option<&str>)) {
     let pass = std::env::var_os(eravon_seal::credential::PASS_ENV).map(|v| v.into_string().unwrap_or_else(|_| String::from("\u{0}")));
     open(now, pass.as_deref());
@@ -25,7 +32,7 @@ pub fn by_credential<T>(now: u64, open: impl FnOnce(u64, Option<&str>) -> Result
 }
 
 pub(crate) fn unlocked(now: u64, home: &std::path::Path) -> Result<Unlocked, Trouble> {
-    let machine = crate::desk::machine_of(home).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
+    let machine = crate::desk::machine_of(home).map_err(|e| Trouble::new(Code::CredentialMissing, unfound(&e)))?;
     let account = eravon_seal::credential::find(&machine)?;
     let mk = by_credential(now, |now, pass| eravon_seal::credential::open(&machine, &account, now, pass))?;
     let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
@@ -48,4 +55,14 @@ pub fn word(c: Code) -> String {
         out.push(ch.to_ascii_uppercase());
     }
     out
+}
+
+pub(crate) fn unread_word(e: &eravon_os::machine::Unread) -> (&'static str, String) {
+    use eravon_os::machine::Unread;
+    match e {
+        Unread::NoHome => ("NO_HOME", eravon_os::HOME_VAR.to_string()),
+        Unread::NotAbsolute(p) => ("NOT_ABSOLUTE", p.display().to_string()),
+        Unread::PointerShape(p) => ("POINTER_SHAPE", p.display().to_string()),
+        Unread::Pointer(p, err) => ("POINTER_UNREAD", format!("{}: {err}", p.display())),
+    }
 }

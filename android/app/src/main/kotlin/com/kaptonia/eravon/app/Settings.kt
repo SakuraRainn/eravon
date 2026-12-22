@@ -533,10 +533,8 @@ private fun NetworkPage(host: Host) {
         }
     }
     Gap(16)
-    if (!(sh.obj("chainAdd")?.optBoolean("testMode") ?: false)) {
-        AddRow(w("ChainAddNetwork"), enabled = !busy) { ui.addChain = 0L }
-        AddRow(w("ChainAddWallet"), enabled = !busy) { ui.addWallet = true }
-    }
+    AddRow(w("ChainAddNetwork"), enabled = !busy) { ui.addChain = 0L }
+    AddRow(w("ChainAddWallet"), enabled = !busy) { ui.addWallet = true }
     Item(w("SetProxy"), sub = when (sh.obj("proxy")?.optString("choice")) { "none" -> w("ProxyOff"); "custom" -> sh.obj("proxy")!!.optString("host"); else -> w("ProxySystem") }, onClick = { ui.proxyPage = true }, trailing = { Chev() })
     Item(w("NetRestMode"), enabled = !busy, onClick = { host.family(JSONObject().put("do", "SetRestMode").put("on", !st.optBoolean("restOn")), "settings") }, trailing = { Switch(checked = st.optBoolean("restOn"), enabled = !busy, onCheckedChange = { on -> host.family(JSONObject().put("do", "SetRestMode").put("on", on), "settings") }) })
     if (sh.optBoolean("pastShown")) Item(w("SetPastCases"), onClick = { host.setting("set-past-cases", "v" to if (st.optBoolean("pastCases")) "off" else "on") }, trailing = { Switch(checked = st.optBoolean("pastCases"), onCheckedChange = { on -> host.setting("set-past-cases", "v" to if (on) "on" else "off") }) })
@@ -757,7 +755,12 @@ private fun PostRows(host: Host) {
     for (st in listOf(Station(w("MsgRelays"), "inbox", "set-inbox-add", "set-inbox-remove", "wss://"), Station(w("MsgFilesTitle"), "files", "set-files-add", "set-files-remove", "https://"))) {
         Head(st.title)
         for (r in post.arr(st.key).objects()) {
-            val said = when (r.optString("state")) {
+            val state = when (r.optString("live")) {
+                "ok" -> "ok"
+                "unreachable" -> "unreachable"
+                else -> r.optString("state")
+            }
+            val said = when (state) {
                 "unreachable" -> w("NetSaidUnreachable")
                 "mediaOnly" -> w("MsgStationMedia")
                 "refused" -> w("MsgDFilesRefused")
@@ -766,7 +769,7 @@ private fun PostRows(host: Host) {
             }
             val at = r.optLong("checkedAt")
             val note = listOf(said, if (at > 0) Words.fill("MsgCheckedAt", chatClock(at)) else "").filter { it.isNotEmpty() }.joinToString(" · ")
-            val badNote = r.optString("state") in listOf("unreachable", "mediaOnly", "refused")
+            val badNote = state in listOf("unreachable", "mediaOnly", "refused")
             Item(r.optString("url"), sub = note, subTint = if (badNote) MaterialTheme.colorScheme.error else null, trailing = { IconButton(onClick = { host.step(st.remove, "url" to r.optString("url"), face = "settings") }) { Icon(Sym.close, contentDescription = w("KitRemove")) } })
         }
         AddRow(w(if (st.key == "inbox") "MsgAddRelay" else "MsgAddFiles")) { adding = st }
@@ -878,6 +881,7 @@ private fun AboutPage(host: Host) {
     UpdateRow(host, up)
     Item(w("UpdateCheckGo"), enabled = up.optString("state") != "asking", onClick = { host.family(JSONObject().put("do", "CheckPhoneUpdate").put("code", code).put("auto", false), "settings") })
     Item(w("UpdateAutoCheck"), onClick = { host.family(JSONObject().put("do", "SetUpdateCheck").put("on", !up.optBoolean("autoCheck")), "settings") }, trailing = { Switch(checked = up.optBoolean("autoCheck"), onCheckedChange = { on -> host.family(JSONObject().put("do", "SetUpdateCheck").put("on", on), "settings") }) })
+    Item(w("UpdateSmall"), sub = w("UpdateSmallSub"), wrap = true, onClick = { host.family(JSONObject().put("do", "SetUpdateSmall").put("on", !up.optBoolean("takesSmall")), "settings") }, trailing = { Switch(checked = up.optBoolean("takesSmall"), onCheckedChange = { on -> host.family(JSONObject().put("do", "SetUpdateSmall").put("on", on), "settings") }) })
     Kv(w("PhoneLicence"), "MIT")
     Kv(w("SetBaseLock"), sh.optString("base"), mono = true)
     Head(w("SetMissing"))

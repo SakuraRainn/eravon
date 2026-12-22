@@ -12,4 +12,5 @@ eravon-literals = { path = "../eravon-literals" }
 eravon-store = { path = "../eravon-store" }
 eravon-vault = { path = "../eravon-vault" }
 
-[features]
+[dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }

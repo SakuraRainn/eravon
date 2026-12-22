@@ -64,7 +64,7 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("window/chainpages.rs", "self.own_chain_homeable(", "window/own.rs", "fn own_chain_homeable("),
     ("window/chainpages.rs", "self.own_chain_home(", "window/own.rs", "fn own_chain_home("),
     ("window/chainpages.rs", "self.own_chain_pressed(", "window/own.rs", "fn own_chain_pressed("),
-    ("window/chainpages.rs", "self.own_chain_fixed()", "window/own.rs", "fn own_chain_fixed("),
+    ("window/chainpages.rs", "self.own_chain_fixed(chain)", "window/own.rs", "fn own_chain_fixed("),
     ("update.rs", "crate::own::UPDATE_PAGE", "own.rs", "pub const UPDATE_PAGE"),
     ("update.rs", "crate::own::UPDATE_REPO", "own.rs", "pub const UPDATE_REPO"),
     ("update.rs", "crate::own::UPDATE_PUBLISHER", "own.rs", "pub const UPDATE_PUBLISHER"),

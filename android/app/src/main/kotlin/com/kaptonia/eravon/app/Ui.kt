@@ -162,6 +162,7 @@ class Ui {
     var photos by mutableStateOf(false)
     var avatarSheet by mutableStateOf(false)
     var payPage by mutableStateOf("")
+    var orderLinkTab by mutableStateOf<String?>(null)
     var payOther by mutableStateOf(false)
     var avatarGen by mutableIntStateOf(0)
     var picked by mutableStateOf<Picked?>(null)

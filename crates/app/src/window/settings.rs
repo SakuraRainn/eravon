@@ -280,7 +280,7 @@ impl Win {
                 let r = page::Page::new().primary_why(ui, t(Key::CliPassAddGo), ready, &why).1;
                 eravon_ui::probe::spot(ui.ctx(), "cli:passGo", r.rect);
                 go = r.clicked() && ready;
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                close = foot_cancel(ui, !busy);
             },
         );
         if close || (out.esc && !busy) {
@@ -355,7 +355,7 @@ impl Win {
             |ui, _me| {
                 let why = still_needs(&[(lasts.is_none(), Key::U3Window), (!pin_full, Key::IdPinGate)]);
                 go = page::Page::new().primary_why(ui, t(Key::DoCliAloneOn), pin_full && lasts.is_some() && !busy, &why).1.clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 if busy {
                     sheet::foot_note(ui, t(Key::VaultBusy));
                 }
@@ -521,7 +521,7 @@ impl Win {
                     DirSheet::Migrate => key::Key::new(t(Key::DoMigrate), Role::Primary),
                 };
                 go = key::show(ui, k.enabled(ready)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "data-folder", crate::platform::Pick::Folder);
             },
         );
@@ -563,7 +563,7 @@ impl Win {
         let unseated = self.shell.seat_unseated();
         let last = self.shell.last.as_ref().map(|x| format!("{} \u{b7} {} \u{b7} {}", x.found(), x.faces.iter().map(|f| f.bytes).sum::<u64>(), x.marks));
         let phase = self.phase_of(crate::task::Kind::SelfCheck);
-        let title = format!("{} {}", t(Key::AppName), crate::about::VERSION);
+        let title = format!("{} {}", t(Key::AppName), crate::about::version());
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| f.summary(ui, Glyph::Info, card::Tint::Blue, &title, None, build_kind(), |_| ()));
         });

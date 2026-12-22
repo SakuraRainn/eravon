@@ -3,12 +3,20 @@ use super::*;
 pub(super) struct Linked {
     pub link: Vec<u8>,
     pub listing: Vec<u8>,
+    pub at: u64,
     pub s: k3::listing::Listing,
     pub kind: &'static str,
     pub back: bool,
+    pub follow: Option<crate::deskops::follow::Followed>,
+    pub unfollowed: Option<(String, String)>,
+    pub unsought: Option<eravon_vault::lang::Key>,
 }
 
 pub(super) fn linked(c: &Ctx, f: &Flags) -> R<Linked> {
+    followed(c, f, linked_as_given(c, f)?)
+}
+
+fn linked_as_given(c: &Ctx, f: &Flags) -> R<Linked> {
     let text = f.opt("--link").ok_or_else(|| Fault::Arg("要 --link".into()))?;
     let (link, kind, back) = match home::read_bounded(&text) {
         Ok(b) => (b, "file", false),
@@ -19,10 +27,24 @@ pub(super) fn linked(c: &Ctx, f: &Flags) -> R<Linked> {
     };
     let who = c.who(f.one("--address")).ok();
     let w = shared::wire(f, c, who.as_deref())?;
-    let listing = posted(&w, &link)?;
+    let (listing, at) = posted_at(&w, &link)?;
     match k3::link::resolve(&link, &listing).map_err(Fault::from)? {
-        k3::link::Resolved::Listing(s) => Ok(Linked { link, listing, s: *s, kind, back }),
+        k3::link::Resolved::Listing(s) => Ok(Linked { link, listing, at, s: *s, kind, back, follow: None, unfollowed: None, unsought: None }),
         k3::link::Resolved::Settle(_) => Err(Fault::Arg("这条链接指向和解要约,不是清单".into())),
+    }
+}
+
+pub(super) fn unsought(l: &Linked) -> Option<(&'static str, Out)> {
+    l.unsought.map(|k| {
+        let (zh, en) = eravon_vault::lang::both(k);
+        ("followUnsought", Out::S(crate::out::pick(zh.to_string(), en.to_string())))
+    })
+}
+
+pub(super) fn unread_first(l: &Linked, e: Fault) -> Fault {
+    match &l.unfollowed {
+        Some((_, d)) => Fault::Named { name: crate::deskops::follow::E_FOLLOW_UNREAD, why: format!("{d};{}: {}", e.name(), e.detail()) },
+        None => e,
     }
 }
 
@@ -36,6 +58,10 @@ pub(super) fn back_unfollowed(l: &Linked) -> Option<(&'static str, Out)> {
 pub const E_LINK_UNPOSTED: &str = "E_LINK_UNPOSTED";
 
 pub fn posted(w: &shared::Wire, link: &[u8]) -> R<Vec<u8>> {
+    posted_at(w, link).map(|(d, _)| d)
+}
+
+pub fn posted_at(w: &shared::Wire, link: &[u8]) -> R<(Vec<u8>, u64)> {
     let l = k3::link::link(link).map_err(Fault::from)?;
     let refuse = |why: String| Fault::Down { layer: "V2", token: E_LINK_UNPOSTED.into(), why };
     let hash = a1::order::b32_of("链接的 hash", &l.hash)?;
@@ -44,10 +70,10 @@ pub fn posted(w: &shared::Wire, link: &[u8]) -> R<Vec<u8>> {
         if let Ok(s) = k3::listing::listing(&p.document)
             && hex(&p.key).eq_ignore_ascii_case(&s.terms_hash)
         {
-            return Ok(p.document.clone());
+            return Ok((p.document.clone(), p.block));
         }
         if k3::listing::listing(&p.document).is_err() {
-            return Ok(p.document.clone());
+            return Ok((p.document.clone(), p.block));
         }
     }
     Err(refuse(format!("交易 {} 的回执里没有这份文书的公告板记录(公告板码、hash 与 key 三样)", l.tx)))
@@ -203,8 +229,44 @@ pub(super) fn segments(c: &Ctx, who: &str, p: &k3::listing::Listing) -> Vec<(&'s
     out
 }
 
+fn followed(c: &Ctx, f: &Flags, l: Linked) -> R<Linked> {
+    use crate::deskops::follow as fw;
+    use crate::deskops::paypage as pp;
+    let Ok(who) = c.who(f.one("--address")) else { return Ok(Linked { unsought: Some(eravon_vault::lang::Key::CliFollowNoBuyer), ..l }) };
+    let w = shared::wire(f, c, Some(&who))?;
+    let (registries, registry) = match eravon_cands::wire::registries(&w.registries) {
+        Ok(r) => (r, Ok(())),
+        Err(a) => (Vec::new(), Err((a.name().to_string(), a.detail()))),
+    };
+    let cw = eravon_cands::wire::Wire { t: w.t.clone(), table: w.table.clone(), registries, now: c.now };
+    let chain = pp::PayChain { w: &w, cw: &cw, registry, buyer: &who.to_ascii_lowercase(), now: c.now, data: &c.data };
+    let page = |link: &[u8], listing: &[u8]| pp::verify_listing(link, listing, &who, Ok(&chain), &pp::PayHooks::plain(pp::PayWords::default()), &|_| {}).ok();
+    let Some(o) = page(&l.link, &l.listing) else { return Ok(Linked { unsought: Some(eravon_vault::lang::Key::CliFollowUnchecked), ..l }) };
+    let found = match fw::after(&o, &w, &l.listing, l.at, c.now) {
+        Ok(x) => x,
+        Err(e) => return Ok(Linked { unfollowed: Some(e), ..l }),
+    };
+    let mut tried: Vec<(pp::Opened, &fw::Found)> = Vec::new();
+    for x in &found {
+        let Some(n) = page(&x.link, &x.listing) else { continue };
+        let ok = fw::payable(&n, c.now);
+        tried.push((n, x));
+        if ok {
+            break;
+        }
+    }
+    let pages: Vec<pp::Opened> = tried.iter().map(|(n, _)| n.clone()).collect();
+    let Some(i) = fw::chosen(&o, &pages, c.now) else { return Ok(l) };
+    let x = tried[i].1;
+    match k3::link::resolve(&x.link, &x.listing).map_err(Fault::from)? {
+        k3::link::Resolved::Listing(s) => Ok(Linked { link: x.link.clone(), listing: x.listing.clone(), at: l.at, s: *s, kind: l.kind, back: l.back, follow: Some(x.followed.clone()), unfollowed: None, unsought: None }),
+        k3::link::Resolved::Settle(_) => Ok(l),
+    }
+}
+
 pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
     let l = linked(c, f)?;
+    let follow = l.follow.clone();
     let (p, kind) = (&l.s, l.kind);
     let mut pool = Vec::new();
     for g in &p.guilds {
@@ -273,7 +335,7 @@ pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
         let payout = shared::payout_flag(f, &who)?;
         let ctx = std::sync::Arc::new((w.clone(), p.clone(), who.clone(), payout.clone(), prev.clone(), held.clone()));
         for (n, got) in (0..total).zip(eravon_chain::read::side_by_side((0..total).collect(), move |n| act_of(&ctx.0, &ctx.1, n, &ctx.2, &ctx.3, open_by, &ctx.4, ctx.5.as_deref()))) {
-            let (_, got) = got?;
+            let (_, got) = got.map_err(|e| unread_first(&l, e))?;
             acts.push(act_row(n, &got));
         }
         rows.push(("acts", Out::A(acts)));
@@ -288,6 +350,13 @@ pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
     }
     rows.extend(gate_rows(p, &gate, choosable.as_deref()));
     rows.extend(back_unfollowed(&l));
+    rows.extend(unsought(&l));
+    if let Some((n, d)) = &l.unfollowed {
+        rows.push(("followUnread", Out::O(vec![("detail", Out::S(d.clone())), ("token", Out::S(n.clone()))])));
+    }
+    if let Some(x) = follow {
+        rows.push(("followed", x.out()));
+    }
     Ok(ok(rows))
 }
 
@@ -311,7 +380,7 @@ pub(super) fn choose(c: &Ctx, f: &Flags) -> R<Out> {
     let n = f.int("--candidate").map_err(|_| Fault::Arg("要 --candidate".into()))?;
     let total = (p.judges.len() + p.guilds.len()) as u64;
     let n = pick_candidate(n, total)?;
-    must_pass(&gate_of(c, f, p), n)?;
+    must_pass(&gate_of(c, f, p), n).map_err(|e| unread_first(&l, e))?;
     let offer = p.candidate_offer(n as usize);
     let sig = p.candidate_sig(n as usize).to_string();
     Ok(ok(vec![
@@ -370,6 +439,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let mut current = s.key_for(&who).map_err(home::down)?;
     current.fill(0);
     let l = linked(c, f)?;
+    let follow = l.follow.clone();
     let p = &l.s;
     new_order_under(p.chain_id, &p.logic)?;
     let candidate = f.int("--candidate").map_err(|_| Fault::Arg("要 --candidate".into()))?;
@@ -381,7 +451,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let second = f.opt("--open-by").is_none().then_some(c.now);
     let pick = key_pick(&s, &who, &w, p, candidate as usize, &payout, open_by, second, &prev)?;
     let open_by = pick.open_by;
-    super::sign_gate(&w, &l.listing, p, &pick.address, candidate)?;
+    super::sign_gate(&w, &l.listing, p, &pick.address, candidate).map_err(|e| unread_first(&l, e))?;
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let o = shared::order_of(p.terms_text.as_bytes(), candidate, &pick.address, &payout, open_by, &prev)?;
     let gate = super::pay_gate(&sw, &o);
@@ -389,7 +459,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let unadded = gate.unadded().to_vec();
     let deposit_short = match (gate.signs(), note) {
         (true, n) => n.map(|(_, _, say)| say),
-        (false, Some((token, why, _))) => return Err(Fault::Down { layer: "V2", token, why }),
+        (false, Some((token, why, _))) => return Err(unread_first(&l, Fault::Down { layer: "V2", token, why })),
         (false, None) => None,
     };
     let mut key = signing_key(&s, &who, &pick)?;
@@ -403,7 +473,7 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
     let id = f.opt("--id").unwrap_or_else(|| super::case::pack_record_id(c, &who, &sd.case_id, l.s.chain_id));
     let decimals = shared::wire(f, c, Some(&who)).ok().and_then(|w| a1::chain::erc20_decimals(&w.t, &w.table, &p.token));
     crate::write::free(&[("--out-receipt", sd.receipt.as_slice()), ("--out-pack", sd.pack.as_slice())].iter().filter_map(|(k, b)| f.one(k).map(|p| (p, *b))).collect::<Vec<_>>())?;
-    keep_order(&c.write()?, &who, &id, &sd, decimals, c.now)?;
+    keep_order(&c.write()?, &who, &id, &sd, decimals, c.now, None)?;
     let (receipt_bytes, pack_bytes, case_id, sig) = (sd.receipt.clone(), sd.pack.clone(), sd.case_id.clone(), sd.sig.clone());
     let d_instance = sd.instance.clone();
     let d_digest = sd.order_digest.clone();
@@ -429,6 +499,10 @@ pub(super) fn order_sign(c: &Ctx, f: &Flags) -> R<Out> {
         answer.push(("unadded", Out::A(unadded.into_iter().map(eravon_cands::judge::unadded_out).collect())));
     }
     answer.extend(back_unfollowed(&l));
+    answer.extend(unsought(&l));
+    if let Some(x) = follow {
+        answer.push(("followed", x.out()));
+    }
     Ok(ok(answer))
 }
 
@@ -443,17 +517,28 @@ pub struct Pick {
 
 pub const RESIGN_SECONDS: u64 = 60;
 
-pub fn occupied<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::endpoints::Table, instance: &str, logic: &str) -> R<bool> {
+
+pub fn occupied<T: eravon_chain::transport::Transport>(t: &T, table: &eravon_chain::endpoints::Table, instance: &str, logic: &str, token: &str, here: &dyn Fn(&str) -> bool) -> R<bool> {
     let down = |e: a1::fault::Fault| Fault::Down { layer: "A1", token: "E_A1_READ".into(), why: format!("{}:{e:?}", e.name()) };
-    match a1::chain::code_matches(t, table, instance, logic) {
-        Ok(_) => {
-            let st = a1::chain::status(t, table, instance).map_err(down)?.value;
-            let phase = st.get(a1::chain::status_col::PHASE).ok_or_else(|| Fault::Down { layer: "A1", token: "E_A1_READ".into(), why: "status 没有 phase 一栏".into() })?;
-            Ok(phase.small().map_err(down)? != 0)
-        }
-        Err(a1::fault::Fault::CodeHash { got, .. }) => Ok(!got.trim_start_matches("0x").is_empty()),
-        Err(e) => Err(down(e)),
+    if here(instance) {
+        return Ok(true);
     }
+    let coded = match a1::chain::code_matches(t, table, instance, logic) {
+        Ok(_) => true,
+        Err(a1::fault::Fault::CodeHash { got, .. }) => !got.trim_start_matches("0x").is_empty(),
+        Err(e) => return Err(down(e)),
+    };
+    if coded || token.is_empty() {
+        return Ok(coded);
+    }
+    let held = a1::chain::erc20_balance(t, table, token, instance).map_err(down)?.value;
+    Ok(held.iter().any(|b| *b != 0))
+}
+
+pub fn ordered_here(data: &str, owner: &str, instance: &str) -> bool {
+    let Ok(s) = eravon_vault::store::open_read(data) else { return false };
+    let owners = eravon_vault::store::archive_of(data, owner).unwrap_or_else(|_| vec![owner.to_string()]);
+    owners.iter().any(|me| s.list(me, Box_::Packs).is_ok_and(|rows| rows.iter().any(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|i| i.eq_ignore_ascii_case(instance)))))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -461,7 +546,7 @@ pub fn key_pick(_s: &h2::session::Session, me: &str, w: &shared::Wire, p: &k3::l
     let at = |ob: u64| -> R<(String, bool)> {
         let o = shared::order_of(p.terms_text.as_bytes(), n as u64, me, payout, ob, prev)?;
         let instance = shared::derive_rows(&o, p.chain_id, &p.logic).map(|x| x.1)?;
-        let taken = occupied(&w.t, &w.table, &instance, &p.logic)?;
+        let taken = occupied(&w.t, &w.table, &instance, &p.logic, &p.token, &|i| ordered_here(_s.data(), me, i))?;
         Ok((instance, taken))
     };
     let next = |s: u64| shared::open_by_at(p.order.expiry, p.order.open_window, s).ok();
@@ -528,12 +613,16 @@ pub fn new_order_held(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str) -> R<sell
     Ok(h)
 }
 
-pub fn keep_order(s: &eravon_vault::store::Store, owner: &str, id: &str, sd: &Signed, decimals: Option<u64>, now: u64) -> R<()> {
+pub fn keep_order(s: &eravon_vault::store::Store, owner: &str, id: &str, sd: &Signed, decimals: Option<u64>, now: u64, back: Option<&str>) -> R<()> {
     let mut fields = vec![("caseId".to_string(), sd.case_id.clone()), ("instance".to_string(), sd.instance.clone())];
     if let Some(d) = decimals {
         fields.push((eravon_watch::units::FIELD.to_string(), d.to_string()));
     }
-    s.put(owner, Kind::OrderFile, id, &fields, &[("pack.json".into(), sd.pack.clone()), ("receipt.json".into(), sd.receipt.clone())], now)?;
+    let mut parts = vec![("pack.json".to_string(), sd.pack.clone()), ("receipt.json".to_string(), sd.receipt.clone())];
+    if let Some(b) = back.filter(|b| !b.is_empty()) {
+        parts.push((crate::deskops::buyerpage::BACK_PAGE_PART.to_string(), b.as_bytes().to_vec()));
+    }
+    s.put(owner, Kind::OrderFile, id, &fields, &parts, now)?;
     Ok(())
 }
 

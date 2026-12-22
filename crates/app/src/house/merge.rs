@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_goods_pass_leaves_the_search_typed_meanwhile_and_lands_its_rows() {
-        let goods = crate::house::seller::Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None };
+        let goods = crate::house::seller::Goods { rows: Ok(Vec::new()), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: String::new(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None };
         let mut slot = Some(goods);
         let pass = ran(&slot, |g| g.rows = Err(Said::bad("E_X", "unread")), false);
         if let Some(g) = slot.as_mut() {
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn the_goods_list_in_hand_is_drawn_the_moment_the_page_is_entered() {
-        let goods = crate::house::seller::Goods { rows: Ok(vec![goods_row("p1")]), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: "lamp".into(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None };
+        let goods = crate::house::seller::Goods { rows: Ok(vec![goods_row("p1")]), groups: Vec::new(), order: Vec::new(), names: Vec::new(), query: "lamp".into(), stages: Vec::new(), shown: None, edit: None, said: None, swept: Vec::new(), ask: None, me: "0xa".into(), pass: None, bundle: None, bundle_again: None, bundle_refused: None, updates: None };
         let mut slot = Some(goods);
         crate::house::seller::Goods::entered(&mut slot, "0xA");
         let g = slot.expect("kept on entering");
@@ -440,7 +440,7 @@ mod tests {
 
     #[test]
     fn the_candidates_in_hand_are_drawn_the_moment_the_page_is_entered() {
-        let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0xj".into(), label: "甲".into(), added_at: 0, seen: String::new() };
+        let row = eravon_store::record::Candidate { kind: "judge".into(), address: "0xj".into(), label: "甲".into(), added_at: 0, seen: String::new(), from: None };
         let brief = eravon_cands::view::Brief { row, state: Err(eravon_cands::fault::Absent::NoRegistry), warn: None, flaw: None, on: Vec::new() };
         let cands = crate::house::seller::Cands { tab: eravon_cands::table::Side::Guild, rows: Ok(vec![brief]), detail: None, dtab: 2, said: None, me: "0xa".into(), codes: Vec::new(), lapse: Some("0xt".into()), unread: false, drawn: false, chains: vec![1] };
         let mut slot = Some(cands);

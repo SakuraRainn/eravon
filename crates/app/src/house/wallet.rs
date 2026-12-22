@@ -145,7 +145,9 @@ pub fn wire_once(data: &str, me: &str, chain: u64, f: &eravon_cli::shared::Flags
         return crate::house::orders::wire_on(data, me, chain).map_err(|e| eravon_cli::fault::Fault::Down { layer: "A2", token: e.name, why: e.detail });
     }
     let (table, source) = eravon_cli::home::table(chain, None, &inline, file, None)?;
+    let table = table.with_indexes(eravon_vault::store::indexes(data, me)).and_indexes(eravon_cli::shared::log_indexes_given(f, chain)?);
     let t = eravon_cli::home::transport(None, None, false)?;
+    eravon_scan::floor::seed_here();
     Ok(eravon_cli::shared::Wire { t, table, source, chain_id: chain, logic: eravon_cli::home::logic(None), registries: crate::house::orders::injected() })
 }
 

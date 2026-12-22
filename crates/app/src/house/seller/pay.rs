@@ -7,22 +7,24 @@ pub struct Pay {
     pub fund: String,
     pub open_window: String,
     pub auto_open: String,
+    pub auto_relist: String,
     pub buyer_may_open: String,
     pub said: Option<Said>,
     pub payout: String,
     pub payout_own: bool,
     pub own_shown: bool,
     pub fresh: bool,
+    pub relist_moved: Option<eravon_cli::deskops::relist::Moves>,
 }
 
 impl Pay {
     pub fn open(data: &str, addr: &str, _now: u64) -> Pay {
         let ways = ways::read(data, addr).map_err(|e| Said::bad(e.name(), e.detail()));
-        let (fund, open_window, auto_open, buyer_may_open) = match &ways {
-            Ok(w) => (w.kept.clone(), w.open_window.to_string(), w.auto_open.to_string(), w.buyer_may_open.to_string()),
+        let (fund, open_window, auto_open, buyer_may_open, auto_relist) = match &ways {
+            Ok(w) => (w.kept.clone(), w.open_window.to_string(), w.auto_open.to_string(), w.buyer_may_open.to_string(), w.auto_relist.to_string()),
             Err(_) => Default::default(),
         };
-        let mut p = Pay { key: addr.to_ascii_lowercase(), ways, fund, open_window, auto_open, buyer_may_open, said: None, payout: String::new(), payout_own: false, own_shown: false, fresh: true };
+        let mut p = Pay { key: addr.to_ascii_lowercase(), ways, fund, open_window, auto_open, auto_relist, buyer_may_open, said: None, payout: String::new(), payout_own: false, own_shown: false, fresh: true, relist_moved: None };
         p.reread_payout(data, addr);
         p
     }
@@ -58,6 +60,7 @@ impl Pay {
                 buyer_may_open: switch(&self.buyer_may_open, "open-buyer")?,
                 fund: (!self.fund.trim().is_empty() && (fund_given || !self.fund.trim().eq_ignore_ascii_case(&kept))).then(|| self.fund.trim().to_string()),
                 own: None,
+                auto_relist: switch(&self.auto_relist, "relist-auto")?,
             })
         })();
         let edit = match edit {
@@ -90,6 +93,8 @@ impl Pay {
     pub fn rows(&self) -> Out {
         let mut m = vec![
             ("autoOpen", Out::S(self.auto_open.clone())),
+            ("autoRelist", Out::S(self.auto_relist.clone())),
+            ("relistMoved", self.relist_moved.as_ref().map_or(Out::Null, |m| m.out())),
             ("buyerMayOpen", Out::S(self.buyer_may_open.clone())),
             ("fund", Out::S(self.fund.clone())),
             ("openWindow", Out::S(self.open_window.clone())),

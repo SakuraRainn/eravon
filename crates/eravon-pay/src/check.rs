@@ -39,8 +39,7 @@ impl Chain {
         if nodes.is_empty() {
             return Err(Fault::new("E_P3_NO_ENDPOINT", "未配置节点"));
         }
-        let indexes = eravon_vault::store::indexes(data, buyer);
-        let table = || a2::endpoints::Table::new(chain_id, nodes.clone()).map(|t| t.with_facts(facts).with_kin(eravon_vault::store::kin(data, buyer)).with_indexes(indexes.clone())).map_err(Fault::from);
+        let table = || a2::endpoints::Table::new(chain_id, nodes.clone()).map(|t| t.with_facts(facts).with_kin(eravon_vault::store::kin(data, buyer)).with_indexes(eravon_vault::store::indexes(data, buyer))).map_err(Fault::from);
         let t = || a2::transport::Auto::web_roots().map_err(Fault::from);
         let logic = eravon_literals::constants::STANDARD_TABLE.logic;
         let (registries, registry) = match eravon_cands::wire::registries(injected) {

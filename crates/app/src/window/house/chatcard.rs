@@ -157,6 +157,13 @@ pub struct Block {
     pub busy: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moves {
+    pub entered: Option<(String, u64)>,
+    pub ticked: Vec<(String, u64)>,
+    pub stepped: Vec<(String, u64)>,
+}
+
 pub struct View<'a> {
     pub id: egui::Id,
     pub lines: Vec<LineCell>,
@@ -171,6 +178,7 @@ pub struct View<'a> {
     pub empty: String,
     pub below: String,
     pub height: f32,
+    pub moves: Moves,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +207,58 @@ fn weighted(size: f32, family: FontFamily) -> FontId {
     FontId::new(size, family)
 }
 
+fn fx(ui: &egui::Ui, key: egui::Id, stamp: u64, dur: f32) -> Option<f32> {
+    let now = eravon_ui::motion::now(ui.ctx());
+    let t0 = ui.ctx().data_mut(|d| {
+        let slot = d.get_temp_mut_or_insert_with(key, || (stamp, now));
+        if slot.0 != stamp {
+            *slot = (stamp, now);
+        }
+        slot.1
+    });
+    let p = if dur > 0.0 { ((now - t0) as f32 / dur).clamp(0.0, 1.0) } else { 1.0 };
+    if p < 1.0 {
+        ui.ctx().request_repaint();
+        Some(p)
+    } else {
+        None
+    }
+}
+
+fn reduced(ui: &egui::Ui) -> bool {
+    eravon_ui::motion::reduced(ui.ctx())
+}
+
+fn shape_at(ui: &egui::Ui, layer: egui::LayerId) -> usize {
+    ui.ctx().graphics_mut(|g| g.get_mut(layer).map(|l| l.next_idx().0).unwrap_or(0))
+}
+
+fn moved_from(ui: &egui::Ui, layer: egui::LayerId, start: usize, end: Option<usize>, tr: egui::emath::TSTransform) {
+    ui.ctx().graphics_mut(|g| {
+        if let Some(l) = g.get_mut(layer) {
+            let end = end.unwrap_or(l.next_idx().0);
+            for i in start..end {
+                l.mutate_shape(egui::layers::ShapeIdx(i), |cs| cs.shape.transform(tr));
+            }
+        }
+    });
+}
+
+fn scaled_about(at: egui::Pos2, k: f32, by: egui::Vec2) -> egui::emath::TSTransform {
+    egui::emath::TSTransform { scaling: k, translation: at.to_vec2() * (1.0 - k) + by }
+}
+
+fn popped(ui: &egui::Ui, start: usize, at: egui::Pos2, p: Option<f32>, from: f32) {
+    if let Some(p) = p.filter(|_| !reduced(ui)) {
+        let k = from + (1.0 - from) * eravon_ui::motion::Curve::Spring.at(p);
+        moved_from(ui, ui.layer_id(), start, None, scaled_about(at, k, egui::Vec2::ZERO));
+    }
+}
+
+fn faded(p: Option<f32>) -> f32 {
+    p.map_or(1.0, |p| eravon_ui::motion::Curve::Ease.at(p))
+}
+
 fn text_w(ui: &egui::Ui, s: &str, f: FontId) -> f32 {
     ui.painter().layout_no_wrap(s.to_string(), f, Color32::BLACK).size().x
 }
@@ -208,6 +268,32 @@ fn paint_avatar(p: &egui::Painter, center: egui::Pos2, seat: Seat, large: bool) 
     let s = if large { AV_L } else { AV_S };
     p.circle_filled(center, s / 2.0, bg);
     icons::glyph_at(p, seat.glyph(), center, if large { 15.0 } else { 12.0 }, ink);
+}
+
+fn badge_moving(ui: &egui::Ui, key: egui::Id, n: usize) -> Option<f32> {
+    let was: Option<usize> = ui.ctx().data(|d| d.get_temp(key.with("n")));
+    ui.ctx().data_mut(|d| d.insert_temp(key.with("n"), n));
+    let started = ui.ctx().data(|d| d.get_temp::<(u64, f64)>(key)).is_some();
+    match was {
+        Some(w) if w != n => fx(ui, key, n as u64, eravon_ui::tokens::FAST),
+        Some(_) if started => fx(ui, key, n as u64, eravon_ui::tokens::FAST),
+        _ => None,
+    }
+}
+
+fn badge_live(ui: &egui::Ui, key: egui::Id, p: &egui::Painter, left: f32, center_y: f32, n: usize, muted: bool) -> f32 {
+    let moving = badge_moving(ui, key, n);
+    let mut p = p.clone();
+    if reduced(ui) {
+        p.multiply_opacity(faded(moving));
+    }
+    let start = shape_at(ui, p.layer_id());
+    let w = badge(ui, &p, left, center_y, n, muted);
+    if let Some(m) = moving.filter(|_| !reduced(ui)) {
+        let k = 0.8 + 0.2 * eravon_ui::motion::Curve::Spring.at(m);
+        moved_from(ui, p.layer_id(), start, None, scaled_about(pos2(left + w / 2.0, center_y), k, egui::Vec2::ZERO));
+    }
+    w
 }
 
 pub fn badge(ui: &egui::Ui, p: &egui::Painter, left: f32, center_y: f32, n: usize, muted: bool) -> f32 {
@@ -251,7 +337,7 @@ fn line_switch(ui: &mut egui::Ui, id: egui::Id, cells: &[LineCell], at: usize, m
         let x0 = r.center().x - (gw + bw) / 2.0;
         p.galley(pos2(x0, r.center().y - g.size().y / 2.0), g, colour);
         if cell.unread > 0 {
-            badge(ui, &p, x0 + gw + 6.0, r.center().y, cell.unread, muted);
+            badge_live(ui, id.with(("badge", i)), &p, x0 + gw + 6.0, r.center().y, cell.unread, muted);
         }
     }
     hit
@@ -371,10 +457,11 @@ fn day(ui: &mut egui::Ui, s: &str) {
     ui.add_space(6.0);
 }
 
-fn new_mark(ui: &mut egui::Ui, s: &str) {
+fn new_mark(ui: &mut egui::Ui, s: &str, shown: Option<f32>) {
     ui.add_space(14.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
-    let p = ui.painter();
+    let mut p = ui.painter().clone();
+    p.multiply_opacity(faded(shown));
     let g = p.layout_no_wrap(s.to_string(), weighted(Type::Micro.size(), eravon_ui::fonts::strong()), c(C::AccentInk));
     let gw = g.size().x;
     let line = c(C::Accent).gamma_multiply(0.35);
@@ -426,7 +513,7 @@ fn spin(ui: &egui::Ui, p: &egui::Painter, left: f32, cy: f32) -> f32 {
     10.0
 }
 
-fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, hits: &mut Vec<Hit>) {
+fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, tick: Option<f32>, hits: &mut Vec<Hit>) {
     let f = FontId::new(12.0, FontFamily::Monospace);
     let words: Vec<(egui::Galley, bool)> = Vec::new();
     let _ = words;
@@ -455,7 +542,14 @@ fn meta_row(ui: &mut egui::Ui, id: egui::Id, m: &Msg, hits: &mut Vec<Hit>) {
         x += spin(ui, &p, x, cy);
     } else if m.ticks > 0 {
         x += 5.0;
-        x += ticks(&p, x, cy, m.ticks);
+        let mut tp = p.clone();
+        if reduced(ui) {
+            tp.multiply_opacity(faded(tick));
+        }
+        let start = shape_at(ui, tp.layer_id());
+        let w = ticks(&tp, x, cy, m.ticks);
+        popped(ui, start, pos2(x + w / 2.0, cy), tick, 0.6);
+        x += w;
     }
     for (i, s) in m.said.iter().enumerate() {
         if i > 0 {
@@ -610,7 +704,7 @@ fn file_card(ui: &mut egui::Ui, id: egui::Id, m: &Msg, name: &str, size: &str, s
     }
 }
 
-fn evidence_card(ui: &mut egui::Ui, m: &Msg, title: &str, sub: &str, pill: &str, ok: bool) {
+fn evidence_card(ui: &mut egui::Ui, m: &Msg, title: &str, sub: &str, pill: &str, ok: bool, step: Option<f32>) {
     let (rect, _) = ui.allocate_exact_size(vec2(320.0, FILE_TILE + 20.0), Sense::hover());
     let p = ui.painter().clone();
     let cr = CornerRadius::same(14);
@@ -630,10 +724,16 @@ fn evidence_card(ui: &mut egui::Ui, m: &Msg, title: &str, sub: &str, pill: &str,
     let w = eravon_ui::mark::pill_w(ui, pill, false);
     let pr = Rect::from_min_size(pos2(sub_r.right() + 8.0, rect.center().y + 10.5 - 10.0), vec2(w, 20.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(pr));
+    child.multiply_opacity(faded(step));
+    let start = shape_at(&child, child.layer_id());
     let _ = eravon_ui::mark::pill(&mut child, pill, tone);
+    if ok {
+        popped(&child, start, pr.center(), step, 0.6);
+    }
 }
 
-fn message(ui: &mut egui::Ui, id: egui::Id, m: &Msg, picking: bool, hits: &mut Vec<Hit>) {
+fn message(ui: &mut egui::Ui, id: egui::Id, m: &Msg, picking: bool, fxs: (Option<f32>, Option<f32>), hits: &mut Vec<Hit>) {
+    let (tick, step) = fxs;
     ui.add_space(10.0);
     let full = ui.available_width();
     let pick_w = if picking && m.pickable { PICK + 10.0 } else { 0.0 };
@@ -696,10 +796,10 @@ fn message(ui: &mut egui::Ui, id: egui::Id, m: &Msg, picking: bool, hits: &mut V
                         clicked |= bubble(ui, caption, m.mine, width, m.picked).clicked();
                     }
                 }
-                Body::Evidence { title, sub, pill, ok } => evidence_card(ui, m, title, sub, pill, *ok),
+                Body::Evidence { title, sub, pill, ok } => evidence_card(ui, m, title, sub, pill, *ok, step),
             }
             if m.mine {
-                meta_row(ui, id.with(("meta", &m.id)), m, hits);
+                meta_row(ui, id.with(("meta", &m.id)), m, tick, hits);
             }
         });
     });
@@ -892,18 +992,27 @@ fn paint_chat_sized(p: &egui::Painter, at: egui::Pos2, ink: Color32, size: f32) 
     p.add(egui::Shape::line(pts, s));
 }
 
-fn below_pill(ui: &egui::Ui, stream: Rect, words: &str, id: egui::Id) -> bool {
+fn below_pill(ui: &egui::Ui, stream: Rect, words: &str, id: egui::Id, n: usize) -> bool {
     let f = weighted(Type::Small.size(), eravon_ui::fonts::medium());
     let w = 10.0 + 13.0 + 6.0 + text_w(ui, words, f.clone()) + 13.0;
     let r = Rect::from_min_size(pos2(stream.center().x - w / 2.0, stream.bottom() - 12.0 - 30.0), vec2(w, 30.0));
     let layer = egui::LayerId::new(egui::Order::Foreground, id);
-    let p = ui.ctx().layer_painter(layer).with_clip_rect(stream);
+    let mut p = ui.ctx().layer_painter(layer).with_clip_rect(stream);
+    let shown = fx(ui, id.with("pop"), n as u64, eravon_ui::tokens::FAST);
+    if reduced(ui) {
+        p.multiply_opacity(faded(shown));
+    }
+    let start = shape_at(ui, layer);
     let cr = CornerRadius::same(15);
     p.add(eravon_ui::material::drop(r, cr, 4.0, 12.0, eravon_ui::material::ink(18.0)));
     p.rect_filled(r, cr, c(C::Glass));
     p.add(eravon_ui::material::rim(r, cr, c(C::Ring)));
     icons::glyph_at(&p, Glyph::Down, pos2(r.left() + 10.0 + 6.5, r.center().y), 13.0, c(C::AccentInk));
     p.text(pos2(r.left() + 10.0 + 13.0 + 6.0, r.center().y), Align2::LEFT_CENTER, words, f, c(C::AccentInk));
+    if let Some(m) = shown.filter(|_| !reduced(ui)) {
+        let k = 0.85 + 0.15 * eravon_ui::motion::Curve::Spring.at(m);
+        moved_from(ui, layer, start, None, scaled_about(pos2(r.center().x, r.bottom()), k, egui::Vec2::ZERO));
+    }
     let resp = ui.interact(r, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.clicked()
 }
@@ -945,6 +1054,9 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
     let seen_id = v.id.with("stream-seen");
     let jump_id = v.id.with("stream-jump");
     let last_used: f32 = ui.ctx().data(|d| d.get_temp(used_id)).unwrap_or(0.0);
+    let bottom_id = v.id.with("stream-bottom");
+    let was_bottom: bool = ui.ctx().data(|d| d.get_temp(bottom_id)).unwrap_or(true);
+    let mut entering_now = false;
     let jump = ui.ctx().data_mut(|d| d.remove_temp::<bool>(jump_id)).unwrap_or(false);
     let incoming = v.items.iter().filter(|it| matches!(it, Item::Msg(m) if !m.mine)).count();
     let mut stream_rect = Rect::NOTHING;
@@ -962,10 +1074,16 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
                 }
                 ui.add_space((stream_h - 26.0 - last_used).max(0.0));
                 let top = ui.cursor().top();
-                for it in &v.items {
+                let first_shape = shape_at(ui, ui.layer_id());
+                let slow = reduced(ui);
+                for (k, it) in v.items.iter().enumerate() {
                     match it {
                         Item::Day(s) => day(ui, s),
-                        Item::NewMark(s) => new_mark(ui, s),
+                        Item::NewMark(s) => {
+                            let after = v.items[k..].iter().find_map(|x| if let Item::Msg(m) = x { Some(m.id.as_str()) } else { None }).unwrap_or_default();
+                            let stamp = after.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+                            new_mark(ui, s, fx(ui, v.id.with("fx-new"), stamp, eravon_ui::tokens::FAST));
+                        }
                         Item::System { text, warn, mark, seq, unread } => {
                             let top = ui.cursor().top();
                             system(ui, text, *warn, *mark);
@@ -974,11 +1092,48 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
                                 seen_after(ui, v.id.with(("seen-sys", *seq)), row, *seq, &mut hits);
                             }
                         }
-                        Item::Msg(m) => message(ui, v.id, m, picking, &mut hits),
+                        Item::Msg(m) => {
+                            let stamp_of = |xs: &[(String, u64)]| xs.iter().rev().find(|(id, _)| *id == m.id).map(|(_, s)| *s);
+                            let tick = stamp_of(&v.moves.ticked).and_then(|s| fx(ui, v.id.with(("fx-tick", &m.id)), s, eravon_ui::tokens::FAST));
+                            let step = stamp_of(&v.moves.stepped).and_then(|s| fx(ui, v.id.with(("fx-step", &m.id)), s, eravon_ui::tokens::FAST));
+                            let entering = v.moves.entered.as_ref().filter(|(id, _)| *id == m.id).and_then(|(_, s)| fx(ui, v.id.with("fx-in"), *s, if slow { eravon_ui::tokens::FAST } else { eravon_ui::tokens::MID }).map(|p| (*s, p)));
+                            let start = shape_at(ui, ui.layer_id());
+                            let row_top = ui.cursor().top();
+                            ui.scope(|ui| {
+                                if let Some((_, p)) = entering {
+                                    ui.multiply_opacity(eravon_ui::motion::Curve::Ease.at(if slow || !m.mine { p } else { (p * 1.6).min(1.0) }));
+                                }
+                                message(ui, v.id, m, picking, (tick, step), &mut hits);
+                            });
+                            if entering.is_some() {
+                                entering_now = true;
+                            }
+                            if let Some((stamp, p)) = entering.filter(|_| !slow) {
+                                let row = Rect::from_min_max(pos2(ui.max_rect().left(), row_top), pos2(ui.max_rect().right(), ui.cursor().top()));
+                                let tr = if m.mine {
+                                    let e = eravon_ui::motion::Curve::Spring.at(p);
+                                    scaled_about(row.right_bottom(), 0.85 + 0.15 * e, vec2(0.0, 8.0 * (1.0 - e)))
+                                } else {
+                                    let e = eravon_ui::motion::Curve::Ease.at(p);
+                                    scaled_about(row.left_bottom(), 0.96 + 0.04 * e, vec2(-14.0 * (1.0 - e), 0.0))
+                                };
+                                moved_from(ui, ui.layer_id(), start, None, tr);
+                                if was_bottom {
+                                    let first_top: f32 = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(v.id.with(("fx-in-top", stamp)), || row_top));
+                                    let want = row.height() * (1.0 - eravon_ui::motion::Curve::Ease.at(p));
+                                    let real = first_top - row_top;
+                                    moved_from(ui, ui.layer_id(), first_shape, Some(start), scaled_about(egui::Pos2::ZERO, 1.0, vec2(0.0, want - row.height() + real)));
+                                }
+                            }
+                        }
                     }
                 }
                 if jump {
-                    ui.scroll_to_cursor(Some(egui::Align::Max));
+                    if slow {
+                        ui.scroll_to_cursor(Some(egui::Align::Max));
+                    } else {
+                        ui.scroll_to_cursor_animation(Some(egui::Align::Max), egui::style::ScrollAnimation::duration(eravon_ui::tokens::SLOW));
+                    }
                 }
                 let used = ui.cursor().top() - top;
                 if (used - last_used).abs() > 0.5 {
@@ -989,11 +1144,14 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
         });
         at_bottom = out.state.offset.y + out.inner_rect.height() >= out.content_size.y - 4.0;
     });
+    if !entering_now {
+        ui.ctx().data_mut(|d| d.insert_temp(bottom_id, at_bottom));
+    }
     let seen: usize = ui.ctx().data(|d| d.get_temp(seen_id)).unwrap_or(incoming);
     if at_bottom || seen > incoming {
         ui.ctx().data_mut(|d| d.insert_temp(seen_id, incoming));
     } else if incoming > seen {
-        if below_pill(&ui, stream_rect, &v.below.replace("{0}", &(incoming - seen).to_string()), v.id.with("below")) {
+        if below_pill(&ui, stream_rect, &v.below.replace("{0}", &(incoming - seen).to_string()), v.id.with("below"), incoming - seen) {
             ui.ctx().data_mut(|d| d.insert_temp(jump_id, true));
         }
     }
@@ -1101,7 +1259,7 @@ pub fn tabs_with_unread(ui: &mut egui::Ui, salt: &str, labels: &[&str], at: usiz
     if unread > 0 {
         let x = last_tab_right(ui, left, labels) + 6.0;
         let p = ui.painter().clone();
-        badge(ui, &p, x, top + 6.0 + 3.0 + BADGE_H / 2.0, unread, muted);
+        badge_live(ui, egui::Id::new(("eravon-tab-badge", salt)), &p, x, top + 6.0 + 3.0 + BADGE_H / 2.0, unread, muted);
     }
     hit
 }
@@ -1152,6 +1310,7 @@ mod tests {
                     empty: String::new(),
                     below: "{0} 条新消息".into(),
                     height: frame.height(),
+                    moves: Moves::default(),
                 };
                 let _ = card(ui, view);
             });
@@ -1189,6 +1348,58 @@ mod tests {
         assert!(matches!(&items[3], Item::Day(d) if d == "今天"));
         let none = arrange(vec![Dated { day: "今天".into(), item: msg("a", false) }], None, "新消息");
         assert_eq!(order_of(&none), vec!["day", "left"], "nothing unread: no new line");
+    }
+
+    fn bubble_of(ctx: &egui::Context, moves: Moves, reduced: bool, time: f64) -> (Vec<egui::epaint::RectShape>, f32) {
+        eravon_ui::motion::set_reduced(ctx, reduced);
+        let mut draft = String::new();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820.0, 640.0))), time: Some(time), ..Default::default() };
+        let out = ctx.run_ui(input, |ui| {
+            let rows = vec![Dated { day: "今天".into(), item: msg("a", false) }, Dated { day: "今天".into(), item: msg("b", true) }];
+            let view = View {
+                id: egui::Id::new("chat-motion"),
+                lines: Vec::new(),
+                line: 0,
+                members: Vec::new(),
+                muted: None,
+                more_tip: None,
+                items: arrange(rows, None, "新消息"),
+                picking: false,
+                block: None,
+                foot: Some(Foot::Compose { draft: &mut draft, hint: "", attach_tip: "", send_tip: "", attached: None }),
+                empty: String::new(),
+                below: "{0}".into(),
+                height: 600.0,
+                moves: moves.clone(),
+            };
+            let _ = card(ui, view);
+        });
+        let mut rects = Vec::new();
+        for s in &out.shapes {
+            flat(&s.shape, &mut rects);
+        }
+        let mine: Vec<egui::epaint::RectShape> = rects.into_iter().filter(|r| r.corner_radius.se == BUBBLE_TIP as u8 && r.corner_radius.nw == BUBBLE_R as u8).collect();
+        let w = mine.first().map_or(0.0, |r| r.rect.width());
+        (mine, w)
+    }
+
+    #[test]
+    fn the_letter_just_sent_springs_from_its_corner_only_while_its_entry_is_new_and_fades_alone_when_motion_is_reduced() {
+        let ctx = egui::Context::default();
+        let _ = eravon_ui::skin::dress(&ctx);
+        let (_, still) = bubble_of(&ctx, Moves::default(), false, 1.0);
+        let (_, still2) = bubble_of(&ctx, Moves::default(), false, 2.0);
+        assert!(still > 0.0 && (still - still2).abs() < 0.01, "with no entry the bubble is drawn at its size");
+        let moves = Moves { entered: Some(("b".into(), 1)), ..Moves::default() };
+        let (_, first) = bubble_of(&ctx, moves.clone(), false, 3.0);
+        assert!(first < still * 0.9, "victim: one whose sent letter lands with no motion at all: drawn {first} against {still}");
+        let (_, settled) = bubble_of(&ctx, moves.clone(), false, 4.0);
+        let (_, settled2) = bubble_of(&ctx, moves, false, 5.0);
+        assert!((settled - still).abs() < 0.5 && (settled2 - still).abs() < 0.5, "an entry plays once and then stays at rest: {settled}, {settled2} against {still}");
+        let _ = bubble_of(&ctx, Moves { entered: Some(("b".into(), 2)), ..Moves::default() }, true, 6.0);
+        let (calm_rects, calm) = bubble_of(&ctx, Moves { entered: Some(("b".into(), 2)), ..Moves::default() }, true, 6.0 + f64::from(eravon_ui::tokens::FAST) / 2.0);
+        assert!((calm - still).abs() < 0.5, "victim: one who asked the system for less motion and still sees the bubble scale: {calm} against {still}");
+        assert!(calm_rects.iter().all(|r| r.fill.a() < c(C::Accent).a()), "with less motion the entry only fades in");
     }
 
     #[test]

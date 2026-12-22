@@ -102,7 +102,7 @@ fn a_log_read_asked_again_asks_only_what_is_new() {
         for head in [4_000u64, 4_100, 4_200] {
             let t = Count { head, logs: logs.clone(), asked: Default::default(), blocks: Default::default() };
             let _a = eravon_chain::action::open(keep.then(|| record.clone() as Arc<dyn eravon_chain::settled::Keep>));
-            let (rows, _) = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(0), 0, eravon_chain::seam::Upto::Latest)).expect("read");
+            let (rows, _) = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(0), eravon_chain::read::Deployed::Known, 0, eravon_chain::seam::Upto::Latest)).expect("read");
             assert_eq!(rows.len(), 40);
             asks += t.n("eth_getLogs");
             blocks += *t.blocks.lock().unwrap();
@@ -125,7 +125,7 @@ fn an_orders_page_reads_its_instances_events_in_one_question() {
         let t = Count { head: 3_000, logs: logs.clone(), asked: Default::default(), blocks: Default::default() };
         let _a = eravon_chain::action::open(None);
         for i in 0..n {
-            let _ = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(i), 2_000, eravon_chain::seam::Upto::Latest)).expect("read");
+            let _ = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instance(&addr(i), eravon_chain::read::Deployed::Known, 2_000, eravon_chain::seam::Upto::Latest)).expect("read");
         }
         t.n("eth_getLogs")
     };
@@ -133,7 +133,7 @@ fn an_orders_page_reads_its_instances_events_in_one_question() {
         let t = Count { head: 3_000, logs, asked: Default::default(), blocks: Default::default() };
         let _a = eravon_chain::action::open(None);
         let all: Vec<String> = (0..n).map(addr).collect();
-        let (rows, _) = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk::instances(&all, 2_000, eravon_chain::seam::Upto::Latest)).expect("read");
+        let (rows, _) = eravon_chain::read::logs_asked(&t, &tb, &eravon_chain::read::LogAsk { addrs: all.clone(), ..eravon_chain::read::LogAsk::instance(&all[0], eravon_chain::read::Deployed::Known, 2_000, eravon_chain::seam::Upto::Latest) }).expect("read");
         assert_eq!(rows.len(), n);
         t.n("eth_getLogs")
     };

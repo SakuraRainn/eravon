@@ -2,6 +2,7 @@ use crate::house::act::{Act, Said};
 use crate::house::action::Action as Step;
 use crate::house::landed::Landed;
 use crate::house::post::ops::{self, CaseRef};
+use crate::house::post::held;
 use crate::house::post::page::{self, Ask, Done};
 use crate::house::shell::Seat;
 use crate::shell::Shell;
@@ -15,50 +16,130 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
     if a.step == Step::MsgList && a.opt(page::QUIET) != Some("true") && !sh.desk.one_act {
         kept_first(sh, a);
     }
-    let held;
-    let a = if matches!(a.step, Step::MsgSend | Step::MsgSendFile) && !sh.desk.one_act && a.opt(OUTGOING).is_none() {
-        held = outgoing(sh, a);
-        &held
-    } else {
-        a
-    };
-    if sh.house_in_flight(Kind::Post) {
-        if !sh.desk.post.queued.contains(a) {
-            sh.desk.post.queued.push_back(a.clone());
-        }
+    if matches!(a.step, Step::MsgSend | Step::MsgSendFile) && !sh.desk.one_act {
+        return Some(sent_in_turn(sh, a));
+    }
+    if sh.tasks.in_flight(Kind::Post) {
+        let slip = sh.desk.slip_on(Kind::Post);
+        sh.desk.post.queue(a.clone(), slip);
         return Some(Ok(a.step.name().to_string()));
     }
     Some(go(sh, a))
 }
 
+pub const ENTER_ONLY: &str = "queue";
+
 pub(crate) fn next_queued(sh: &mut Shell) {
-    while !sh.house_in_flight(Kind::Post) {
-        let Some(a) = sh.desk.post.queued.pop_front() else { return };
+    turns(sh, Kind::PostSend, |p| &mut p.sends, send);
+    turns(sh, Kind::Post, |p| &mut p.queued, go);
+}
+
+fn turns(sh: &mut Shell, kind: Kind, of: fn(&mut page::Page) -> &mut std::collections::VecDeque<page::Waiting>, take: fn(&mut Shell, &Act) -> Said) {
+    while !sh.tasks.in_flight(kind) {
+        let Some(page::Waiting { act: a, slip }) = of(&mut sh.desk.post).pop_front() else { return };
         let quiet = a.opt(page::QUIET) == Some("true");
-        if let Err(e) = go(sh, &a)
-            && !quiet
-        {
-            page::refused(sh, &e);
+        let was = std::mem::replace(&mut sh.desk.slip, slip);
+        let gone = take(sh, &a);
+        let left = std::mem::replace(&mut sh.desk.slip, was);
+        if let Err(e) = gone {
+            if let Some(s) = left {
+                let r = crate::cli_local::post_out(Some(&Err(e.clone())), s.asked());
+                s.hand(r);
+            }
+            if !quiet {
+                page::refused(sh, &e);
+            }
         }
     }
 }
 
-pub const OUTGOING: &str = "outgoing";
+fn file_at(step: Step, a: &Act) -> Result<Option<String>, String> {
+    match (step, a.opt("file")) {
+        (Step::MsgSendFile, Some(p)) => {
+            let len = std::fs::metadata(p).map_err(|e| format!("E_UNREADABLE: {p}: {e}"))?.len();
+            if len > eravon_casepost::FILE_MAX {
+                return Err(format!("{}: {len} bytes; one file holds at most {}", eravon_casepost::refuse::TOO_LARGE, eravon_casepost::FILE_MAX));
+            }
+            Ok(Some(p.to_string()))
+        }
+        (Step::MsgSendFile, None) => Err("E_ARGS: --file".into()),
+        _ => Ok(None),
+    }
+}
 
-fn outgoing(sh: &mut Shell, a: &Act) -> Act {
-    let p = &mut sh.desk.post;
-    let seq = p.outgoing.iter().map(|o| o.seq).max().unwrap_or(0) + 1;
-    let file = a.opt("file").map(|f| std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).unwrap_or_default();
-    let instance = a.opt("instance").unwrap_or(&p.instance).to_ascii_lowercase();
-    p.unsent = None;
-    p.outgoing.push(page::Outgoing { instance, line: a.opt("line").unwrap_or("all").to_string(), text: a.opt("text").unwrap_or_default().to_string(), file, at: crate::house::post::clock(sh.desk.clock), seq });
-    let mut b = a.clone();
-    b.args.push((OUTGOING.to_string(), seq.to_string()));
-    b
+fn file_read(at: Option<&str>) -> Result<Option<(String, Vec<u8>)>, String> {
+    let Some(p) = at else { return Ok(None) };
+    let bytes = std::fs::read(p).map_err(|e| format!("E_UNREADABLE: {p}: {e}"))?;
+    let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(Some((name, bytes)))
+}
+
+fn outgoing(a: &Act) -> page::Outgoing {
+    page::Outgoing { instance: a.opt("instance").unwrap_or_default().to_ascii_lowercase(), line: a.opt("line").unwrap_or("all").to_string(), text: a.opt("text").unwrap_or_default().to_string() }
+}
+
+fn sent_in_turn(sh: &mut Shell, a: &Act) -> Said {
+    let again = outgoing(a);
+    if let Some(u) = sh.desk.post.unsent.take_if(|u| *u == again) {
+        page::took(sh, &u);
+    }
+    if let Err(e) = page::press(sh, &again, a.opt("file")) {
+        page::kept_words(sh, again, Some(&e));
+        page::refused(sh, &e);
+        return Err(e);
+    }
+    if sh.tasks.in_flight(Kind::PostSend) {
+        let slip = sh.desk.slip_on(Kind::Post);
+        sh.desk.post.sends.push_back(page::Waiting { act: a.clone(), slip });
+        return Ok(a.step.name().to_string());
+    }
+    let r = send(sh, a);
+    if let Err(e) = &r {
+        page::refused(sh, e);
+    }
+    r
+}
+
+fn send(sh: &mut Shell, a: &Act) -> Said {
+    let r = (|| {
+        let c = case(sh, a)?;
+        let from = file_at(a.step, a)?;
+        let x = ask(sh)?;
+        let (step, out) = (a.step, outgoing(a));
+        let was = sh.desk.acting.replace(step);
+        let going = held::Going::on(&x.me, &out);
+        let ok = sh.quietly(|sh| {
+            sh.house_spawn(Kind::Post, crate::house::desk::Site::Page, crate::house::flow::Ask::Asked, move |_| {
+                let r = entered(&x, &c, &out.line, &out.text, from.as_deref());
+                if r.is_ok() {
+                    let _ = held::let_go(&x.data, &x.me, x.now, &out);
+                }
+                drop(going);
+                crate::house::post::listen::poke();
+                Landed::Post(Box::new(Done { outgoing: Some(out), ..Done::of(step, r.map(|o| page::out_of(&o))) }))
+            })
+        });
+        sh.desk.acting = was;
+        ok.then(|| step.name().to_string()).ok_or_else(|| format!("{}: {}", crate::house::STALE, crate::house::i18n::t(crate::house::i18n::Key::ErrESTORESTALE)))
+    })();
+    if let Err(e) = &r {
+        page::not_sent(sh, outgoing(a), e);
+    }
+    r
+}
+
+fn entered(x: &Ask, c: &CaseRef, line: &str, text: &str, from: Option<&str>) -> Result<ops::Out, String> {
+    let file = file_read(from)?;
+    let o = ops::enter(&x.sending(), c, line, text, file)?;
+    if let Some(p) = from {
+        let _ = ops::kept_sent(&x.sending(), c, &o.id, p);
+    }
+    Ok(o)
 }
 
 fn kept_first(sh: &mut Shell, a: &Act) {
     let Ok(c) = case(sh, a) else { return };
+    page::back(sh, &c.case.venue);
     if sh.desk.post.instance.eq_ignore_ascii_case(&c.case.venue) && sh.desk.post.list.is_some() {
         return;
     }
@@ -89,8 +170,17 @@ fn ask(sh: &Shell) -> Result<Ask, String> {
 }
 
 fn case(sh: &Shell, a: &Act) -> Result<CaseRef, String> {
-    let i = a.opt("instance").filter(|x| !x.trim().is_empty()).map(str::to_string).or_else(|| Some(sh.desk.post.instance.clone()).filter(|x| !x.is_empty())).ok_or_else(|| "E_ARGS: instance".to_string())?;
-    crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, seat_of(sh), &i)
+    let i = a.opt("instance").filter(|x| !x.trim().is_empty()).map(str::to_string).or_else(|| Some(sh.desk.post.instance.clone()).filter(|x| !x.is_empty())).ok_or_else(|| "E_ARGS: instance".to_string())?.to_ascii_lowercase();
+    match crate::house::post::case_known(&sh.desk.data, &sh.desk.addr, seat_of(sh), &i)? {
+        crate::house::post::Found::Here(c) => Ok(c),
+        crate::house::post::Found::NotYet if sh.desk.one_act => crate::house::post::case_on_chain(&sh.desk.data, &sh.desk.addr, seat_of(sh), &i),
+        crate::house::post::Found::NotYet => {
+            let row = page::order_row(sh, &i).filter(|r| !r.case_id.is_empty()).ok_or_else(|| ops::no(ops::E_CHAIN_UNREAD, format!("order {i} is not read yet on this machine")))?;
+            let case = eravon_casepost::letter::Case::new(row.chain_id, &row.instance, &row.case_id).ok_or_else(|| ops::no(ops::E_NO_CASE, format!("order {i} has no case yet")))?;
+            crate::house::post::facts::ask(&sh.desk.data, &sh.desk.addr, &eravon_casepost::host::Want::Case(case.clone()));
+            Ok(CaseRef { title: crate::house::post::title_of(&case), case, seat: seat_of(sh) })
+        }
+    }
 }
 
 fn spawn(sh: &mut Shell, step: Step, quiet: bool, f: impl FnOnce(Ask) -> Done + Send + 'static) -> Said {
@@ -175,9 +265,8 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let unread = a.opt("unread") == Some("true");
             let one = a.opt("message").filter(|m| !m.is_empty() && step == Step::MsgList).map(str::to_string);
             let inst = c.case.venue.clone();
-            let evs = page::events_of(sh, &inst);
             spawn(sh, step, quiet, move |x| {
-                let r = page::list_with(&x, &c, &line, after, count, unread, one.as_deref(), &evs);
+                let r = page::list(&x, &c, &line, after, count, unread, one.as_deref());
                 let lines = page::lines(&x, &c, false);
                 Done { instance: Some(inst), line: Some(line), list: Some(r.clone()), lines: Some(lines), ..Done::of(step, r) }
             })
@@ -188,7 +277,7 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let through = num(a, "through")?;
             spawn(sh, step, quiet, move |x| {
                 let r = (|| {
-                    let m = if line == "all" { ops::members(&x.data, &x.me, &c).ok() } else { Some(ops::members(&x.data, &x.me, &c)?) };
+                    let m = if line == "all" { x.members(&c) } else { Some(ops::members_of(&x.data, &x.me, &c.case, x.one_act).map_err(ops::said)?) };
                     let l = match &m {
                         Some(m) => ops::line_of(&line, m, &x.me)?,
                         None => eravon_casepost::letter::Line::Group,
@@ -205,28 +294,22 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let c = case(sh, a)?;
             let line = a.opt("line").unwrap_or("all").to_string();
             let text = a.opt("text").unwrap_or_default().to_string();
-            let from = a.opt("file").map(str::to_string);
-            let file = match (step, a.opt("file")) {
-                (Step::MsgSendFile, Some(p)) => {
-                    let bytes = std::fs::read(p).map_err(|e| format!("E_UNREADABLE: {p}: {e}"))?;
-                    let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    Some((name, bytes))
-                }
-                (Step::MsgSendFile, None) => return Err("E_ARGS: --file".into()),
-                _ => None,
-            };
-            let seq = num(a, OUTGOING)?.unwrap_or(0);
+            let from = file_at(step, a)?;
+            let only_enter = a.opt(ENTER_ONLY) == Some("true");
             spawn(sh, step, quiet, move |x| {
-                let _ = x.pulled();
-                let _moving = eravon_casepost::moving::under(format!("outgoing-{seq}"));
-                let r = ops::send(&x.sending(), &c, &line, &text, file).map(|o| {
-                    if let Some(p) = &from {
-                        let _ = ops::kept_sent(&x.sending(), &c, &o.id, p);
+                let r = (|| {
+                    let o = entered(&x, &c, &line, &text, from.as_deref())?;
+                    if only_enter {
+                        return Ok(page::out_of(&o));
                     }
-                    page::out_of(&o)
-                });
-                let list = (!x.one_act).then(|| page::list(&x, &c, &line, 0, 200, false, None));
-                Done { list, seq, ..Done::of(step, r) }
+                    let _moving = eravon_casepost::moving::under(o.id.clone());
+                    let o = ops::deliver(&x.sending(), &c, &o.id)?.out();
+                    match ops::unsent(&o, None) {
+                        Some(e) => Err(e),
+                        None => Ok(page::out_of(&o)),
+                    }
+                })();
+                Done::of(step, r)
             })
         }
         Step::MsgResend => {
@@ -235,12 +318,22 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let only = a.opt("to").filter(|t| !t.is_empty()).map(str::to_string);
             sh.desk.post.resending = Some((id.clone(), only.clone().unwrap_or_default()));
             spawn(sh, step, quiet, move |x| {
-                let _ = x.pulled();
                 let evidence = id.starts_with("outbox-") || ops::book_of(&x.data, &x.me, &c).ok().and_then(|b| b.entries.iter().find(|e| e.letter.id_hex() == id).and_then(|e| eravon_casepost::letter::read(&e.letter)).map(|l| l.kind == eravon_casepost::letter::Type::Evidence)).unwrap_or(false);
                 if evidence {
+                    if !x.one_act {
+                        crate::house::post::listen::poke();
+                        return Done::of(step, Ok(Out::O(vec![("ok", Out::B(true))])));
+                    }
                     return Done::of(step, ops::pull_all(&x.s, &x.data, x.now).map(|_| Out::O(vec![("ok", Out::B(true))])));
                 }
-                Done::of(step, ops::resend(&x.sending(), &c, &id, only.as_deref()).map(|o| page::out_of(&o)))
+                let r = ops::resend(&x.sending(), &c, &id, only.as_deref()).map(|s| match s {
+                    eravon_casepost::post::Sent::Done(o) => page::out_of(&o),
+                    eravon_casepost::post::Sent::Pending(o) => {
+                        crate::house::post::listen::poke();
+                        page::out_of(&o)
+                    }
+                });
+                Done::of(step, r)
             })
         }
         Step::MsgFetch => {
@@ -267,19 +360,17 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
         Step::MsgReceiving => {
             let c = case(sh, a)?;
             let v = on(a)?;
-            spawn(sh, step, quiet, move |x| Done::of(step, ops::receiving(&x.sending(), &c, v).map(|b| Out::O(vec![("instance", Out::S(c.case.venue.clone())), ("ok", Out::B(true)), ("receiving", Out::B(!b.closed))]))))
+            spawn(sh, step, quiet, move |x| Done::of(step, ops::receiving(&x.sending(), &c, v).map(|s| Out::O(vec![("instance", Out::S(c.case.venue.clone())), ("notice", page::rows_of(&s.notice)), ("ok", Out::B(true)), ("receiving", Out::B(!s.book.closed)), ("told", Out::B(s.told))]))))
         }
         Step::MsgEvidence => {
-            let q = crate::house::post::evidence::asked(sh, a)?;
-            let land = q.send || a.opt("quote") != Some("true");
-            if sh.desk.one_act && !q.send {
-                let x = ask(sh)?;
-                return crate::house::post::evidence::build(&x, &q, land).map(|(p, out)| {
-                    sh.desk.post.said = Some(Ok(out));
-                    p
-                });
+            let q = crate::house::post::evidence::asked(a)?;
+            if q.send && !sh.desk.one_act {
+                let c = case(sh, a)?;
+                if let Some(w) = sh.write_why(crate::house::shell::Write::Chain(c.case.chain)) {
+                    return Err(format!("E_APP_WRITE: {w}"));
+                }
             }
-            spawn(sh, step, quiet, move |x| Done::of(step, crate::house::post::evidence::build(&x, &q, land).map(|(_, o)| o)))
+            spawn(sh, step, quiet, move |x| Done::of(step, crate::house::post::evidence::run(x, &q)))
         }
         Step::SetMessages => {
             let v = on(a)?;
@@ -316,6 +407,20 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_over_the_limit_is_refused_by_its_size_before_it_is_read() {
+        let dir = std::env::temp_dir().join(format!("eravon-post-big-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let p = dir.join("big.bin");
+        std::fs::File::create(&p).and_then(|f| f.set_len(eravon_casepost::FILE_MAX + 1)).expect("a sparse file over the limit");
+        let a = crate::house::act::Act::with(crate::house::action::Action::MsgSendFile, &[("file", &p.display().to_string())]);
+        let said = super::file_at(crate::house::action::Action::MsgSendFile, &a).expect_err("over the limit");
+        assert!(said.starts_with(eravon_casepost::refuse::TOO_LARGE), "victim: one who picks a file of gigabytes and waits while it is read whole before the refusal: {said}");
+        std::fs::File::create(&p).and_then(|f| f.set_len(eravon_casepost::FILE_MAX)).expect("a file at the limit");
+        assert_eq!(super::file_at(crate::house::action::Action::MsgSendFile, &a).expect("at the limit"), Some(p.display().to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
     use eravon_casepost::letter::{Case, Draft, Line, Type};
 
@@ -356,8 +461,8 @@ mod tests {
         let ev = eravon_casepost::event::Event { id: [7; 32], pubkey: [2; 32], created_at: now, kind: eravon_casepost::KIND_LETTER, tags: d.tags(), content: d.content.clone(), sig: [0; 64] };
         let c = crate::house::post::case_ref(&data, &me, eravon_store::vault::Seat::Buyer, inst).expect("the order has its case on disk");
         let mut book = crate::house::post::keep::fresh(&me, &c.case, "buyer", &c.title);
-        book.push(Line::Group, ev, Vec::new(), "0x00000000000000000000000000000000000000c2", false, now);
-        book.save(&crate::house::post::ops::Home { s: None, data: &data, now }).expect("the kept letter");
+        book.push(Line::Group, ev, Vec::new(), "0x00000000000000000000000000000000000000c2", false, now, 0);
+        book.save(&crate::house::post::ops::Home { now, ..crate::house::post::ops::Home::of(&data) }).expect("the kept letter");
         sh.desk.data = data.clone();
         sh.desk.addr = me.clone();
         sh.desk.sh.set_seat(Seat::Buyer);

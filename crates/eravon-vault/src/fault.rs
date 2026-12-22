@@ -318,6 +318,7 @@ pub enum Known {
     CredentialRowGone,
     CredentialReclaimed,
     ChainNotAdded,
+    NotInList,
     TestModeFixed,
     ChainKept,
     ContractCheck,
@@ -359,7 +360,7 @@ impl Known {
         Known::NETWORK.contains(&self)
     }
 
-    pub const ALL: [Known; 322] = [
+    pub const ALL: [Known; 323] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -678,6 +679,7 @@ impl Known {
         Known::CredentialRowGone,
         Known::CredentialReclaimed,
         Known::ChainNotAdded,
+        Known::NotInList,
         Known::TestModeFixed,
         Known::ChainKept,
         Known::ContractCheck,
@@ -1004,6 +1006,7 @@ impl Known {
             Known::CredentialRowGone => "CREDENTIAL_ROW_GONE",
             Known::CredentialReclaimed => "CREDENTIAL_RECLAIMED",
             Known::ChainNotAdded => "CHAIN_NOT_ADDED",
+            Known::NotInList => "NOT_IN_LIST",
             Known::TestModeFixed => "TEST_MODE_FIXED",
             Known::ChainKept => "CHAIN_KEPT",
             Known::ContractCheck => "CONTRACT_CHECK",
@@ -1334,6 +1337,7 @@ impl Known {
             Known::CredentialRowGone => L::FaultWhatCredentialRowGone,
             Known::CredentialReclaimed => L::FaultWhatCredentialReclaimed,
             Known::ChainNotAdded => L::FaultWhatChainNotAdded,
+            Known::NotInList => L::FaultWhatNotInList,
             Known::TestModeFixed => L::FaultWhatTestModeFixed,
             Known::ChainKept => L::FaultWhatChainKept,
             Known::ContractCheck => L::FaultWhatContractCheck,
@@ -1662,6 +1666,7 @@ impl Known {
             Known::CredentialRowGone => None,
             Known::CredentialReclaimed => Some(L::FaultNextCredentialReclaimed),
             Known::ChainNotAdded => None,
+            Known::NotInList => Some(L::FaultNextNotInList),
             Known::TestModeFixed => None,
             Known::ChainKept => None,
             Known::ContractCheck => None,
@@ -1997,7 +2002,8 @@ pub fn translate(k: Known) -> (&'static str, &'static str) {
         Known::CredentialRowGone => ("没有该程序钥(已删除)", "No such program key (it was deleted)"),
         Known::CredentialReclaimed => ("命令行凭据格式无效(或来自旧版本),已删除,纯命令行写入已关闭", "The command line credential was malformed (or from an old version); it was removed and command-line-only writing is off"),
         Known::ChainNotAdded => ("此数据目录没有添加该链", "This data folder has not added this chain"),
-        Known::TestModeFixed => ("测试模式的家不能添加、更换或移除链", "A test-mode data folder cannot add, move or remove chains"),
+        Known::NotInList => ("所指的项不在列表中", "The item named is not in the list"),
+        Known::TestModeFixed => ("测试模式的家可以添加自定义网络;不能添加正式网络(以太坊主网、OP、Base、Arbitrum)、移除预置的测试网或更换家链", "A home in test mode can add custom networks; it cannot add a main network (Ethereum mainnet, OP, Base, Arbitrum), remove a preset test network or change its home chain"),
         Known::ChainKept => ("这条链不给移除", "The write chain and earlier write chains cannot be removed"),
         Known::ContractCheck => ("必要合约未通过检测,该链未添加", "A required contract did not pass the check; the chain was not added"),
         Known::CliQueueOnly => ("命令行上链设为仅加入队列:命令行不签同意书", "Putting on chain from the command line is set to queue only: the command line does not sign consents"),

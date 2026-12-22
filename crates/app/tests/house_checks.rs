@@ -105,7 +105,9 @@ fn the_door_weighs_every_request_by_the_card_before_the_desktop_runs_it() {
 fn the_places_are_set_only_where_the_data_root_is_bound() {
     let mut found: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("places::set(").count())).filter(|(_, k)| *k > 0).collect();
     found.sort();
-    assert_eq!(found, vec![("app/src/cli_port.rs".to_string(), 1), ("eravon-vault/src/records.rs".to_string(), 1)], "places are set where the data root is bound, by the command line's --data on the desktop's actions");
+    assert_eq!(found, vec![("app/src/cli_port.rs".to_string(), 1)], "places are set where the command line's --data names the data root on the desktop's actions");
+    let offered: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("places::offer(").count())).filter(|(_, k)| *k > 0).collect();
+    assert_eq!(offered, vec![("eravon-vault/src/records.rs".to_string(), 1)], "the data root is offered where it is bound, and the binding checks what took");
     let mut held: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("hold_for_run(").count())).filter(|(_, k)| *k > 0).collect();
     held.sort();
     assert_eq!(held, vec![("eravon-vault/src/testing.rs".to_string(), 2)], "the test support's hold is made and called by the test support alone");
@@ -116,9 +118,61 @@ fn the_places_are_set_only_where_the_data_root_is_bound() {
     assert!(support.contains("static RUN: std::sync::OnceLock<crate::places::Places>") && support.matches("RUN.").count() == 2, "the hold is set once and read once, in the test support");
     assert!(body_of(&support, "pub fn fresh()").is_some_and(|b| b.contains("hold_for_run(")), "the test support holds its run's places");
     let records = code_only(&read_src_file("eravon-vault/src/records.rs").expect("读得出"));
-    assert!(body_of(&records, "pub fn bind(").is_some_and(|b| b.contains("places::set(")), "the one shipped call is `bind`'s");
+    assert!(body_of(&records, "pub fn bind(").is_some_and(|b| b.contains("places::offer(") && b.contains("same_place(")), "the one shipped offer is `bind`'s, and it checks the place in force");
     let lib = read_src_file("eravon-vault/src/lib.rs").expect("读得出");
     assert!(lib.contains("#[cfg(any(test, feature = \"testing\"))]\npub mod testing;"), "the test support is behind its own feature");
+}
+
+#[test]
+fn a_read_floor_is_written_wherever_this_home_reads_its_own_transaction_landed() {
+    let count = |needle: &str| -> Vec<(String, usize)> {
+        let mut v: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches(needle).count())).filter(|(_, k)| *k > 0).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(count("floor::landed_here("), vec![("eravon-cli/src/send.rs".to_string(), 1), ("eravon-deliver/src/deliver.rs".to_string(), 1), ("eravon-dispute/src/settle.rs".to_string(), 1), ("eravon-goods/src/goods/relist.rs".to_string(), 2), ("eravon-goods/src/goods/save.rs".to_string(), 1), ("eravon-watch/src/send.rs".to_string(), 1)], "the floor is kept through the send path's one door, the watch's own check, the seller's claim and settlement offer read back, a successor record and a posting of this home read back");
+    assert_eq!(count("send::landed("), vec![("eravon-cli/src/deskops/direct.rs".to_string(), 2), ("eravon-pay/src/pay.rs".to_string(), 1), ("eravon-wallet/src/flows.rs".to_string(), 1), ("eravon-wallet/src/tx.rs".to_string(), 1)], "a direct send checked later, a payment sent before, a move of money in flight, a wallet transaction read back");
+    let send = code_only(&read_src_file("eravon-cli/src/send.rs").expect("读得出"));
+    assert!(body_of(&send, "fn waited(").is_some_and(|b| b.contains("landed(w, r.block)")), "the receipt a send waited for is kept");
+    let reading_only = ["eravon-after/src/act.rs", "eravon-cli/src/buyer/order.rs", "eravon-cli/src/deskops/follow.rs", "eravon-export/src/assemble.rs", "eravon-home/src/activity.rs", "eravon-recheck/src/check.rs", "eravon-recheck/src/read.rs", "eravon-scan/src/bin/erx.rs", "eravon-scan/src/board.rs", "eravon-scan/src/evidence.rs"];
+    for (name, code) in shipped() {
+        if name.starts_with("eravon-chain/") || name.starts_with("eravon-send/") || !(code.contains("sending::receipt(") || code.contains("M_GET_RECEIPT") || code.contains("board::by_tx(")) {
+            continue;
+        }
+        let keeps = code.contains("landed_here(") || code.contains("send::landed(") || code.contains("landed(w,");
+        assert!(keeps || reading_only.contains(&name.as_str()), "{name} reads a receipt and keeps no floor; victim: one who sees the state before a transaction of their own that landed");
+    }
+    let floor = code_only(&read_src_file("eravon-scan/src/floor.rs").expect("读得出"));
+    assert_eq!(floor.matches("landed(&m,").count(), 1, "the floor is written by its own function alone");
+}
+
+#[test]
+fn the_data_place_is_set_where_a_local_verb_reads_its_data_root_before_anything_reads_it() {
+    for f in ["eravon-cli/src/buyer.rs", "eravon-cli/src/seller.rs"] {
+        let code = code_only(&read_src_file(f).expect("读得出"));
+        let run = body_of(&code, "pub fn run(").expect("the seat's verb door");
+        let (placed, opened) = (run.find("deskport::place(").expect("the place is set in the seat's door"), run.find("shared::ctx(").expect("the context opens there"));
+        assert!(placed < opened, "victim: one whose program key opens the vault before the data place is set, and whose local verb then reads the machine's default home: {f}");
+    }
+    let port = code_only(&read_src_file("app/src/cli_port.rs").expect("读得出"));
+    assert!(body_of(&port, "fn by_data(").is_some_and(|b| !b.contains("places::set(")), "the local verb itself no longer sets the place after the vault was opened");
+    assert!(body_of(&port, "fn place(&self").is_some_and(|b| b.contains("places::set(")), "the port's one setting of the place");
+}
+
+#[test]
+fn a_log_index_node_is_opened_without_the_actions_answer_table() {
+    let ask = code_only(&read_src_file("eravon-chain/src/ask.rs").expect("读得出"));
+    assert!(body_of(&ask, "pub fn index(").is_some_and(|b| !b.contains("remembering") && !b.contains("Node::new")), "victim: a read by event alone that waits for the log index node and is answered the head it gave first, every time");
+    let read = code_only(&read_src_file("eravon-chain/src/read.rs").expect("读得出"));
+    assert!(body_of(&read, "fn index_reads<").is_some_and(|b| b.contains("Node::index(")), "the log index is opened by that one way");
+}
+
+#[test]
+fn one_command_line_act_skips_the_windows_table_in_one_place_only() {
+    let flow = code_only(&read_src_file("app/src/house/flow.rs").expect("读得出"));
+    assert_eq!(flow.matches("one_act => self.write_cause_at(w, crate::house::shell::Table::Ready)").count(), 1, "the write gate itself lets one command-line act past the window's table");
+    let send = flow.split("pub(crate) fn send_cause(").nth(1).and_then(|b| b.split("\n    }\n").next()).expect("the send gate");
+    assert!(!send.contains("one_act"), "victim: a step that asks the write gate instead of the send gate, told to refresh from the command line");
 }
 
 #[test]
@@ -197,14 +251,10 @@ fn the_two_languages_carry_the_same_key_set() {
     assert!(bad.is_empty(), "键表不齐:{bad:?}");
     assert_eq!(app::lang::TABLE.len(), app::lang::Key::ALL.len());
     assert_eq!(app::lang::Lang::ALL.len(), 2);
-    for l in app::lang::Lang::ALL {
-        app::lang::set(l);
-        assert_eq!(app::lang::lang(), l);
-        for k in app::lang::Key::ALL {
-            assert!(!app::lang::t(k).is_empty(), "{k:?} 在 {} 下是空的", l.as_str());
-        }
+    for k in app::lang::Key::ALL {
+        let (zh, en) = app::lang::both(k);
+        assert!(!zh.is_empty() && !en.is_empty(), "{k:?} 在一种语言下是空的");
     }
-    app::lang::set(app::lang::Lang::Zh);
 }
 
 const CLICKABLE: [&str; 22] = [
@@ -316,8 +366,8 @@ fn every_signer_signs_the_order_its_collision_question_predicts() {
     );
     assert_eq!(
         call_sites("key_pick("),
-        vec!["app/src/house/paylink/import.rs::bump".to_string(), "eravon-cli/src/buyer/order.rs::order_sign".to_string(), "eravon-pay/src/pay.rs::pay".to_string()],
-        "both signers and the page's question share one derivation"
+        vec!["app/src/house/paylink/import.rs::bump".to_string(), "eravon-cli/src/buyer/order.rs::order_sign".to_string(), "eravon-pay/src/pay.rs::afford".to_string(), "eravon-pay/src/pay.rs::pay".to_string()],
+        "both signers, the page's question and the quantity's check before the first order share one derivation"
     );
     assert_eq!(
         call_sites("signing_key("),
@@ -404,7 +454,7 @@ fn every_write_to_a_case_passes_the_past_contract_gate_first() {
     let act = code_only(&read_src_file("eravon-after/src/act.rs").expect("act.rs"));
     let gates = ["past_gate(c)", "guard(c)", "guard_any(c)"];
     let writes = ["post(", "sign(", "to_wallet(", "record_confirm_in(", "as_buyer(", "as_buyer_key("];
-    for f in ["pub fn confirm(", "pub fn confirm_hand_out(", "pub fn dispute(", "pub fn dispute_pull(", "pub fn commit(", "pub fn advance(", "pub fn settle(", "pub fn cancel(", "pub fn expire(", "pub fn sweep("] {
+    for f in ["pub fn confirm(", "pub fn confirm_hand_out(", "pub fn dispute(", "pub fn dispute_pull(", "pub fn advance(", "pub fn settle(", "pub fn cancel(", "pub fn expire(", "pub fn sweep("] {
         let body = body_of(&act, f).unwrap_or_else(|| panic!("{f}"));
         assert_eq!(first(body, &gates, &writes), Ok(()), "{f}:\n{body}");
     }
@@ -588,4 +638,132 @@ fn each_readme_lists_the_newest_document_of_every_specification_the_base_lock_pi
             assert!(table.iter().any(|l| l.contains(&literal) && l.contains(&path)), "victim: a reader of {readme} who takes an older version for the one in force: {literal} with {path}");
         }
     }
+}
+
+#[test]
+fn a_test_sets_and_reads_the_user_folder_by_the_products_own_variable_name() {
+    let root = crates().join("..");
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for base in [root.join("crates"), root.join("android").join("rust")] {
+        for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+            dirs.push(e.path().join("tests"));
+        }
+    }
+    let mut files: Vec<PathBuf> = vec![crates().join("eravon-vault").join("src").join("testing.rs")];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                files.push(p);
+            }
+        }
+    }
+    let literal = ["\"HOME\")", "\"HOME\", "];
+    let mut found: Vec<String> = Vec::new();
+    for f in &files {
+        let s = std::fs::read_to_string(f).unwrap_or_default();
+        for (i, line) in s.lines().enumerate() {
+            let named = ["env(", "set_var(", "var(", "var_os(", "env_remove("].iter().any(|call| literal.iter().any(|l| line.contains(&format!("{call}{l}"))));
+            if named {
+                found.push(format!("{}:{}", f.display(), i + 1));
+            }
+        }
+    }
+    assert!(files.len() > 100, "the scan reaches the tests: {}", files.len());
+    assert!(found.is_empty(), "victim: one running these tests on Windows, where the product reads its user folder from another variable and the test writes into the real one: {found:?}");
+    let caught = ["c.env(\"HOME\", &h)", "std::env::var_os(\"HOME\")"].iter().all(|line| ["env(", "set_var(", "var(", "var_os(", "env_remove("].iter().any(|call| literal.iter().any(|l| line.contains(&format!("{call}{l}")))));
+    assert!(caught, "the check itself reds on the two forms it was made for");
+}
+
+#[test]
+fn a_refusal_on_the_command_line_is_built_only_where_it_gets_its_reason() {
+    let rows: [(&str, &str); 7] = [
+        ("eravon-cli/src/buyer/order.rs", "act_row"),
+        ("eravon-cli/src/buyer/standing.rs", "out"),
+        ("eravon-cli/src/deskops/candsview.rs", "judge_out"),
+        ("eravon-cli/src/deskops/candsview.rs", "guild_out"),
+        ("eravon-cli/src/deskops/chain.rs", "out"),
+        ("eravon-cli/src/deskops/chain.rs", "list_out"),
+        ("eravon-cli/src/seller/relist.rs", "done_out"),
+    ];
+    let root = crates();
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut dirs = vec![root.join("eravon-cli").join("src")];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                files.push(p);
+            }
+        }
+    }
+    for e in std::fs::read_dir(root.join("app").join("src")).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with("cli_") {
+            files.push(e.path());
+        }
+    }
+    files.extend(std::fs::read_dir(root.join("app").join("src").join("bin")).into_iter().flatten().flatten().map(|e| e.path()));
+    let mut built: Vec<(String, String)> = Vec::new();
+    for f in &files {
+        let text = std::fs::read_to_string(f).unwrap_or_default();
+        let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+        let name = f.strip_prefix(&root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        let tuple = |at: usize| !code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        for (at, _) in code.match_indices("(\"ok\", ").filter(|(at, _)| tuple(*at) && !code[*at..].starts_with("(\"ok\", Out::B(true))")) {
+            let before = &code[..at];
+            let func = before.rfind("fn ").map(|i| before[i + 3..].split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default().to_string()).unwrap_or_default();
+            built.push((name.clone(), func));
+        }
+    }
+    assert!(files.len() > 50, "the scan reaches the command line: {}", files.len());
+    let one = ("eravon-cli/src/answer.rs".to_string(), "refused".to_string());
+    assert!(built.contains(&one), "the one place a refusal is built is seen by the scan");
+    let stray: Vec<&(String, String)> = built.iter().filter(|b| **b != one && !rows.iter().any(|(f, n)| b.0 == *f && b.1 == *n)).collect();
+    assert!(stray.is_empty(), "victim: a script or an agent reading reason from a refusal built by hand, which has none: build it with eravon_cli::answer::refused or refuse_with: {stray:?}");
+    let stale: Vec<&(&str, &str)> = rows.iter().filter(|(f, n)| !built.iter().any(|b| b.0 == *f && b.1 == *n)).collect();
+    assert!(stale.is_empty(), "a row named here no longer says ok: {stale:?}");
+}
+
+#[test]
+fn a_child_started_with_a_cleared_environment_is_still_held_to_loopback() {
+    let root = crates().join("..");
+    let folders = |base: PathBuf, leaf: &str| -> Vec<PathBuf> { std::fs::read_dir(base).into_iter().flatten().flatten().map(|e| e.path().join(leaf)).filter(|p| p.is_dir()).collect() };
+    let mut dirs = [folders(crates(), "tests"), folders(root.join("android").join("rust"), "tests"), folders(root.join("tools"), "src"), folders(root.join("tools"), "tests")].concat();
+    let cleared = concat!(".env_", "clear()");
+    let (mut seen, mut off) = (0, Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for p in std::fs::read_dir(&dir).expect("a folder").flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                dirs.push(p);
+                continue;
+            }
+            if p.extension().and_then(|x| x.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).expect("a source file");
+            for (at, _) in text.match_indices(cleared) {
+                seen += 1;
+                let start = text[..at].rfind("\n}").unwrap_or(0);
+                let end = text[at..].find("\n}").map_or(text.len(), |i| at + i);
+                if !text[start..end].contains("LOOPBACK_ONLY") {
+                    off.push(format!("{}: {}", p.display(), text[..at].lines().count()));
+                }
+            }
+        }
+    }
+    assert!(seen > 0 && off.is_empty(), "victim: whoever's public node a program started without the switch asks: {seen} {off:#?}");
+}
+
+#[test]
+fn the_android_package_takes_its_small_number_from_the_one_file_the_other_programs_read() {
+    let root = crates().join("..");
+    let gradle = std::fs::read_to_string(root.join("android/app/build.gradle.kts")).expect("the android build reads");
+    assert!(gradle.contains("File(product, \"crates/eravon-os/small-version\")") && !gradle.contains("androidBuild"), "victim: a phone told of a version its package does not say");
+    assert!(gradle.contains("(parts[0] * 10000 + parts[1] * 100 + parts[2]) * 100 + small + 1"), "the package number and update_phone::code_of are one sum");
+    let small: u64 = std::fs::read_to_string(root.join("crates/eravon-os/small-version")).expect("the small number").trim().parse().expect("a number");
+    assert_eq!(small, eravon_os::version::SMALL);
 }

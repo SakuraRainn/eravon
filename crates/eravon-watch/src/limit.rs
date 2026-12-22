@@ -52,6 +52,15 @@ pub fn tally(data: &str, me: &str, l: &Limit) -> Tally {
     tally_of(&rows, &l.ever)
 }
 
+pub fn holds(o: &Order) -> bool {
+    flying(o) || matches!(o.state, State::Ready | State::PendingConsent | State::PriceStale | State::DepositShort | State::Blocked | State::AwaitPrev)
+}
+
+pub fn held_on(data: &str, me: &str, terms_hash: &str) -> bool {
+    let want = limit::bare(terms_hash);
+    order::all(data, me).unwrap_or_default().iter().filter(|o| holds(o)).any(|o| terms_of(data, me, o).is_some_and(|h| h == want))
+}
+
 pub fn in_turn(all: &mut [Order]) {
     all.sort_by(|a, b| (a.open_by, &a.id).cmp(&(b.open_by, &b.id)));
 }
@@ -107,13 +116,30 @@ pub fn plan(all: &[Limit], due: &dyn Fn(&Limit) -> bool) -> Vec<Step> {
 }
 
 pub fn round(data: &str, writer: &str, me: &str, now: u64, s: &mut dyn Senders) -> Vec<Taken> {
-    let Ok(all) = limit::groups(data, me) else { return Vec::new() };
-    take(data, writer, me, now, &plan(&all, &|l| due(data, me, l)), s)
+    round_all(data, writer, me, now, s).0
+}
+
+pub fn round_all(data: &str, writer: &str, me: &str, now: u64, s: &mut dyn Senders) -> (Vec<Taken>, Vec<Missed>) {
+    let Ok(all) = limit::groups(data, me) else { return (Vec::new(), Vec::new()) };
+    take_all(data, writer, me, now, &plan(&all, &|l| due(data, me, l)), s)
 }
 
 pub fn take(data: &str, writer: &str, me: &str, now: u64, steps: &[Step], s: &mut dyn Senders) -> Vec<Taken> {
+    take_all(data, writer, me, now, steps, s).0
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missed {
+    pub chain: u64,
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+}
+
+pub fn take_all(data: &str, writer: &str, me: &str, now: u64, steps: &[Step], s: &mut dyn Senders) -> (Vec<Taken>, Vec<Missed>) {
+    let mut missed = Vec::new();
     if steps.is_empty() || !s.ready() {
-        return Vec::new();
+        return (Vec::new(), missed);
     }
     let signer = eravon_goods::sign::Signer::locked();
     let mut chains: Vec<u64> = steps.iter().map(|x| x.chain).collect();
@@ -125,16 +151,21 @@ pub fn take(data: &str, writer: &str, me: &str, now: u64, steps: &[Step], s: &mu
         s.on(chain, &mut |snd| {
             for st in steps.iter().filter(|x| x.chain == chain) {
                 let got = match &st.version {
-                    None => eravon_goods::goods::revoke(&c, &st.id, snd).ok(),
-                    Some(t) => eravon_goods::goods::revoke_version(&c, &st.id, t, snd).ok().flatten(),
+                    None => eravon_goods::goods::revoke(&c, &st.id, snd).map(Some),
+                    Some(t) => eravon_goods::goods::revoke_version(&c, &st.id, t, snd),
                 };
-                if let Some(tx) = got {
-                    out.push(Taken { chain, id: st.id.clone(), tx });
+                match got {
+                    Ok(Some(tx)) => out.push(Taken { chain, id: st.id.clone(), tx }),
+                    Ok(None) => {}
+                    Err(e) => {
+                        let (name, detail) = e.said();
+                        missed.push(Missed { chain, id: st.id.clone(), name, detail });
+                    }
                 }
             }
         });
     }
-    out
+    (out, missed)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +241,7 @@ pub fn cap_after(taken: Option<u64>, entered: &str) -> Result<u64, Why> {
 
 pub fn set(data: &str, writer: &str, me: &str, now: u64, id: Option<&str>, entered: &str) -> Result<u64, Why> {
     let cap = cap_after(taken_of(data, me, id).map(|(t, _)| t), entered)?;
-    if let Some(i) = id.filter(|i| eravon_goods::goods::record(data, me, i).is_ok()) {
+    if let Some(i) = id.filter(|i| eravon_goods::goods::on_disk(data, me, i)) {
         limit::set_cap(data, writer, me, now, i, cap).map_err(|e| why(e.name(), e.detail()))?;
     }
     Ok(cap)
@@ -281,6 +312,17 @@ mod tests {
     fn sent(mut o: Order, what: &str) -> Order {
         o.set_pending(what, "0xab", &Broadcast { nonce: 1, max_fee: "3".into(), priority_fee: "1".into(), gas_limit: 21_000 });
         o
+    }
+
+    #[test]
+    fn only_an_order_paid_and_not_yet_opened_holds_an_old_version_up() {
+        assert!(!holds(&order("a", State::Awaiting, 9)), "victim: a seller whose old payout address keeps taking money while an unpaid order sits on the old version");
+        assert!(!holds(&order("b", State::Short, 9)), "an order short of the amount cannot open and holds nothing");
+        for s in [State::Ready, State::PendingConsent, State::PriceStale, State::DepositShort, State::Blocked, State::AwaitPrev] {
+            assert!(holds(&order("c", s, 9)), "{s:?}: paid and waiting to open: the old version stays until it opens");
+        }
+        assert!(holds(&sent(order("d", State::Ready, 9), PENDING_DEPLOY)), "an open in flight holds");
+        assert!(!holds(&order("e", State::Deployed, 9)) && !holds(&order("f", State::Expired, 9)));
     }
 
     fn on(o: Order, doc: &str) -> (Order, Option<String>) {

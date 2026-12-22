@@ -25,7 +25,7 @@ impl Bench {
         std::fs::write(&script, format!("{{\"steps\":[{steps}]}}")).expect("script");
         let out = Command::new(env!("CARGO_BIN_EXE_eravon-app"))
             .args(["drive", "--data", self.data.to_str().expect("utf-8"), "--script", script.to_str().expect("utf-8"), "--now", NOW])
-            .env("HOME", &self.home)
+            .env(eravon_os::HOME_VAR, &self.home)
             .output()
             .expect("the binary runs");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -34,7 +34,7 @@ impl Bench {
     }
 
     fn cli(&self, args: &[&str]) -> (i32, String) {
-        let o = Command::new(env!("CARGO_BIN_EXE_eravon")).args(args).env("HOME", &self.home).output().expect("eravon runs");
+        let o = Command::new(env!("CARGO_BIN_EXE_eravon")).args(args).env(eravon_os::HOME_VAR, &self.home).output().expect("eravon runs");
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned())
     }
 }

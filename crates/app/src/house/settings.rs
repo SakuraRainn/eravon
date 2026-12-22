@@ -337,6 +337,10 @@ pub(crate) fn write_global(data: &str, now: u64, f: impl FnOnce(&mut settings::G
 
 pub const THIRD_PARTY: &str = crate::about::NOTICES;
 
+pub fn node_typed(spec: &str) -> Result<crate::chainx::Endpoint, String> {
+    eravon_vault::store::node_typed(spec)
+}
+
 pub fn notice_count() -> usize {
     crate::about::count()
 }
@@ -348,7 +352,7 @@ pub fn about() -> (String, String) {
         .and_then(|v| v.get("sourceCommit").and_then(|x| x.as_str().map(str::to_string)))
         .unwrap_or_default();
     let digest = eravon_galeed::hash::hex_encode(&eravon_galeed::hash::sha256(LOCK));
-    (format!("{} {}", crate::app_name::APP_NAME, env!("CARGO_PKG_VERSION")), format!("{commit} · {}", &digest[..18.min(digest.len())]))
+    (format!("{} {}", crate::app_name::APP_NAME, crate::about::version()), format!("{commit} · {}", &digest[..18.min(digest.len())]))
 }
 
 pub const LOOKS: [&str; 3] = ["light", "dark", "system"];

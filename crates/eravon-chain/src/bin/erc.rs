@@ -21,6 +21,7 @@ fn main() -> ExitCode {
         return misuse(&Misuse::not_text());
     };
     eravon_literals::misuse::keep_arguments(&args);
+    eravon_chain::ask::asks_out();
     eravon_literals::trace::entry("erc", eravon_chain::mark::FEATURE, args.first().map(String::as_str).unwrap_or(""));
     match eravon_chain::task::entry(|| run(&args)) {
         Ok(v) => {
@@ -100,14 +101,14 @@ fn table_chain(f: &Flags) -> u64 {
 fn table(f: &Flags) -> Result<Result<Table, Fault>, Misuse> {
     let inline = f.many("--endpoint");
     match (inline.is_empty(), f.one("--table")) {
-        (false, None) => Ok(Table::new(table_chain(f), inline.iter().map(|x| x.to_string()).collect())),
+        (false, None) => Ok(Table::new(table_chain(f), inline.iter().map(|x| x.to_string()).collect()).map(|t| t.and_indexes(eravon_chain::table::Indexes::written(table_chain(f), &f.many("--log-index"))))),
         (true, Some(path)) => {
             let m = std::fs::metadata(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
             if !m.is_file() || m.len() > FILE_BOUND {
                 return Err(Misuse::unreadable(path, eravon_literals::misuse::TOO_BIG));
             }
             let bytes = std::fs::read(path).map_err(|_| Misuse::unreadable(path, eravon_literals::misuse::UNREADABLE))?;
-            Ok(Table::open(table_chain(f), &bytes))
+            Ok(Table::open(table_chain(f), &bytes).map(|t| t.and_indexes(eravon_chain::table::Indexes::written(table_chain(f), &f.many("--log-index")))))
         }
         (false, Some(_)) => Err(Misuse::both(&["--endpoint", "--table"], eravon_literals::misuse::ONE_FORM)),
         (true, None) => Err(Misuse::args(eravon_literals::misuse::NEED_ENDPOINTS)),
@@ -147,18 +148,18 @@ mod register {
     const C_ONE: &str = "eravon.chain/1 · 单端点闭集(E_CHAIN_USAGE · E_CHAIN_TRANSPORT · E_CHAIN_ENDPOINT · E_CHAIN_EXECUTION)";
     pub const ALL: &[Verb] = &[
         Verb::plain("window", &[Arg::need("--end", T_INT), Arg::need("--now", T_INT)]),
-        Verb::carry("endpoints-check", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR)], &[C_CHAIN]),
-        Verb::carry("chain-id", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT)], &[C_CHAIN]),
-        Verb::carry("balance", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--address", T_STR)], &[C_CHAIN]),
-        Verb::carry("call", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--to", T_STR), Arg::need("--data", T_STR)], &[C_CHAIN]),
-        Verb::carry("trace", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--tx", T_STR), Arg::need("--to", T_STR), Arg::need("--selector", T_STR)], &[C_CHAIN]),
-        Verb::carry("logs", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--address", T_STR), Arg::opt("--from", T_INT), Arg::opt("--to", T_INT), Arg::opt("--blocks", T_INT)], &[C_CHAIN]),
-        Verb::carry("clock", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT)], &[C_CHAIN]),
-        Verb::carry("poll", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--address", T_STR), Arg::opt("--blocks", T_INT), Arg::opt("--interval-ms", T_INT), Arg::opt("--budget-ms", T_INT), Arg::opt("--logs", T_BOOL), Arg::opt("--once", T_BOOL), Arg::opt("--state", T_PATH)], &[C_CHAIN]),
-        Verb::carry("gas", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--to", T_STR), Arg::opt("--from", T_STR), Arg::opt("--value", T_STR), Arg::opt("--value-text", T_STR), Arg::opt("--data", T_STR), Arg::opt("--blocks", T_INT)], &[C_CHAIN]),
-        Verb::carry("nonce", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--address", T_STR), Arg::opt("--at", T_STR)], &[C_CHAIN]),
-        Verb::carry("send", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--raw", T_STR)], &[C_ONE]),
-        Verb::carry("receipt", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--tx", T_STR), Arg::opt("--wait", T_INT)], &[C_ONE]),
+        Verb::carry("endpoints-check", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR)], &[C_CHAIN]),
+        Verb::carry("chain-id", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT)], &[C_CHAIN]),
+        Verb::carry("balance", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--address", T_STR)], &[C_CHAIN]),
+        Verb::carry("call", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--to", T_STR), Arg::need("--data", T_STR)], &[C_CHAIN]),
+        Verb::carry("trace", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--tx", T_STR), Arg::need("--to", T_STR), Arg::need("--selector", T_STR)], &[C_CHAIN]),
+        Verb::carry("logs", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--address", T_STR), Arg::opt("--from", T_INT), Arg::opt("--to", T_INT), Arg::opt("--blocks", T_INT)], &[C_CHAIN]),
+        Verb::carry("clock", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT)], &[C_CHAIN]),
+        Verb::carry("poll", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--address", T_STR), Arg::opt("--blocks", T_INT), Arg::opt("--interval-ms", T_INT), Arg::opt("--budget-ms", T_INT), Arg::opt("--logs", T_BOOL), Arg::opt("--once", T_BOOL), Arg::opt("--state", T_PATH)], &[C_CHAIN]),
+        Verb::carry("gas", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::opt("--chain", T_INT), Arg::need("--to", T_STR), Arg::opt("--from", T_STR), Arg::opt("--value", T_STR), Arg::opt("--value-text", T_STR), Arg::opt("--data", T_STR), Arg::opt("--blocks", T_INT)], &[C_CHAIN]),
+        Verb::carry("nonce", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--address", T_STR), Arg::opt("--at", T_STR)], &[C_CHAIN]),
+        Verb::carry("send", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--raw", T_STR)], &[C_ONE]),
+        Verb::carry("receipt", &[Arg::opt("--endpoint", T_ARR), Arg::opt("--log-index", T_ARR), Arg::opt("--table", T_PATH), Arg::opt("--ca-file", T_PATH), Arg::opt("--proxy", T_STR), Arg::need("--tx", T_STR), Arg::opt("--wait", T_INT)], &[C_ONE]),
         Verb::plain("schema", &[]),
     ];
 }
@@ -391,7 +392,7 @@ fn logs(f: &Flags) -> Result<Out, Misuse> {
     ans((|| {
         let (t, w) = (t?, wire(f)?);
         a2::read::chain_guard(&w, &t, expect)?;
-        let (rows, r) = a2::read::logs_asked(&w, &t, &a2::read::LogAsk::instance(&addr, from, to))?;
+        let (rows, r) = a2::read::logs_asked(&w, &t, &a2::read::LogAsk::instance(&addr, a2::read::Deployed::Known, from, to))?;
         let mut m = r.rows();
         m.push(("count", Out::N(rows.len() as u64)));
         Ok(ok(m))
@@ -480,7 +481,7 @@ fn taken<T>(task: &mut a2::task::Task<T>, budget: Duration) -> Vec<Outcome<T>> {
         if end {
             break;
         }
-        std::thread::sleep(Duration::from_millis(1));
+        a2::action::step_aside(Duration::from_millis(1));
     }
     got
 }

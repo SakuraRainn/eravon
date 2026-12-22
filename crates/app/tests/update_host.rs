@@ -9,7 +9,7 @@ use app::update as u;
 use eravon_literals::constants::UPDATE_HOST_VAR;
 use eravon_literals::json::In;
 
-const VERSION: u::Version = (9, 9, 9);
+const VERSION: u::Version = (9, 9, 9, 0);
 
 static ONE_SOURCE: Mutex<()> = Mutex::new(());
 
@@ -148,7 +148,7 @@ fn drive(root: &std::path::Path, host: Option<&str>) -> (Option<i32>, In) {
     std::fs::write(&script, r#"{"steps":[{"do":"update-check"}]}"#).expect("script");
     let roots = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(ROOT_PEM);
     let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_eravon-app"));
-    c.args(["drive", "--data", &data.display().to_string(), "--script", &script.display().to_string(), "--budget-ms", "20000", "--roots", &roots.display().to_string()]).env("HOME", &home);
+    c.args(["drive", "--data", &data.display().to_string(), "--script", &script.display().to_string(), "--budget-ms", "20000", "--roots", &roots.display().to_string()]).env(eravon_os::HOME_VAR, &home);
     match host {
         Some(h) => c.env(UPDATE_HOST_VAR, h),
         None => c.env_remove(UPDATE_HOST_VAR),

@@ -66,7 +66,7 @@ fn settle(w: &Wire, block: u64) -> CR<()> {
         if std::time::Instant::now() >= until {
             return Err(p9(fl::E_FLOW_UNREAD, format!("等了 {SETTLE_SECS} 秒,各节点共同到过的块还没到 {block},后一笔没有发")));
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        eravon_chain::action::after_a_beat(std::time::Duration::from_millis(200), || ());
     }
 }
 

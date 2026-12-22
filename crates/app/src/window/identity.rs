@@ -322,13 +322,13 @@ impl Win {
                                 }
                             }
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else if confirming {
-                            back = foot_left(ui, t(Key::WizPrev));
+                            back = foot_leave(ui, t(Key::WizPrev), true);
                         } else if open && fresh.is_some() {
-                            hide = foot_left(ui, t(Key::IdHideNewWords));
+                            hide = foot_key(ui, t(Key::IdHideNewWords));
                         }
                     },
                 );
@@ -464,7 +464,7 @@ impl Win {
                             };
                             go = Some(Action::ImportIdentity { form, label: me.ux.id_new_label.clone() });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else if tab == ImportTab::Key && makes_primary {
@@ -519,7 +519,7 @@ impl Win {
                         show_trouble(ui);
                     },
                     |ui, _me| {
-                        close = key::key(ui, t(Key::IdDoClose), Role::Secondary, true).clicked();
+                        close = foot_leave(ui, t(Key::IdDoClose), true);
                         busy_note(ui);
                     },
                 );
@@ -574,7 +574,7 @@ impl Win {
                         show_trouble(ui);
                     },
                     |ui, _me| {
-                        close = key::key(ui, t(Key::ToastClose), Role::Secondary, true).clicked();
+                        close = foot_leave(ui, t(Key::ToastClose), true);
                     },
                 );
                 esc = out.esc;
@@ -598,7 +598,7 @@ impl Win {
                         } else {
                             to_new = key::key(ui, t(Key::IdNewTitle), Role::Secondary, true).clicked();
                         }
-                        close = key::key(ui, t(Key::IdDoClose), Role::Secondary, true).clicked();
+                        close = foot_leave(ui, t(Key::IdDoClose), true);
                     },
                 );
                 esc = out.esc;
@@ -653,7 +653,7 @@ impl Win {
                         if need_file {
                             export = key::key(ui, t(Key::IdDoBackupGo), Role::Secondary, true).clicked();
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !rekeying).clicked();
+                        close = foot_cancel(ui, !rekeying);
                         if rekeying {
                             sheet::foot_note(ui, t(Key::PrimaryResealing));
                         } else {
@@ -707,7 +707,7 @@ impl Win {
                     },
                     |ui, _me| {
                         delete = page::Erase::press_why(ui, t(Key::IdDoDeleteGo), row.is_some() && pin_full && !busy, &still_needs(&[(!pin_full, Key::IdPinGate)])).clicked();
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         busy_note(ui);
                     },
                 );
@@ -752,7 +752,7 @@ impl Win {
                         if page::Page::new().primary_why(ui, t(Key::IdDoBackupGo), pin_full && !busy && Self::landing_ok(&me.ux.id_dir), &why).1.clicked() {
                             go = Some(Action::BackupKey { pin: std::mem::take(&mut me.ux.id_pin), password: me.ux.id_pw.clone(), again: me.ux.id_pw2.clone(), dir: me.ux.id_dir.clone() });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else {
@@ -783,7 +783,7 @@ impl Win {
                         if page::Page::new().primary_why(ui, t(Key::IdDoRenameGo), changed, t(Key::IdRenameSame)).1.clicked() {
                             go = Some(Action::NameIdentity { id: id.clone(), label: me.ux.id_label.clone() });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                     },
                 );
                 esc = out.esc;
@@ -833,7 +833,7 @@ impl Win {
                                 _ => change = Some(Action::ChangePin { old: me.ux.pin_old.clone(), pin: me.ux.pin_again.clone(), again: std::mem::take(&mut me.ux.pin) }),
                             }
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         busy_note(ui);
                     },
                 );

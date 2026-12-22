@@ -61,15 +61,20 @@ pub fn action_of(a: &Asked) -> R<Action> {
         "update-fetch" => Action::FetchUpdate,
         "update-cancel" => Action::CancelUpdate,
         "update-install" => Action::OpenUpdate,
-        v @ ("settings-update-check" | "settings-update-fetch") => {
+        v @ ("settings-update-check" | "settings-update-fetch" | "settings-update-small") => {
             let on = match need(a, "on")? {
                 "true" => true,
                 "false" => false,
                 x => return Err(Cf::Arg(format!("--on 只收 true 或 false,给的是 {x:?}"))),
             };
-            if v == "settings-update-check" { Action::SetUpdateCheck { on } } else { Action::SetUpdateFetch { on } }
+            match v {
+                "settings-update-check" => Action::SetUpdateCheck { on },
+                "settings-update-fetch" => Action::SetUpdateFetch { on },
+                _ => Action::SetUpdateSmall { on },
+            }
         }
         "wallet-balance" | "wallet-tx" => Action::House(Act::of(Step::WlReload)),
+        "link-pay" => Action::House(pay_act(a)?),
         "note-list" => Action::House(Act::of(Step::HomeRefresh)),
         "wallet-send" | "withdraw-to" => Action::House(send_act(a)),
         "wallet-bridge" => Action::House(bridge_act(a)),
@@ -154,7 +159,7 @@ pub fn action_of(a: &Asked) -> R<Action> {
                 "settings-files-remove" => Step::SetFilesRemove,
                 other => return Err(Cf::Arg(format!("不是本机动词:{other}"))),
             };
-            let names = ["instance", "line", "text", "file", "message", "messages", "after", "count", "unread", "through", "out", "on", "url", "check", "send", "gas-limit", "max-fee", "priority-fee", "wait"];
+            let names = ["instance", "line", "text", "file", "message", "messages", "after", "count", "unread", "through", "out", "on", "url", "check", "to", "send", "gas-limit", "max-fee", "priority-fee", "wait", crate::house::exec::post::ENTER_ONLY];
             let pairs: Vec<(&str, &str)> = names.iter().filter_map(|k| a.args.iter().find(|(n, _)| n == k).map(|(_, x)| (*k, x.as_str()))).collect();
             Action::House(Act::with(step, &pairs))
         }
@@ -162,9 +167,34 @@ pub fn action_of(a: &Asked) -> R<Action> {
     })
 }
 
-fn post_out(shell: &Shell, a: &Asked) -> R<Out> {
-    match shell.desk.post.said.clone() {
-        Some(Ok(o)) => Ok(o),
+pub(crate) fn partly_sent(o: Out) -> Out {
+    let text = |f: &[(&'static str, Out)], k: &str| f.iter().find(|(x, _)| *x == k).and_then(|(_, v)| match v {
+        Out::S(s) => Some(s.clone()),
+        _ => None,
+    });
+    let Out::O(m) = o else { return o };
+    let undone: Vec<(String, String, String)> = m
+        .iter()
+        .filter(|(k, _)| *k == "to")
+        .flat_map(|(_, v)| match v {
+            Out::A(rows) => rows.clone(),
+            _ => Vec::new(),
+        })
+        .filter_map(|r| match r {
+            Out::O(f) if text(&f, "state").as_deref() == Some(eravon_casepost::post::FAILED) => Some((text(&f, "address").unwrap_or_default(), eravon_casepost::post::E_UNSENT.to_string(), format!("no relay took the message for this member{}", text(&f, "why").map(|w| format!(" ({w})")).unwrap_or_default()))),
+            _ => None,
+        })
+        .collect();
+    if undone.is_empty() {
+        return Out::O(m);
+    }
+    eravon_cli::answer::undone("desk", &undone, m)
+}
+
+pub(crate) fn post_out(said: Option<&Result<Out, String>>, a: &Asked) -> R<Out> {
+    match said {
+        Some(Ok(o)) if matches!(bare(&a.verb), "message-send" | "message-send-file") => Ok(partly_sent(o.clone())),
+        Some(Ok(o)) => Ok(o.clone()),
         Some(Err(e)) => {
             let (name, detail) = e.split_once(": ").unwrap_or((e.as_str(), ""));
             Err(Cf::Down { layer: "desk", token: name.to_string(), why: detail.to_string() })
@@ -189,6 +219,19 @@ fn send_act(a: &Asked) -> Act {
         pairs.push(("send".to_string(), "false".to_string()));
     }
     Act { step: Step::WlSend, args: pairs }
+}
+
+fn pay_act(a: &Asked) -> R<Act> {
+    let given = |k: &str| a.args.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
+    let link = need(a, "link")?;
+    eravon_cli::deskops::launch::not_order(link)?;
+    let count = match given("count") {
+        None => 1,
+        Some(v) => eravon_cli::deskops::launch::count_of(v).map_err(|_| Cf::Down { layer: "P3", token: eravon_cli::deskops::launch::E_COUNT_FORM.into(), why: format!("--count is 1 to {}: {v}", eravon_literals::literals::COUNT_MAX) })?,
+    };
+    let mut pairs = vec![("link".to_string(), link.to_string()), ("count".to_string(), count.to_string()), ("send".to_string(), (given("send") == Some("true")).to_string())];
+    pairs.extend(a.args.iter().filter(|(k, _)| matches!(k.as_str(), "candidate" | "payout" | "registry")).cloned());
+    Ok(Act { step: Step::PlPay, args: pairs })
 }
 
 pub const UNCARRIED: &str = "E_V_ARG";
@@ -263,9 +306,9 @@ fn next_act(a: &Asked) -> Act {
     Act { step: Step::FlowNext, args: pairs }
 }
 
-fn flows_out(shell: &Shell, a: &Asked) -> R<Out> {
-    let f = shell.desk.sh.flows.as_ref().ok_or_else(|| lost(bare(&a.verb)))?;
-    let said = |s: &crate::house::seller::Said| Cf::Down { layer: "desk", token: s.name.clone(), why: s.detail.clone() };
+fn flows_out(shell: &Shell, f: Option<&crate::house::flows::Flows>, a: &Asked) -> R<Out> {
+    let f = f.ok_or_else(|| lost(bare(&a.verb)))?;
+    let said = said_no;
     let rows = match &f.rows {
         Some(Ok(r)) => Out::A(
             r.iter()
@@ -352,7 +395,9 @@ fn checked_out(shell: &Shell, add: bool) -> R<Out> {
         if add {
             saved()?;
         }
-        return Ok(Out::O(vec![("added", Out::B(add)), ("blockMs", w.block_ms.map_or(Out::Null, Out::N)), ("chainId", Out::N(chain)), ("ok", Out::B(true)), ("passed", Out::B(w.passed())), ("wallet", w.out())]));
+        let mut m = vec![("added", Out::B(add)), ("blockMs", w.block_ms.map_or(Out::Null, Out::N)), ("chainId", Out::N(chain)), ("passed", Out::B(w.passed())), ("wallet", w.out())];
+        m.extend(add.then(|| ("logIndexes", log_indexes_out(shell, chain))));
+        return Ok(ok(m));
     }
     let passed = eravon_cli::deskops::chain::passed(&p);
     if add && !passed {
@@ -362,15 +407,20 @@ fn checked_out(shell: &Shell, add: bool) -> R<Out> {
     if add {
         saved()?;
     }
-    Ok(Out::O(vec![
+    let mut m = vec![
         ("added", Out::B(add)),
         ("blockMs", p.block_ms.map_or(Out::Null, Out::N)),
         ("chainId", Out::N(chain)),
         ("contracts", eravon_cli::deskops::chain::verdicts_out(&p)),
         ("guildLane", p.guild_lane.map_or(Out::Null, Out::B)),
-        ("ok", Out::B(true)),
         ("passed", Out::B(passed)),
-    ]))
+    ];
+    m.extend(add.then(|| ("logIndexes", log_indexes_out(shell, chain))));
+    Ok(ok(m))
+}
+
+fn log_indexes_out(shell: &Shell, chain: u64) -> Out {
+    Out::A(shell.settings.chain(chain).map(|c| c.log_indexes.iter().map(|u| Out::S(u.clone())).collect()).unwrap_or_default())
 }
 
 fn measured(shell: &Shell) -> R<Out> {
@@ -411,6 +461,18 @@ pub fn step_refused(said: &str) -> Cf {
     Cf::Down { layer: "desk", token: token.unwrap_or(E_DESK_STEP).to_string(), why: said.to_string() }
 }
 
+pub(crate) fn in_flight(k: crate::task::Kind) -> Cf {
+    Cf::Down { layer: "desk", token: "E_IN_FLIGHT".into(), why: k.as_str().to_string() }
+}
+
+pub(crate) fn said_no(s: &crate::house::seller::Said) -> Cf {
+    Cf::Down { layer: "desk", token: s.name.clone(), why: s.detail.clone() }
+}
+
+pub(crate) fn unstarted(a: &Asked) -> Cf {
+    lost(bare(&a.verb))
+}
+
 fn lost(verb: &str) -> Cf {
     Cf::Down { layer: "desk", token: "E_OUTCOME_LOST".into(), why: verb.to_string() }
 }
@@ -435,9 +497,9 @@ fn taken(m: &mut Vec<(&'static str, Out)>, k: &str) -> Option<Out> {
 
 const BALANCE_CELLS: [&str; 7] = ["chains", "coins", "formers", "me", "native", "nativeText", "worth"];
 
-fn wallet_out(shell: &Shell, a: &Asked) -> R<Out> {
+fn wallet_out(w: Option<&crate::house::wallet::Wallet>, a: &Asked) -> R<Out> {
     let verb = bare(&a.verb);
-    let w = shell.desk.sh.wallet.as_ref().ok_or_else(|| lost(verb))?;
+    let w = w.ok_or_else(|| lost(verb))?;
     if verb == "wallet-tx" {
         let txs = w.txs_out(true).ok_or_else(|| lost(verb))?;
         let Out::A(list) = txs else { return Err(said_fault(&txs).unwrap_or_else(|| lost(verb))) };
@@ -469,12 +531,7 @@ fn wallet_out(shell: &Shell, a: &Asked) -> R<Out> {
     if unread.is_empty() {
         return Ok(ok(cells));
     }
-    let mut m = cells;
-    m.push(("ok", Out::B(false)));
-    m.push(("token", Out::S(eravon_cli::shared::E_UNCHECKED.to_string())));
-    m.push(("detail", Out::S(eravon_cli::shared::unread_said(&unread))));
-    m.sort_by(|a, b| a.0.cmp(b.0));
-    Ok(Out::O(m))
+    Ok(eravon_cli::answer::refused(eravon_cli::shared::E_UNCHECKED, eravon_cli::shared::unread_said(&unread), cells))
 }
 
 const NO_COIN_HERE: &str = "E_A1_ABI";
@@ -515,12 +572,15 @@ fn only_coin(k: &'static str, v: Out, token: &str) -> (&'static str, Out) {
     (k, v)
 }
 
-fn notes_out(shell: &Shell, a: &Asked) -> R<Out> {
-    let verb = bare(&a.verb);
-    let rows = match a.seat {
+fn notes_here(shell: &Shell, a: &Asked) -> Option<Out> {
+    match a.seat {
         eravon_store::vault::Seat::Buyer => shell.desk.sh.buyer_home.as_ref().map(|h| h.rows()),
         eravon_store::vault::Seat::Seller => shell.desk.sh.seller.home.as_ref().map(|h| h.rows()),
-    };
+    }
+}
+
+fn notes_out(shell: &Shell, rows: Option<Out>, a: &Asked) -> R<Out> {
+    let verb = bare(&a.verb);
     let mut m = rows_of(rows.ok_or_else(|| lost(verb))?);
     let notes = taken(&mut m, "notes").ok_or_else(|| lost(verb))?;
     let messages = crate::house::post::page::count_here(&shell.desk.data, &shell.desk.addr);
@@ -530,8 +590,8 @@ fn notes_out(shell: &Shell, a: &Asked) -> R<Out> {
     }
 }
 
-fn book_out(shell: &Shell, a: &Asked) -> R<Out> {
-    let b = shell.desk.sh.addrbook.as_ref().ok_or_else(|| lost(bare(&a.verb)))?;
+fn book_out(b: Option<&crate::house::addrbook::Book>, a: &Asked) -> R<Out> {
+    let b = b.ok_or_else(|| lost(bare(&a.verb)))?;
     if let Some(Err((n, d))) = &b.entries {
         return Err(Cf::Down { layer: "desk", token: n.clone(), why: d.clone() });
     }
@@ -539,19 +599,34 @@ fn book_out(shell: &Shell, a: &Asked) -> R<Out> {
     Ok(ok(vec![("entries", Out::A(b.hits(q).iter().map(crate::house::addrbook::hit_out).collect()))]))
 }
 
-fn wrote_out(shell: &Shell, a: &Asked) -> R<Out> {
-    let (address, label) = shell.desk.book_wrote.clone().ok_or_else(|| lost(bare(&a.verb)))?;
+pub(crate) fn wrote_out(wrote: Option<&(String, String)>, a: &Asked) -> R<Out> {
+    let (address, label) = wrote.cloned().ok_or_else(|| lost(bare(&a.verb)))?;
     Ok(ok(vec![("address", Out::S(address)), ("label", Out::S(label))]))
 }
 
-fn homed_out(shell: &Shell, a: &Asked) -> R<Out> {
-    let h = shell.desk.chain_homed.as_ref().ok_or_else(|| lost(bare(&a.verb)))?;
-    let others = h.others.iter().map(|o| Out::O(vec![("address", Out::S(o.address.clone())), ("moved", Out::B(o.moved)), ("seat", Out::S(o.seat.to_string())), ("skipped", o.skipped.clone().map_or(Out::Null, Out::S))])).collect();
-    Ok(ok(vec![("chainId", Out::N(h.chain)), ("home", Out::B(true)), ("moved", Out::B(h.moved)), ("others", Out::A(others))]))
+pub(crate) fn homed_out(h: Option<&crate::house::desk::Homed>, a: &Asked) -> R<Out> {
+    let h = h.ok_or_else(|| lost(bare(&a.verb)))?;
+    Ok(homed_answer(h))
 }
 
-fn pasted_out(shell: &Shell, a: &Asked) -> R<Out> {
-    let o = shell.desk.sh.seller.orders.as_ref();
+pub(crate) fn homed_answer(h: &crate::house::desk::Homed) -> Out {
+    let others = h.others.iter().map(|o| Out::O(vec![("address", Out::S(o.address.clone())), ("moved", Out::B(o.moved)), ("seat", Out::S(o.seat.to_string())), ("skipped", o.skipped.clone().map_or(Out::Null, Out::S))])).collect();
+    let rows = vec![("chainId", Out::N(h.chain)), ("home", Out::B(true)), ("moved", Out::B(h.moved)), ("others", Out::A(others))];
+    let undone: Vec<(String, String, String)> = h.others.iter().filter_map(|o| o.failed.clone().map(|d| (format!("{}:{}", o.seat, o.address), o.skipped.clone().unwrap_or_default(), d))).collect();
+    if !undone.is_empty() {
+        return eravon_cli::answer::undone("desk", &undone, rows);
+    }
+    ok(rows)
+}
+
+fn pasted_out(o: Option<&crate::house::orders::Orders>, a: &Asked) -> R<Out> {
+    if let Some(all) = o.map(|o| &o.pasted_all).filter(|v| eravon_cli::deskops::batch::is_batch(arg(a, "receipt").unwrap_or_default()) && !v.is_empty()) {
+        if let Some(s) = o.and_then(|o| o.said.as_ref()).filter(|s| s.tone == eravon_cli::deskops::said::Tone::Bad) {
+            return Err(Cf::Down { layer: "desk", token: s.name.clone(), why: s.detail.clone() });
+        }
+        let orders: Vec<Out> = all.iter().map(|p| Out::O(eravon_cli::seller::pasted_rows(&p.order, p.chain, p.sent.as_deref(), p.opens))).collect();
+        return Ok(ok(vec![("count", Out::N(orders.len() as u64)), ("orders", Out::A(orders))]));
+    }
     match o.and_then(|o| o.pasted.as_ref()) {
         Some(p) => Ok(ok(eravon_cli::seller::pasted_rows(&p.order, p.chain, p.sent.as_deref(), p.opens))),
         None => match o.and_then(|o| o.said.as_ref()).filter(|s| s.tone == eravon_cli::deskops::said::Tone::Bad) {
@@ -561,8 +636,8 @@ fn pasted_out(shell: &Shell, a: &Asked) -> R<Out> {
     }
 }
 
-fn quoted_out(shell: &Shell, a: &Asked) -> R<Out> {
-    let Some(w) = shell.desk.sh.wallet.as_ref() else { return Err(lost("wallet-quote")) };
+fn quoted_out(w: Option<&crate::house::wallet::Wallet>, a: &Asked) -> R<Out> {
+    let Some(w) = w else { return Err(lost("wallet-quote")) };
     if arg(a, "gasless") == Some("true") {
         return match &w.gl_quote {
             Some((_, Ok(o))) => Ok(eravon_cli::answer::ok(vec![("quote", o.out())])),
@@ -586,6 +661,7 @@ enum Took {
     Wrote,
     Homed,
     Post,
+    Paid,
 }
 
 fn took(verb: &str) -> Option<Took> {
@@ -599,25 +675,72 @@ fn took(verb: &str) -> Option<Took> {
         "receipt-paste" => Took::Pasted,
         "book-add" | "book-rename" | "book-readdress" | "book-remove" | "order-label" => Took::Wrote,
         "chain-home" => Took::Homed,
+        "link-pay" => Took::Paid,
         v if v.starts_with("message-") || v == "settings-messages" || v.starts_with("settings-inbox-") || v.starts_with("settings-files-") => Took::Post,
         _ => return None,
     })
 }
 
+fn paid_out(shell: &Shell, a: &Asked) -> R<Out> {
+    use crate::house::paylink::by_link::{paid_answer, stopped_of};
+    match &shell.desk.link_paid {
+        Some(r) => r.clone(),
+        None if shell.house_in_flight(crate::task::Kind::PayLink) => Ok(paid_answer(whole(a, "count")?.unwrap_or(1), Vec::new(), None, stopped_of(true, 0, None, None))),
+        None => Err(unbrought(a)),
+    }
+}
+
 fn house_out(shell: &Shell, a: &Asked) -> R<Out> {
+    let sh = &shell.desk.sh;
     match took(bare(&a.verb)) {
-        Some(Took::Wallet) => wallet_out(shell, a),
-        Some(Took::Notes) => notes_out(shell, a),
-        Some(Took::Sent) => shell.desk.sh.wallet.as_ref().and_then(|w| w.sent_out.clone()).unwrap_or_else(|| Err(lost(bare(&a.verb)))),
-        Some(Took::Quote) => quoted_out(shell, a),
-        Some(Took::Flows) => flows_out(shell, a),
-        Some(Took::Book) => book_out(shell, a),
-        Some(Took::Pasted) => pasted_out(shell, a),
-        Some(Took::Homed) => homed_out(shell, a),
-        Some(Took::Wrote) => wrote_out(shell, a),
-        Some(Took::Post) => post_out(shell, a),
+        Some(Took::Wallet) => wallet_out(sh.wallet.as_ref(), a),
+        Some(Took::Notes) => notes_out(shell, notes_here(shell, a), a),
+        Some(Took::Sent) => sh.wallet.as_ref().and_then(|w| w.sent_out.clone()).unwrap_or_else(|| Err(lost(bare(&a.verb)))),
+        Some(Took::Quote) => quoted_out(sh.wallet.as_ref(), a),
+        Some(Took::Flows) => flows_out(shell, sh.flows.as_ref(), a),
+        Some(Took::Book) => book_out(sh.addrbook.as_ref(), a),
+        Some(Took::Pasted) => pasted_out(sh.seller.orders.as_ref(), a),
+        Some(Took::Homed) => homed_out(shell.desk.chain_homed.as_ref(), a),
+        Some(Took::Wrote) => wrote_out(shell.desk.book_wrote.as_ref(), a),
+        Some(Took::Post) => post_out(shell.desk.post.said.as_ref(), a),
+        Some(Took::Paid) => paid_out(shell, a),
         None => Err(lost(bare(&a.verb))),
     }
+}
+
+pub(crate) fn page_read(a: &Asked) -> bool {
+    matches!(took(bare(&a.verb)), Some(Took::Wallet | Took::Notes | Took::Flows | Took::Book))
+}
+
+pub(crate) fn brought(shell: &Shell, a: &Asked, own: &crate::house::landed::Landed) -> R<Out> {
+    use crate::house::landed::Landed as L;
+    match (took(bare(&a.verb)), own) {
+        (Some(Took::Wallet), L::Wallet(p)) => wallet_out(Some(&p.got), a),
+        (Some(Took::Notes), L::Home(p)) => notes_out(shell, Some(p.got.rows()), a),
+        (Some(Took::Notes), L::BHome(p)) => notes_out(shell, Some(p.got.rows()), a),
+        (Some(Took::Sent), L::Wallet(p)) => p.got.sent_out.clone().unwrap_or_else(|| Err(unbrought(a))),
+        (Some(Took::Quote), L::Wallet(p)) => quoted_out(Some(&p.got), a),
+        (Some(Took::Flows), L::Flows(f)) => flows_out(shell, Some(f), a),
+        (Some(Took::Book), L::Book(b)) => book_out(Some(b), a),
+        (Some(Took::Pasted), L::Orders(p)) => pasted_out(Some(&p.got), a),
+        (Some(Took::Post), L::Post(d)) => post_out(Some(&d.answer), a),
+        (Some(Took::Paid), L::PayLink(p)) => p.got.answer.clone().unwrap_or_else(|| Err(unbrought(a))),
+        _ => Err(unbrought(a)),
+    }
+}
+
+pub(crate) fn unbrought(a: &Asked) -> Cf {
+    let verb = bare(&a.verb);
+    let look = match took(verb) {
+        Some(Took::Sent) => "wallet-tx",
+        Some(Took::Post) => "the order's evidence",
+        Some(Took::Paid) => "buyer-list",
+        _ => return lost(verb),
+    };
+    if arg(a, "send") != Some("true") {
+        return lost(verb);
+    }
+    lost(&format!("{verb}: the result did not come back and it may already have been sent; look at {look} before sending it again"))
 }
 
 pub const E_UPDATE_NONE: &str = "E_UPDATE_NONE";
@@ -632,6 +755,7 @@ fn update_phase(shell: &Shell) -> (&'static str, Option<crate::update::Version>,
         Phase::Found(r) => ("found", Some(r.version), None),
         Phase::Fetching(r) => ("fetching", Some(r.version), None),
         Phase::Ready(r) => ("ready", Some(r.version), Some(r.path.display().to_string())),
+        Phase::Summed(r) => ("summed", Some(r.version), Some(r.path.display().to_string())),
         Phase::Failed { release, sums: true } => ("sumsFailed", Some(release.version), None),
         Phase::Failed { release, sums: false } => ("chainFailed", Some(release.version), None),
         Phase::Unverified(r) => ("unverified", Some(r.version), None),
@@ -650,6 +774,7 @@ pub fn update_rows(shell: &Shell) -> Vec<(&'static str, Out)> {
         ("checking", Out::B(update_checking(shell))),
         ("package", path.map_or(Out::Null, Out::S)),
         ("phase", Out::S(phase.to_string())),
+        ("takesSmall", Out::B(shell.machine.takes_small())),
         ("version", version.map_or(Out::Null, |v| Out::S(crate::update::shown(v)))),
     ]
 }
@@ -676,7 +801,7 @@ pub fn answer(shell: &Shell, a: &Asked, got: &Applied) -> R<Out> {
         Applied::House(Err(said)) => Err(step_refused(said)),
         Applied::House(Ok(_)) => house_out(shell, a),
         Applied::Trouble(f) => Err(refused(f)),
-        Applied::Refused(k) => Err(Cf::Down { layer: "desk", token: "E_IN_FLIGHT".into(), why: k.as_str().to_string() }),
+        Applied::Refused(k) => Err(in_flight(*k)),
         Applied::ChainsListed(_) => Ok(ok(match eravon_cli::deskops::chain::list_out(&shell.settings, |c| eravon_vault::chains::here_on(&a.data, &a.who, c), |c| shell.desk.sh.left_on(c)) {
             Out::O(m) => m,
             other => vec![("chains", other)],
@@ -698,7 +823,10 @@ pub fn answer(shell: &Shell, a: &Asked, got: &Applied) -> R<Out> {
         Applied::Started(crate::task::Kind::Migrate) => moved_out(shell, a),
         Applied::Started(crate::task::Kind::Archive) => measured(shell),
         Applied::Started(crate::task::Kind::SelfCheck) => checked(shell, a),
-        Applied::Started(crate::task::Kind::UpdateCheck | crate::task::Kind::UpdateFetch) => Ok(update_out(shell, None)),
+        Applied::Started(k @ (crate::task::Kind::UpdateCheck | crate::task::Kind::UpdateFetch)) => match shell.failed.get(k) {
+            Some(f) => Err(refused(f)),
+            None => Ok(update_out(shell, None)),
+        },
         Applied::Update(crate::update::Did::Nothing) => Err(Cf::Down { layer: "desk", token: E_UPDATE_NONE.into(), why: if update_checking(shell) { "checking".to_string() } else { update_phase(shell).0.to_string() } }),
         Applied::Update(did) => Ok(update_out(shell, Some(did))),
         other => Err(Cf::Down { layer: "desk", token: "E_OUTCOME_LOST".into(), why: crate::house::handset::applied_name(other) }),
@@ -735,7 +863,7 @@ mod tests {
 
     const KEY_FILE: &str = "@key";
 
-    const SAME: [(&str, Pairs, Pairs); 51] = [
+    const SAME: [(&str, Pairs, Pairs); 52] = [
         ("wallet-swap-cancel", &[("flow", "f-1")], &[("flow", "f-1"), ("send", "false")]),
         ("wallet-quote", &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("amount", "5")], &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("units", "5")]),
         ("wallet-swap", &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("amount", "5"), ("slippage-bps", "30"), ("deadline-mins", "10"), ("via", "table")], &[("chain", "1"), ("from-token", "eth"), ("to-token", "0x00000000000000000000000000000000000000a0"), ("units", "5"), ("slippage-bps", "30"), ("deadline-mins", "10"), ("via", "table"), ("send", "false")]),
@@ -787,6 +915,7 @@ mod tests {
         ("update-install", &[], &[]),
         ("settings-update-check", &[("on", "false")], &[("v", "off")]),
         ("settings-update-fetch", &[("on", "true")], &[("v", "on")]),
+        ("settings-update-small", &[("on", "true")], &[("v", "on")]),
     ];
 
     fn verbs_of(c: Cli) -> &'static [&'static str] {
@@ -885,6 +1014,143 @@ mod tests {
         assert_eq!(met, want, "every pair weighs a step that names its verb");
     }
 
+    const UI_ONLY: [(Step, &str, &str); 7] = [
+        (Step::MsgList, crate::house::post::page::QUIET, "says only whether a toast is shown; the answer and what lands are the same"),
+        (Step::MsgStatus, crate::house::post::page::QUIET, "says only whether a toast is shown"),
+        (Step::MsgRead, crate::house::post::page::QUIET, "says only whether a toast is shown"),
+        (Step::HomeInbox, "open", "whether the window's inbox panel is unfolded"),
+        (Step::MsgPick, "on", "whether the window is in its picking mode"),
+        (Step::FlowDeposit, "sheet", "opens or closes the window's bridge sheet; nothing is sent"),
+        (Step::FlowDeposit, "entry", "which window page the bridge sheet was opened from"),
+    ];
+
+    fn window_sends(rust: &str, kotlin: &str) -> Vec<(Step, Vec<String>)> {
+        let mut out: Vec<(Step, Vec<String>)> = Vec::new();
+        let keys_of = |body: &str, lead: &str| -> Vec<String> { body.split(lead).skip(1).filter_map(|x| x.split('"').next().map(str::to_string)).filter(|k| !k.is_empty()).collect() };
+        for part in rust.split("Step::").skip(1) {
+            let name: String = part.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            let Some(step) = Step::ALL.iter().copied().find(|s| format!("{s:?}") == name) else { continue };
+            let rest = &part[name.len()..];
+            let Some(args) = rest.strip_prefix(", &[").and_then(|r| r.split("])").next()) else { continue };
+            out.push((step, keys_of(args, "(\"")));
+        }
+        for part in kotlin.split("host.step(\"").skip(1) {
+            let name = part.split('"').next().unwrap_or_default();
+            let Some(step) = Step::of(name) else { continue };
+            let call = part.split('\n').next().unwrap_or_default();
+            let keys: Vec<String> = call.split("\" to ").filter_map(|x| x.rsplit('"').next().map(str::to_string)).collect::<Vec<_>>().split_last().map(|(_, k)| k.to_vec()).unwrap_or_default();
+            out.push((step, keys));
+        }
+        out
+    }
+
+    fn sources(dir: &std::path::Path, ext: &str, into: &mut String) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                sources(&p, ext, into);
+            } else if p.extension().and_then(|x| x.to_str()) == Some(ext) {
+                into.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
+            }
+        }
+    }
+
+    fn carried(verb: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (seat, word) in [(eravon_store::vault::Seat::Buyer, "buyer"), (eravon_store::vault::Seat::Seller, "seller")] {
+            let Some(row) = eravon_cli::schema::args_at(word, verb) else { continue };
+            let flags: Vec<String> = row.iter().map(|(f, _)| f.trim_start_matches("--").to_string()).collect();
+            let mut tries: Vec<Vec<(String, String)>> = flags.iter().map(|f| vec![(f.clone(), "1".to_string())]).collect();
+            tries.push(flags.iter().map(|f| (f.clone(), "1".to_string())).collect());
+            for args in tries {
+                let asked = eravon_cli::deskport::Asked { seat, verb: format!("{word}-{verb}"), data: String::new(), who: String::new(), now: 0, passcode: None, sealed: Ok(false), args, at_desk: false };
+                if let Ok(crate::action::Action::House(a)) = super::action_of(&asked) {
+                    out.extend(a.args.into_iter().map(|(k, _)| k));
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn window_only(rust: &str, kotlin: &str) -> Vec<String> {
+        let mut red = Vec::new();
+        for (step, keys) in window_sends(rust, kotlin) {
+            for v in verbs_of(step.cli()).iter().copied().filter(|v| eravon_cli::deskport::local(v) || eravon_cli::deskport::SELLER_LOCAL.contains(v) || eravon_cli::deskport::BUYER_LOCAL.contains(v)) {
+                let cli = carried(v);
+                for k in &keys {
+                    if !cli.contains(k) && !UI_ONLY.iter().any(|(s, u, _)| *s == step && u == k) {
+                        red.push(format!("{} --{k} (via {v})", step.name()));
+                    }
+                }
+            }
+        }
+        red.sort();
+        red.dedup();
+        red
+    }
+
+    #[test]
+    fn what_the_window_sends_with_a_step_the_command_line_can_send_too() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (mut rust, mut kotlin) = (String::new(), String::new());
+        sources(&root.join("src/window"), "rs", &mut rust);
+        sources(&root.join("../../android/app/src/main/kotlin"), "kt", &mut kotlin);
+        assert!(!rust.is_empty() && !kotlin.is_empty(), "the window and the phone sources are read");
+        let met: Vec<Step> = window_sends(&rust, &kotlin).into_iter().map(|(s, _)| s).collect();
+        assert!(met.contains(&Step::MsgEvidence) && met.contains(&Step::MsgSend), "the scan finds the window's sends");
+        assert_eq!(window_only(&rust, &kotlin), Vec::<String>::new(), "victim: an agent on the command line that cannot give what the window gives, and is answered something else");
+        let then = r#"let _ = self.step(Step::MsgEvidence, &[("instance", instance), ("messages", &ids), ("quote", "true")]);"#;
+        assert_eq!(window_only(then, ""), vec!["msg-evidence --quote (via message-evidence)".to_string()], "the counter-example: a quote only the window could ask for");
+        let phone = r#"host.step("msg-evidence", "instance" to chatInstance(ui), "messages" to picked(ui).joinToString(","), "quote" to "true", face = "chat")"#;
+        assert_eq!(window_only("", phone), vec!["msg-evidence --quote (via message-evidence)".to_string()], "the phone's sends are weighed the same way");
+    }
+
+    fn house_writes() -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for step in Step::ALL.iter().copied() {
+            if !matches!(step.cli(), Cli::Both(_) | Cli::Seller(_) | Cli::Buyer(_)) {
+                continue;
+            }
+            out.extend(verbs_of(step.cli()).iter().filter(|v| eravon_cli::deskport::local(v) || eravon_cli::deskport::SELLER_LOCAL.contains(v) || eravon_cli::deskport::BUYER_LOCAL.contains(v)).map(|v| v.to_string()));
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn same_power_gaps(writes: &[String], measured: &[&str], named: &[&str]) -> Vec<String> {
+        let (measured, named): (Vec<String>, Vec<String>) = (measured.iter().map(|v| v.to_string()).collect(), named.iter().map(|v| v.to_string()).collect());
+        let mut gaps = Vec::new();
+        for v in writes {
+            match (measured.contains(v), named.contains(v)) {
+                (false, false) => gaps.push(format!("{v}: neither measured nor named")),
+                (true, true) => gaps.push(format!("{v}: both measured and named")),
+                _ => {}
+            }
+        }
+        for v in measured.iter().chain(named.iter()) {
+            if !writes.contains(v) {
+                gaps.push(format!("{v}: on the journey's table but no house write step names it"));
+            }
+        }
+        gaps
+    }
+
+    #[test]
+    fn every_house_write_verb_has_its_cold_shell_journey_row_or_is_named() {
+        let measured: Vec<&str> = crate::same_power::MEASURED.iter().map(|(v, _)| *v).collect();
+        let named: Vec<&str> = crate::same_power::NAMED.iter().map(|(v, _)| *v).collect();
+        let writes = house_writes();
+        assert!(writes.contains(&"message-evidence".to_string()) && writes.contains(&"wallet-send".to_string()), "the list is computed from the action table: {writes:?}");
+        assert_eq!(same_power_gaps(&writes, &measured, &named), Vec::<String>::new(), "victim: an agent whose write verb only the window carries through, and no journey would notice");
+        let mut more = writes.clone();
+        more.push("window-only-write".to_string());
+        assert_eq!(same_power_gaps(&more, &measured, &named), vec!["window-only-write: neither measured nor named".to_string()], "the counter-example: a write step added to the table and no row for it");
+    }
+
     #[test]
     fn a_cancel_with_no_download_running_is_refused_and_stops_nothing() {
         use crate::action::{Action, Applied};
@@ -894,5 +1160,97 @@ mod tests {
         assert!(!sh.update.stop.load(std::sync::atomic::Ordering::SeqCst), "victim: one whose every later check answers unreachable until a restart");
         assert!(matches!(crate::house::drive::applied(&mut sh, Action::CancelUpdate), Applied::Update(crate::update::Did::Nothing)), "the drive door takes the same judgment");
         assert!(!sh.update.stop.load(std::sync::atomic::Ordering::SeqCst));
+    }
+}
+
+#[cfg(test)]
+mod every_verb_tests {
+    use eravon_cli::deskport::{Asked, BUYER_LOCAL, LOCAL, SELLER_LOCAL};
+    use eravon_store::vault::Seat;
+
+    #[test]
+    fn every_verb_the_desktop_says_it_takes_has_an_action_and_an_answer_on_both_ways() {
+        for (seat, word, own) in [(Seat::Seller, "seller", &SELLER_LOCAL[..]), (Seat::Buyer, "buyer", &BUYER_LOCAL[..])] {
+            for v in LOCAL.iter().chain(own) {
+                for args in [Vec::new(), ["link", "chain", "on", "instance", "receipt", "to", "label", "url", "nodes"].map(|k| (k.to_string(), "true".to_string())).to_vec()] {
+                    let a = Asked { seat, verb: format!("{word}-{v}"), data: String::new(), who: String::new(), now: 0, passcode: None, sealed: Ok(false), args, at_desk: true };
+                    match super::action_of(&a) {
+                        Err(e) => assert!(!format!("{e:?}").contains("不是本机动词"), "{word}-{v}: victim: a script whose command the desktop lists and then says it does not know: {e:?}"),
+                        Ok(crate::action::Action::House(_)) => assert!(super::took(v).is_some(), "{word}-{v}: victim: a script whose command is done and whose answer is lost"),
+                        Ok(_) => {}
+                    }
+                }
+            }
+        }
+        let paid = super::action_of(&Asked { seat: Seat::Buyer, verb: "buyer-link-pay".into(), data: String::new(), who: String::new(), now: 0, passcode: None, sealed: Ok(false), args: vec![("link".into(), "eravon://open?e=AA".into()), ("count".into(), "2".into())], at_desk: true });
+        assert!(matches!(paid, Ok(crate::action::Action::House(a)) if a.step == crate::house::action::Action::PlPay && a.opt("count") == Some("2") && a.opt("send") == Some("false")), "a link is priced unless asked to pay");
+    }
+}
+
+#[cfg(test)]
+mod partly_sent_tests {
+    use eravon_literals::json::Out;
+
+    fn sent(states: &[&str]) -> Out {
+        let to = states.iter().enumerate().map(|(i, s)| Out::O(vec![("address", Out::S(format!("0x{i}"))), ("state", Out::S((*s).to_string())), ("why", Out::Null)])).collect();
+        Out::O(vec![("id", Out::S("m".into())), ("ok", Out::B(true)), ("seq", Out::N(1)), ("to", Out::A(to))])
+    }
+
+    fn said(v: &Out) -> String {
+        String::from_utf8(eravon_literals::json::write(v)).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_message_one_member_never_got_is_refused_and_keeps_its_rows() {
+        let v = super::partly_sent(sent(&["delivered", "failed"]));
+        let s = said(&v);
+        assert!(s.contains(r#""ok":false"#) && s.contains(r#""downToken":"E_MSG_UNSENT""#) && s.contains(r#""state":"delivered""#) && s.contains("0x1"), "victim: a script or an agent told a message went out while one member got nothing: {s}");
+        assert_eq!(eravon_literals::schema::exit_of(&v), 4);
+        let v = super::partly_sent(sent(&["delivered", "failed", "failed"]));
+        let s = said(&v);
+        assert!(s.contains(r#""downToken":"E_MSG_UNSENT""#) && s.contains("0x1:") && s.contains("0x2:"), "two members missed are the same refusal as one, each named: {s}");
+        assert_eq!(eravon_literals::schema::exit_of(&v), 4);
+        for fine in [&["delivered", "delivered"][..], &["delivered", "off"], &["delivered", "none"], &["sending", "sending"]] {
+            assert!(said(&super::partly_sent(sent(fine))).contains(r#""ok":true"#), "{fine:?}: a member that closed receiving, never set up, or a message only kept is not a failure");
+        }
+    }
+}
+
+#[cfg(test)]
+mod homed_tests {
+    use crate::house::desk::{Homed, HomedOther};
+
+    #[test]
+    fn a_home_chain_set_whose_other_seat_could_not_be_written_is_refused() {
+        let other = |failed: Option<&str>, skipped: Option<&str>| HomedOther { seat: "buyer", address: "0xb".into(), moved: failed.is_none() && skipped.is_none(), skipped: skipped.map(str::to_string), failed: failed.map(str::to_string) };
+        let said = |h: &Homed| String::from_utf8(eravon_literals::json::write(&super::homed_answer(h))).unwrap_or_default();
+        let bad = Homed { chain: 10, moved: true, others: vec![other(Some("disk full"), Some("E_STORE_IO"))] };
+        let s = said(&bad);
+        assert!(s.contains(r#""ok":false"#) && s.contains(r#""downToken":"E_STORE_IO""#) && s.contains(r#""others":"#), "victim: a user told every seat moved its home chain while one seat was never written: {s}");
+        for fine in [other(None, None), other(None, Some("E_CHAIN_NOT_ADDED"))] {
+            assert!(said(&Homed { chain: 10, moved: true, others: vec![fine.clone()] }).contains(r#""ok":true"#), "{fine:?}: a seat moved, or one the chain does not apply to, is not a failure");
+        }
+    }
+
+    #[test]
+    fn an_added_chain_says_which_log_index_it_reads_by_and_a_check_alone_says_none() {
+        use eravon_literals::constants::{NETWORK_MAINNET, NETWORK_OP};
+        let mut sh = crate::shell::Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let verdicts = eravon_standard::present::Contract::ALL.iter().map(|c| eravon_standard::present::Verdict { contract: *c, at: String::new(), checked: eravon_vault::chainx::Checked::Pass(1), lack: None }).collect();
+        sh.desk.chain_last = Some((10, eravon_standard::present::Presence { verdicts, guild_lane: Some(true), block_ms: Some(2_000), decimals: Vec::new() }));
+        sh.desk.chain_saved = Some(Ok(10));
+        let said = |sh: &crate::shell::Shell, add: bool| match super::checked_out(sh, add).expect("answered") {
+            super::Out::O(m) => m.into_iter().find(|(k, _)| *k == "logIndexes").map(|(_, v)| String::from_utf8(eravon_literals::json::write(&v)).expect("text")),
+            _ => panic!("an object"),
+        };
+        for (node, want) in [("https://own.example/v2/key", format!("[\"{}\"]", NETWORK_OP.log_indexes[0])), ("http://127.0.0.1:8545", "[]".to_string())] {
+            let mut s = eravon_vault::settings::Settings::default();
+            eravon_vault::chains::only(&mut s, eravon_vault::chains::factory(&NETWORK_MAINNET));
+            let c = eravon_seal::ground::Chain { nodes: vec![node.into()], ..eravon_vault::chains::factory(&NETWORK_OP) };
+            eravon_vault::chains::put(&mut s, c, eravon_vault::chains::Measured::default());
+            sh.settings = s;
+            assert_eq!(said(&sh, true), Some(want), "{node}; victim: a script that adds a chain and is not told which service its log reads go to");
+        }
+        assert_eq!(said(&sh, false), None, "a check saves nothing and says none");
     }
 }

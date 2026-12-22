@@ -81,7 +81,7 @@ impl Win {
                 let still = if id_bad && !c.identity.trim().is_empty() { t(Key::ConsentIdentityWhy).to_string() } else { still_needs(&[(id_bad, Key::ConsentIdentity), (c.role.is_none(), Key::ConsentRole), (c.pin.chars() != len, Key::IdPinGate)]) };
                 let ready = still.is_empty() && !busy;
                 go = page::Pen::new().press_why(ui, t(Key::ConsentGo), ready, &still).clicked() && ready;
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                close = foot_cancel(ui, !busy);
             },
         );
         if close || (out.esc && !busy) {

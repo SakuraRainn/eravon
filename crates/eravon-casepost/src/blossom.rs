@@ -3,10 +3,17 @@ use crate::file;
 use crate::hexs;
 use crate::http;
 use crate::json::{self, Value};
+use crate::observe::{self, Role};
 use crate::refuse::{self, Refusal, R};
 use std::time::Duration;
 
-pub const PUT_WITHIN: Duration = Duration::from_secs(120);
+pub const PUT_FLOOR: Duration = Duration::from_secs(10);
+pub const PUT_RATE: u64 = 128 * 1024;
+
+pub fn put_within(bytes: usize) -> Duration {
+    PUT_FLOOR + Duration::from_secs(bytes as u64 / PUT_RATE)
+}
+
 pub const GET_WITHIN: Duration = Duration::from_secs(120);
 pub const HEAD_WITHIN: Duration = Duration::from_secs(10);
 pub const TOKEN_LIFE: u64 = 300;
@@ -32,7 +39,7 @@ fn status_refusal(server: &str, status: u16, reason: &str) -> Refusal {
     let what = format!("{server} answered {status}{}", if reason.is_empty() { String::new() } else { format!(": {reason}") });
     match status {
         415 => Refusal::new(refuse::FILES_MEDIA, what),
-        413 => Refusal::new(refuse::TOO_LARGE, what),
+        413 => Refusal::new(refuse::FILES_TOO_LARGE, what),
         401 | 403 => Refusal::new(refuse::FILES_REFUSED, what),
         _ => Refusal::new(refuse::FILES_DOWN, what),
     }
@@ -47,6 +54,13 @@ fn exchange(server: &str, request: &[u8], within: Duration, max: usize) -> R<Vec
 }
 
 pub fn upload(server: &str, sk: &[u8; 32], ct: &[u8], now: u64) -> R<String> {
+    let asked = observe::ask(server, Role::Files, observe::UPLOAD);
+    let r = uploaded(server, sk, ct, now);
+    observe::done(asked, &r);
+    r
+}
+
+fn uploaded(server: &str, sk: &[u8; 32], ct: &[u8], now: u64) -> R<String> {
     let t = file::files_target(server)?;
     let x = file::sha256(ct);
     let auth = token(sk, "upload", &x, server, now)?;
@@ -62,7 +76,7 @@ pub fn upload(server: &str, sk: &[u8; 32], ct: &[u8], now: u64) -> R<String> {
         return Err(Refusal::new(refuse::FILES_DOWN, format!("{server}: the program is locking")));
     }
     crate::moving::report(0, Some(ct.len() as u64));
-    let raw = eravon_net::exchange_sent(&t, head.as_bytes(), ct, &eravon_net::Limits { deadline: PUT_WITHIN, max_answer: 1 << 20 }, &mut |sent, total| crate::moving::report(sent, total))
+    let raw = eravon_net::exchange_sent(&t, head.as_bytes(), ct, &eravon_net::Limits { deadline: put_within(ct.len()), max_answer: 1 << 20 }, &mut |sent, total| crate::moving::report(sent, total))
         .map_err(|f| Refusal::new(refuse::FILES_DOWN, format!("{server}: {f:?}")))?;
     let a = http::read(&raw, true).ok_or_else(|| Refusal::new(refuse::FILES_DOWN, format!("{server}: the answer is not HTTP")))?;
     if !(200..300).contains(&a.status) {
@@ -79,6 +93,13 @@ pub fn upload(server: &str, sk: &[u8; 32], ct: &[u8], now: u64) -> R<String> {
 }
 
 pub fn fetch(url: &str, bytes: u64, retry_key: Option<(&[u8; 32], &[u8; 32], u64)>) -> R<Vec<u8>> {
+    let asked = observe::ask(url, Role::Files, observe::FETCH);
+    let r = fetched(url, bytes, retry_key);
+    observe::done(asked, &r);
+    r
+}
+
+fn fetched(url: &str, bytes: u64, retry_key: Option<(&[u8; 32], &[u8; 32], u64)>) -> R<Vec<u8>> {
     if !file::fetchable(url) {
         return Err(Refusal::new(refuse::URL, format!("not fetched: {url}")));
     }
@@ -161,6 +182,20 @@ impl Takes {
 }
 
 pub fn probe(server: &str, sk: &[u8; 32], now: u64) -> Takes {
+    let asked = observe::ask(server, Role::Files, observe::PROBE);
+    let t = probed(server, sk, now);
+    if let Some(a) = asked {
+        match t {
+            Takes::Yes => observe::said(a, observe::ANSWERED, None),
+            Takes::MediaOnly => observe::said(a, observe::REFUSED, Some(refuse::FILES_MEDIA)),
+            Takes::Refused => observe::said(a, observe::REFUSED, Some(refuse::FILES_REFUSED)),
+            Takes::Down => observe::said(a, observe::DOWN, Some(refuse::FILES_DOWN)),
+        }
+    }
+    t
+}
+
+fn probed(server: &str, sk: &[u8; 32], now: u64) -> Takes {
     let Ok(t) = file::files_target(server) else { return Takes::Down };
     let sample = [0u8; 1024];
     let x = file::sha256(&sample);
@@ -218,7 +253,7 @@ mod tests {
     #[test]
     fn each_refused_upload_has_its_name() {
         assert_eq!(status_refusal("s", 415, "").name, refuse::FILES_MEDIA);
-        assert_eq!(status_refusal("s", 413, "").name, refuse::TOO_LARGE);
+        assert_eq!(status_refusal("s", 413, "").name, refuse::FILES_TOO_LARGE);
         assert_eq!(status_refusal("s", 401, "").name, refuse::FILES_REFUSED);
         assert_eq!(status_refusal("s", 500, "").name, refuse::FILES_DOWN);
         assert_eq!(fetch_refusal("u", 404).name, refuse::FILE_GONE);

@@ -172,6 +172,6 @@ fn a_test_home_draws_both_its_chains_and_offers_no_removal_on_either() {
     let _ = eravon_ui::skin::dress(&ctx);
     let (_, g) = app::window::probe_face(&ctx, s, app::nav::Place::Settings(app::nav::Section::Network), 1180.0, 4000.0);
     let texts: Vec<&str> = g.texts.iter().map(String::as_str).collect();
-    assert_eq!(texts.iter().filter(|x| **x == app::lang::t(app::lang::Key::IdGas)).count(), 2, "victim: one whose test home shows one chain of the two it writes to: {texts:?}");
-    assert!(!texts.contains(&app::lang::t(app::lang::Key::KitRemove)), "a test home's chains are fixed: no removal offered: {texts:?}");
+    assert_eq!(texts.iter().filter(|x| **x == app::lang::t(app::lang::Key::IdGas)).count(), 3, "victim: one whose test home shows fewer chains than the three it writes to: {texts:?}");
+    assert!(!texts.contains(&app::lang::t(app::lang::Key::KitRemove)), "a test home's preset chains are fixed: no removal offered: {texts:?}");
 }

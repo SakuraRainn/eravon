@@ -405,8 +405,12 @@ pub fn judge_noted(local: Option<State>, chain: Option<&CaseView>, handed: bool,
     judge_seen(local, chain, handed, note, Seen::default(), &Ok(0))
 }
 
+pub fn opened(chain: Option<&CaseView>) -> bool {
+    chain.is_some_and(|v| v.phase != 0)
+}
+
 pub fn judge_seen(local: Option<State>, chain: Option<&CaseView>, handed: bool, note: &str, seen: Seen, now: &Result<u64, Why>) -> Result<Status, Why> {
-    if let Some(v) = chain.filter(|v| v.phase != 0) {
+    if let Some(v) = chain.filter(|v| opened(Some(v))) {
         let live = |word: Word| -> Result<Status, Why> {
             let now = now.as_ref().map_err(Clone::clone)?;
             Ok(overdue(word, clock_ran_out(v, *now)))

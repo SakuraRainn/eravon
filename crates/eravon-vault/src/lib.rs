@@ -54,6 +54,7 @@ pub mod rekey;
 pub mod roles;
 pub mod settings;
 pub mod trace;
+pub mod update;
 pub mod when;
 pub(crate) use glue::{platform, task};
 pub mod secret {

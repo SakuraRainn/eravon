@@ -52,6 +52,7 @@ pub(super) fn precheck(f: &Flags) -> Result<Out, Misuse> {
                         state: a1::consent::Registration::Unverified,
                         endpoints: 0,
                         why: "没给端点,登记簿读不了".into(),
+                        unread: false,
                     },
                 };
                 let sender = a1::consent::Sender { from: f.one("--sender"), via_multicall };

@@ -17,6 +17,7 @@ eravon-link = { path = "../eravon-link" }
 eravon-os = { path = "../eravon-os" }
 eravon-send = { path = "../eravon-send" }
 eravon-seal = { path = "../eravon-seal" }
+eravon-store = { path = "../eravon-store" }
 
 [dev-dependencies]
 galeed = { path = "../../vendor/galeed-crates/crates/galeed" }

@@ -1,7 +1,37 @@
 {
  "schema": 1,
  "foreign": "ZIKARON",
- "foreignCommit": "999ae6ab9a76f653b6ee738191e06e6068b3179b",
+ "foreignCommit": "ac0eda85ffac4d2d59d3d8319cb346f6a8c9e120",
+ "snapshots": {
+  "node-answer": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "tx-send": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "node-agreement": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "os-platform": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "durable-write": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "single-writer": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "local-seal": "721c3ee5d2661bf516afca81625558becb2b3e7b",
+  "passcode-gate": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "ui-kit": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "bilingual-table": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "app-skeleton": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "cli-skeleton": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "ci-toolchain": "97b924c03e68fff0bd8e3297195f1b6b0ab7bd35",
+  "family-literals": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "structure-pins": "721c3ee5d2661bf516afca81625558becb2b3e7b",
+  "cli-desktop": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "sealed-layer": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "page-reads": "721c3ee5d2661bf516afca81625558becb2b3e7b",
+  "log-scan": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "transport": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "machine-backup": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "packaging-release": "97b924c03e68fff0bd8e3297195f1b6b0ab7bd35",
+  "identity-page": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "chain-pages": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "update-check": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "first-run": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "deploy-table": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6",
+  "key-file": "777bf7d7d9297e00a5d18bb0dc386893a3ccd3b6"
+ },
  "words": [
   [
    "zikaron",
@@ -14,6 +44,14 @@
   [
    "ZIKARON",
    "ERAVON"
+  ],
+  [
+   "ZIKARON_ASKS_OUT",
+   "ERAVON_ASKS_OUT"
+  ],
+  [
+   "ZIKARON_LOOPBACK_ONLY",
+   "ERAVON_LOOPBACK_ONLY"
   ],
   [
    "zikaron_ui",
@@ -261,6 +299,11 @@
   },
   {
    "component": "packaging-release",
+   "home": "packaging/linux/check-packages.sh",
+   "from": "packaging/linux/check-packages.sh"
+  },
+  {
+   "component": "packaging-release",
    "home": "packaging/linux/cross-build.sh",
    "from": "packaging/linux/cross-build.sh"
   },
@@ -298,6 +341,11 @@
    "component": "ci-toolchain",
    "home": ".github/workflows/package-windows.yml",
    "from": ".github/workflows/package-windows.yml"
+  },
+  {
+   "component": "ci-toolchain",
+   "home": ".github/workflows/package-preview.yml",
+   "from": ".github/workflows/package-preview.yml"
   },
   {
    "component": "ci-toolchain",
@@ -2727,11 +2775,6 @@
   {
    "component": "record-anchor",
    "home": null,
-   "from": "crates/zikaron-kit/NOTES.md"
-  },
-  {
-   "component": "record-anchor",
-   "home": null,
    "from": "crates/zikaron-kit/src/bin/zkk.rs"
   },
   {
@@ -2748,11 +2791,6 @@
    "component": "record-anchor",
    "home": null,
    "from": "crates/zikaron/Cargo.toml"
-  },
-  {
-   "component": "record-anchor",
-   "home": null,
-   "from": "crates/zikaron/NOTES.md"
   },
   {
    "component": "record-anchor",
@@ -2850,6 +2888,11 @@
    "from": "packaging/linux/make_tgz.py"
   },
   {
+   "component": "packaging-release",
+   "home": "crates/eravon-os/src/version.rs",
+   "from": "crates/zikaron-os/src/version.rs"
+  },
+  {
    "component": "durable-write",
    "home": "crates/eravon-glue/tests/writer_lock.rs",
    "from": "crates/zikaron-store/tests/writer_lock.rs"
@@ -2868,6 +2911,36 @@
    "component": "transport",
    "home": "crates/eravon-net/tests/headed.rs",
    "from": "crates/zikaron-net/tests/headed.rs"
+  },
+  {
+   "component": "transport",
+   "home": "crates/eravon-net/tests/loopback_only.rs",
+   "from": "crates/zikaron-net/tests/loopback_only.rs"
+  },
+  {
+   "component": "node-answer",
+   "home": "crates/eravon-send/tests/asks_out.rs",
+   "from": "crates/zikaron-send/tests/asks_out.rs"
+  },
+  {
+   "component": "ui-kit",
+   "home": "crates/app/tests/no_window_said.rs",
+   "from": "crates/app/tests/no_window_said.rs"
+  },
+  {
+   "component": "log-scan",
+   "home": "crates/eravon-chain/src/scan/deploy_floor_tests.rs",
+   "from": "crates/zikaron-anchor/src/scan/deploy_floor_tests.rs"
+  },
+  {
+   "component": "log-scan",
+   "home": "crates/eravon-chain/src/scan/vouch_tests.rs",
+   "from": "crates/zikaron-anchor/src/scan/vouch_tests.rs"
+  },
+  {
+   "component": "node-agreement",
+   "home": "crates/eravon-chain/tests/log_index_default.rs",
+   "from": "crates/zikaron-anchor/tests/log_index_default.rs"
   }
  ]
 }

@@ -50,7 +50,7 @@ pub fn info_plist() -> String {
         envval = crate::house::seam::V_WINDOW,
     );
     PLIST_TEMPLATE
-        .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
+        .replace("@VERSION@", crate::about::version())
         .replacen("</dict>\n</plist>", &own, 1)
 }
 
@@ -150,7 +150,7 @@ mod tests {
         assert!(x.contains(k7::BUNDLE_ID));
         assert!(x.contains(&format!("<string>{}</string>", k7::URL_SCHEME)));
         assert!(x.contains(&format!("<string>{EXECUTABLE}</string>")));
-        assert!(!x.contains("@VERSION@") && x.contains(&format!("<string>{}</string>", env!("CARGO_PKG_VERSION"))));
+        assert!(!x.contains("@VERSION@") && x.contains(&format!("<string>{}</string>", crate::about::version())));
         assert!(x.contains(&format!("<key>CFBundleName</key>\n  <string>{BUNDLE_NAME}</string>")), "the bundle name is the product's");
         assert!(PLIST_TEMPLATE.contains(&format!("<key>CFBundleIdentifier</key>\n  <string>{}</string>", k7::BUNDLE_ID)));
         assert!(x.contains(&format!("<key>{}</key>\n    <string>{}</string>", crate::house::seam::ENV_LAUNCH, crate::house::seam::V_WINDOW)));

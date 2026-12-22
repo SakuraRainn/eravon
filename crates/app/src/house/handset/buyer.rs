@@ -49,7 +49,7 @@ pub fn step(a: Step) -> Side {
         | Step::BoSheet | Step::BoSheetClose | Step::WlReload | Step::WlSend | Step::WlFormerMove | Step::WlAll | Step::WlSheet | Step::WlTx | Step::WlTxs |
         Step::WlCopy | Step::FlowList | Step::FlowDeposit | Step::FlowNext | Step::WlSwapForm | Step::WlQuote | Step::WlSwap | Step::WlWrap | Step::WlUnwrap | Step::WlRevoke | Step::WlSwapCancel | Step::ExTab | Step::ExPicker | Step::ExSearch | Step::ExPick | Step::ExDir | Step::ExRun | Step::ExReload | Step::BoExport |
         Step::PlTab | Step::PlOpen | Step::PlPick | Step::PlFile | Step::PlImport | Step::PlHistory | Step::PlPayout | Step::PlAttach | Step::PlPay
-        | Step::PlBack | Step::PlFresh | Step::PlForm | Step::PlCompanyOpen | Step::RecoverCancel | Step::UrlOpen | Step::OrderBack
+        | Step::PlBack | Step::PlCount | Step::PlStop | Step::BoBackPage | Step::PlFresh | Step::PlForm | Step::PlCompanyOpen | Step::RecoverCancel | Step::UrlOpen | Step::OrderBack
         | Step::BookList | Step::BookAdd | Step::BookRename | Step::BookReaddress | Step::BookRemove | Step::OrderLabel
         | Step::MsgLines | Step::MsgList | Step::MsgInbox | Step::MsgStatus | Step::MsgLine | Step::MsgPick | Step::HomeInbox | Step::MsgRead | Step::MsgSend | Step::MsgSendFile | Step::MsgResend | Step::MsgFetch | Step::MsgMute | Step::MsgReceiving | Step::MsgEvidence | Step::SetMessages | Step::SetInboxAdd | Step::SetInboxRemove | Step::SetFilesAdd | Step::SetFilesRemove
         => Side::Buyer,
@@ -57,7 +57,7 @@ pub fn step(a: Step) -> Side {
         Step::CandOpen | Step::CandTab | Step::CandRename | Step::CandRemove | Step::CandBack | Step::PeNew | Step::PeOpen | Step::PeSet |
         Step::PeChains | Step::PeChainToken | Step::PeEvery | Step::PeSeries | Step::PeTierAdd | Step::PeTierDel | Step::PeTierSet | Step::PeCand |
         Step::PeCands | Step::PeTab | Step::PeSave | Step::PePublish | Step::PePublishNow | Step::PePublishGo | Step::PePublishSend |
-        Step::PePublishRead | Step::PePublishCancel | Step::PeImport | Step::PeLeave | Step::PeAsk | Step::GoodsSearch | Step::PdOpen |
+        Step::PePublishRead | Step::PePublishCancel | Step::PeImport | Step::PeBundleImport | Step::PeBundleOpen | Step::PeBundlePublish | Step::PeBundleLeave | Step::RelistOpen | Step::RelistAsk | Step::RelistSend | Step::RelistClose | Step::RelistAuto | Step::PeLeave | Step::PeAsk | Step::GoodsSearch | Step::PdOpen |
         Step::PdBack | Step::PdCopy | Step::PdPreview | Step::PdQr | Step::PdQrSave | Step::PdQrCopy | Step::PdQrClose | Step::PdList |
         Step::PdPost | Step::PdFeesConfirm | Step::EvidenceJudge | Step::EvidenceJudgeClose | Step::EvidenceSeal | Step::PdRevoke | Step::PdEdit | Step::PdLeft |
         Step::PdDelete | Step::PdExportProposal | Step::PdCompanyCheck | Step::PeImage | Step::PeImageDel | Step::SetPayout |
@@ -71,7 +71,7 @@ pub fn step(a: Step) -> Side {
         Step::WlVaultClose | Step::WlFund | Step::WlFundOwn | Step::OrderExport
         => Side::Seller,
         Step::Skin | Step::Stand | Step::Identity | Step::Passcode | Step::Import | Step::Done | Step::Land | Step::DoorWait | Step::ReadCliPath |
-        Step::SetCliPath | Step::SetCliDesktop | Step::UpdateCheck | Step::UpdateFetch | Step::UpdateCancel | Step::UpdateInstall | Step::SetUpdateCheck | Step::SetUpdateFetch | Step::SetCliAlone | Step::SetCliAnchor | Step::SetCliPassAdd | Step::SetCliPassDrop |
+        Step::SetCliPath | Step::SetCliDesktop | Step::UpdateCheck | Step::UpdateFetch | Step::UpdateCancel | Step::UpdateInstall | Step::SetUpdateCheck | Step::SetUpdateFetch | Step::SetUpdateSmall | Step::SetCliAlone | Step::SetCliAnchor | Step::SetCliPassAdd | Step::SetCliPassDrop |
         Step::SetCliPassRead | Step::Word | Step::DoorApprove | Step::DoorDecline | Step::Win | Step::WinPage | Step::WinRail | Step::WinLock |
         Step::WinUnlock | Step::WinKey | Step::WinEndpoints | Step::WinSync | Step::WinGas | Step::WinWalletForm | Step::WinWalletSend |
         Step::WinAwait | Step::WinRelease | Step::WinPick | Step::WinJoin | Step::WinFrame | Step::WinSettle | Step::WinVault | Step::I18nMiss |
@@ -148,7 +148,7 @@ pub fn fam(a: &Fam) -> Side {
         | Fam::CancelUpdate
         | Fam::OpenUpdate
         | Fam::SetUpdateFetch { .. } => Side::Desk,
-        Fam::SetUpdateCheck { .. } | Fam::CheckPhoneUpdate { .. } | Fam::PhoneUpdate { .. } => Side::Buyer,
+        Fam::SetUpdateCheck { .. } | Fam::SetUpdateSmall { .. } | Fam::CheckPhoneUpdate { .. } | Fam::PhoneUpdate { .. } => Side::Buyer,
         Fam::OpenHome { .. } | Fam::ChangeHome { .. } | Fam::MigrateHome { .. } | Fam::TakeWriter => Side::Held,
     }
 }
@@ -161,8 +161,8 @@ mod tests {
     #[test]
     fn every_step_has_one_side_and_the_buyer_side_is_the_closed_list() {
         let n = |s: Side| Step::ALL.iter().filter(|a| step(**a) == s).count();
-        assert_eq!(Step::ALL.len(), 367);
-        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (204, 109, 47, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
+        assert_eq!(Step::ALL.len(), 380);
+        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (207, 118, 48, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
         for (s, want) in [(Step::PePublish, Side::Seller), (Step::PePublishNow, Side::Seller), (Step::BoSheet, Side::Buyer), (Step::BoSheetClose, Side::Buyer), (Step::QueueDirectOpen, Side::Buyer), (Step::PlBack, Side::Buyer), (Step::UrlOpen, Side::Buyer), (Step::OrderBack, Side::Buyer), (Step::BookAdd, Side::Buyer), (Step::OrderLabel, Side::Buyer), (Step::WlTxs, Side::Buyer), (Step::PlBump, Side::Held), (Step::TakeOver, Side::Held), (Step::Word, Side::Desk)] {
             assert_eq!(step(s), want, "{}", s.name());
         }

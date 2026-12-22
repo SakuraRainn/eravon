@@ -292,9 +292,11 @@ fn payout_set(c: &Ctx, f: &Flags) -> R<Out> {
     drop(s);
     let n = eravon_goods::goods::note_payout(&c.data, &c.writer, &who, c.now)
         .map_err(|e| Fault::Down { layer: "S1", token: e.name().to_string(), why: e.detail() })?;
+    let moves = crate::deskops::relist::moved_by(&c.data, &who, eravon_goods::resign::Reason::Payout, c.now);
     Ok(ok(vec![
         ("key", Out::S(who)),
         ("payout", Out::S(got)),
+        ("relist", moves.out()),
         ("resignsPending", Out::B(n > 0)),
     ]))
 }

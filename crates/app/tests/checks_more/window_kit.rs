@@ -7,6 +7,10 @@ fn window_shell(ctx: &eravon_ui::egui::Context) -> app::shell::Shell {
 }
 
 fn seller_with_a_draft(tag: &str) -> app::shell::Shell {
+    seller_on(tag, "goods")
+}
+
+fn seller_on(tag: &str, page: &str) -> app::shell::Shell {
     use app::house::i18n::Lang;
     let root = std::env::temp_dir().join(format!("ev-kit-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -20,7 +24,7 @@ fn seller_with_a_draft(tag: &str) -> app::shell::Shell {
     let made = eravon_cli::seller::run("vault-init", &flags).expect("vault-init runs");
     let made = String::from_utf8_lossy(&eravon_literals::json::write(&made)).into_owned();
     assert!(made.contains("\"ok\":true"), "vault-init: {made}");
-    let script = r#"{"steps":[{"do":"set-way","to":"http://127.0.0.1:9"},{"do":"page","to":"goods"},{"do":"pe-new"},{"do":"pe-set","k":"name","v":"rail"},{"do":"pe-save"},{"do":"pe-leave"}]}"#;
+    let script = r#"{"steps":[{"do":"set-way","to":"http://127.0.0.1:9"},{"do":"page","to":"goods"},{"do":"pe-new"},{"do":"pe-set","k":"name","v":"rail"},{"do":"pe-save"},{"do":"pe-leave"},{"do":"page","to":"PAGE"}]}"#.replace("PAGE", page);
     let r = app::house::drive::Run { data: &data_s, lang: Lang::Zh, budget_ms: 4000, now: 1_758_412_800, door_tallied: Default::default(), registries: Vec::new(), home: home.display().to_string(), passcode: Some(pin.to_string()) };
     match app::house::drive::run(script.as_bytes(), &r) {
         Ok(d) => d.shell,
@@ -119,7 +123,9 @@ fn a_drop_no_zone_took_is_said() {
     }
     let ctx = eravon_ui::egui::Context::default();
     let _ = eravon_ui::skin::dress(&ctx);
-    let shell = seller_with_a_draft("drop");
+    let (_, toast) = app::window::probe_drop_untaken(&ctx, seller_with_a_draft("drop"), false, &["/x/a.zip".to_string()], 1180.0, 760.0);
+    assert!(toast.as_deref() != Some(t(Key::DropNotHere)), "the products list takes a dropped file as a product bundle: {toast:?}");
+    let shell = seller_on("drop", "wallet");
     let (shell, toast) = app::window::probe_drop_untaken(&ctx, shell, false, &["/x/a.txt".to_string()], 1180.0, 760.0);
     assert_eq!(toast.as_deref(), Some(t(Key::DropNotHere)), "on a page that takes no files");
     let (_, toast) = app::window::probe_drop_untaken(&ctx, shell, true, &["/x/a.txt".to_string()], 1180.0, 760.0);
@@ -278,4 +284,129 @@ fn a_link_that_arrives_brings_the_window_forward_and_wakes_it() {
     let cmds = out.viewport_output.get(&eravon_ui::egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default();
     assert!(cmds.contains(&eravon_ui::egui::ViewportCommand::Focus), "{cmds:?}");
     assert!(cmds.contains(&eravon_ui::egui::ViewportCommand::Minimized(false)), "{cmds:?}");
+}
+
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let crc = |b: &[u8]| {
+        let mut c = 0xFFFF_FFFFu32;
+        for x in b {
+            c ^= u32::from(*x);
+            for _ in 0..8 {
+                c = if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            }
+        }
+        !c
+    };
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (name, body) in entries {
+        let at = out.len() as u32;
+        let head = |sig: u32, central: bool| {
+            let mut h: Vec<u8> = sig.to_le_bytes().to_vec();
+            if central {
+                h.extend(0x0314u16.to_le_bytes());
+            }
+            h.extend(20u16.to_le_bytes());
+            h.extend([0u8; 8]);
+            h.extend(crc(body).to_le_bytes());
+            h.extend((body.len() as u32).to_le_bytes());
+            h.extend((body.len() as u32).to_le_bytes());
+            h.extend((name.len() as u16).to_le_bytes());
+            h.extend(0u16.to_le_bytes());
+            if central {
+                h.extend([0u8; 6]);
+                h.extend((0o100_644u32 << 16).to_le_bytes());
+                h.extend(at.to_le_bytes());
+            }
+            h.extend(name.as_bytes());
+            h
+        };
+        out.extend(head(0x0403_4b50, false));
+        out.extend(*body);
+        central.extend(head(0x0201_4b50, true));
+    }
+    let cd = out.len() as u32;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend((entries.len() as u16).to_le_bytes());
+    out.extend((entries.len() as u16).to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(cd.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn a_bundle_preview_lists_its_products_while_a_token_is_missing_and_reads_again_on_coming_back() {
+    if super::alone_in(module_path!(), "a_bundle_preview_lists_its_products_while_a_token_is_missing_and_reads_again_on_coming_back") {
+        return;
+    }
+    use app::house::i18n::Lang;
+    let shell = seller_on("bundle", "goods");
+    let data = shell.desk.data.clone();
+    let root = std::path::Path::new(&data).parent().expect("the root").to_path_buf();
+    let json = r#"{"candidates":[{"address":"0x00000000000000000000000000000000000000d1","kind":"judge","label":"甲"}],"chains":[1],"drafts":[{"deliveryNote":"","description":"好","ladder":[{"name":"驳回","pct":"0"},{"name":"全额","pct":"100"}],"name":"海报","price":"12.5","t1":"7","t2":"3"},{"deliveryNote":"","description":"好","ladder":[{"name":"驳回","pct":"0"},{"name":"全额","pct":"100"}],"name":"课程","price":"8","t1":"7","t2":"3"}],"files":[],"from":{"name":"圣山市场","url":"https://shop.example"},"token":"MOCK","v":"eravon.goods.bundle/1"}"#;
+    let zip = root.join("b.zip");
+    std::fs::write(&zip, stored_zip(&[("bundle.json", json.as_bytes())])).expect("the bundle");
+    let mut seen: Vec<(usize, usize, bool, Option<String>, app::house::seller::bundle::Leave)> = Vec::new();
+    let mut own = |sh: &mut app::shell::Shell, name: &str, _a: &eravon_literals::json::In| -> Option<Result<String, String>> {
+        if name != "snap" {
+            return None;
+        }
+        let g = sh.desk.sh.seller.goods.as_ref()?;
+        let v = g.bundle.as_ref()?;
+        let tokens = v.gaps.iter().any(|x| matches!(x, app::house::seller::bundle::Gap::Token { .. }));
+        seen.push((v.products.len(), v.total(), tokens, g.bundle_refused.as_ref().map(|r| r.0.clone()), v.leave()));
+        Some(Ok("snap".into()))
+    };
+    let script = format!(
+        r#"{{"steps":[{{"do":"set-way","to":"http://127.0.0.1:9"}},{{"do":"page","to":"goods"}},{{"do":"pe-bundle-import","file":"{}"}},{{"do":"snap"}},{{"do":"page","to":"settings"}},{{"do":"set-token-add","a":"0x00000000000000000000000000000000000000e7","label":"MOCK","d":"18"}},{{"do":"page","to":"goods"}},{{"do":"snap"}}]}}"#,
+        zip.display()
+    );
+    let r = app::house::drive::Run { data: &data, lang: Lang::Zh, budget_ms: 4000, now: 1_758_412_800, door_tallied: Default::default(), registries: Vec::new(), home: root.join("home").display().to_string(), passcode: Some("Qw7Rt2Lp".to_string()) };
+    if let Err(e) = app::house::drive::run_with(script.as_bytes(), &r, &mut own) {
+        panic!("the drive run: {e}");
+    }
+    assert_eq!(seen.len(), 2, "both snapshots: {seen:?}");
+    let (products, saved, token_gap, refused, leave) = seen[0].clone();
+    assert_eq!((products, saved, token_gap, refused, leave), (2, 0, true, None, app::house::seller::bundle::Leave::Close), "victim: a seller shown no products while the token is missing, then told they are kept as drafts");
+    let (products, _, token_gap, refused, _) = seen[1].clone();
+    assert_eq!(products, 2);
+    assert!(!token_gap, "coming back reads the token just added: {:?}", seen[1]);
+    assert_eq!(refused.as_deref(), Some(eravon_cli::deskops::bundle::E_BUNDLE_CANDS_UNREAD), "with the token there the import runs again on its own and goes on to read the judge, which no node here answers");
+}
+
+#[test]
+fn a_go_key_turns_the_window_to_the_page_and_section_it_names() {
+    if super::alone_in(module_path!(), "a_go_key_turns_the_window_to_the_page_and_section_it_names") {
+        return;
+    }
+    use app::house::i18n::Lang;
+    use app::house::seller::bundle::{gap_go, Gap};
+    let shell = seller_on("gokey", "goods");
+    let data = shell.desk.data.clone();
+    drop(shell);
+    let root = std::path::Path::new(&data).parent().expect("the root").to_path_buf();
+    let gaps = [
+        (Gap::Token { product: "x".into(), chain: 1 }, Some("Settings.tokens")),
+        (Gap::Node(1), Some("Settings.network")),
+        (Gap::Cand { candidate: "c".into(), name: "n".into(), detail: String::new() }, None),
+        (Gap::Payout, None),
+    ];
+    for (g, want) in gaps {
+        let (page, section) = gap_go(&g).expect("a gap with a page");
+        let step = match section {
+            Some(s) => format!(r#"{{"do":"page","to":"{page}","section":"{s}"}}"#),
+            None => format!(r#"{{"do":"page","to":"{page}"}}"#),
+        };
+        let script = format!(r#"{{"steps":[{{"do":"win"}},{{"do":"page","to":"goods"}},{step}]}}"#);
+        let r = app::house::drive::Run { data: &data, lang: Lang::Zh, budget_ms: 4000, now: 1_758_412_800, door_tallied: Default::default(), registries: Vec::new(), home: root.join("home").display().to_string(), passcode: Some("Qw7Rt2Lp".to_string()) };
+        let d = app::house::drive::run(script.as_bytes(), &r).unwrap_or_else(|e| panic!("the drive run: {e}"));
+        let win = d.shell.desk.sh.win.as_ref().map(|o| String::from_utf8_lossy(&eravon_literals::json::write(o)).into_owned()).unwrap_or_default();
+        let route = win.split("\"route\":\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or_default().to_string();
+        match want {
+            Some(w) => assert_eq!(route, w, "victim: a seller sent by a go key to the settings home and left to find the section there: {win}"),
+            None => assert!(!route.is_empty() && !route.starts_with("Settings") && route != "Goods", "victim: a seller whose go key left the page where it was: {win}"),
+        }
+    }
 }

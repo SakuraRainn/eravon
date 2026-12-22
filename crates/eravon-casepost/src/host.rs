@@ -34,11 +34,65 @@ pub struct Set {
     pub files: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fact<T> {
+    pub value: T,
+    pub block: u64,
+    pub read: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Known<T> {
+    Is(T),
+    NotYet,
+    No(Said),
+}
+
+pub const UNREAD: &str = "E_MSG_CHAIN_UNREAD";
+
+pub fn settled(s: &Said) -> bool {
+    s.0 != UNREAD
+}
+
+impl<T> Known<T> {
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Known<U> {
+        match self {
+            Known::Is(v) => Known::Is(f(v)),
+            Known::NotYet => Known::NotYet,
+            Known::No(s) => Known::No(s),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Want {
+    Case(Case),
+    Current(u64),
+}
+
 pub trait Host: Store + Keys {
     fn set(&self) -> Option<Set>;
-    fn members(&self, owner: &str, case: &Case) -> Result<Members, Said>;
-    fn current(&self, owner: &str, chain: u64) -> Result<String, Said>;
+    fn facts(&self, owner: &str, case: &Case, since: u64) -> Known<Fact<Members>>;
+    fn current(&self, owner: &str, chain: u64, since: u64) -> Known<Fact<String>>;
+    fn ask(&self, owner: &str, want: &Want);
     fn locals(&self) -> Vec<(String, String)>;
     fn title(&self, case: &Case) -> String;
     fn now(&self) -> u64;
+    fn stamp(&self) -> u64;
+}
+
+pub type Job = Box<dyn FnOnce() -> crate::post::Landing + Send>;
+
+pub trait Fan {
+    fn all(&self, jobs: Vec<Job>, each: &mut dyn FnMut(crate::post::Landing));
+}
+
+pub struct InTurn;
+
+impl Fan for InTurn {
+    fn all(&self, jobs: Vec<Job>, each: &mut dyn FnMut(crate::post::Landing)) {
+        for j in jobs {
+            each(j());
+        }
+    }
 }

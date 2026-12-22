@@ -17,10 +17,14 @@ struct Bench {
 
 impl Bench {
     fn new(tag: &str) -> (Bench, Shell) {
-        super::vault_open();
         let base = if std::env::temp_dir().as_os_str().len() <= 40 { std::env::temp_dir() } else { PathBuf::from("/tmp") };
         let root = base.join(format!("zkb15-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("d");
+        std::fs::create_dir_all(&data).expect("a data folder on a short path");
+        // SAFETY: a door test runs alone in its own child process on one test thread and sets this before anything reads the environment.
+        unsafe { std::env::set_var(eravon_os::DATA_VAR, &data) };
+        super::vault_open();
         let home = root.join("h");
         let machine = app::home::machine_dir().expect("machine");
         std::fs::create_dir_all(&machine).expect("machine");

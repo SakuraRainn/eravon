@@ -66,7 +66,11 @@ fn secs(ms: u64) -> f64 {
 }
 
 pub mod cells {
-    pub use eravon_vault::chains::{blank_cells as blank, CELL_CHAIN as CHAIN, CELL_FROM as FROM, CELL_NAME as NAME, CELL_NODES as NODES, CELL_TOKEN as TOKEN};
+    pub use eravon_vault::chains::{blank_cells as blank, CELL_CHAIN as CHAIN, CELL_FROM as FROM, CELL_INDEXES as INDEXES, CELL_NAME as NAME, CELL_NODES as NODES, CELL_TOKEN as TOKEN};
+}
+
+pub fn chain_typed(cells: Vec<String>, at: usize, value: String) -> Vec<String> {
+    eravon_vault::chains::typed_in(cells, at, value)
 }
 
 pub fn strangers(cells: &[String]) -> Vec<bool> {
@@ -609,6 +613,7 @@ impl Hand {
         let now = secs(now_ms);
         let before = self.mark();
         let landed = self.shell.drain_at(now);
+        crate::update_phone::keep_line(&mut self.shell);
         crate::house::notice::log::landed(&mut self.shell, &landed);
         let mut said: Vec<Applied> = Vec::new();
         for k in Kind::ALL.into_iter().filter(|k| crate::landing::goes_back(*k, crate::landing::Back::Said)) {
@@ -873,7 +878,7 @@ pub fn face_of(sh: &Shell) -> (&'static str, bool) {
         Route::Root(Place::View(View::Alerts, _)) => ("alerts", true),
         Route::House(Detail::BuyerOrder(_)) if sh.desk.sh.buyer_orders.as_ref().and_then(|b| b.open.as_ref()).is_some_and(|o| o.tab == crate::house::buyer_orders::Tab::Messages) => ("chat", true),
         Route::Root(Place::Home) | Route::Root(Place::Page(_)) if sh.desk.post.inbox_open => ("messages", true),
-        Route::Root(Place::View(View::Orders, _)) if sh.desk.bo_opening.is_some() => ("order", true),
+        Route::Root(Place::View(View::Orders, _)) if sh.bo_waiting() => ("order", true),
         Route::Root(Place::View(View::Orders, _)) => ("orders", false),
         Route::House(Detail::BuyerOrder(_)) => ("order", true),
         Route::Root(Place::View(View::PayLink, _)) | Route::House(Detail::PayLink) => ("paylink", true),
@@ -934,21 +939,21 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
             m.push(("open", Out::S(crate::house::post::page::open_order(sh))));
             m.push(("line", Out::S(if p.line.is_empty() { "all".into() } else { p.line.clone() })));
             m.push(("lines", ans(&p.lines)));
-            m.push(("list", ans(&p.list)));
+            m.push(("list", ans(&crate::house::post::page::listed(p))));
             m.push(("status", ans(&p.status)));
             let inbox = p.inbox.clone().map(|r| r.map(|(_, o)| titled(sh, o)));
             m.push(("inbox", ans(&inbox)));
-            m.push(("outgoing", Out::A(p.outgoing.iter().map(|o| Out::O(vec![("at", Out::N(o.at)), ("file", Out::S(o.file.clone())), ("instance", Out::S(o.instance.clone())), ("line", Out::S(o.line.clone())), ("seq", Out::N(o.seq)), ("text", Out::S(o.text.clone()))])).collect())));
             m.push(("unsent", p.unsent.as_ref().map_or(Out::Null, |u| Out::S(u.text.clone()))));
             m.push(("unsentSaid", Out::S(p.unsent_said.clone())));
             m.push(("fetching", p.fetching.as_ref().map_or(Out::Null, |f| Out::S(f.clone()))));
-            let keys = p.outgoing.iter().filter(|o| !o.file.is_empty()).map(|o| format!("outgoing-{}", o.seq)).chain(p.fetching.clone());
-            m.push(("moving", Out::A(keys.filter_map(|k| eravon_casepost::moving::of(&k).map(|v| (k, v))).map(|(k, v)| Out::O(vec![("done", Out::N(v.done)), ("id", Out::S(k)), ("percent", v.percent().map_or(Out::Null, |n| Out::N(u64::from(n)))), ("total", v.total.map_or(Out::Null, Out::N))])).collect())));
+            m.push(("moving", Out::A(eravon_casepost::moving::all().into_iter().map(|(k, v)| Out::O(vec![("done", Out::N(v.done)), ("id", Out::S(k)), ("percent", v.percent().map_or(Out::Null, |n| Out::N(u64::from(n)))), ("total", v.total.map_or(Out::Null, Out::N))])).collect())));
             m.push(("quote", ans(&p.quote)));
             m.push(("resending", p.resending.as_ref().map_or(Out::Null, |(id, to)| Out::O(vec![("message", Out::S(id.clone())), ("to", Out::S(to.clone()))]))));
             m.push(("settingUp", Out::B(p.setting_up)));
             m.push(("lock", p.lock.map_or(Out::Null, |(a, b)| Out::A(vec![Out::N(a), Out::N(b)]))));
             m.push(("busy", Out::B(sh.house_in_flight(crate::task::Kind::Post))));
+            m.push(("motion", p.motion.out()));
+            m.push(("fileMax", Out::N(eravon_casepost::FILE_MAX)));
             m.push(("picking", Out::B(p.picking)));
             m.push(("picked", Out::A(p.picked.iter().map(|x| Out::S(x.clone())).collect())));
         }
@@ -974,6 +979,8 @@ mod face_tests {
         assert!(sh.desk.sh.go(crate::house::seller::Leave::Page(Some(crate::house::seller::Page::Orders))));
         assert_eq!(super::face_of(&sh), ("orders", false));
         sh.desk.bo_opening = Some("0x00000000000000000000000000000000000000ab".into());
+        assert_eq!(super::face_of(&sh), ("orders", false), "a wish with no read behind it is no wait: the phone does not spin on it");
+        sh.desk.bo_open_owed = true;
         assert_eq!(super::face_of(&sh), ("order", true), "victim: a buyer who just paid sees the order list spin before the order they paid");
     }
 

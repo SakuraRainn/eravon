@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn post_of<'a>(key: &Key, addr: &'a str, w: &'a eravon_cli::shared::Wire) -> Option<ShellPost<'a>> {
-    key.get().map(|k| ShellPost { key: k, addr, w, sent: None, opts: Default::default(), moved: None })
+    key.get().map(|k| ShellPost { key: k, addr, w, sent: None, opts: Default::default(), moved: None, ours: Vec::new() })
 }
 
 pub(super) fn locked() -> Said {
@@ -77,7 +77,7 @@ impl Orders {
         if !m.reading {
             return;
         }
-        m.items = Some(deliver::items(&m.path).map_err(said));
+        m.items = Some(deliver::items(&m.path, None).map_err(said));
         m.reading = false;
         self.deliver_resheet(addr);
     }
@@ -98,7 +98,7 @@ impl Orders {
                 m.sheet = None;
                 return;
             }
-            None => Ok(Vec::new()),
+            None => Ok(Default::default()),
         };
         let (chain_id, logic) = (chain_here, eravon_literals::constants::STANDARD_TABLE.logic);
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
@@ -159,14 +159,14 @@ impl Orders {
         };
         if let Some(co) = co {
             let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
-            let mut claimed: Option<Vec<u8>> = None;
+            let mut claimed: Option<crate::house::judge_card::Sealable> = None;
             let plan = self.wire_sel(data, addr).map_err(|s| (s.name, s.detail)).and_then(|w| {
                 eravon_standard::company::open(&w.t, &w.table, &co).map_err(|f| (f.name(), f.detail()))?.map_err(|sh| ("E_ORDERS_COMPANY_SHUT".to_string(), sh.why))?;
                 let s = deliver::sheet(&m.path, &co, &o, w.chain_id, &w.logic, note)?;
-                claimed = Some(s.bytes.clone());
+                claimed = Some(crate::house::judge_card::Sealable { origins: s.origins.clone(), manifest: s.bytes.clone() });
                 eravon_deliver::company::deliver(&sw(&w), &o, &s)
             });
-            self.open.seal_next = claimed.map(|manifest| crate::house::judge_card::Sealable { origins: eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) }, manifest });
+            self.open.seal_next = claimed;
             let late = plan.as_ref().is_err_and(|e| e.0 == deliver::E_DELIVER_LATE);
             if self.company_export(data, addr, now, &o.id, plan, crate::house::ask::Post::None) || late {
                 self.open.deliver = None;
@@ -186,14 +186,13 @@ impl Orders {
         };
         let note = (!m.note.trim().is_empty()).then(|| m.note.clone());
         let r = deliver::sheet(&m.path, addr, &o, w.chain_id, &w.logic, note).and_then(|s| {
-            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), moved: None };
-            deliver::claim(data, seam::WRITER, now, addr, &sw(&w), &o, &s, &m.method, &m.note, &m.path, &mut p).map(|tx| (tx, s.bytes.clone()))
+            let mut p = ShellPost { key: k, addr, w: &w, sent: None, opts: Default::default(), ours: crate::house::orders::ours_of(data, addr, w.chain_id), moved: None };
+            deliver::claim(data, seam::WRITER, now, addr, &sw(&w), &o, &s, &m.method, &m.note, &mut p)
         });
         self.said = Some(match r {
-            Ok((tx, manifest)) => {
-                let origins = eravon_dispute::seal::Origins { kit_root: None, drop: Some(m.path.clone()) };
-                let held = eravon_dispute::outbox::hold_delivery(data, seam::WRITER, now, addr, &o.instance, w.chain_id, &o.case_id, &manifest, &origins);
-                self.open.sealable = Some(crate::house::judge_card::Sealable { origins, manifest });
+            Ok(deliver::Claimed { tx, held: read }) => {
+                let held = eravon_dispute::outbox::after_send(&tx, eravon_dispute::outbox::hold_delivery(data, seam::WRITER, now, addr, &o.instance, w.chain_id, &o.case_id, &read));
+                self.open.sealable = Some(crate::house::judge_card::Sealable { origins: read.origins().clone(), manifest: read.manifest().to_vec() });
                 self.open.sealed = None;
                 self.open.deliver = None;
                 match held {

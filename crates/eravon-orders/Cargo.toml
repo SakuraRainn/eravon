@@ -23,4 +23,5 @@ eravon-addrbook = { path = "../eravon-addrbook" }
 eravon-os = { path = "../eravon-os" }
 eravon-galeed = { path = "../eravon-galeed" }
 
-[features]
+[dev-dependencies]
+eravon-vault = { path = "../eravon-vault", features = ["testing"] }
