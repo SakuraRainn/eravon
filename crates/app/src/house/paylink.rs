@@ -1169,10 +1169,6 @@ pub fn back_batch(to: &str, b: &Batch) -> Option<String> {
 
 pub fn back_url(to: &str, p: &PaidView) -> String {
     use eravon_literals::literals as lit;
-    let (base, frag) = match to.split_once('#') {
-        Some((b, f)) => (b, Some(f)),
-        None => (to, None),
-    };
     let mut q = vec![(lit::BACK_STATUS, if p.stop == "opened" { lit::BACK_OPENED.to_string() } else { lit::BACK_PAID.to_string() })];
     if !p.receipt.is_empty() {
         q.push((lit::BACK_RECEIPT, p.receipt.clone()));
@@ -1182,18 +1178,7 @@ pub fn back_url(to: &str, p: &PaidView) -> String {
     if p.stop == "opened" && !p.open_tx.is_empty() {
         q.push((lit::BACK_OPEN_TX, p.open_tx.clone()));
     }
-    let joined: Vec<String> = q.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let sep = match base.find('?') {
-        None => "?",
-        Some(_) if base.ends_with('?') || base.ends_with('&') => "",
-        Some(_) => "&",
-    };
-    let mut out = format!("{base}{sep}{}", joined.join("&"));
-    if let Some(f) = frag {
-        out.push('#');
-        out.push_str(f);
-    }
-    out
+    eravon_cli::deskops::back::with_query(to, &q)
 }
 
 fn receipt_kept(data: &str, owner: &str, id: &str) -> String {

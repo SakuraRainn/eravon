@@ -128,6 +128,10 @@ fn local(sh: &mut Shell, a: &Act) -> Said {
 }
 
 fn open(sh: &mut Shell, a: &Act) -> Said {
+    let given = a.opt("link").map(str::to_string).or_else(|| sh.desk.sh.paylink.as_ref().map(|p| p.link.clone())).unwrap_or_default();
+    if crate::house::web::not_a_payment(sh, &given) {
+        return Ok("pl-open".into());
+    }
     if let (Some(l), Some(pl)) = (a.opt("link"), sh.desk.sh.paylink.as_mut()) {
         pl.link = l.to_string();
     }

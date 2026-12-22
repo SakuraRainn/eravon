@@ -57,6 +57,8 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
         Step::TimeAsk => time_ask(sh, a),
         Step::DoorApprove => door_answer(sh, true),
         Step::DoorDecline => door_answer(sh, false),
+        Step::WebAnswer => a.arg("v").and_then(|v| crate::house::web::answer(sh, &v)),
+        Step::WebPick => a.arg("n").and_then(|n| crate::house::web::pick(sh, &n)),
         Step::OrderExport | Step::BoExport => export_from(sh, a),
         Step::HomeOrder => home_order(sh, a),
         Step::HomeCand => a.arg("a").and_then(|c| {

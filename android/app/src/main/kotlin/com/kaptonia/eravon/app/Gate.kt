@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -283,7 +282,7 @@ private fun Damaged(host: Host) {
     }
     Trouble(ui.troubleOn(gateFace(ui)))
     if (plan != null && plan.optBoolean("ok")) {
-        AlertDialog(
+        Ask(
             onDismissRequest = { g.aside = null },
             modifier = Modifier.touches(),
             title = { Text(w("GateAside")) },

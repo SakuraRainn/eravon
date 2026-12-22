@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -109,7 +108,7 @@ private fun BookSheet(host: Host, act: MainActivity, e: JSONObject) {
             }, enabled = !busy && b.label.isNotBlank() && b.label.trim() != e.optString("label")) { Text(w("ReadNetSave")) }
         }
     }
-    if (b.deleting) AlertDialog(
+    if (b.deleting) Ask(
         onDismissRequest = { b.deleting = false },
         title = { Text(w("BookDeleteTitle")) },
         text = { Text(w("GoodsDeleteSub")) },

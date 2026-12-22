@@ -60,6 +60,7 @@ pub mod sync;
 pub mod text;
 pub mod vocab;
 pub mod wallet;
+pub mod web;
 
 #[macro_export]
 macro_rules! fill {

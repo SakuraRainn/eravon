@@ -34,6 +34,10 @@ pub fn gate(shell: &mut Shell, a: Asked) -> Option<Asked> {
     if !signs(&a.req) || std::mem::take(&mut shell.desk.door_cleared) {
         return Some(a);
     }
+    if eravon_cli::verbwire::split(&a.req.verb).is_some_and(|(_, v)| eravon_cli::deskops::web::by_hand(v)) {
+        queue(shell, a);
+        return None;
+    }
     match eravon_seal::machine::turn(eravon_cli::home::anchor_now(&shell.machine), 1) {
         eravon_seal::machine::Turn::Send | eravon_seal::machine::Turn::Nothing => Some(a),
         eravon_seal::machine::Turn::Leave => {

@@ -107,6 +107,7 @@ pub fn boot(s: &Start, wake: Wake) -> Result<Hand, String> {
     crate::house::audits::wake_by(wake.clone());
     crate::house::openurl::on_arrival(move || wake());
     sh.door_off = true;
+    sh.desk.opens = Some(s.open.clone());
     crate::action::start(&mut sh);
     if let Some(l) = sh.speaks() {
         crate::lang::set(l);
@@ -963,6 +964,7 @@ pub(crate) fn shown_out(sh: &Shell, page: &str) -> Out {
             m.push(("face", Out::S(face.to_string())));
             m.push(("badge", Out::N(crate::house::shown::home::fresh(sh).filter(|h| !h.stopped).map_or(0, |h| h.badge))));
             m.push(("doing", Out::S(sh.doing_line(lang))));
+            m.push(("web", crate::house::web::out(sh)));
             m.push(("messages", Out::N(crate::house::post::page::new_count(&sh.desk.post))));
         }
         _ => {}

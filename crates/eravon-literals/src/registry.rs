@@ -167,6 +167,7 @@ const S_SALT_BOARD: &[&str] = &["eravon-standard-v1.md §7b", "base/eravon-stand
 const S_PLATFORM: &[&str] = &["chosen by this product: URL scheme and bundle identifier"];
 const S_LAUNCH: &[&str] = &["chosen by this product: how another app calls it to pay and is returned to"];
 const S_ORDER: &[&str] = &["chosen by this product: how another app opens one order by its address"];
+const S_WEB: &[&str] = &["chosen by this product: how a website asks a user to prove an address, or to sign in with one"];
 const S_NAMES: &[&str] = &["chosen by this product: key store format and file name derivation"];
 const S_COMPANY_VIEW: &[&str] =
     &["CHELEK standard (Chelek.sol)", "chosen by this product: company mode views"];
@@ -191,6 +192,8 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::DOC_SETTLE, "eravon_literals::literals::DOC_SETTLE", Role::DocumentVersion, S_SETTLE_V),
     e(lit::DOC_DOSSIER, "eravon_literals::literals::DOC_DOSSIER", Role::DocumentVersion, S_DOSSIER_V),
     e(lit::DOC_CHELEK_PROPOSAL, "eravon_literals::literals::DOC_CHELEK_PROPOSAL", Role::DocumentVersion, S_CHELEK_PROPOSAL),
+    e(lit::TEXT_ADDRESS, "eravon_literals::literals::TEXT_ADDRESS", Role::DocumentVersion, S_WEB),
+    e(lit::TEXT_LOGIN, "eravon_literals::literals::TEXT_LOGIN", Role::DocumentVersion, S_WEB),
     e(lit::DOC_COMPLAINT, "eravon_literals::literals::DOC_COMPLAINT", Role::DocumentVersion, S_COMPLAINT),
     e(lit::TYPE_OUTCOME, "eravon_literals::literals::TYPE_OUTCOME", Role::TypedDataType, S_TYPE_712),
     e(lit::TYPE_OFFER, "eravon_literals::literals::TYPE_OFFER", Role::TypedDataType, S_TYPE_712),
@@ -264,6 +267,13 @@ const FULL_ENTRIES: &[Entry] = &[
     e(lit::BUNDLE_ID, "eravon_literals::literals::BUNDLE_ID", Role::PlatformIdentifier, S_PLATFORM),
     e(lit::PREFIX_LAUNCH, "eravon_literals::literals::PREFIX_LAUNCH", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::PREFIX_ORDER, "eravon_literals::literals::PREFIX_ORDER", Role::PlatformIdentifier, S_ORDER),
+    e(lit::PREFIX_PROVE, "eravon_literals::literals::PREFIX_PROVE", Role::PlatformIdentifier, S_WEB),
+    e(lit::PREFIX_LOGIN, "eravon_literals::literals::PREFIX_LOGIN", Role::PlatformIdentifier, S_WEB),
+    e(lit::BACK_PROVED, "eravon_literals::literals::BACK_PROVED", Role::PlatformIdentifier, S_WEB),
+    e(lit::BACK_LOGIN, "eravon_literals::literals::BACK_LOGIN", Role::PlatformIdentifier, S_WEB),
+    e(lit::BACK_ADDRESS, "eravon_literals::literals::BACK_ADDRESS", Role::PlatformIdentifier, S_WEB),
+    e(lit::BACK_SEAT, "eravon_literals::literals::BACK_SEAT", Role::PlatformIdentifier, S_WEB),
+    e(lit::BACK_PROOF, "eravon_literals::literals::BACK_PROOF", Role::PlatformIdentifier, S_WEB),
     e(lit::LAUNCH_BACK, "eravon_literals::literals::LAUNCH_BACK", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_STATUS, "eravon_literals::literals::BACK_STATUS", Role::PlatformIdentifier, S_LAUNCH),
     e(lit::BACK_RECEIPT, "eravon_literals::literals::BACK_RECEIPT", Role::PlatformIdentifier, S_LAUNCH),
@@ -557,14 +567,14 @@ mod tests {
     #[test]
     fn counts_match_the_claim() {
         let n = |r: Role| ENTRIES.iter().filter(|x| x.role == r).count();
-        assert_eq!(n(Role::DocumentVersion), 9, "七文书字面、公司提案文件字面与投诉档字面");
+        assert_eq!(n(Role::DocumentVersion), 11, "七文书字面、公司提案文件字面、投诉档字面、地址证明与登录两段签名文字");
         assert_eq!(n(Role::TypedDataType), 10, "十类型串");
         assert_eq!(n(Role::TransportPrefix), 3, "运输三前缀:付款链接、回执与一批回执");
         assert_eq!(n(Role::TransactionKind), 23, "卷宗二十三个交易 kind");
         assert_eq!(n(Role::TerminalName), 6, "六终端名");
         assert_eq!(n(Role::ZikaronSeam), 10, "ZIKARON 接点十条字面(借读,进 foreign 节):六条发现与索引,单档记录包的首行,更新读的发布页、发布者根与标准登记处");
         assert_eq!(n(Role::DeploySalt), 4, "四段部署盐原像(逻辑、名单簿、验证器、公告板)");
-        assert_eq!(n(Role::PlatformIdentifier), 13, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数十一条,订单链接的前缀一条");
+        assert_eq!(n(Role::PlatformIdentifier), 20, "本机注册一条(URL 方案与命令行名同一字面,登在 name 那一条、两处 at),调起形的路径与回跳参数十一条,订单链接的前缀一条,地址证明与登录链接的前缀两条与回跳参数五条");
         assert_eq!(n(Role::LocalData), 20, "本机数据钥 info、备份魔数与后缀、封存魔数(两版)、封存层的删除标与主人域、位置域与位置摘要钥 info、密钥库格式字面第 2 版、绑定钥 info、金库的绑定域与成员和名两枚 info、命令行凭据域、直发记录封钥 info、已结单记录的形、块时刻记录与标准发射者记录的形,家设置里本家链附属格的成员名");
         assert_eq!(n(Role::LocalDataKind), lit::LOCAL_DATA_KINDS.len(), "档种类名表逐条登记");
         assert_eq!(n(Role::NameKind), lit::NAME_KINDS.len(), "出名函数的种类标签表逐条登记");

@@ -193,6 +193,23 @@ impl Ctx {
         self.nodes_on = chain;
     }
 
+    pub fn beside(&self, chain: u64) -> Option<Ctx> {
+        Some(Ctx {
+            _reads: None,
+            data: self.data.clone(),
+            now: self.now,
+            writer: self.writer.clone(),
+            seat: self.seat,
+            sess: std::cell::RefCell::new(self.sess.borrow().fork().ok()?),
+            unlock_err: std::cell::RefCell::new(self.unlock_err.borrow().clone()),
+            chain,
+            nodes_on: chain,
+            asked: self.asked,
+            chains: self.chains.clone(),
+            trade: self.trade.clone(),
+        })
+    }
+
     pub fn opened(&self) -> Opened {
         if let Some(e) = self.unlock_err.borrow().as_ref() {
             return Opened::Failed(e.clone());

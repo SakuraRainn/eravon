@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -34,7 +33,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -664,30 +662,30 @@ fun AddChainDialog(host: Host, chain: Long) {
     val presets = st.arr("presets").objects()
     val picked = presets.indexOfFirst { it.optLong("chainId") == chain }
     val offered = presets.isNotEmpty() && (chain == 0L || picked >= 0)
-    var preset by remember(chain) { mutableStateOf(if (picked >= 0) picked else if (chain == 0L && presets.isNotEmpty()) 0 else -1) }
-    var cells by remember(chain) { mutableStateOf(if (chain != 0L && picked < 0) uniffi.eravon_mobile.chainTyped(layout.blank, layout.chain, "$chain") else layout.blank) }
-    val presetTyped = remember(chain) { mutableStateMapOf<Long, List<String>>() }
-    val presetCells = { pr: JSONObject -> presetTyped[pr.optLong("chainId")] ?: pr.arr("cells").texts() }
-    var sent by remember(chain) { mutableStateOf(false) }
-    var fixedOpen by remember { mutableStateOf(false) }
+    val f = ui.chainForm
+    remember(f) {
+        f.begin(if (picked >= 0) picked else if (chain == 0L && presets.isNotEmpty()) 0 else -1, if (chain != 0L && picked < 0) uniffi.eravon_mobile.chainTyped(layout.blank, layout.chain, "$chain") else layout.blank)
+        f
+    }
+    val presetCells = { pr: JSONObject -> f.presetTyped[pr.optLong("chainId")] ?: pr.arr("cells").texts() }
     val face = "add-chain"
     val checking = st.optBoolean("checking")
     val busy = checking || ui.flying("vault")
     LaunchedEffect(st.optLong("saved", -1)) {
         val saved = st.optLong("saved", -1)
-        if (sent && saved > 0) {
-            sent = false
+        if (f.sent && saved > 0) {
+            f.sent = false
             ui.addChain = null
             if (ui.page == "paylink") host.step("pl-open", "link" to payKeyOf(ui))
         }
     }
-    if (sent && checking) {
+    if (f.sent && checking) {
         BottomSheet({}, w("TaskChainCheck"), lock = true) {
             PaySteps(st.arr("contracts").texts(), st.optInt("at", 0), w("PlPass"))
         }
         return
     }
-    AlertDialog(
+    Ask(
         onDismissRequest = { if (!busy) ui.addChain = null },
         modifier = Modifier.touches(),
         title = { Text(w(if (offered) "ChainAddNetwork" else "PlAddChain")) },
@@ -696,33 +694,33 @@ fun AddChainDialog(host: Host, chain: Long) {
                 if (offered) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                         val n = presets.size + 1
-                        presets.forEachIndexed { i, pr -> SegmentedButton(selected = preset == i, onClick = { preset = i }, shape = SegmentedButtonDefaults.itemShape(i, n)) { Text(pr.optString("label"), maxLines = 1) } }
-                        SegmentedButton(selected = preset < 0, onClick = { preset = -1 }, shape = SegmentedButtonDefaults.itemShape(n - 1, n)) { Text(w("SetTokensCustom")) }
+                        presets.forEachIndexed { i, pr -> SegmentedButton(selected = f.preset == i, onClick = { f.preset = i }, shape = SegmentedButtonDefaults.itemShape(i, n)) { Text(pr.optString("label"), maxLines = 1) } }
+                        SegmentedButton(selected = f.preset < 0, onClick = { f.preset = -1 }, shape = SegmentedButtonDefaults.itemShape(n - 1, n)) { Text(w("SetTokensCustom")) }
                     }
                 }
-                if (preset >= 0 && preset < presets.size) {
-                    val pr = presets[preset]
+                if (f.preset >= 0 && f.preset < presets.size) {
+                    val pr = presets[f.preset]
                     SheetKv(w("GoodsName"), pr.optString("label"))
                     SheetKv(w("SetChainId"), "${pr.optLong("chainId")}")
                     SheetKv(w("ContractToken"), pr.optString("token"), mono = true)
                     SheetKv(w("NetRpcTitle"), pr.arr("nodes").texts().joinToString("\n"), mono = true)
-                    Line(w("NetLogIndexTitle"), presetCells(pr)[layout.indexes.toInt()], { v -> presetTyped[pr.optLong("chainId")] = uniffi.eravon_mobile.chainTyped(presetCells(pr), layout.indexes, v) }, enabled = !busy)
+                    Line(w("NetLogIndexTitle"), presetCells(pr)[layout.indexes.toInt()], { v -> f.presetTyped[pr.optLong("chainId")] = uniffi.eravon_mobile.chainTyped(presetCells(pr), layout.indexes, v) }, enabled = !busy)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         for ((label, at) in listOf("GoodsName" to layout.name, "SetChainId" to layout.chain, "BasisFrom" to layout.from, "NetRpcTitle" to layout.nodes, "NetLogIndexTitle" to layout.indexes, "ContractToken" to layout.token)) {
-                            Line(w(label), cells[at.toInt()], { v -> cells = uniffi.eravon_mobile.chainTyped(cells, at, v) }, enabled = !busy)
+                            Line(w(label), f.cells[at.toInt()], { v -> f.cells = uniffi.eravon_mobile.chainTyped(f.cells, at, v) }, enabled = !busy)
                         }
                     }
                 }
                 val fixed = st.arr("fixed")
                 if (fixed.length() > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp).clickable { fixedOpen = !fixedOpen }.padding(vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp).clickable { f.fixedOpen = !f.fixedOpen }.padding(vertical = 8.dp)) {
                         Text(w("PhoneFixedContracts"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
-                        Icon(if (fixedOpen) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Icon(if (f.fixedOpen) Sym.expandLess else Sym.expandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
-                    if (fixedOpen) for (i in 0 until fixed.length()) fixed.optJSONArray(i)?.let { SheetKv(it.optString(0), short(it.optString(1)), mono = true) }
+                    if (f.fixedOpen) for (i in 0 until fixed.length()) fixed.optJSONArray(i)?.let { SheetKv(it.optString(0), short(it.optString(1)), mono = true) }
                 }
-                if (sent && !busy) {
+                if (f.sent && !busy) {
                     st.text("said")?.let { Trouble(it, inset = false) }
                     SaidNote(st.obj("refused"))
                 }
@@ -731,8 +729,8 @@ fun AddChainDialog(host: Host, chain: Long) {
         },
         confirmButton = {
             TextButton(onClick = {
-                sent = true
-                val send = if (preset >= 0 && preset < presets.size) presetCells(presets[preset]) else cells
+                f.sent = true
+                val send = if (f.preset >= 0 && f.preset < presets.size) presetCells(presets[f.preset]) else f.cells
                 host.family(JSONObject().put("do", "AddChain").put("cells", JSONArray(send)), face)
             }, enabled = !busy) { Text(w(if (chain == 0L) "ReadNetAdd" else "PlAddChain")) }
         },

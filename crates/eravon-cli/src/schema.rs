@@ -274,7 +274,7 @@ pub fn door_reads(seat: &str, verb: &str) -> bool {
     door_takes(seat, verb) && !counts_write(seat, verb)
 }
 
-const SIGNING: [&str; 14] = ["offer-sign", "order-sign", "product-publish", "product-resign", "settle-offer", "confirm", "dispute", "settle-sign", "complaint-write", "message-send", "message-send-file", "message-resend", "message-receiving", "settings-messages"];
+const SIGNING: [&str; 16] = ["address-prove", "login-sign", "offer-sign", "order-sign", "product-publish", "product-resign", "settle-offer", "confirm", "dispute", "settle-sign", "complaint-write", "message-send", "message-send-file", "message-resend", "message-receiving", "settings-messages"];
 
 pub fn signs(seat: &str, verb: &str, args: &[(String, String)]) -> bool {
     let ours = (seat == seam::SEAT_SELLER || seat == seam::SEAT_BUYER) && args_at(seat, verb).is_some();

@@ -361,6 +361,36 @@ fn a_window_one_of_whose_nodes_gives_nothing_reads_on_each_time_it_is_opened_bes
     assert!(s.sh.desk.sh.on(1).is_some_and(|o| o.sync.table == crate::house::shell::Table::Ready), "victim: a seller whose window stands still on old orders within a minute of opening, one of the nodes limited");
 }
 
+#[test]
+fn a_proof_and_a_sign_in_asked_through_the_desktop_wait_for_the_person_whatever_the_setting_and_are_answered_with_their_own() {
+    if !alone(&name("a_proof_and_a_sign_in_asked_through_the_desktop_wait_for_the_person_whatever_the_setting_and_are_answered_with_their_own"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("web-door", Seat::Buyer);
+    s.quiet();
+    let me = s.d.b.me.to_ascii_lowercase();
+    let back = eravon_terms::form::b64url_encode(b"https://market.example/p");
+    let tail = format!("n=0123456789abcdef&x={}&back={back}", NOW + 600);
+    for (verb, link) in [("address-prove", format!("eravon://prove?a={me}&u=me&{tail}")), ("login-sign", format!("eravon://login?{tail}"))] {
+        let now = NOW.to_string();
+        let args = [("link", link.as_str()), ("wait", "60"), ("now", now.as_str())];
+        let told = s.put(verb, &args);
+        s.until("the card stands", |sh| crate::house::approve::awaiting(sh).is_some());
+        assert!(!told.done(), "victim: a person whose machine signs a stranger's sign-in because a script asked: {verb}");
+        let q = crate::house::approve::awaiting(&s.sh).cloned().expect("waiting");
+        let a = crate::house::web::asked(&s.sh, &q.verb, &q.args).expect("its own card");
+        assert_eq!((a.site.as_str(), a.address.as_str(), a.login), ("market.example", me.as_str(), verb == "login-sign"));
+        crate::house::approve::approve(&mut s.sh);
+        let v = s.answered(told);
+        assert_eq!((flag(&v, "ok"), word(&v, "address"), word(&v, "site")), (Some(true), me.clone(), "market.example".into()), "{v:?}");
+        assert!(word(&v, "back").starts_with("https://market.example/p?eravon_status=") && word(&v, "sig").len() == 132, "{v:?}");
+        let told = s.put(verb, &args);
+        s.until("the card stands", |sh| crate::house::approve::awaiting(sh).is_some());
+        crate::house::approve::decline(&mut s.sh);
+        assert_eq!(s.refused(told), "E_APP_DENIED", "declined, nothing is signed");
+    }
+}
+
 fn paying(tag: &str) -> Door {
     let mut s = Door::open(tag, Seat::Buyer);
     s.ready_to_send();

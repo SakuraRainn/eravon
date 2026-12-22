@@ -36,6 +36,9 @@ mod paylink;
 mod history;
 pub(in crate::window) mod first_run;
 mod consent;
+mod webcard;
+#[cfg(test)]
+mod web_live;
 mod settings;
 mod swap;
 mod cross;
@@ -514,6 +517,7 @@ impl Win {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(SHEET_ACTING), acting));
         self.door_ask_modal(ctx);
         self.time_ask_modal(ctx);
+        self.web_modal(ctx);
     }
 
     fn door_ask_modal(&mut self, ctx: &egui::Context) {
@@ -522,6 +526,9 @@ impl Win {
         if !self.shell.vault.absent() && crate::window::chrome::chord(ctx, egui::Key::L) {
             self.lock_now(eravon_ui::motion::now(ctx));
             return;
+        }
+        if let Some(a) = crate::house::web::asked(&self.shell, &q.verb, &q.args) {
+            return self.web_approve(ctx, &a);
         }
         let flags = q.args.iter().map(|(k, v)| format!("--{k} {v}")).collect::<Vec<_>>().join("\n");
         let message = q.verb.contains("-message-");

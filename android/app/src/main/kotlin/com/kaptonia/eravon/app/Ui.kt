@@ -3,6 +3,7 @@ package com.kaptonia.eravon.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
@@ -101,6 +102,23 @@ class Send {
     }
 }
 
+class ChainForm {
+    var begun = false
+        private set
+    var preset by mutableIntStateOf(-1)
+    var cells by mutableStateOf<List<String>>(emptyList())
+    val presetTyped = mutableStateMapOf<Long, List<String>>()
+    var sent by mutableStateOf(false)
+    var fixedOpen by mutableStateOf(false)
+
+    fun begin(preset: Int, cells: List<String>) {
+        if (begun) return
+        begun = true
+        this.preset = preset
+        this.cells = cells
+    }
+}
+
 class KeyOut {
     var password by mutableStateOf("")
     var again by mutableStateOf("")
@@ -184,7 +202,15 @@ class Ui {
     var evKit by mutableStateOf<String?>(null)
     var offerIn by mutableStateOf("")
     var sweepToken by mutableStateOf("")
-    var addChain by mutableStateOf<Long?>(null)
+    private var addChainAt by mutableStateOf<Long?>(null)
+    var chainForm by mutableStateOf(ChainForm())
+        private set
+    var addChain: Long?
+        get() = addChainAt
+        set(v) {
+            addChainAt = v
+            chainForm = ChainForm()
+        }
     var addWallet by mutableStateOf(false)
     var actSel by mutableStateOf<JSONObject?>(null)
     var actsPage by mutableStateOf(false)

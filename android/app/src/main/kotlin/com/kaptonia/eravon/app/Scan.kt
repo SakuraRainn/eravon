@@ -88,18 +88,28 @@ private fun frame(img: ImageProxy, view: android.view.View): String? {
     return Qr.read(f, box)
 }
 
-internal fun scanSaid(bad: String): String = if (bad == "unread") "PhoneScanUnread" else "PhoneScanNotLink"
+internal fun scanSaid(bad: String): String = when (bad) {
+    "unread" -> "PhoneScanUnread"
+    "login" -> "LgScanned"
+    else -> "PhoneScanNotLink"
+}
 
 private fun found(host: Host, text: String) {
     val ui = host.ui
-    if (uniffi.eravon_mobile.isPayLink(text)) {
-        ui.scan = ""
-        ui.scanBad = ""
-        ui.torch = false
+    val web = uniffi.eravon_mobile.webLink(text)
+    val pay = uniffi.eravon_mobile.isPayLink(text)
+    if (!pay && web != "prove") {
+        ui.scanBad = web.ifEmpty { "notLink" }
+        return
+    }
+    ui.scan = ""
+    ui.scanBad = ""
+    ui.torch = false
+    if (pay) {
         host.step("pl-tab", "v" to "pay")
         host.openLink(text.trim())
     } else {
-        ui.scanBad = "notLink"
+        host.pushUrl(text.trim())
     }
 }
 

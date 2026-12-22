@@ -13,6 +13,8 @@ pub struct WinDrive {
     t: f64,
     vault_frames: u64,
     gate_busy_filled: u64,
+    #[cfg(test)]
+    drawn: String,
 }
 
 const STEP: f64 = eravon_ui::frames::STEP;
@@ -33,7 +35,7 @@ impl WinDrive {
         let _ = eravon_ui::skin::dress(&ctx);
         let mut w = fresh_win(shell, Typed::default(), Ux::default());
         w.faults_told = usize::MAX;
-        let mut d = WinDrive { size: egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H), ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0 };
+        let mut d = WinDrive { size: egui::vec2(eravon_ui::house::WINDOW_W, eravon_ui::house::WINDOW_H), ctx, w, t: 0.0, vault_frames: 0, gate_busy_filled: 0, #[cfg(test)] drawn: String::new() };
         d.frame();
         if let Some(p) = passcode.filter(|_| !d.w.shell.unlocked()) {
             let now = d.t;
@@ -73,7 +75,25 @@ impl WinDrive {
             ..Default::default()
         };
         let w = &mut self.w;
-        let _ = self.ctx.run_ui(raw, |ui| w.draw(ui));
+        let _out = self.ctx.run_ui(raw, |ui| w.draw(ui));
+        #[cfg(test)]
+        {
+            fn into(s: &egui::Shape, out: &mut Vec<String>) {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| into(s, out)),
+                    egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                    _ => {}
+                }
+            }
+            let mut words = Vec::new();
+            _out.shapes.iter().for_each(|c| into(&c.shape, &mut words));
+            self.drawn = words.join("\n");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn texts(&self) -> String {
+        self.drawn.clone()
     }
 
     fn flying(&self) -> Vec<&'static str> {

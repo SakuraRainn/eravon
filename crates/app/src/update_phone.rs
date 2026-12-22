@@ -191,8 +191,7 @@ fn asset_of(w: &W) -> Option<Asset> {
 }
 
 fn package_of(assets: &[Asset], v: Version) -> Option<Asset> {
-    let want = apk_name(v);
-    assets.iter().find(|a| a.name == want).cloned()
+    crate::update::package_in(assets, v, &apk_name(v))
 }
 
 pub fn pick(listing: &[u8], installed: u64, takes_small: bool) -> Option<Seen> {

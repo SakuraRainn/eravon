@@ -51,7 +51,7 @@ pub fn step(a: Step) -> Side {
         Step::PlTab | Step::PlOpen | Step::PlPick | Step::PlFile | Step::PlImport | Step::PlHistory | Step::PlPayout | Step::PlAttach | Step::PlPay
         | Step::PlBack | Step::PlCount | Step::PlStop | Step::BoBackPage | Step::PlFresh | Step::PlForm | Step::PlCompanyOpen | Step::RecoverCancel | Step::UrlOpen | Step::OrderBack
         | Step::BookList | Step::BookAdd | Step::BookRename | Step::BookReaddress | Step::BookRemove | Step::OrderLabel
-        | Step::MsgLines | Step::MsgList | Step::MsgInbox | Step::MsgStatus | Step::MsgLine | Step::MsgPick | Step::HomeInbox | Step::MsgRead | Step::MsgSend | Step::MsgSendFile | Step::MsgResend | Step::MsgFetch | Step::MsgMute | Step::MsgReceiving | Step::MsgEvidence | Step::SetMessages | Step::SetInboxAdd | Step::SetInboxRemove | Step::SetFilesAdd | Step::SetFilesRemove
+        | Step::MsgLines | Step::MsgList | Step::MsgInbox | Step::MsgStatus | Step::MsgLine | Step::MsgPick | Step::HomeInbox | Step::MsgRead | Step::MsgSend | Step::MsgSendFile | Step::MsgResend | Step::MsgFetch | Step::MsgMute | Step::MsgReceiving | Step::MsgEvidence | Step::SetMessages | Step::SetInboxAdd | Step::SetInboxRemove | Step::SetFilesAdd | Step::SetFilesRemove | Step::WebAnswer | Step::WebPick
         => Side::Buyer,
         Step::Payout | Step::Fund | Step::OpenWindow | Step::OpenAuto | Step::OpenBuyer | Step::OpeningSave | Step::CandsTab | Step::CandAdd |
         Step::CandOpen | Step::CandTab | Step::CandRename | Step::CandRemove | Step::CandBack | Step::PeNew | Step::PeOpen | Step::PeSet |
@@ -161,8 +161,8 @@ mod tests {
     #[test]
     fn every_step_has_one_side_and_the_buyer_side_is_the_closed_list() {
         let n = |s: Side| Step::ALL.iter().filter(|a| step(**a) == s).count();
-        assert_eq!(Step::ALL.len(), 380);
-        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (207, 118, 48, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
+        assert_eq!(Step::ALL.len(), 382);
+        assert_eq!((n(Side::Buyer), n(Side::Seller), n(Side::Desk), n(Side::Held)), (209, 118, 48, 7), "victim: a phone that lets a seller or desktop step through, or refuses a buyer one");
         for (s, want) in [(Step::PePublish, Side::Seller), (Step::PePublishNow, Side::Seller), (Step::BoSheet, Side::Buyer), (Step::BoSheetClose, Side::Buyer), (Step::QueueDirectOpen, Side::Buyer), (Step::PlBack, Side::Buyer), (Step::UrlOpen, Side::Buyer), (Step::OrderBack, Side::Buyer), (Step::BookAdd, Side::Buyer), (Step::OrderLabel, Side::Buyer), (Step::WlTxs, Side::Buyer), (Step::PlBump, Side::Held), (Step::TakeOver, Side::Held), (Step::Word, Side::Desk)] {
             assert_eq!(step(s), want, "{}", s.name());
         }

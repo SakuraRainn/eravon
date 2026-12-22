@@ -55,6 +55,10 @@ pub const LAUNCH_BACK: &str = "&back=";
 pub const LAUNCH_COUNT: &str = "&n=";
 
 pub const PREFIX_ORDER: &str = "eravon://order?";
+pub const PREFIX_PROVE: &str = "eravon://prove?";
+pub const PREFIX_LOGIN: &str = "eravon://login?";
+pub const TEXT_ADDRESS: &str = "eravon.address/1";
+pub const TEXT_LOGIN: &str = "eravon.login/1";
 pub const COUNT_MAX: u64 = 10;
 pub const BACK_STATUS: &str = "eravon_status";
 pub const BACK_RECEIPT: &str = "eravon_receipt";
@@ -65,6 +69,11 @@ pub const BACK_COUNT: &str = "eravon_count";
 pub const BACK_ORDERS: &str = "eravon_orders";
 pub const BACK_OPENED: &str = "opened";
 pub const BACK_PAID: &str = "paid";
+pub const BACK_PROVED: &str = "proved";
+pub const BACK_LOGIN: &str = "login";
+pub const BACK_ADDRESS: &str = "eravon_address";
+pub const BACK_SEAT: &str = "eravon_seat";
+pub const BACK_PROOF: &str = "eravon_proof";
 
 pub const TRANSACTION_KINDS: [&str; 23] = [
     "post", "fund", "deploy", "init", "accept", "delivery", "confirm", "dispute", "commit", "settle", "rule", "resign",

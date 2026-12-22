@@ -19,6 +19,7 @@ pub fn split(name: &str) -> Option<(&'static str, &'static str)> {
 
 pub const SHARED: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
 pub const SENDING: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode", "send", "wait", "gas-limit", "max-fee", "priority-fee"];
+pub const WEB: &[&str] = &["data", "now", "writer", "passcode"];
 pub const LOCAL: &[&str] = &["data", "now", "writer", "endpoint", "log-index", "table", "roots", "proxy", "rest-keys", "chain", "logic"];
 pub const HOME_NODES: &[&str] = &["data", "now", "writer", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
 pub const DESK: &[&str] = &["data", "now", "writer", "endpoint", "table", "roots", "proxy", "rest-keys", "chain", "logic", "passcode"];
@@ -28,6 +29,11 @@ pub fn run(a: &Args) -> Answer {
     let (seat, verb) = split(a.verb()).unwrap_or_else(|| out::misuse(Reason::Args, Subject::Placed { at: 1, bytes: a.verb().len() }, out::Said::NotAVerb));
     let argv: Vec<String> = std::env::args_os().skip(1).map(|x| x.to_string_lossy().into_owned()).collect();
     eravon_literals::misuse::keep_arguments(&argv);
+    if crate::deskops::web::by_hand(verb) && !argv.iter().any(|x| x == "--passcode") {
+        if let Some(data) = a.one("data") {
+            return crate::desk::ask(&at_the_desktop(&argv, &data));
+        }
+    }
     let argv = keyed(a, argv);
     let feature = match seat {
         seam::SEAT_BUYER => eravon_literals::trace::Feature::V2,
@@ -40,6 +46,7 @@ pub fn run(a: &Args) -> Answer {
     f.pick = crate::schema::pick_of(seat, verb);
     f.all_kinds = crate::schema::all_kinds(verb);
     f.lays_seat = crate::schema::lays_seat(verb);
+    f.web = crate::deskops::web::by_hand(verb);
     unsaid_secrets(&f);
     judge(seat, verb, &f).unwrap_or_else(|m| misused(m, &argv));
     crate::home::run_signs(crate::schema::signs(seat, verb, f.pairs()));
@@ -54,6 +61,17 @@ pub fn run(a: &Args) -> Answer {
         },
         Err(m) => misused(m, &argv),
     }
+}
+
+fn at_the_desktop(argv: &[String], data: &str) -> Args {
+    let mut out: Vec<std::ffi::OsString> = argv.iter().take(1).map(Into::into).collect();
+    for pair in argv.get(1..).unwrap_or_default().chunks(2) {
+        if !["--data", "--passcode-file"].contains(&pair[0].as_str()) {
+            out.extend(pair.iter().map(std::ffi::OsString::from));
+        }
+    }
+    out.extend([format!("--{}", crate::verbs::HOME_FLAG).into(), data.into()]);
+    Args::read(out)
 }
 
 fn keyed(a: &Args, argv: Vec<String>) -> Vec<String> {

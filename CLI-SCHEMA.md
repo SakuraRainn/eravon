@@ -46,6 +46,15 @@ Each line: reason, exit, when. Run directly, a lower layer's name (the lines fro
 
 - `E_ARGS` 2: malformed arguments: a flag missing, repeated, unknown or malformed, a verb not in the table, two forms of one value given together; also `ERAVON_DATA` set to a path that is not a full path (stderr `E_ARGS ERAVON_DATA`), before any verb.
 - `E_LINK_IS_ORDER` 1: a verb that takes a payment link (`--link`, `--settle`) was given an order link (`eravon://order?…`); nothing read; open the order with `buyer-show --instance` or `seller-order-show`, or split the link with `order-link-read`.
+- `E_LINK_IS_PROVE` 1: a verb that takes a payment link was given an address proof link (`eravon://prove?…`); nothing read; use `address-prove`.
+- `E_LINK_IS_LOGIN` 1: a verb that takes a payment link was given a sign-in link (`eravon://login?…`); nothing read; use `login-sign`.
+- `E_PROVE_LINK_FORM` 1: `address-prove`: not a proof link it can read, or its end is more than an hour ahead; `detail`: `form`, `port` (the return address names a port), a name of the return address's own check, or the end time.
+- `E_PROVE_EXPIRED` 1: `address-prove`: the link's end time has passed; `detail` the time.
+- `E_PROVE_NOT_HELD` 1: `address-prove`: no key on this machine has that address; `detail` the address.
+- `E_LOGIN_LINK_FORM` 1: `login-sign`: as `E_PROVE_LINK_FORM`, for a sign-in link.
+- `E_LOGIN_EXPIRED` 1: `login-sign`: the link's end time has passed; `detail` the time.
+- `E_LOGIN_NOT_HELD` 1: `login-sign`: this seat holds no key with that address; `detail` the address.
+- `E_LOGIN_NO_IDENTITY` 1: the desktop, given a sign-in link, holds no identity yet.
 - `E_ORDER_LINK_CHAIN` 1: the desktop, given an order link, does not have that link's chain added; it opens nothing and adds nothing.
 - `E_ORDER_LINK_FORM` 1: `order-link-read`: the text is not an order link it can read (`i` or `c` missing, of the wrong form or given twice, `seat` neither `buyer` nor `seller` or given twice, not ASCII, over 256 bytes).
 - `E_UNREADABLE` 2: a file named does not read, or does not read as what it should be.
@@ -1238,6 +1247,8 @@ Both seats (`seller-<verb>` and `buyer-<verb>`):
 - `<seat>-advance`: builds or sends `advance`, stamping an expired seat (`--case`, `--seat`) so the case moves on; `action`, `instance`, send members; buyer adds `needsSeller`.
 - `<seat>-redraw`: builds or sends the guild track `redraw` with the panel the case froze; `--member`, `--amanah` must match it; `action`, `instance`, send members; buyer adds `needsSeller`.
 - `<seat>-complaint-open`: where a complaint about the seated judge of order `--instance` goes: the guild the deal drew from, else the guilds of the order's listing and the seat's candidates whose roster lists the judge, each with its card; `complaint` (`caseId`, `guilds` (each `address`, `card`, `pointer`; not read: `refused`), `instance`, `judge`, `said`). The buyer also refuses an order it holds read-only (`E_P6_READONLY`).
+- `<seat>-address-prove`: signs the fixed text of a website's address proof link `eravon://prove?a=<address>&u=<website account>&n=<one-time code>&x=<end, Unix seconds>&back=<return address, base64url>` (`--link`) with the key of that address, whichever identity here holds it, a former key too; no transaction, no chain read, nothing kept, no browser opened; `account`, `address`, `back` (the return address with `eravon_status=proved`, `eravon_address`, `eravon_proof`), `expires`, `nonce`, `sig`, `site`, `text`. A person agrees each time: `--passcode` given with the command, else it goes to the desktop's card whatever the command-line send setting.
+- `<seat>-login-sign`: the same for a sign-in link `eravon://login?n=…&x=…&back=…[&a=…]`, signed by this seat's `--address` (absent: its active key); `back` carries `eravon_status=login`, `eravon_address`, `eravon_seat`, `eravon_proof`; no `account`.
 - `<seat>-complaint-write`: signs the complaint `--text` about order `--instance`'s judge and writes one `eravon.complaint/1` file into `--out`; nothing sent; `complaint` (as `complaint-open`, with `written`), `file`.
 - `<seat>-note-list`: this seat's notices as its home page lists them; `notes` (each `items` for the seller, `instance` for the buyer).
 - `<seat>-book-list`: this seat's address book, searched by `--q` (name, address, order number fragment); `entries` (each `address`, `label`, `orders` (each `chainId`, `instance`, `number`, `explorer`?)).
@@ -1268,7 +1279,7 @@ Both seats (`seller-<verb>` and `buyer-<verb>`):
 - `<seat>-settings-zone`: sets the key's time zone (`--zone`); `address`, `zone`.
 - `<seat>-settings-cli-path`: puts this command line on the path, or takes it off (`--on`); `on`, `state` (`on`, `off`, `taken`, `provided`, `unsupported`), `stateSays` (the path that holds the name for `taken`, the reason for `unsupported`, else empty); installed by the Windows installer: `provided` where it put its folder on `PATH`, else `unsupported`, and `--on` refused `E_CLI_PATH_UNSUPPORTED`.
 - `<seat>-update-check`, `<seat>-update-fetch`, `<seat>-update-cancel`, `<seat>-update-install`: check for a newer version, download and verify it, cancel the download, open the verified installer; done by the open desktop only (`--desktop`), else `E_V_ON_DESKTOP`; `phase` (`unknown`, `current`, `unreached`, `noPackage`, `found`, `fetching`, `ready`, `sumsFailed`, `chainFailed`, `unverified`), `version`, `package`, `checking` (a check in flight; `phase` stays as it was), `autoCheck`, `autoFetch`, `did` where an action answered at once.
-- `<seat>-settings-update-check`, `<seat>-settings-update-fetch`, `<seat>-settings-update-small`: turn automatic checks, automatic downloads or receiving interim releases on or off (`--on`); through the desktop only, as above.
+- `<seat>-settings-update-check`, `<seat>-settings-update-fetch`, `<seat>-settings-update-small`: turn automatic checks, automatic downloads or receiving preview releases on or off (`--on`); through the desktop only, as above.
 - `<seat>-settings-proxy`: sets this machine's way out (`--way`): the system's, none, or a proxy address; `way`.
 - `<seat>-settings-token-add`: adds `--token` to the machine's table, decimals read on chain, else `--decimals`; `decimals`, `decimalsSource`, `label`, `token`.
 - `<seat>-settings-token-remove`: removes `--token` from the machine's table; refused while a product or draft settles in it; `label`, `token`.
@@ -1643,8 +1654,8 @@ Each line: flag, value. A secret flag's file form (`--<flag>-file`) stands for t
 - The door's own causes (`E_DOOR_UNREAD`, `E_IN_FLIGHT`, `E_OUTCOME_LOST`, `E_REKEYING`, `E_LOCKED`, `E_NO_HOME`, `E_DOOR_SHUT`): section 4.
 - `--chain` naming a chain this home has not added: `E_V_DOWN`, `layer` `desk`, `downToken` `E_CHAIN_NOT_ADDED`, exit 1, nothing read or sent; not for `chain-add`, `chain-check`, `chain-home`, `chain-remove`, `settings-endpoints`, `settings-rest-add`, `settings-rest-remove`, `vault-rotate`, which judge their own `--chain`.
 - Requests are done one at a time, in the order they reach the door.
-- A request that signs or sends (`--send true`; always `seller-offer-sign`, `seller-product-publish`, `seller-product-resign`, `seller-settle-offer`, `buyer-order-sign`, `buyer-confirm`, `buyer-dispute`, `buyer-settle-sign`, each seat's `complaint-write`, and `buyer-settle` unless `--by-call true`) follows the desktop's command-line send setting; one that only reads runs at once.
-- *Send automatically* (the default): it runs at once; *Queue only*: it waits on the desktop for the person to approve or decline it on a card.
+- A request that signs or sends (`--send true`; always `seller-offer-sign`, `seller-product-publish`, `seller-product-resign`, `seller-settle-offer`, `buyer-order-sign`, `buyer-confirm`, `buyer-dispute`, `buyer-settle-sign`, each seat's `complaint-write`, `address-prove`, `login-sign`, and `buyer-settle` unless `--by-call true`) follows the desktop's command-line send setting; one that only reads runs at once.
+- *Send automatically* (the default): it runs at once, except `address-prove` and `login-sign`, which always wait for the card; *Queue only*: it waits on the desktop for the person to approve or decline it on a card.
 - Queue only, no `--wait`: `E_QUEUED` 3 at once, `count` how many wait; with `--wait <seconds>` (more than zero): approved, the verb's answer; declined, `E_APP_DENIED` 1; the seconds passed, `E_QUEUED` 3; while an answer is held open the door takes no other request.
 - A request held open when the desktop locks, lets the data root go or switches it: `E_DESKTOP` `CLOSED`, nothing run; one already answered `E_QUEUED` waits through a lock of the same data root and is dropped when the desktop lets that data root go, switches or quits.
 - The send setting is changed on the desktop only, and is in force only while "Through the desktop app" is on and "With a credential" off; otherwise every road sends automatically.

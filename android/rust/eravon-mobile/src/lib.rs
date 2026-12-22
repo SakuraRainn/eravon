@@ -375,6 +375,11 @@ pub fn is_pay_link(text: String) -> bool {
 }
 
 #[uniffi::export]
+pub fn web_link(text: String) -> String {
+    app::house::web::kind(&text).to_string()
+}
+
+#[uniffi::export]
 pub fn word_keys() -> Vec<String> {
     handset::words::names()
 }

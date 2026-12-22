@@ -14,6 +14,12 @@ pub fn dispatch(text: &str) -> Dispatched {
     if eravon_cli::deskops::launch::order_of(text).is_some() {
         return Dispatched { kind: seam::LINK_ORDER, bytes: text.len(), body: Vec::new() };
     }
+    if eravon_cli::deskops::web::prove_of(text).is_some() {
+        return Dispatched { kind: seam::LINK_PROVE, bytes: text.len(), body: Vec::new() };
+    }
+    if eravon_cli::deskops::web::login_of(text).is_some() {
+        return Dispatched { kind: seam::LINK_LOGIN, bytes: text.len(), body: Vec::new() };
+    }
     let inner = eravon_cli::deskops::launch::split(text).link;
     match transport::decode(inner.as_bytes(), transport::LINK_PREFIX, Token::LinkPrefix, Token::LinkB64) {
         Ok(b) => Dispatched { kind: seam::LINK_OPEN, bytes: b.len(), body: b },
@@ -37,6 +43,8 @@ pub fn order_tab(text: &str) -> Option<String> {
 pub enum Route {
     Pay,
     Order,
+    Prove,
+    Login,
     Unknown,
 }
 
@@ -44,6 +52,8 @@ pub fn route(d: &Dispatched) -> Route {
     match d.kind {
         seam::LINK_OPEN => Route::Pay,
         seam::LINK_ORDER => Route::Order,
+        seam::LINK_PROVE => Route::Prove,
+        seam::LINK_LOGIN => Route::Login,
         _ => Route::Unknown,
     }
 }

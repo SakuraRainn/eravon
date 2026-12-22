@@ -63,7 +63,7 @@ fn a_verb_off_the_door_answers_locked_and_one_on_it_needs_the_vault() {
             let (code, reason, token, said) = run_locked(&h, verb, &file);
             assert!(code != 2 && token != "E_VAULT_LOCKED" && reason != "E_VAULT_LOCKED", "{verb} answers on a locked data root: {said}");
             here += 1;
-        } else if !eravon_cli::schema::writes(seat, bare) && !eravon_cli::schema::sends(seat, bare) && bare != "seal" || bare == "vault-rotate" {
+        } else if !eravon_cli::schema::writes(seat, bare) && !eravon_cli::schema::sends(seat, bare) && bare != "seal" && !eravon_cli::deskops::web::by_hand(bare) || bare == "vault-rotate" {
             let (_, _, token, said) = run_locked(&h, verb, &file);
             assert_eq!(token, "E_VAULT_LOCKED", "{verb} opens the vault, so it is the door's on that line: {said}");
             sealed += 1;

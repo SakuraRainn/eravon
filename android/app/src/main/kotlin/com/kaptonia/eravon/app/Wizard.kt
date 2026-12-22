@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -126,7 +125,7 @@ fun WizardScreen(host: Host, act: MainActivity, step: String) {
             }
         }
     }
-    if (asking) AlertDialog(onDismissRequest = { asking = false }, modifier = Modifier.touches(), title = { Text(w("WizExitTitle")) },
+    if (asking) Ask(onDismissRequest = { asking = false }, modifier = Modifier.touches(), title = { Text(w("WizExitTitle")) },
         confirmButton = { TextButton(onClick = { asking = false }) { Text(w("WizExitKeep")) } },
         dismissButton = { TextButton(onClick = { asking = false; host.step("wizard-exit") }) { Text(w("WizExitGo")) } })
 }

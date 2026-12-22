@@ -816,6 +816,7 @@ pub fn forget_checked() {
         g.clear();
     }
     SILENT.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    INDEX_CHAINS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     crate::trace::forget();
 }
 
@@ -1760,8 +1761,41 @@ fn index_reads<T: Transport>(t: &T, table: &Table) {
     crate::action::read_logs_at(crate::action::LogIndexes {
         nodes: table.indexes.nodes.clone(),
         seeded: table.indexes.seeded.clone(),
-        open: std::sync::Arc::new(move |url: &str| crate::rest::of_lane(url).is_none().then(|| Box::new(Node::index(&tt, NodeAt::new(url))) as Box<dyn crate::rpc::Endpoint + Send>)),
+        open: std::sync::Arc::new(move |url: &str| crate::rest::of_lane(url).is_none().then(|| Box::new(IndexNode { url: url.to_string(), node: Node::index(&tt, NodeAt::new(url)) }) as Box<dyn crate::rpc::Endpoint + Send>)),
     });
+}
+
+static INDEX_CHAINS: std::sync::Mutex<Vec<(String, W)>> = std::sync::Mutex::new(Vec::new());
+
+struct IndexNode<T: Transport> {
+    url: String,
+    node: Node<T>,
+}
+
+impl<T: Transport> crate::rpc::Endpoint for IndexNode<T> {
+    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        if method != seam::M_CHAIN_ID {
+            return crate::rpc::Endpoint::call(&mut self.node, method, params);
+        }
+        if let Some((_, w)) = INDEX_CHAINS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(u, _)| *u == self.url) {
+            return Ok(w.clone());
+        }
+        let w = crate::rpc::Endpoint::call(&mut self.node, method, params)?;
+        INDEX_CHAINS.lock().unwrap_or_else(|e| e.into_inner()).push((self.url.clone(), w.clone()));
+        Ok(w)
+    }
+
+    fn waits_out_limits(&self, method: &str) -> bool {
+        crate::rpc::Endpoint::waits_out_limits(&self.node, method)
+    }
+
+    fn name(&self) -> String {
+        crate::rpc::Endpoint::name(&self.node)
+    }
+
+    fn place(&self) -> String {
+        crate::rpc::Endpoint::place(&self.node)
+    }
 }
 
 fn index_unread(chain: u64, asked: &str) -> String {

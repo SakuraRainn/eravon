@@ -129,9 +129,11 @@ pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {
         "candidate-list" => Ok(one(f, candidate_list)?),
         "candidate-show" => Ok(one(f, candidate_show)?),
         "complaint-open" => Ok(one(f, |c, f| crate::complaintverbs::open(c, f, false))?),
+        "address-prove" => Ok(one(f, crate::deskops::web::prove)?),
+        "login-sign" => Ok(one(f, |c, f| crate::deskops::web::login(c, f, Seat::Seller))?),
         "complaint-write" => Ok(one(f, |c, f| crate::complaintverbs::write(c, f, false))?),
         "candidate-remove" => Ok(one(f, candidate_remove)?),
-        "order-list" => Ok(one(f, order_list)?),
+        "order-list" => Ok(shared::read_per_chain(&mut shared::ctx(f, Seat::Seller)?, f, order_list)),
         "order-show" => Ok(one(f, order_show)?),
         _ => Err(Misuse::verb(Some(verb))),
     }

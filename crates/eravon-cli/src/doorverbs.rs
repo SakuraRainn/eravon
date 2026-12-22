@@ -14,7 +14,7 @@ impl Flag {
 
 use Flag::{Place, Value};
 
-pub const HOME: [(&str, &[(&str, Flag)]); 282] = [
+pub const HOME: [(&str, &[(&str, Flag)]); 286] = [
     ("seller-vault-init", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("label", Value), ("mnemonic-out", Place), ("test-mode", Value)]),
     ("seller-vault-import", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("label", Value), ("test-mode", Value)]),
     ("seller-vault-derive", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("role", Value)]),
@@ -71,6 +71,8 @@ pub const HOME: [(&str, &[(&str, Flag)]); 282] = [
     ("seller-candidate-list", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("registry", Value)]),
     ("seller-candidate-show", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("candidate", Value), ("registry", Value)]),
     ("seller-complaint-open", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("instance", Value), ("registry", Value)]),
+    ("seller-address-prove", &[("now", Value), ("writer", Value), ("link", Value), ("wait", Value)]),
+    ("seller-login-sign", &[("now", Value), ("writer", Value), ("address", Value), ("link", Value), ("wait", Value)]),
     ("seller-complaint-write", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("attach", Value), ("guild", Value), ("instance", Value), ("out", Place), ("registry", Value), ("text", Value), ("wait", Value)]),
     ("seller-candidate-remove", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("candidate", Value)]),
     ("seller-order-list", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("from", Value), ("q", Value), ("tab", Value), ("to", Value), ("units-text", Value)]),
@@ -198,6 +200,8 @@ pub const HOME: [(&str, &[(&str, Flag)]); 282] = [
     ("buyer-list", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("from", Value), ("from-block", Value), ("q", Value), ("tab", Value), ("to", Value), ("to-block", Value)]),
     ("buyer-show", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("from-block", Value), ("instance", Value), ("to-block", Value)]),
     ("buyer-complaint-open", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("instance", Value), ("registry", Value)]),
+    ("buyer-address-prove", &[("now", Value), ("writer", Value), ("link", Value), ("wait", Value)]),
+    ("buyer-login-sign", &[("now", Value), ("writer", Value), ("address", Value), ("link", Value), ("wait", Value)]),
     ("buyer-complaint-write", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("address", Value), ("attach", Value), ("guild", Value), ("instance", Value), ("out", Place), ("registry", Value), ("text", Value), ("wait", Value)]),
     ("buyer-confirm", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("send", Value), ("wait", Value), ("gas-limit", Value), ("max-fee", Value), ("priority-fee", Value), ("address", Value), ("company", Value), ("export-proposal", Place), ("instance", Value), ("time-check", Value)]),
     ("buyer-cancel", &[("now", Value), ("writer", Value), ("endpoint", Value), ("log-index", Value), ("table", Place), ("roots", Place), ("proxy", Value), ("chain", Value), ("logic", Value), ("send", Value), ("wait", Value), ("gas-limit", Value), ("max-fee", Value), ("priority-fee", Value), ("address", Value), ("id", Value)]),

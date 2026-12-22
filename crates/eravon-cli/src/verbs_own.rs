@@ -11,7 +11,7 @@ pub const DATA: &str = "data";
 
 pub const KEYED_TOO: [&str; 0] = [];
 
-pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 297] = [
+pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("contract", &[], &[], &[]),
     ("order-link-read", &[], &["link"], &[Need::Flag("link")]),
     ("mcp", &[], &["passcode-file", "rest-keys"], &[]),
@@ -81,6 +81,8 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 297] = [
     ("seller-candidate-list", crate::verbwire::SHARED, &["address", "registry", "desktop"], &[]),
     ("seller-candidate-show", crate::verbwire::SHARED, &["address", "candidate", "registry", "desktop"], &[]),
     ("seller-complaint-open", crate::verbwire::SHARED, &["address", "instance", "registry", "desktop"], &[]),
+    ("seller-address-prove", crate::verbwire::WEB, &["link", "wait", "desktop"], &[Need::Flag("link")]),
+    ("seller-login-sign", crate::verbwire::WEB, &["address", "link", "wait", "desktop"], &[Need::Flag("link")]),
     ("seller-complaint-write", crate::verbwire::SHARED, &["address", "attach", "guild", "instance", "out", "registry", "text", "wait", "desktop"], &[]),
     ("seller-candidate-remove", crate::verbwire::SHARED, &["address", "candidate", "desktop"], &[]),
     ("seller-order-list", crate::verbwire::SHARED, &["address", "from", "q", "tab", "to", "units-text", "desktop"], &[]),
@@ -210,6 +212,8 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 297] = [
     ("buyer-list", crate::verbwire::SHARED, &["address", "from", "from-block", "q", "tab", "to", "to-block", "desktop"], &[]),
     ("buyer-show", crate::verbwire::SHARED, &["address", "from-block", "instance", "to-block", "desktop"], &[]),
     ("buyer-complaint-open", crate::verbwire::SHARED, &["address", "instance", "registry", "desktop"], &[]),
+    ("buyer-address-prove", crate::verbwire::WEB, &["link", "wait", "desktop"], &[Need::Flag("link")]),
+    ("buyer-login-sign", crate::verbwire::WEB, &["address", "link", "wait", "desktop"], &[Need::Flag("link")]),
     ("buyer-complaint-write", crate::verbwire::SHARED, &["address", "attach", "guild", "instance", "out", "registry", "text", "wait", "desktop"], &[]),
     ("buyer-confirm", crate::verbwire::SENDING, &["address", "company", "export-proposal", "instance", "time-check", "desktop"], &[]),
     ("buyer-cancel", crate::verbwire::SENDING, &["address", "id", "desktop"], &[]),
@@ -429,6 +433,8 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "seller-candidate-list" => crate::verbwire::run(a),
         "seller-candidate-show" => crate::verbwire::run(a),
         "seller-complaint-open" => crate::verbwire::run(a),
+        "seller-address-prove" => crate::verbwire::run(a),
+        "seller-login-sign" => crate::verbwire::run(a),
         "seller-complaint-write" => crate::verbwire::run(a),
         "seller-candidate-remove" => crate::verbwire::run(a),
         "seller-order-list" => crate::verbwire::run(a),
@@ -557,6 +563,8 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "buyer-import" => crate::verbwire::run(a),
         "buyer-list" => crate::verbwire::run(a),
         "buyer-complaint-open" => crate::verbwire::run(a),
+        "buyer-address-prove" => crate::verbwire::run(a),
+        "buyer-login-sign" => crate::verbwire::run(a),
         "buyer-complaint-write" => crate::verbwire::run(a),
         "buyer-show" => crate::verbwire::run(a),
         "buyer-confirm" => crate::verbwire::run(a),

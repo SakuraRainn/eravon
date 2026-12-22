@@ -1,3 +1,4 @@
+pub mod back;
 pub mod batch;
 pub mod buyerpage;
 pub mod bundle;
@@ -23,6 +24,7 @@ pub mod seal;
 pub mod settle;
 pub mod terms;
 pub mod tokens;
+pub mod web;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct No {

@@ -225,6 +225,7 @@ fn pay_act(a: &Asked) -> R<Act> {
     let given = |k: &str| a.args.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
     let link = need(a, "link")?;
     eravon_cli::deskops::launch::not_order(link)?;
+    eravon_cli::deskops::web::not_web(link)?;
     let count = match given("count") {
         None => 1,
         Some(v) => eravon_cli::deskops::launch::count_of(v).map_err(|_| Cf::Down { layer: "P3", token: eravon_cli::deskops::launch::E_COUNT_FORM.into(), why: format!("--count is 1 to {}: {v}", eravon_literals::literals::COUNT_MAX) })?,

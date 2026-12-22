@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
@@ -539,7 +538,7 @@ private fun DeliverySheet(host: Host, m: JSONObject, onClose: () -> Unit) {
             )
         }
         Text(w("MsgDeliveryNote"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-        SheetKeys(w("ToastClose"), onClose)
+        SheetLeave(w("ToastClose"), onClose, Modifier.padding(top = 20.dp))
     }
 }
 
@@ -740,7 +739,7 @@ fun ChatPage(host: Host, act: MainActivity) {
     member?.let { m -> MemberSheet(host, act, m) { member = null } }
     delivery?.let { m -> DeliverySheet(host, m) { delivery = null } }
     when (ui.dialog) {
-        "msg-close" -> AlertDialog(
+        "msg-close" -> Ask(
             onDismissRequest = { ui.dialog = "" },
             modifier = Modifier.touches(),
             title = { Text(w("MsgCloseQ")) },

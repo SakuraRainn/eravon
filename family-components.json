@@ -9957,6 +9957,10 @@
     },
     {
      "path": "crates/app/tests/update_check.rs",
+     "name": "a_package_whose_name_says_preview_or_stable_after_its_version_is_this_machines_too"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
      "name": "a_release_version_is_offered_releases_only_whatever_else_is_listed"
     },
     {

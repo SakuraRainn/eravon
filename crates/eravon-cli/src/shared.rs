@@ -20,6 +20,7 @@ pub struct Flags {
     pub pick: crate::schema::Pick,
     pub all_kinds: bool,
     pub lays_seat: bool,
+    pub web: bool,
 }
 
 impl Flags {
@@ -28,7 +29,7 @@ impl Flags {
     }
 
     pub fn read(args: &[String]) -> Result<Flags, Misuse> {
-        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false })
+        Ok(Flags { pairs: eravon_literals::schema::read_pairs(args)?, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false, web: false })
     }
 
     pub fn clone_with(&self, set: &[(&str, &str)]) -> Flags {
@@ -46,7 +47,7 @@ impl Flags {
 
     pub fn named(pairs: &[(&str, &str)]) -> Flags {
         let pairs = pairs.iter().map(|(k, v)| (format!("{}{k}", "-".repeat(2)), v.to_string())).collect();
-        Flags { pairs, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false }
+        Flags { pairs, own_chain: false, pick: crate::schema::Pick::Free, all_kinds: false, lays_seat: false, web: false }
     }
 
     pub fn one(&self, k: &str) -> Option<&str> {
@@ -183,7 +184,11 @@ pub fn link_closed(chain: u64, closed: eravon_vault::chains::Closed) -> Fault {
 
 fn link_pick(c: &mut Ctx, f: &Flags) -> R<()> {
     let Some(text) = f.one("--link").or_else(|| f.one("--settle")) else { return Ok(()) };
+    if f.web {
+        return Ok(());
+    }
     crate::deskops::launch::not_order(text)?;
+    crate::deskops::web::not_web(text)?;
     let Ok(chain) = link_chain(text) else { return Ok(()) };
     if let Some(a) = c.asked.filter(|a| *a != chain) {
         return Err(Fault::Down { layer: "desk", token: E_CHAIN_PICK.into(), why: format!("这条链接在链 {chain},--chain 给的是 {a}") });
@@ -272,11 +277,30 @@ pub fn per_chain(c: &mut Ctx, f: &Flags, g: impl Fn(&Ctx, &Flags) -> R<Out>) -> 
         Ok(None) => return said(c, g(c, f)),
         Ok(Some(chains)) => chains,
     };
+    let answers = chains
+        .into_iter()
+        .map(|ch| {
+            c.stand_on(ch);
+            (ch, said(c, g(c, f)))
+        })
+        .collect();
+    chains_said(answers)
+}
+
+pub fn read_per_chain(c: &mut Ctx, f: &Flags, g: fn(&Ctx, &Flags) -> R<Out>) -> Out {
+    let chains = match unadded(c.seat, f, c.asked, &c.chains) {
+        Some(_) => None,
+        None => picked(c, f).ok().flatten().filter(|p| p.len() > 1),
+    };
+    let Some(each) = chains.and_then(|p| p.into_iter().map(|ch| c.beside(ch)).collect::<Option<Vec<Ctx>>>()) else { return per_chain(c, f, g) };
+    let f = f.clone();
+    chains_said(eravon_chain::read::side_by_side(each, move |c| (c.chain, g(&c, &f).unwrap_or_else(|e| answer::refuse(&c.why_locked(e))))))
+}
+
+fn chains_said(answers: Vec<(u64, Out)>) -> Out {
     let mut rows = Vec::new();
     let mut unread = Vec::new();
-    for ch in chains {
-        c.stand_on(ch);
-        let v = said(c, g(c, f));
+    for (ch, v) in answers {
         if !matches!(&v, Out::O(m) if m.iter().any(|(k, x)| *k == "ok" && matches!(x, Out::B(true)))) {
             unread.push(ch);
         }

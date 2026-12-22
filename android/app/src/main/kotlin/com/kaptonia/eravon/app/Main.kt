@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -341,7 +340,7 @@ private fun EnableBio(host: Host, act: MainActivity) {
             ui.sayOn("bio-enable", if (f.optString("code") == "PIN_WRONG") Words.fill("PinWrongLeft", r.optString("left")) else f.optString("human"))
         }
     }
-    AlertDialog(
+    Ask(
         onDismissRequest = { if (!busy) ui.enabling = false },
         modifier = Modifier.touches(),
         title = { Text(w("BioEnableTitle")) },
@@ -372,7 +371,7 @@ private fun ChangePin(host: Host) {
     var first by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     val busy = ui.flying("vault")
-    AlertDialog(
+    Ask(
         onDismissRequest = { if (!busy) ui.changing = false },
         modifier = Modifier.touches(),
         title = { Text(w("ChangePinTitle")) },

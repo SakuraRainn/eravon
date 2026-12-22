@@ -7,7 +7,7 @@ use crate::task::Kind;
 impl Shell {
     pub(crate) fn take_url(&mut self, u: &str) {
         use crate::house::action::Action as Step;
-        if self.house_in_flight(Kind::PayLink) || self.page_in_flight(Kind::Bo) || self.covered() {
+        if self.house_in_flight(Kind::PayLink) || self.page_in_flight(Kind::Bo) || self.covered() || self.desk.web.is_some() {
             self.desk.pending_url.push_back(u.to_string());
             self.desk.sh.toast(Toast { tone: Tone::Note, head: crate::house::i18n::t(crate::house::i18n::Key::ToastLinkQueued), next: String::new(), detail: None });
             self.desk.flush();
@@ -17,6 +17,12 @@ impl Shell {
         self.desk.sh.links.push((d.kind, d.bytes));
         if crate::house::link::route(&d) == crate::house::link::Route::Order {
             self.take_order(u);
+            self.desk.tr.push(Step::Url, crate::house::mark::FEATURE, format!("{} · {} 字节", d.kind, d.bytes));
+            self.desk.flush();
+            return;
+        }
+        if matches!(crate::house::link::route(&d), crate::house::link::Route::Prove | crate::house::link::Route::Login) {
+            crate::house::web::take(self, u);
             self.desk.tr.push(Step::Url, crate::house::mark::FEATURE, format!("{} · {} 字节", d.kind, d.bytes));
             self.desk.flush();
             return;

@@ -101,6 +101,9 @@ mod tests {
     #[test]
     fn a_seat_verb_takes_a_log_index_exactly_when_it_does_not_run_on_the_desktop() {
         for verb in crate::verbs::VERBS.iter().filter(|v| crate::verbwire::split(v).is_some()) {
+            if crate::verbwire::split(verb).is_some_and(|(_, v)| crate::deskops::web::by_hand(v)) {
+                continue;
+            }
             let takes = crate::verbs::accepts(verb, false).unwrap_or_default().contains(&"log-index");
             assert_eq!(takes, !super::local_seated(verb), "{verb}: victim, a script that gives --log-index and is refused past the usage layer or has it dropped");
             if let Some(home) = crate::verbs::accepts(verb, true) {

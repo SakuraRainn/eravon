@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -274,7 +273,7 @@ private fun Dialogs(host: Host, act: MainActivity) {
     var text by remember(ui.dialog) { mutableStateOf(if (ui.dialog == "rename") me.optString("name") else "") }
     val ids = shownSet(ui).obj("identities") ?: JSONObject()
     when (ui.dialog) {
-        "rename" -> AlertDialog(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("IdDoRenameGo")) }, text = { Line(w("IdLabel"), text, { text = it }) },
+        "rename" -> Ask(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("IdDoRenameGo")) }, text = { Line(w("IdLabel"), text, { text = it }) },
             confirmButton = { TextButton(onClick = { host.family(JSONObject().put("do", "NameIdentity").put("id", me.optString("id")).put("label", text.trim()), "settings"); close() }, enabled = text.trim().isNotEmpty() && text.trim() != me.optString("name")) { Text(w("ReadNetSave")) } },
             dismissButton = { TextButton(onClick = close) { Text(w("CfBack")) } })
         "reveal" -> {
@@ -288,7 +287,7 @@ private fun Dialogs(host: Host, act: MainActivity) {
                 }
             }
             val hide = { host.family(JSONObject().put("do", "HideWords"), "settings"); ui.wiz.wordsOpen = false; close() }
-            AlertDialog(onDismissRequest = hide, modifier = Modifier.touches(), title = { Text(w("IdWordsTitle")) },
+            Ask(onDismissRequest = hide, modifier = Modifier.touches(), title = { Text(w("IdWordsTitle")) },
                 text = {
                     Column {
                         PinField(pin, !busy) { pin = it }
@@ -301,17 +300,17 @@ private fun Dialogs(host: Host, act: MainActivity) {
         }
         "primary" -> {
             if (!me.optBoolean("words") && !me.optBoolean("backedFile")) {
-                AlertDialog(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("PrimaryTitle")) }, text = { Text(w("PrimaryExportFirst")) },
+                Ask(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("PrimaryTitle")) }, text = { Text(w("PrimaryExportFirst")) },
                     confirmButton = { TextButton(onClick = { close(); ui.key.clear(); ui.key.open = true }) { Text(w("IdDoBackupGo")) } },
                     dismissButton = { TextButton(onClick = close) { Text(w("CfBack")) } })
             } else {
-                AlertDialog(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("PrimaryTitle")) },
+                Ask(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("PrimaryTitle")) },
                     text = { Column { PinField(pin, !busy) { pin = it }; Busy(busy); Trouble(ui.troubleOn("settings"), inset = false) } },
                     confirmButton = { TextButton(onClick = { host.family(JSONObject().put("do", "SetPrimary").put("id", me.optString("id")).put("pin", pin), "settings") { r -> if (r.optBoolean("ok")) close() } }, enabled = pin.length == PIN_LEN && !busy) { Text(w("PrimaryTitle")) } },
                     dismissButton = { TextButton(onClick = close, enabled = !busy) { Text(w("CfBack")) } })
             }
         }
-        "delete" -> AlertDialog(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("IdDeleteTitle")) },
+        "delete" -> Ask(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("IdDeleteTitle")) },
             text = {
                 Column {
                     SheetKv(w("IdDeleteEffect"), w("IdDeleteGranteeEffect"))
@@ -324,7 +323,7 @@ private fun Dialogs(host: Host, act: MainActivity) {
             },
             confirmButton = { TextButton(onClick = { host.family(JSONObject().put("do", "DeleteIdentity").put("id", me.optString("id")).put("pin", pin), "settings") { r -> if (r.optBoolean("ok")) close() } }, enabled = pin.length == PIN_LEN && !busy) { Text(w("IdDoDeleteGo"), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = close, enabled = !busy) { Text(w("CfBack")) } })
-        "primaryDelete" -> AlertDialog(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("PrimaryNoDeleteTitle")) },
+        "primaryDelete" -> Ask(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("PrimaryNoDeleteTitle")) },
             confirmButton = { TextButton(onClick = { ui.dialog = "switch" }, enabled = ids.optLong("count") > 1) { Text(w("IdSwitchTitle")) } },
             dismissButton = { TextButton(onClick = close) { Text(w("CfBack")) } })
         "switch" -> BottomSheet(close, w("IdSwitchTitle")) {
@@ -427,7 +426,7 @@ private fun AddWalletDialog(host: Host, v: JSONObject) {
     val chainCell = send.getOrNull(1)?.trim()?.toLongOrNull()
     val listed = chainCell != null && ui.settings?.arr("homeChains")?.objects().orEmpty().any { it.optLong("chainId") == chainCell }
     LaunchedEffect(listed, passed, asked) { if (asked && passed && listed) { asked = false; ui.addWallet = false } }
-    AlertDialog(
+    Ask(
         onDismissRequest = { if (!busy) ui.addWallet = false },
         modifier = Modifier.touches(),
         title = { Text(w("ChainAddWallet")) },
@@ -549,7 +548,7 @@ private fun NetworkPage(host: Host) {
     if (ui.addWallet) sh.obj("chainAdd")?.obj("wallet")?.let { AddWalletDialog(host, it) }
     removing?.let { c ->
         val id = c.optLong("chainId")
-        AlertDialog(onDismissRequest = { if (!busy) removing = null }, modifier = Modifier.touches(), title = { Text(Words.fill("PhoneChainRemoveQ", c.optString("name"))) },
+        Ask(onDismissRequest = { if (!busy) removing = null }, modifier = Modifier.touches(), title = { Text(Words.fill("PhoneChainRemoveQ", c.optString("name"))) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     c.optString("removeSay").ifEmpty { null }?.let { Text(it) }
@@ -568,7 +567,7 @@ private fun NetworkPage(host: Host) {
     restFor?.let { c ->
         var base by remember { mutableStateOf("") }
         var key by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { if (!busy) restFor = null }, modifier = Modifier.touches(), title = { Text(w("NetRestTitle")) },
+        Ask(onDismissRequest = { if (!busy) restFor = null }, modifier = Modifier.touches(), title = { Text(w("NetRestTitle")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(c.optString("name"), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -665,7 +664,7 @@ private fun TokensPage(host: Host) {
         }
     }
     removing?.let { r ->
-        AlertDialog(onDismissRequest = { removing = null }, modifier = Modifier.touches(), title = { Text(Words.fill("SetTokensRemoveTitle", r.optString("label"))) },
+        Ask(onDismissRequest = { removing = null }, modifier = Modifier.touches(), title = { Text(Words.fill("SetTokensRemoveTitle", r.optString("label"))) },
             text = { SheetKv(w("IdDeleteEffect"), w("SetTokensEffectSays")) },
             confirmButton = { TextButton(onClick = { host.setting("set-token-remove", "c" to "${r.optLong("c")}", "a" to r.optString("a")); removing = null }) { Text(w("KitRemove"), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text(w("CfBack")) } })
@@ -675,7 +674,7 @@ private fun TokensPage(host: Host) {
         var label by remember { mutableStateOf("") }
         var dec by remember { mutableStateOf("") }
         val busy = ui.flying("settings-token-add")
-        AlertDialog(onDismissRequest = { if (!busy) adding = null }, modifier = Modifier.touches(), title = { Text(w("SetTokensAdd")) },
+        Ask(onDismissRequest = { if (!busy) adding = null }, modifier = Modifier.touches(), title = { Text(w("SetTokensAdd")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Line(w("ContractToken"), addr, { addr = it.trim() }, hint = "0x…", enabled = !busy)
@@ -780,7 +779,7 @@ private fun PostRows(host: Host) {
         val listed = post.arr(st.key).objects().any { it.optString("url").trimEnd('/') == typed.trimEnd('/') }
         LaunchedEffect(asked, listed) { if (asked && listed) adding = null }
         val said = host.ui.settings?.obj("shown")?.optString("postSaid").orEmpty()
-        AlertDialog(
+        Ask(
             onDismissRequest = { adding = null },
             modifier = Modifier.touches(),
             title = { Text(w(if (st.key == "inbox") "MsgAddRelay" else "MsgAddFiles")) },
@@ -822,7 +821,7 @@ private fun DataPage(host: Host, act: MainActivity) {
     val busy = ui.flying("vault") || ui.flying("backup")
     val close = { ui.dialog = "" }
     when (ui.dialog) {
-        "backup" -> AlertDialog(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("BackupExportTitle")) },
+        "backup" -> Ask(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("BackupExportTitle")) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Secret(w("BackupPassword"), password, { password = it }, enabled = !busy); Secret(w("BackupPasswordAgain"), again, { again = it }, enabled = !busy); Secret(w("IdPin"), pin, { pin = it }, max = PIN_LEN, enabled = !busy); Trouble(ui.troubleOn("settings"), inset = false) } },
             confirmButton = { BusyText(w("BackupExportTitle"), busy, password.isNotEmpty() && again.isNotEmpty() && pin.length == PIN_LEN) {
                 val dir = host.dirs.fresh(host.dirs.outbox)
@@ -831,15 +830,15 @@ private fun DataPage(host: Host, act: MainActivity) {
                 host.family(JSONObject().put("do", "ExportBackup").put("pin", pin).put("password", password).put("again", again).put("dir", dir.path), "settings") { r -> if (r.optBoolean("ok")) close() else { ui.export.waiting = false; ui.export.settings = false } }
             } },
             dismissButton = { TextButton(onClick = close, enabled = !busy) { Text(w("CfBack")) } })
-        "peek" -> AlertDialog(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("BackupPeekTitle")) },
+        "peek" -> Ask(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), title = { Text(w("BackupPeekTitle")) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(ui.picked?.name ?: "", fontSize = 14.sp); Secret(w("BackupPassword"), password, { password = it }, enabled = !busy); Trouble(ui.troubleOn("settings"), inset = false) } },
             confirmButton = { BusyText(w("BackupPeekTitle"), busy, password.isNotEmpty()) { host.family(JSONObject().put("do", "PeekBackup").put("path", ui.picked?.file?.path ?: "").put("password", password), "settings") { r -> if (r.optBoolean("ok")) close() } } },
             dismissButton = { TextButton(onClick = close, enabled = !busy) { Text(w("CfBack")) } })
-        "restore" -> if (!sure) AlertDialog(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("BackupRestoreTitle")) },
+        "restore" -> if (!sure) Ask(onDismissRequest = close, modifier = Modifier.touches(), title = { Text(w("BackupRestoreTitle")) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(ui.picked?.name ?: "", fontSize = 14.sp); Banner(w("BackupReplaceNote"), Sym.warning, "bad", modifier = Modifier); Secret(w("BackupPassword"), password, { password = it }); Secret(w("IdPin"), pin, { pin = it }, max = PIN_LEN); Trouble(ui.troubleOn("settings"), inset = false) } },
             confirmButton = { TextButton(onClick = { sure = true }, enabled = password.isNotEmpty() && pin.length == PIN_LEN) { Text(w("BackupRestoreTitle")) } },
             dismissButton = { TextButton(onClick = close) { Text(w("CfBack")) } })
-        else AlertDialog(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), icon = { Icon(Sym.download, contentDescription = null) }, title = { Text(w("BackupConfirmTitle")) },
+        else Ask(onDismissRequest = { if (!busy) close() }, modifier = Modifier.touches(), icon = { Icon(Sym.download, contentDescription = null) }, title = { Text(w("BackupConfirmTitle")) },
             text = { Column { SheetKv(w("BackupConfirmFile"), ui.picked?.name ?: ""); Text(w("SetBackupReplaces"), fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Trouble(ui.troubleOn("settings"), inset = false) } },
             confirmButton = { BusyText(w("BackupRestoreTitle"), busy, true) {
                 val j = JSONObject().put("do", "RestoreBackup").put("path", ui.picked?.file?.path ?: "").put("password", password).put("how", "settings").put("pin", pin)
@@ -918,7 +917,7 @@ private fun UpdateRow(host: Host, up: JSONObject) {
     }
     val said = up.obj("said")
     if (said?.optBoolean("allow") == true) {
-        AlertDialog(
+        Ask(
             onDismissRequest = { host.family(JSONObject().put("do", "PhoneUpdate").put("step", "installed").put("status", 3L).put("message", ""), "settings") },
             title = { Text(said.optString("title")) },
             text = { Text(said.optString("text")) },

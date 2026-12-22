@@ -348,7 +348,10 @@ fun Root(host: Host, act: MainActivity) {
                 Box(Modifier.weight(1f)) { WizardScreen(host, act, step) }
                 Said(ui, Modifier)
             }
-            else -> MainScreen(host, act)
+            else -> {
+                MainScreen(host, act)
+                WebCard(host, act)
+            }
         }
         if (fatal != null || !ui.fresh || ui.vault == null) Said(ui, Modifier.align(Alignment.BottomCenter))
         }

@@ -107,6 +107,8 @@ pub const LINK_OPEN: &str = "open";
 
 pub const LINK_UNKNOWN: &str = "unknown";
 pub const LINK_ORDER: &str = "order";
+pub const LINK_PROVE: &str = "prove";
+pub const LINK_LOGIN: &str = "login";
 
 pub const CARD_NONE: &str = "none";
 pub const CARD_PASSCODE: &str = "passcode";
@@ -309,6 +311,8 @@ pub const STEP_SET_EVERY: &str = "set-every";
 pub const STEP_DOOR_WAIT: &str = "door-wait";
 pub const STEP_DOOR_APPROVE: &str = "door-approve";
 pub const STEP_DOOR_DECLINE: &str = "door-decline";
+pub const STEP_WEB_ANSWER: &str = "web-answer";
+pub const STEP_WEB_PICK: &str = "web-pick";
 pub const STEP_QUEUE_DIRECT_CHECK: &str = "queue-direct-check";
 pub const STEP_QUEUE_DIRECT_GIVE_UP: &str = "queue-direct-give-up";
 pub const STEP_QUEUE_DIRECT_RESEND: &str = "queue-direct-resend";

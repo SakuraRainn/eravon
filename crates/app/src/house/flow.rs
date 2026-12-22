@@ -1198,6 +1198,7 @@ impl Shell {
         crate::cli_port::locking(self);
         crate::house::post::page::locked(crate::house::post::clock(self.desk.clock));
         self.desk.post = crate::house::post::page::Page::default();
+        self.desk.web = None;
         self.desk.session.lock();
         self.moved();
         self.desk.sh.lock_reads();
@@ -1439,7 +1440,7 @@ impl Shell {
         if self.desk.sync_said_at.is_some_and(|at| wall >= at.saturating_add(crate::house::refresh::SYNC_SAID_SECS)) {
             self.desk.sync_said_at = None;
         }
-        if !self.desk.pending_url.is_empty() && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() {
+        if !self.desk.pending_url.is_empty() && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() && self.desk.web.is_none() {
             if let Some(u) = self.desk.pending_url.pop_front() {
                 self.take_url(&u);
             }

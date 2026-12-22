@@ -453,7 +453,8 @@ private fun OrderSheets(host: Host, act: MainActivity, o: JSONObject) {
             } else {
                 SaidNote(st.obj("said"))
                 OutlinedTextField(value = ui.offerIn, onValueChange = { Touch.hit(); ui.offerIn = it }, placeholder = { Text("eravon://open?e=…") }, minLines = 2, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton(onClick = { act.pasted()?.let { ui.offerIn = it } }) { Text(w("OrdersPaste")) } })
-                SheetKeys(w("BoOffersScan"), { hit(host, "offersScan") }, busy = keyBusy(ui, "offersScan"), back = w("BoOfferRead"), onBack = { if (ui.offerIn.isNotBlank()) hit(host, "settle") })
+                OutlinedButton(onClick = { if (ui.offerIn.isNotBlank()) hit(host, "settle") }, modifier = Modifier.fillMaxWidth().padding(top = 20.dp).height(56.dp)) { Text(w("BoOfferRead"), fontSize = 16.sp) }
+                SheetKeys(w("BoOffersScan"), { hit(host, "offersScan") }, busy = keyBusy(ui, "offersScan"))
             }
         }
     }

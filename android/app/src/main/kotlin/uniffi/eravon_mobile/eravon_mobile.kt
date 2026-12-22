@@ -815,6 +815,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_watch_round(
     ): Int
+    external fun uniffi_eravon_mobile_checksum_func_web_link(
+    ): Int
     external fun uniffi_eravon_mobile_checksum_func_word(
     ): Int
     external fun uniffi_eravon_mobile_checksum_func_word_keys(
@@ -1013,6 +1015,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_eravon_mobile_fn_func_watch_round(`path`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_eravon_mobile_fn_func_web_link(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_word(`lang`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_eravon_mobile_fn_func_word_keys(uniffi_out_err: Pointer, 
@@ -1190,6 +1194,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_watch_round() and 0xFFFF) != 59750) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_eravon_mobile_checksum_func_web_link() and 0xFFFF) != 2740) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_eravon_mobile_checksum_func_word() and 0xFFFF) != 11848) {
@@ -3467,6 +3474,17 @@ public object FfiConverterSequenceSequenceBoolean: FfiConverterRustBuffer<List<L
         FfiConverterString.lower(`path`),
         FfiConverterByteArray.lower(`key`),
         FfiConverterULong.lower(`nowMs`),_status)
+}
+    )
+    }
+    
+ fun `webLink`(`text`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_eravon_mobile_fn_func_web_link(
+    
+        
+        FfiConverterString.lower(`text`),_status)
 }
     )
     }

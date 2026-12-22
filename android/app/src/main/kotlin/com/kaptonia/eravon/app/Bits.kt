@@ -461,14 +461,6 @@ fun BigAmount(shown: String, size: Int = 32) {
 }
 
 @Composable
-fun SheetKeys(main: String, onMain: () -> Unit, enabled: Boolean = true, busy: Boolean = false, back: String? = null, onBack: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BusyButton(busy, onMain, enabled = enabled, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(main, fontSize = 16.sp) }
-        if (back != null && onBack != null) androidx.compose.material3.TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(back, fontSize = 16.sp) }
-    }
-}
-
-@Composable
 fun Timeline(rows: List<Pair<String, String>>) {
     val line = MaterialTheme.colorScheme.outlineVariant
     val ring = MaterialTheme.colorScheme.outline

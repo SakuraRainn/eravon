@@ -518,7 +518,7 @@ pub fn lower_names() -> Vec<&'static str> {
     v
 }
 
-pub const DOWN: [&str; 561] = [
+pub const DOWN: [&str; 570] = [
     "E_A1_PAST_CONTRACT",
     "E_A1_PAST_LISTING",
     "E_A1_READ",
@@ -840,10 +840,16 @@ pub const DOWN: [&str; 561] = [
     "E_LEG_KECCAK",
     "E_LEG_SHA256",
     "E_LEG_SIGN",
+    "E_LINK_IS_LOGIN",
     "E_LINK_IS_ORDER",
+    "E_LINK_IS_PROVE",
     "E_LINK_OTHER_CHAIN",
     "E_LINK_UNPOSTED",
     "E_LOCAL_AFTER_SEND",
+    "E_LOGIN_EXPIRED",
+    "E_LOGIN_LINK_FORM",
+    "E_LOGIN_NOT_HELD",
+    "E_LOGIN_NO_IDENTITY",
     "E_MSG_AUTH_REFUSED",
     "E_MSG_CHAIN_UNREAD",
     "E_MSG_CLOSED",
@@ -971,6 +977,9 @@ pub const DOWN: [&str; 561] = [
     "E_PROPOSAL_TOKEN",
     "E_PROPOSAL_V",
     "E_PROPOSAL_WINDOW",
+    "E_PROVE_EXPIRED",
+    "E_PROVE_LINK_FORM",
+    "E_PROVE_NOT_HELD",
     "E_QUOTE_FORM",
     "E_R2_DOSSIER",
     "E_R2_FORM",

@@ -25,11 +25,11 @@ pub(super) struct Door {
 pub(super) struct Told(std::thread::JoinHandle<Option<Vec<u8>>>);
 
 impl Told {
-    fn done(&self) -> bool {
+    pub(super) fn done(&self) -> bool {
         self.0.is_finished()
     }
 
-    fn reply(self) -> Option<Reply> {
+    pub(super) fn reply(self) -> Option<Reply> {
         self.0.join().ok().flatten().and_then(|b| Reply::of_bytes(&b))
     }
 
@@ -119,6 +119,18 @@ impl Door {
             self.frame();
         }
         told.value()
+    }
+
+    pub(super) fn refused(&mut self, told: Told) -> String {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        while !told.done() {
+            assert!(std::time::Instant::now() < end, "never answered");
+            self.frame();
+        }
+        match told.reply() {
+            Some(Reply::Refused { code, .. }) => code,
+            other => panic!("the door refuses: {other:?}"),
+        }
     }
 
     pub(super) fn ask(&mut self, verb: &str, args: &[(&str, &str)]) -> Value {
