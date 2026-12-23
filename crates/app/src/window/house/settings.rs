@@ -234,7 +234,7 @@ impl Win {
                     });
                     Self::sheet_keys(keys, &t(crate::house::i18n::Key::CfBack), Some((&t(crate::house::i18n::Key::ReadNetSave), Role::Primary, !text.trim().is_empty())));
                 }
-                SetCard::Rotate { keep, let_expire, revoke } => {
+                SetCard::Rotate { keep, let_expire } => {
                     card::card_title(ui, &t(crate::house::i18n::Key::IdRotate));
                     let mut flip = false;
                     card::form(ui, |ui, f| {
@@ -289,21 +289,19 @@ impl Win {
                             if v.opens_on_resume() {
                                 states::hint(ui, &t(crate::house::i18n::Key::IdRotateUnfinished));
                             }
-                            if v.new.is_empty() && *keep && (!v.order_ids.is_empty() || !v.product_ids.is_empty()) {
+                            if v.new.is_empty() && *keep && !v.order_ids.is_empty() {
                                 card::form(ui, |ui, f| {
-                                    for (ids, on, k) in [(&v.order_ids, &mut *let_expire, crate::house::i18n::Key::IdRotateLetExpire), (&v.product_ids, &mut *revoke, crate::house::i18n::Key::IdRotateRevoke)] {
-                                        for id in ids {
-                                            let set = on.contains(id);
-                                            f.row_with(ui, None, id, &t(k), card::Value::None, |ui| {
-                                                if eravon_ui::toggle::switch(ui, set, !busy).clicked() {
-                                                    if set {
-                                                        on.retain(|x| x != id);
-                                                    } else {
-                                                        on.push(id.clone());
-                                                    }
+                                    for id in &v.order_ids {
+                                        let set = let_expire.contains(id);
+                                        f.row_with(ui, None, id, &t(crate::house::i18n::Key::IdRotateLetExpire), card::Value::None, |ui| {
+                                            if eravon_ui::toggle::switch(ui, set, !busy).clicked() {
+                                                if set {
+                                                    let_expire.retain(|x| x != id);
+                                                } else {
+                                                    let_expire.push(id.clone());
                                                 }
-                                            });
-                                        }
+                                            }
+                                        });
                                     }
                                 });
                             }
@@ -387,14 +385,14 @@ impl Win {
             Self::sheet_said(ui, "set-card-said", said.as_ref());
         });
         let go = match (&next, hit) {
-            (SetCard::Rotate { keep, let_expire, revoke }, Some(1)) => Some(Act::with(Step::SetRotateGo, &[("v", if *keep { "on" } else { "off" }), ("letExpire", &let_expire.join(",")), ("revoke", &revoke.join(",")), ("leave", "on")])),
+            (SetCard::Rotate { keep, let_expire }, Some(1)) => Some(Act::with(Step::SetRotateGo, &[("v", if *keep { "on" } else { "off" }), ("letExpire", &let_expire.join(",")), ("leave", "on")])),
             (_, None) => None,
             (SetCard::Company { addr }, Some(_)) => Some(Act::with(Step::SetCompany, &[("on", "on"), ("a", addr.trim())])),
             (SetCard::Zikaron { dir }, Some(_)) => Some(Act::with(Step::SetZikaron, &[("dir", dir)])),
             (SetCard::TokenAdd { chain, address, label, decimals }, Some(_)) => Some(Act::with(Step::SetTokenAdd, &[("c", &chain.to_string()), ("a", address.trim()), ("label", label), ("d", decimals)])),
             (SetCard::TokenRemove { chain, address, .. }, Some(_)) => Some(Act::with(Step::SetTokenRemove, &[("c", &chain.to_string()), ("a", address)])),
             (SetCard::TokenDecimals { chain, address, text }, Some(_)) => Some(Act::with(Step::SetTokenDecimals, &[("c", &chain.to_string()), ("a", address), ("d", text)])),
-            (SetCard::Rotate { keep, let_expire, revoke }, Some(_)) => Some(Act::with(Step::SetRotateGo, &[("v", if *keep { "on" } else { "off" }), ("letExpire", &let_expire.join(",")), ("revoke", &revoke.join(","))])),
+            (SetCard::Rotate { keep, let_expire }, Some(_)) => Some(Act::with(Step::SetRotateGo, &[("v", if *keep { "on" } else { "off" }), ("letExpire", &let_expire.join(","))])),
         };
         if unveil && let Some(Ok(v)) = self.shell.desk.sh.seller.settings.as_mut().and_then(|s| s.rotate.as_mut()) {
             v.phrase_open = true;

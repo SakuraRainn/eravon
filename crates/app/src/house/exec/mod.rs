@@ -69,7 +69,7 @@ mod gate_on_chain_tests {
 
     fn view(chain: u64, id: &str) -> g1::View {
         let row = g1::Row { id: id.into(), name: "x".into(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: vec![g1::POST.to_string()], series: None, chain, group: "g".into(), every: false, created: 0, revoked: false, posted_before: false, revoking: false, editing: false, fees_new: false, company: false, fault: None };
-        g1::View { row, draft: eravon_goods::draft::Draft::default(), links: Vec::new(), revoked: None, link_state: String::new(), pending: vec![g1::POST.to_string()], company: None, editing: false, fees_signed: Vec::new(), fees_new: Vec::new(), fault: None, sent: None }
+        g1::View { row, draft: eravon_goods::draft::Draft::default(), links: Vec::new(), rekeyed: 0, revoked: None, link_state: String::new(), pending: vec![g1::POST.to_string()], company: None, editing: false, fees_signed: Vec::new(), fees_new: Vec::new(), fault: None, sent: None }
     }
 
     fn goods_on(sh: &mut crate::shell::Shell) {

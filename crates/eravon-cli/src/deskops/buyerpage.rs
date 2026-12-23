@@ -233,7 +233,7 @@ pub fn deposit_short(w: &Wire, r: &BRow) -> bool {
     let Some(pk) = r.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)) else { return false };
     let Ok(o) = crate::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev) else { return false };
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    matches!(crate::buyer::pay_gate(&sw, &o), crate::buyer::Gate::DepositShort(..))
+    matches!(crate::buyer::act_gate(&sw, &o).0, crate::buyer::Gate::DepositShort(..))
 }
 
 impl BRow {

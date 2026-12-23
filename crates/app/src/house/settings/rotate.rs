@@ -139,7 +139,7 @@ impl RotView {
                 if listing {
                     if let Some(n) = self.counts.iter().find(|x| x.chain == chain) {
                         rows.push((t(Key::IdRotateOrders), Cell::Figure(n.orders.to_string())));
-                        rows.push((t(Key::IdRotateOffers), Cell::Figure(n.offers.to_string())));
+                        rows.push((t(Key::IdRotateOffers), Cell::Figure(n.terms.to_string())));
                         rows.push((t(Key::IdRotateDeposits), Cell::Figure(n.deposits.to_string())));
                         rows.push((t(Key::IdRotateCases), Cell::Figure(n.cases.to_string())));
                         if n.handed > 0 {
@@ -270,7 +270,7 @@ fn said(f: eravon_cli::fault::Fault) -> Said {
 
 impl Settings {
     pub fn rotate_list(&mut self, data: &str, s: &eravon_vault::session::Session, now: u64) {
-        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &eravon_cli::vaultverbs::rotate::Reach::default(), seat: self.seat.store(), old: &self.me, now, let_expire: &[], revoke: &[], coins: Some(&[]), sends: sends() };
+        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &eravon_cli::vaultverbs::rotate::Reach::default(), seat: self.seat.store(), old: &self.me, now, let_expire: &[], coins: Some(&[]), sends: sends() };
         let me = self.me.clone();
         self.rotate = Some(eravon_cli::vaultverbs::rotate::listed(&i).and_then(|(from, n, l)| eravon_cli::vaultverbs::rotate::part_way(data, &me, &from, &l).map(|part| ((from, n, l), part))).map_err(said).map(|((_, _, l), part)| RotView {
             unfinished: part,
@@ -299,15 +299,15 @@ impl Settings {
             local: l.local.clone(),
             used: l.judged.iter().map(|(seat, _)| *seat).collect(),
             vaults: l.vaults.clone(),
-            goods_left: !l.terms.is_empty(),
+            goods_left: !l.terms.is_empty() || !l.kept.is_empty(),
             ..RotView::default()
         }));
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn rotate_go(&mut self, data: &str, s: &eravon_vault::session::Session, keep: bool, let_expire: &[String], revoke: &[String], leave: bool, now: u64) {
+    pub fn rotate_go(&mut self, data: &str, s: &eravon_vault::session::Session, keep: bool, let_expire: &[String], leave: bool, now: u64) {
         let reach = eravon_cli::vaultverbs::rotate::Reach::default();
-        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &reach, seat: self.seat.store(), old: &self.me, now, let_expire, revoke, coins: None, sends: sends() };
+        let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &reach, seat: self.seat.store(), old: &self.me, now, let_expire, coins: None, sends: sends() };
         let left_on = if leave && keep { eravon_cli::vaultverbs::rotate::held_on(&i) } else { Vec::new() };
         let goods_left = keep && matches!(&self.rotate, Some(Ok(v)) if v.goods_left);
         let none: [String; 0] = [];

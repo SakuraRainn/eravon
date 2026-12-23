@@ -341,7 +341,7 @@ pub(super) fn open(c: &Ctx, f: &Flags) -> R<Out> {
         rows.push(("acts", Out::A(acts)));
         rows.push(("openBy", Out::N(open_by)));
         let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-        rows.push(("standing", super::standing(&sw, &l.listing, p, &who).out()));
+        rows.push(("standing", super::standing(&sw, &l.listing, p, &who, &super::Money::None).out()));
         let segs = segments(c, &who, p);
         rows.push(("segments", Out::A(segs.iter().map(|(s, h, held)| Out::O(vec![("hash", Out::S(h.clone())), ("held", Out::B(held.is_some())), ("segment", Out::S((*s).to_string()))])).collect())));
         let (page, now_choosable) = page_of(c, &w, &l, &who);
@@ -661,7 +661,7 @@ fn order_check(c: &Ctx, f: &Flags, w: &shared::Wire, who: &str, to: &str) -> R<(
     let h = new_order_held(c, f, w, who)?;
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     let (listing, p, n) = super::standing::listing_of_pack(&h.pack)?;
-    super::stands(&sw, &listing, &p, &h.o.buyer_key, n)?;
+    super::stands(&sw, &listing, &p, &h.o.buyer_key, n, &super::Money::Held)?;
     super::standing::must_pay(&sw, &h.o)?;
     let (_, instance, _) = shared::derive_rows(&h.o, w.chain_id, &w.logic)?;
     if !instance.eq_ignore_ascii_case(to) {

@@ -1,7 +1,7 @@
 use super::Kind;
 use crate::lang::Key;
 
-pub const META: [(Key, &str, Kind); 2268] = [
+pub const META: [(Key, &str, Kind); 2267] = [
     (Key::SeatPick, "seat.pick", Kind::Name),
     (Key::ChipNoKey, "chip.noKey", Kind::Name),
     (Key::ChipSwitchHead, "chip.switchHead", Kind::Name),
@@ -268,7 +268,6 @@ pub const META: [(Key, &str, Kind); 2268] = [
     (Key::IdRotateDeposits, "id.rotateDeposits", Kind::Name),
     (Key::IdRotateHanded, "id.rotateHanded", Kind::Name),
     (Key::IdRotateLetExpire, "id.rotateLetExpire", Kind::Name),
-    (Key::IdRotateRevoke, "id.rotateRevoke", Kind::Name),
     (Key::IdRotateSeries, "id.rotateSeries", Kind::Hint),
     (Key::IdRotateVoid, "id.rotateVoid", Kind::Hint),
     (Key::IdRotateWords, "id.rotateWords", Kind::Hint),

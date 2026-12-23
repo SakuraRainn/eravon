@@ -440,14 +440,15 @@ pub fn left<T: Transport>(t: &T, table: &Table, data: &str, me: &str, side: Side
         _ => return Left { orders: 0, selling, owed: None, rotating: cs::rotating_on(data, me, table.on) },
     };
     let orders = rows.iter().filter(|r| r.status.as_ref().map_or(true, |s| open_word(s.word))).count();
-    Left { orders, selling, owed: owed(t, table, data, me, side, &rows), rotating: cs::rotating_on(data, me, table.on) }
+    let rotating = cs::rotating_on(data, me, table.on);
+    let decides = orders == 0 && selling == 0 && !rotating;
+    Left { orders, selling, owed: if decides { owed(t, table, data, me, side, &rows) } else { None }, rotating }
 }
 
 fn owed<T: Transport>(t: &T, table: &Table, data: &str, me: &str, side: Side, rows: &[eravon_orders::table::Row]) -> Option<bool> {
-    for r in rows.iter().filter(|r| r.status.as_ref().is_ok_and(|s| !open_word(s.word))) {
-        if r.instance.is_empty() || r.token.is_empty() {
-            continue;
-        }
+    let ended: Vec<&eravon_orders::table::Row> = rows.iter().filter(|r| r.status.as_ref().is_ok_and(|s| !open_word(s.word)) && !r.instance.is_empty() && !r.token.is_empty()).collect();
+    eravon_standard::chain::ahead_owed(t, table, me, &ended.iter().map(|r| (r.instance.clone(), r.token.clone())).collect::<Vec<_>>());
+    for r in ended {
         let (_, claimable) = eravon_standard::chain::account_of(t, table, &r.instance, me, &r.token).ok()?.value;
         if nonzero(&claimable) || nonzero(&eravon_standard::chain::owed(t, table, &r.instance, me, &r.token).ok()?.value) {
             return Some(true);
@@ -521,6 +522,46 @@ mod tests {
         let open: Vec<Word> = Word::ALL.into_iter().filter(|w| open_word(*w)).collect();
         assert_eq!(open, vec![Word::Reading, Word::AwaitPay, Word::Opening, Word::PaidAwaitOpen, Word::AwaitDeploy, Word::AwaitAccept, Word::AwaitDelivery, Word::AwaitConfirm, Word::ConfirmHanded, Word::Disputed, Word::AwaitRedraw, Word::DeliveryOverdue, Word::AcceptOverdue, Word::ConfirmPassed, Word::JudgeOverdue], "victim: a buyer whose order still waits on a chain that would be removed");
         assert!(!open_word(Word::Revoked), "a listing revoked before it stood leaves nothing on the chain");
+    }
+
+    #[derive(Clone, Default)]
+    struct Counted(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
+
+    impl Transport for Counted {
+        fn post(&self, _url: &eravon_chain::seam::Url, body: &[u8]) -> Result<eravon_chain::transport::Answer, eravon_chain::fault::Fault> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).push(body.len());
+            Err(eravon_chain::fault::Fault::Transport("no answer".into()))
+        }
+    }
+
+    fn row(n: u64, word: Word) -> eravon_orders::table::Row {
+        eravon_orders::table::Row {
+            chain_id: 1,
+            instance: format!("0x{n:040x}"),
+            case_id: String::new(),
+            record: String::new(),
+            number: String::new(),
+            buyer: String::new(),
+            party: String::new(),
+            label: String::new(),
+            product: String::new(),
+            amount: String::new(),
+            token: format!("0x{:040x}", 0xc0),
+            status: Ok(eravon_orders::status::Status::of(word)),
+            deadline: 0,
+            placed: 0,
+            block: None,
+            chain: None,
+            local: None,
+            handed: false,
+            note: String::new(),
+            seen: Default::default(),
+            terms_hash: String::new(),
+            decimals: None,
+            past: false,
+            logic: String::new(),
+            series: None,
+        }
     }
 
     #[test]
@@ -649,6 +690,18 @@ mod tests {
         let full = owed(&Node { word: 7 }, &table, &data, &me, Side::Seller, &[]);
         let empty = owed(&Node { word: 0 }, &table, &data, &me, Side::Seller, &[]);
         assert_eq!((full, empty), (Some(true), Some(false)), "the fund's coin on that chain is read");
+        let asked = |rows: Vec<eravon_orders::table::Row>| {
+            let t = Counted::default();
+            let l = left(&t, &table, &data, &me, Side::Buyer, Ok(eravon_orders::table::Table { rows, foreign: 0, agreement: String::new(), unscanned: None }), 1);
+            let n = t.0.lock().unwrap_or_else(|e| e.into_inner()).len();
+            (l.orders, l.rotating, l.owed, n)
+        };
+        let ended: Vec<eravon_orders::table::Row> = (1..=80).map(|n| row(n, Word::Completed)).collect();
+        let mut rows = ended.clone();
+        rows.push(row(99, Word::AwaitDelivery));
+        assert_eq!(asked(rows), (1, false, None, 0), "victim: a buyer of many orders whose window, left alone, asks two questions for each ended one every minute");
+        let (orders, rotating, owed, n) = asked(ended);
+        assert!((orders, rotating, owed) == (0, false, None) && n > 0, "only ended orders left: what they owe decides whether the chain may go, so it is asked: {n}");
         let home = eravon_vault::store::home_settings(&data, &me).expect("read").expect("a home");
         assert_eq!(cs::removable(&home, 10, cs::Here { flowing: false, unread: false, approved: false }, Some(Left { orders: 0, selling: 0, owed: full, rotating: false })), Err(Kept::Owed), "victim: a seller who removes a chain while the fund there still holds coin");
         assert_eq!(cs::removable(&home, 10, cs::Here { flowing: false, unread: false, approved: false }, Some(Left { orders: 0, selling: 0, owed: empty, rotating: false })), Ok(()));

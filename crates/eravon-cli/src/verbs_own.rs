@@ -35,7 +35,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("seller-vault-reset", crate::verbwire::SHARED, &["label", "phrase", "test-mode", "desktop"], &[]),
     ("seller-vault-restore", crate::verbwire::SHARED, &["file", "file-passcode", "label", "test-mode", "desktop"], &[]),
     ("seller-vault-switch", crate::verbwire::SHARED, &["address", "desktop"], &[]),
-    ("seller-vault-rotate", crate::verbwire::SENDING, &["address", "company", "continue", "export-proposal", "leave-coins", "let-expire", "once-more", "revoke", "time-check", "to", "desktop"], &[]),
+    ("seller-vault-rotate", crate::verbwire::SENDING, &["address", "company", "continue", "export-proposal", "leave-coins", "let-expire", "once-more", "time-check", "to", "desktop"], &[]),
     ("seller-payout-set", crate::verbwire::SHARED, &["address", "again", "own", "who", "desktop"], &[]),
     ("seller-payout-show", crate::verbwire::SHARED, &["who", "desktop"], &[]),
     ("seller-home-stand", crate::verbwire::SHARED, &[], &[]),
@@ -198,7 +198,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 301] = [
     ("buyer-vault-reset", crate::verbwire::SHARED, &["label", "phrase", "test-mode", "desktop"], &[]),
     ("buyer-vault-restore", crate::verbwire::SHARED, &["file", "file-passcode", "label", "test-mode", "desktop"], &[]),
     ("buyer-vault-switch", crate::verbwire::SHARED, &["address", "desktop"], &[]),
-    ("buyer-vault-rotate", crate::verbwire::SENDING, &["address", "company", "continue", "export-proposal", "leave-coins", "let-expire", "once-more", "revoke", "time-check", "to", "desktop"], &[]),
+    ("buyer-vault-rotate", crate::verbwire::SENDING, &["address", "company", "continue", "export-proposal", "leave-coins", "let-expire", "once-more", "time-check", "to", "desktop"], &[]),
     ("buyer-payout-set", crate::verbwire::SHARED, &["address", "again", "own", "who", "desktop"], &[]),
     ("buyer-payout-show", crate::verbwire::SHARED, &["who", "desktop"], &[]),
     ("buyer-home-stand", crate::verbwire::SHARED, &[], &[]),
@@ -345,7 +345,7 @@ pub fn at_desk(verb: &str) -> bool {
 
 pub const RETIRED: [(&str, &str); 2] = [("seller-settings-network", "seller-chain-add"), ("buyer-settings-network", "buyer-chain-add")];
 
-pub(crate) const ALL_FLAGS: [&str; 170] = [
+pub(crate) const ALL_FLAGS: [&str; 169] = [
     "address", "advance", "again", "amanah", "amount", "amount-text", "asks", "attach", "auto-open", "base", "block", "buyer", "buyer-bps",
     "buyer-key", "buyer-may-open", "buyer-payout", "bundle", "by-call", "candidate", "case", "chain", "chain-kind", "chain-token", "coins", "company", "continue", "data",
     "decimals", "draft", "draft-file", "dry-run", "endpoint", "every-chain", "expiry", "expiry-word", "export-proposal", "file", "file-passcode",
@@ -353,7 +353,7 @@ pub(crate) const ALL_FLAGS: [&str; 170] = [
     "instance", "judge-sig", "key", "kind", "kit", "label", "leave-coins", "let-expire", "limit-orders", "link", "listing", "log-index", "logic", "machine", "manifest",
     "manifest-dir", "manifest-file", "max-fee", "max-orders", "media-type", "member", "mnemonic-out", "new-home", "new-passcode", "nodes", "note", "now", "on", "once-more",
     "open-by", "open-window", "orders-left", "out", "out-pack", "out-receipt", "own", "pack", "passcode", "payout", "phrase", "price",
-    "preset", "price-feed", "priority-fee", "proxy", "publish-chain", "pull", "rest-keys", "q", "queue", "receipt", "registry", "reminder", "rest-key-file", "revoke", "role", "roots", "scan",
+    "preset", "price-feed", "priority-fee", "proxy", "publish-chain", "pull", "rest-keys", "q", "queue", "receipt", "registry", "reminder", "rest-key-file", "role", "roots", "scan",
     "seat", "segment", "seller", "send", "slippage-bps", "series-id", "settle", "sig", "sig-buyer", "sig-seller", "stage", "stages", "t1", "t1h", "t1m", "t2", "t2h", "t2m",
     "tab", "table", "terms", "terms-hash", "test-mode", "text", "time-check", "title", "to", "to-again", "to-block", "to-chain", "to-token", "token", "tx", "units-text", "usd", "via", "wait",
     "was", "way", "who", "writer", "zikaron-dir", "zone",

@@ -73,6 +73,7 @@ fn hooks(words: &[String; 10]) -> eravon_cli::deskops::paypage::PayHooks<'_> {
         price: eravon_pay::check::price_on,
         gap: eravon_pay::check::gap,
         gate,
+        begun: eravon_pay::pay::begun,
         words: eravon_cli::deskops::paypage::PayWords {
             link_broken: &words[0],
             not_pay_link: &words[1],

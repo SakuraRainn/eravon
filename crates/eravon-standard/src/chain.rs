@@ -453,8 +453,20 @@ pub fn account_of<T: Transport>(
     Ok(wrap((order::hex_of(&col(sol::src_abi::ERAVON_ACCOUNT_OF_COL_PAYOUT)?.addr()?), col(sol::src_abi::ERAVON_ACCOUNT_OF_COL_CLAIMABLE)?.word()?), &r))
 }
 
+fn owed_data(who: &str, token: &str) -> R<Vec<u8>> {
+    call::with(sol::OWED, &[Val::Addr(order::addr_of("谁", who)?), Val::Addr(order::addr_of("币", token)?)])
+}
+
+pub fn ahead_owed<T: Transport>(t: &T, table: &Table, who: &str, held: &[(String, String)]) {
+    let of = |instance: &String, token: &String| -> R<[(String, Vec<u8>); 2]> {
+        let account = call::account_of(&order::addr_of("谁", who)?, &order::addr_of("币", token)?)?;
+        Ok([(instance.clone(), account), (instance.clone(), owed_data(who, token)?)])
+    };
+    ahead_views(t, table, &held.iter().filter_map(|(i, c)| of(i, c).ok()).flatten().collect::<Vec<_>>());
+}
+
 pub fn owed<T: Transport>(t: &T, table: &Table, instance: &str, who: &str, token: &str) -> R<Read<[u8; 32]>> {
-    let data = call::with(sol::OWED, &[Val::Addr(order::addr_of("谁", who)?), Val::Addr(order::addr_of("币", token)?)])?;
+    let data = owed_data(who, token)?;
     let (out, r) = call_at(t, table, instance, &data)?;
     let v = abi::decode(&abi::tuple_types(sol::src_abi::ERAVON_OWED_RETURNS)?, &out)?;
     Ok(wrap(v[0].word()?, &r))

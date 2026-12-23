@@ -378,15 +378,25 @@ pub fn held(c: &Chain, p: &k3::listing::Listing) -> R<Option<Taken>> {
     Ok(open_orders(c, p)?.into_iter().find(|(_, full)| !full).map(|(t, _)| t))
 }
 
+pub fn begun(c: &eravon_cli::deskops::paypage::PayChain, p: &k3::listing::Listing) -> bool {
+    let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
+    unpaid_on(&sw, c.data, c.buyer, c.now, p).is_ok_and(|v| v.iter().any(|(_, at)| !at.is_zero()))
+}
+
 pub fn unsettled(c: &Chain, p: &k3::listing::Listing) -> R<Option<(Taken, bool)>> {
     Ok(open_orders(c, p)?.into_iter().next())
 }
 
 fn open_orders(c: &Chain, p: &k3::listing::Listing) -> R<Vec<(Taken, bool)>> {
-    let s = eravon_vault::store::open_read(&c.data)?;
-    let want = Offer { terms: &p.terms_hash, chain: p.chain_id, seller: &p.order.seller_key, buyer: &c.buyer };
+    let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
+    Ok(unpaid_on(&sw, &c.data, &c.buyer, c.now, p)?.into_iter().map(|(t, at)| (t, at.cmp_u(&p.order.amount) != std::cmp::Ordering::Less)).collect())
+}
+
+fn unpaid_on(w: &eravon_watch::Wire<'_>, data: &str, buyer: &str, now: u64, p: &k3::listing::Listing) -> R<Vec<(Taken, k2::u256::U256)>> {
+    let s = eravon_vault::store::open_read(data)?;
+    let want = Offer { terms: &p.terms_hash, chain: p.chain_id, seller: &p.order.seller_key, buyer };
     let mut found: Vec<Taken> = Vec::new();
-    for owner in eravon_vault::store::archive_of(&c.data, &c.buyer)? {
+    for owner in eravon_vault::store::archive_of(data, buyer)? {
         let rows = match s.list(&owner, eravon_store::seam::Box_::Packs) {
             Ok(r) => r,
             Err(eravon_store::fault::Fault::Missing(_)) => continue,
@@ -398,21 +408,19 @@ fn open_orders(c: &Chain, p: &k3::listing::Listing) -> R<Vec<(Taken, bool)>> {
             let pk = k3::pack::pack(&b).map_err(|e| unread(e.token.name(), format!("{e:?}")))?;
             let t = taken_of(&pk, &b).map_err(|e| unread(e.name(), e.detail()))?;
             let have = Offer { terms: &pk.receipt.terms_hash, chain: pk.listing.chain_id, seller: &pk.listing.order.seller_key, buyer: &t.buyer_key };
-            if t.signed.sig.len() > 2 && still_mine(&have, &want, t.open_by, c.now) {
+            if t.signed.sig.len() > 2 && still_mine(&have, &want, t.open_by, now) {
                 found.push(t);
             }
         }
     }
     found.sort_by(|a, b| b.open_by.cmp(&a.open_by));
-    let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
     let mut out = Vec::new();
     for t in found {
-        if !matches!(eravon_cli::buyer::case_at(&sw, &t.signed.instance)?, eravon_cli::buyer::Case::Unopened) {
+        if !matches!(eravon_cli::buyer::case_at(w, &t.signed.instance)?, eravon_cli::buyer::Case::Unopened) {
             continue;
         }
-        let at = k2::u256::U256::from_be(&a1::chain::erc20_balance(&c.w.t, &c.w.table, &p.token, &t.signed.instance)?.value);
-        let full = at.cmp_u(&p.order.amount) != std::cmp::Ordering::Less;
-        out.push((t, full));
+        let at = k2::u256::U256::from_be(&a1::chain::erc20_balance(w.t, w.table, &p.token, &t.signed.instance)?.value);
+        out.push((t, at));
     }
     Ok(out)
 }

@@ -158,6 +158,7 @@ pub struct Desk {
     pub owed: Vec<Duty>,
     pub swept_at: u64,
     pub period_at: Option<u64>,
+    pub chased: Vec<(u64, eravon_chain::recall::Want)>,
     pub sweep_flying: bool,
     pub relist_owed: bool,
     pub pending_export: Option<String>,
@@ -307,6 +308,7 @@ impl Default for Desk {
             owed: Vec::new(),
             swept_at: 0,
             period_at: None,
+            chased: Vec::new(),
             sweep_flying: false,
             relist_owed: false,
             pending_export: None,
@@ -512,6 +514,16 @@ impl Desk {
             self.probes.remove(0);
         }
         r
+    }
+
+    pub fn misses(&self) -> Vec<(u64, eravon_chain::recall::Want)> {
+        let mut out: Vec<(u64, eravon_chain::recall::Want)> = Vec::new();
+        for (chain, w) in self.probes.iter().flat_map(|r| r.wants().into_iter().map(|w| (r.store().chain, w))) {
+            if !self.chased.contains(&(chain, w.clone())) && !out.iter().any(|(c, x)| *c == chain && *x == w) {
+                out.push((chain, w));
+            }
+        }
+        out
     }
 
     pub fn now_on(&self, chain: u64) -> u64 {

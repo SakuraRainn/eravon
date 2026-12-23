@@ -9,11 +9,18 @@ pub struct Standing {
     pub may_open: Vec<(usize, bool, String)>,
 }
 
-pub fn standing(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Listing, buyer: &str) -> Standing {
+pub enum Money<'a> {
+    None,
+    Held,
+    Ask(&'a dyn Fn() -> bool),
+}
+
+pub fn standing(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Listing, buyer: &str, money: &Money<'_>) -> Standing {
     let a1w = |f: a1::fault::Fault| (f.name().to_string(), f.detail());
+    let office = office(w, &p.order.seller_key, money);
     let book = eravon_scan::records::book(w.t, w.table, std::slice::from_ref(&p.order.seller_key))
         .map_err(|f| (f.name().to_string(), f.detail()))
-        .and_then(|_| a1::chain::current(w.t, w.table, &p.order.seller_key).map(|_| ()).map_err(a1w));
+        .and_then(|_| office.clone().map(|_| ()));
     let revoked = a1::order::b32_of("termsHash", &p.terms_hash)
         .and_then(|th| a1::chain::revoked(w.t, w.table, &p.logic, &p.order.seller_key, &th))
         .map_err(a1w)
@@ -21,7 +28,7 @@ pub fn standing(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Lis
             true => Err((E_REVOKED.to_string(), format!("卖家已在逻辑合约上撤下文书 {}", p.terms_hash))),
             false => Ok(()),
         });
-    Standing { book, place: place(w, listing), revoked, may_open: may_open(w, p, buyer) }
+    Standing { book, place: place(w, listing), revoked, may_open: may_open(w, p, buyer, &office) }
 }
 
 impl Standing {
@@ -39,14 +46,14 @@ impl Standing {
     }
 }
 
-pub fn stands(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Listing, buyer: &str, n: u64) -> R<()> {
-    let s = standing(w, listing, p, buyer);
+pub fn stands(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Listing, buyer: &str, n: u64, money: &Money<'_>) -> R<()> {
+    let s = standing(w, listing, p, buyer, money);
     let down = |(token, why): Why| Fault::Down { layer: "P3", token, why };
     s.book.map_err(down)?;
     s.place.map_err(down)?;
     s.revoked.map_err(down)?;
     match s.may_open.into_iter().find(|(i, _, _)| *i as u64 == n) {
-        Some((_, false, why)) => Err(down((E_OFFER_RETIRED.into(), why))),
+        Some((_, false, why)) => Err(down(named(&why))),
         _ => Ok(()),
     }
 }
@@ -54,7 +61,36 @@ pub fn stands(w: &eravon_watch::Wire<'_>, listing: &[u8], p: &k3::listing::Listi
 pub fn sign_gate(w: &crate::shared::Wire, listing: &[u8], p: &k3::listing::Listing, buyer: &str, n: u64) -> R<()> {
     super::actions::must_pass(&super::candidate_gate(Some(w), p), n)?;
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-    stands(&sw, listing, p, buyer, n)
+    stands(&sw, listing, p, buyer, n, &Money::None)
+}
+
+pub fn named(note: &str) -> Why {
+    match note.split_once(" \u{b7} ") {
+        Some((name, why)) if name.starts_with("E_") => (name.to_string(), why.to_string()),
+        _ => (E_OFFER_RETIRED.to_string(), note.to_string()),
+    }
+}
+
+fn office(w: &eravon_watch::Wire<'_>, seller_key: &str, money: &Money<'_>) -> Result<String, Why> {
+    let now = a1::chain::current(w.t, w.table, seller_key).map_err(|f| (f.name().to_string(), f.detail()))?.value;
+    let begun = now.eq_ignore_ascii_case(seller_key) || match money {
+        Money::None => false,
+        Money::Held => true,
+        Money::Ask(held) => held(),
+    };
+    if begun { Ok(now) } else { Err((E_OFFER_RETIRED.to_string(), format!("卖家钥 {seller_key} 已换成 {now},换钥之前发出的链接不再下新单"))) }
+}
+
+fn holds_money(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Result<bool, Why> {
+    let bad = |f: a1::fault::Fault| (f.name().to_string(), f.detail());
+    let at = o.derive(w.chain_id, w.logic).map_err(bad)?.instance;
+    if a1::chain::erc20_balance(w.t, w.table, &o.offer.token, &at).map_err(bad)?.value != [0u8; 32] {
+        return Ok(true);
+    }
+    case_at(w, &at).map(|c| c != Case::Unopened).map_err(|f| match f {
+        Fault::Down { token, why, .. } => (token, why),
+        f => (f.name().to_string(), f.detail()),
+    })
 }
 
 pub fn listing_of_pack(pack: &[u8]) -> R<(Vec<u8>, k3::listing::Listing, u64)> {
@@ -81,15 +117,15 @@ pub fn place(w: &eravon_watch::Wire<'_>, listing: &[u8]) -> Result<(), Why> {
 }
 
 
-pub fn may_open(w: &eravon_watch::Wire<'_>, p: &k3::listing::Listing, buyer: &str) -> Vec<(usize, bool, String)> {
+fn may_open(w: &eravon_watch::Wire<'_>, p: &k3::listing::Listing, buyer: &str, office: &Result<String, Why>) -> Vec<(usize, bool, String)> {
     let n = p.candidate_count();
-    if !p.order.buyer_may_open {
-        return (0..n).map(|i| (i, true, String::new())).collect();
-    }
-    let now = match a1::chain::current(w.t, w.table, &p.order.seller_key) {
-        Ok(r) => r.value,
-        Err(f) => return (0..n).map(|i| (i, false, format!("{} · {}", f.name(), f.detail()))).collect(),
+    let every = |ok: bool, why: String| (0..n).map(|i| (i, ok, why.clone())).collect::<Vec<_>>();
+    let now = match office {
+        Ok(now) if p.order.buyer_may_open => now.clone(),
+        Ok(_) => return every(true, String::new()),
+        Err((name, why)) => return every(false, format!("{name} \u{b7} {why}")),
     };
+    let unfit = if now.eq_ignore_ascii_case(&p.order.seller_key) { format!("E_A1_PRECHECK \u{b7} {}:", a1::precheck::GATE_SIG) } else { format!("{E_OFFER_RETIRED} \u{b7} ") };
     let terms = p.terms_text.as_bytes();
     (0..n)
         .map(|i| {
@@ -105,8 +141,8 @@ pub fn may_open(w: &eravon_watch::Wire<'_>, p: &k3::listing::Listing, buyer: &st
             let r = a1::consent::registered(w.t, w.table, &p.logic, &p.order.seller_key, &digest);
             match r.state {
                 a1::consent::Registration::Held => (i, true, String::new()),
-                a1::consent::Registration::NotHeld => (i, false, "E_P3_OFFER_RETIRED · 要约是卖家换下的旧钥签的,登记簿也没有它:开不了案".to_string()),
-                a1::consent::Registration::Unverified => (i, false, format!("E_P3_OFFER_RETIRED · 要约是卖家换下的旧钥签的,登记簿上有没有它核不实:{}", r.why)),
+                a1::consent::Registration::NotHeld => (i, false, format!("{unfit}要约不是卖家的现行钥签的,登记簿也没有它:开不了案")),
+                a1::consent::Registration::Unverified => (i, false, format!("{unfit}要约不是卖家的现行钥签的,登记簿上有没有它核不实:{}", r.why)),
             }
         })
         .collect()
@@ -180,6 +216,23 @@ pub fn pay_gate(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> Gate {
 }
 
 pub fn pay_gate_seat(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> (Gate, Option<eravon_cands::act::Seat>) {
+    let refused = |(name, why): Why| (Gate::Refused(eravon_cands::act::Refused { gate: GATE_OFFICE, name, why }), None);
+    if let Err(why) = office(w, &o.offer.seller_key, &Money::None) {
+        if why.0 != E_OFFER_RETIRED {
+            return refused(why);
+        }
+        match holds_money(w, o) {
+            Ok(true) => {}
+            Ok(false) => return refused(why),
+            Err(unread) => return refused(unread),
+        }
+    }
+    act_gate(w, o)
+}
+
+pub const GATE_OFFICE: &str = "seller";
+
+pub fn act_gate(w: &eravon_watch::Wire<'_>, o: &a1::order::Order) -> (Gate, Option<eravon_cands::act::Seat>) {
     if let Err(f) = a1::precheck::not_revoked(w.t, w.table, o, w.logic) {
         return (Gate::Revoked(eravon_cands::act::Refused { gate: a1::precheck::GATE_REVOKED, name: f.name(), why: f.detail() }), None);
     }

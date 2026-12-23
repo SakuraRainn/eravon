@@ -40,7 +40,7 @@ pub(crate) use case::keep_evidence;
 pub(crate) use case::{pack_chain_of_id, pack_chains};
 use case::*;
 mod standing;
-pub use standing::{case_at, case_of, may_open, paid_already, pay_gate, pay_gate_seat, place, sign_gate, standing, stands, Case, Gate, Standing, E_OFFER_RETIRED, E_REVOKED};
+pub use standing::{act_gate, case_at, case_of, named, paid_already, pay_gate, pay_gate_seat, place, sign_gate, standing, stands, Case, Gate, Money, Standing, E_OFFER_RETIRED, E_REVOKED};
 const SEAT: Seat = Seat::Buyer;
 
 pub fn run(verb: &str, f: &Flags) -> Result<Out, Misuse> {

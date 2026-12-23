@@ -250,6 +250,7 @@ pub struct PayHooks<'a> {
     pub price: fn(&PayChain, &k2::quote::Quote) -> Result<(), Fail>,
     pub gap: fn(&k2::u256::U256, &k2::u256::U256) -> Option<k2::u256::U256>,
     pub gate: fn(Option<&k2::quote::Quote>, &k2::u256::U256, &str, &[String], &str) -> (bool, &'static str, String),
+    pub begun: fn(&PayChain, &k3::listing::Listing) -> bool,
     pub words: PayWords<'a>,
 }
 
@@ -269,7 +270,7 @@ pub struct PayWords<'a> {
 
 impl PayHooks<'_> {
     pub fn plain(words: PayWords<'_>) -> PayHooks<'_> {
-        PayHooks { candidates, standard, price, gap, gate, words }
+        PayHooks { candidates, standard, price, gap, gate, begun: |_, _| false, words }
     }
 }
 
@@ -304,6 +305,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
         candidates: fn(&PayChain, &k3::listing::Listing) -> Each,
         standard: fn(&PayChain, &k3::listing::Listing) -> Result<(), Fail>,
         price: fn(&PayChain, &k2::quote::Quote) -> Result<(), Fail>,
+        begun: fn(&PayChain, &k3::listing::Listing) -> bool,
     }
     enum Got {
         Standing(crate::buyer::Standing),
@@ -316,7 +318,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
         Balance(Result<Balance, Fail>),
     }
     type Job = Box<dyn FnOnce() + Send>;
-    let fns = Fns { candidates: h.candidates, standard: h.standard, price: h.price };
+    let fns = Fns { candidates: h.candidates, standard: h.standard, price: h.price, begun: h.begun };
     let held = std::sync::Arc::new((PayHeld::of(c), p.clone(), listing.to_vec(), buyer.to_string()));
     let (tx, rx) = std::sync::mpsc::channel::<Got>();
     let mut jobs: Vec<Job> = Vec::new();
@@ -325,7 +327,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
         jobs.push(Box::new(move || {
             let c = held.0.chain();
             let sw = eravon_watch::Wire { t: &c.w.t, table: &c.w.table, chain_id: c.w.chain_id, logic: &c.w.logic, registries: &c.w.registries };
-            let _ = tx.send(Got::Standing(crate::buyer::standing(&sw, &held.2, &held.1, &held.3)));
+            let _ = tx.send(Got::Standing(crate::buyer::standing(&sw, &held.2, &held.1, &held.3, &crate::buyer::Money::Ask(&|| (fns.begun)(&c, &held.1)))));
         }));
     }
     if held.1.terms.series.is_some() {
@@ -392,7 +394,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
     if let Err(e) = reading.join() {
         std::panic::resume_unwind(e);
     }
-    let (standing, read) = (standing.unwrap_or_else(|| crate::buyer::standing(&sw, listing, &p, buyer)), read.unwrap_or_default());
+    let (standing, read) = (standing.unwrap_or_else(|| crate::buyer::standing(&sw, listing, &p, buyer, &crate::buyer::Money::Ask(&|| (h.begun)(c, &p)))), read.unwrap_or_default());
     let (checks, mut notes) = checked(&p, &steps, h, Some(&standing), series.as_ref(), Some(&read), priced.as_ref(), standard_said.as_ref(), consented.as_ref());
     steps = checks;
     let quotes: Vec<Option<k2::quote::Quote>> = read.iter().map(|(_, r)| r.as_ref().ok().and_then(|b| k2::quote::decode(b).ok())).collect();
@@ -404,7 +406,7 @@ pub fn verify_listing(link: &[u8], listing: &[u8], buyer: &str, chain: Result<&P
     let open: Vec<usize> = (0..p.candidate_count()).filter(|n| !notes.iter().any(|(m, ..)| m == n)).collect();
     let held = std::sync::Arc::new((sw.held(), p.terms_text.clone(), buyer.to_string()));
     let gated = eravon_chain::read::side_by_side(open.clone(), move |n| {
-        crate::shared::order_of(held.1.as_bytes(), n as u64, &held.2, &held.2, 0, eravon_standard::order::NO_PREV).ok().map(|ord| crate::buyer::pay_gate(&held.0.wire(), &ord))
+        crate::shared::order_of(held.1.as_bytes(), n as u64, &held.2, &held.2, 0, eravon_standard::order::NO_PREV).ok().map(|ord| crate::buyer::act_gate(&held.0.wire(), &ord).0)
     });
     for (&n, gate) in open.iter().zip(gated) {
         let Some(gate) = gate else { continue };
@@ -544,7 +546,8 @@ pub(super) fn checked(
         if let Some(s) = standing {
             for (n, ok, note) in &s.may_open {
                 if !ok {
-                    notes.push((*n, "E_P3_OFFER_RETIRED".into(), note.clone(), false));
+                    let (name, why) = crate::buyer::named(note);
+                    notes.push((*n, name, why, true));
                 }
             }
             steps.push((PL_STEP_CURRENT, all_hidden(p, &notes, "E_P3_OFFER_RETIRED", h.words.all_hidden_retired)));

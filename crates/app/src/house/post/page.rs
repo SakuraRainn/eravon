@@ -512,8 +512,9 @@ pub fn land(sh: &mut crate::shell::Shell, d: Done) {
     if let Some(l) = d.line.filter(|_| !stale) {
         p.line = l;
     }
-    if d.lines.is_some() {
-        p.lines = d.lines;
+    if let Some(now) = d.lines {
+        let was = p.lines.take().and_then(Result::ok);
+        p.lines = Some(now.map(|n| rows::states_kept(was.as_ref().filter(|w| rows::text(w, "instance").eq_ignore_ascii_case(&rows::text(&n, "instance"))), n)));
     }
     if d.list.is_some() && !stale {
         if let Some(Ok(now)) = &d.list {

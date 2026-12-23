@@ -14,6 +14,7 @@ pub struct View {
     pub row: Row,
     pub draft: Draft,
     pub links: Vec<LinkRow>,
+    pub rekeyed: usize,
     pub revoked: Option<String>,
     pub link_state: String,
     pub pending: Vec<String>,
@@ -72,6 +73,10 @@ impl View {
         }
         self.links.first().filter(|l| l.version == self.row.version)
     }
+
+    pub fn ended_with_the_key(&self) -> bool {
+        self.links.is_empty() && self.rekeyed > 0
+    }
 }
 
 pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
@@ -79,17 +84,22 @@ pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
     let d = load(data, me, id)?;
     let s = eravon_vault::store::open_read(data)?;
     let owner = owner_in(&s, data, me, id)?;
+    let ended = former_signed(data, me, id)?;
     let me = owner.as_str();
     let rec = s.get(me, Box_::Products, id)?;
     let mut links = Vec::new();
+    let mut rekeyed = 0;
     if row.listed {
         let prefix = format!("listing-{id}-v");
         for r in s.list(me, Box_::Products)?.into_iter().filter(|r| r.kind == Kind::Payload && r.id.starts_with(&prefix)) {
             let expiry = r.field(field::EXPIRY).and_then(|x| x.parse().ok()).unwrap_or(0);
             let (Some(link), Some(tx)) = (r.field(field::LINK), r.field(field::POSTED_TX)) else { continue };
-            if expiry >= now {
+            let version: u64 = r.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0);
+            if expiry >= now && ended.contains(&version) {
+                rekeyed += 1;
+            } else if expiry >= now {
                 links.push(LinkRow {
-                    version: r.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0),
+                    version,
                     link: link.to_string(),
                     expiry,
                     posted_tx: tx.to_string(),
@@ -103,6 +113,7 @@ pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
         row,
         draft: d,
         links,
+        rekeyed,
         link_state: rec.field(field::LINK_STATE).unwrap_or_default().to_string(),
         revoked: rec.field(field::REVOKED).map(str::to_string),
         editing: rec.field(field::EDITING).is_some(),
@@ -119,6 +130,16 @@ pub fn view(data: &str, me: &str, id: &str, now: u64) -> Result<View, Fault> {
             )
         }),
     })
+}
+
+fn former_signed(data: &str, me: &str, id: &str) -> Result<Vec<u64>, Fault> {
+    let formers: Vec<String> = eravon_vault::store::keys_of(data, me)?.into_iter().filter(|k| !k.eq_ignore_ascii_case(me)).collect();
+    if formers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let turning = eravon_vault::store::read_identity(data, me).map(|t| t.rotation).unwrap_or_default();
+    let ended = |t: &eravon_terms::doc::Terms| formers.iter().any(|k| k.eq_ignore_ascii_case(&t.seller_key)) && !turning.iter().any(|p| !p.done && p.chain == t.chain_id && p.from.eq_ignore_ascii_case(&t.seller_key));
+    Ok(super::relist::versions(data, me, id)?.into_iter().filter(|v| eravon_terms::doc::terms(&v.terms).is_ok_and(|t| ended(&t))).map(|v| v.version).collect())
 }
 
 pub fn company_check(c: &Ctx<'_>, id: &str) -> Result<(Vec<crate::company::Reg>, bool), Fault> {

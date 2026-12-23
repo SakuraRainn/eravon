@@ -37,6 +37,7 @@ pub struct ChainCount {
     pub handed: usize,
     pub offers: usize,
     pub orders: usize,
+    pub terms: usize,
     pub unread: usize,
 }
 
@@ -57,6 +58,7 @@ pub fn chain_counts(l: &Checklist) -> Vec<ChainCount> {
             handed: l.handed.iter().filter(|x| x.1 == chain).count(),
             offers: l.offers.iter().filter(|x| x.1 == chain).count(),
             orders: l.orders.iter().filter(|x| x.1 == chain).count(),
+            terms: l.terms.iter().filter(|x| x.1 == chain).count(),
             unread: l.cases_unread.iter().filter(|x| x.0 == chain).count(),
         })
         .collect()
@@ -78,6 +80,7 @@ pub fn by_chain(l: &Checklist) -> Out {
                     ("offers", count(c.offers)),
                     ("orders", count(c.orders)),
                     ("seats", Out::A(seats)),
+                    ("terms", count(c.terms)),
                     ("unread", count(c.unread)),
                 ])
             })
@@ -110,6 +113,7 @@ fn list_rows(l: &Checklist) -> Vec<(&'static str, Out)> {
         ("fund", Out::S(l.fund.clone().unwrap_or_default())),
         ("handed", Out::A(l.handed.iter().map(|(id, c, inst, st)| Out::O(vec![("chainId", Out::N(*c)), ("id", Out::S(id.clone())), ("instance", Out::S(inst.clone())), seat(st)])).collect())),
         ("historyLinked", Out::B(true)),
+        ("kept", Out::A(l.kept.iter().map(|(id, c, h, st)| Out::O(vec![("chainId", Out::N(*c)), ("id", Out::S(id.clone())), seat(st), ("termsHash", Out::S(hex(h)))])).collect())),
         ("offers", items(&l.offers)),
         ("orders", items(&l.orders)),
         ("refunds", Out::A(l.refunds.iter().map(|(id, st)| Out::O(vec![("id", Out::S(id.clone())), seat(st)])).collect())),
@@ -162,10 +166,10 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     let told = f.one("--continue").is_some();
     let mut keep = flag_on(f, "--continue")?;
     let s = c.session(f.one("--passcode"))?;
-    let (let_expire, revoke) = (f.many("--let-expire"), f.many("--revoke"));
+    let let_expire = f.many("--let-expire");
     let reach = rotate::Reach::of(f, c.chain)?;
     let leave = flag_on(f, "--leave-coins")?;
-    let i = rotate::In { data: &c.data, s: &s, reach: &reach, seat: c.seat, old: &who, now: c.now, let_expire: &let_expire, revoke: &revoke, coins: None, sends: &rotate::BOTH_SEATS };
+    let i = rotate::In { data: &c.data, s: &s, reach: &reach, seat: c.seat, old: &who, now: c.now, let_expire: &let_expire, coins: None, sends: &rotate::BOTH_SEATS };
     rotate::on_home(&i)?;
     let listing = if told && !keep { None } else { Some(rotate::listed(&i)?) };
     let part = match &listing {
@@ -190,7 +194,7 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     let none: [String; 0] = [];
     let i = if leave { rotate::In { coins: Some(&none), ..i } } else { i };
     let mut d = if keep { rotate::continue_on(&i, &c.writer)? } else { rotate::fresh(&i, &c.writer)? };
-    rotate::unused_named(&let_expire.iter().chain(revoke.iter()).cloned().collect::<Vec<_>>(), &mut d);
+    rotate::unused_named(&let_expire, &mut d);
     let mut rows = vec![
         ("backupAgain", Out::B(d.backup_again)),
         ("chains", chains(&d.chains)),
@@ -285,10 +289,10 @@ mod tests {
     }
 
     #[test]
-    fn every_item_named_to_revoke_or_let_expire_is_used_or_refused_by_name() {
+    fn every_order_named_to_let_expire_is_used_or_refused_by_name() {
         let mut d = Done { used: vec!["a".into()], left: vec![Left { what: "c".into(), chain: Some(1), name: super::rotate::E_ROTATE_DECIDED.into(), detail: String::new() }], ..Done::default() };
         unused_named(&["a".to_string(), "b".to_string(), "c".to_string()], &mut d);
         let named: Vec<(&str, &str)> = d.left.iter().map(|l| (l.what.as_str(), l.name.as_str())).collect();
-        assert_eq!(named, vec![("c", super::rotate::E_ROTATE_DECIDED), ("b", super::rotate::E_ROTATE_UNUSED)], "victim: a seller who named a product to take down while rotating and was told nothing when it was not");
+        assert_eq!(named, vec![("c", super::rotate::E_ROTATE_DECIDED), ("b", super::rotate::E_ROTATE_UNUSED)], "victim: one who named an order to let expire while rotating and was told nothing when it was not");
     }
 }

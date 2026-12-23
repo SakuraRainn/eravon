@@ -155,7 +155,15 @@ impl Win {
                                 None if pv.pending.iter().any(|x| x == "post") => t(crate::house::i18n::Key::GoodsPostPending),
                                 None => t(crate::house::i18n::Key::GoodsEditingDraft),
                             };
-                            if pv.links.is_empty() { why } else { format!("{why} · {}", t(crate::house::i18n::Key::GoodsOldLinkStill)) }
+                            if pv.ended_with_the_key() {
+                                format!("{why} · {}", t(crate::house::i18n::Key::RelistStateRekeyed))
+                            } else if pv.links.is_empty() {
+                                why
+                            } else {
+                                format!("{why} · {}", t(crate::house::i18n::Key::GoodsOldLinkStill))
+                            }
+                        } else if pv.ended_with_the_key() {
+                            t(crate::house::i18n::Key::RelistStateRekeyed)
                         } else {
                             current.map(|l| l.link.clone()).unwrap_or_default()
                         };

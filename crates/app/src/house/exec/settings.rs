@@ -172,7 +172,7 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
         return Ok(format!("{} · keep {}", step.name(), if on { "on" } else { "off" }));
     }
     if step == Step::SetRotate {
-        sh.desk.set_card = Some(crate::house::cards::SetCard::Rotate { keep: false, let_expire: Vec::new(), revoke: Vec::new() });
+        sh.desk.set_card = Some(crate::house::cards::SetCard::Rotate { keep: false, let_expire: Vec::new() });
         if let Some(x) = sh.desk.sh.seller.settings.as_mut() {
             x.rotate = None;
         }
@@ -182,9 +182,9 @@ fn act(sh: &mut Shell, a: &Act) -> Said {
     if step == Step::SetRotateGo {
         let keep = on_off(a, "v")?;
         let ids = |k: &str| a.opt(k).map(|v| v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
-        let (let_expire, revoke) = (ids("letExpire"), ids("revoke"));
+        let let_expire = ids("letExpire");
         let leave = a.opt("leave").is_some_and(|v| v == "on");
-        sh.spawn_settings_keyed(step, move |s, ses, data| s.rotate_go(data, ses, keep, &let_expire, &revoke, leave, now));
+        sh.spawn_settings_keyed(step, move |s, ses, data| s.rotate_go(data, ses, keep, &let_expire, leave, now));
         return Ok(step.name().to_string());
     }
     if step == Step::SetEndpoints {

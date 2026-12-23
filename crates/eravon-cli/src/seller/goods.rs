@@ -504,6 +504,8 @@ pub(super) fn product_qr(c: &Ctx, f: &Flags) -> R<Out> {
             ("E_GOODS_DRAFT", "草稿没有链接".to_string())
         } else if !v.row.listed {
             ("E_GOODS_UNLISTED", "已下架,本端不出链接".to_string())
+        } else if v.ended_with_the_key() {
+            (eravon_goods::goods::E_GOODS_KEY_HANDED_ON, "旧链接已随换钥失效:用新钥重新发布".to_string())
         } else {
             ("E_GOODS_NO_LINK", format!("这一版没有现行链接:{} · 待办 {}", v.link_state, v.pending.join(",")))
         };
@@ -608,6 +610,7 @@ pub(super) fn product_show(c: &Ctx, f: &Flags) -> R<Out> {
                 if let Ok(v) = eravon_goods::goods::view(&c.data, &who, &x.id, c.now) {
                     m.push(("link", Out::S(v.current_link().map(|l| l.link.clone()).unwrap_or_default())));
                     m.push(("linkState", Out::S(v.link_state.clone())));
+                    m.push(("linksEnded", Out::N(v.rekeyed as u64)));
                 }
                 m.sort_by(|a, b| a.0.cmp(b.0));
                 Out::O(m)

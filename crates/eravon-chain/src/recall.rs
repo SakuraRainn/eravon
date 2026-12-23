@@ -172,6 +172,10 @@ impl Recall {
         self.wanted.lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default()
     }
 
+    pub fn wants(&self) -> Vec<Want> {
+        self.wanted.lock().map(|w| w.iter().filter(|x| **x != Want::BaseFee).cloned().collect()).unwrap_or_default()
+    }
+
     pub fn missed(&self) -> bool {
         self.wanted.lock().map(|w| w.iter().any(|x| *x != Want::BaseFee)).unwrap_or(false)
     }

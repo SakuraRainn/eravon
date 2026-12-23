@@ -194,7 +194,6 @@ private fun RotateSheet(host: Host) {
     val busy = r.optBoolean("busy") || ui.flying("settings-rotate-go")
     val keep = r.optBoolean("keep")
     var letExpire by remember { mutableStateOf(emptySet<String>()) }
-    var revoke by remember { mutableStateOf(emptySet<String>()) }
     val close = { host.closeCard(); ui.wiz.wordsOpen = false }
     BottomSheet({ if (!busy) close() }, w("IdRotate"), lock = busy) {
         r.text("fault")?.let { Banner(it, Sym.error, "bad", modifier = Modifier.padding(vertical = 8.dp)) }
@@ -214,13 +213,10 @@ private fun RotateSheet(host: Host) {
                 val orders = r.arr("orderIds").let { a -> (0 until a.length()).map { a.optString(it) } }
                 if (orders.isNotEmpty()) Text(w("IdRotateLetExpire"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
                 for (o in orders) Item(short(o), enabled = !busy, trailing = { Switch(checked = o in letExpire, enabled = !busy, onCheckedChange = { on -> letExpire = if (on) letExpire + o else letExpire - o }) })
-                val items = r.arr("productIds").let { a -> (0 until a.length()).map { a.optString(it) } }
-                if (items.isNotEmpty()) Text(w("IdRotateRevoke"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-                for (o in items) Item(o, enabled = !busy, trailing = { Switch(checked = o in revoke, enabled = !busy, onCheckedChange = { on -> revoke = if (on) revoke + o else revoke - o }) })
             }
             Trouble(ui.troubleOn("settings"), inset = false)
             val go = { leave: Boolean ->
-                val args = mutableListOf("v" to if (keep) "on" else "off", "letExpire" to letExpire.joinToString(","), "revoke" to revoke.joinToString(","))
+                val args = mutableListOf("v" to if (keep) "on" else "off", "letExpire" to letExpire.joinToString(","))
                 if (leave) args += "leave" to "on"
                 host.step("set-rotate-go", *args.toTypedArray(), face = "settings")
             }

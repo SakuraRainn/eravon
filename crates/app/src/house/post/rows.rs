@@ -213,7 +213,7 @@ impl Shown<'_> {
             } else if self.book.member_closed(a) {
                 "closed".to_string()
             } else {
-                states.iter().find(|(x, _)| x == a).map(|(_, st)| st.clone()).unwrap_or_else(|| "ok".into())
+                states.iter().find(|(x, _)| x == a).map(|(_, st)| st.clone()).unwrap_or_default()
             };
             let on_lines: Vec<Out> = mine.iter().filter(|l| self.members.is_some_and(|m| m.holds(l, a))).map(|l| s(&self.line_word(l))).collect();
             members.push(o(vec![("seat", s(&self.seat(a))), ("me", Out::B(a.eq_ignore_ascii_case(self.me))), ("address", s(a)), ("label", s(&self.label(a))), ("inBook", Out::B(eravon_addrbook::named(self.labels, a).is_some())), ("state", s(&state)), ("lines", Out::A(on_lines))]));
@@ -235,6 +235,27 @@ impl Shown<'_> {
         m.extend(self.unread_members());
         o(m)
     }
+}
+
+const UNREAD: [&str; 2] = ["", "unreachable"];
+
+pub fn states_kept(was: Option<&Out>, mut now: Out) -> Out {
+    let before: Vec<(String, String)> = was.map(|w| list(w, "members").iter().map(|m| (text(m, "address"), text(m, "state"))).filter(|(_, st)| !UNREAD.contains(&st.as_str())).collect()).unwrap_or_default();
+    let Out::O(top) = &mut now else { return now };
+    let Some((_, Out::A(members))) = top.iter_mut().find(|(k, _)| *k == "members") else { return now };
+    for m in members {
+        let who = text(m, "address");
+        let Out::O(cells) = m else { continue };
+        let Some((_, Out::S(state))) = cells.iter_mut().find(|(k, _)| *k == "state") else { continue };
+        if UNREAD.contains(&state.as_str()) {
+            match before.iter().find(|(a, _)| a.eq_ignore_ascii_case(&who)) {
+                Some((_, st)) => *state = st.clone(),
+                None if state.is_empty() => *state = "ok".into(),
+                None => {}
+            }
+        }
+    }
+    now
 }
 
 pub const TRANSCRIPT: &str = "transcript.html";
@@ -326,5 +347,23 @@ pub fn list<'a>(o: &'a Out, k: &str) -> &'a [Out] {
     match get(o, k) {
         Some(Out::A(v)) => v,
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod states_tests {
+    use super::*;
+
+    #[test]
+    fn whether_a_member_takes_letters_stands_as_last_read_until_it_is_read_again() {
+        let lines = |st: &str| o(vec![("ok", Out::B(true)), ("members", Out::A(vec![o(vec![("address", s("0xAa")), ("state", s(st))])]))]);
+        let state = |x: &Out| text(&list(x, "members")[0], "state");
+        let closed = states_kept(None, lines("closed"));
+        let after_a_list = states_kept(Some(&closed), lines(""));
+        assert_eq!(state(&after_a_list), "closed", "victim: a seller who sees the mark go and takes the buyer for one who receives again");
+        assert_eq!(state(&states_kept(Some(&after_a_list), lines("unreachable"))), "closed", "the directory not reached: as last read");
+        assert_eq!(state(&states_kept(Some(&after_a_list), lines("ok"))), "ok", "read as open again: open");
+        assert_eq!(state(&states_kept(None, lines(""))), "ok", "never asked: no mark, as before");
+        assert_eq!(state(&states_kept(None, lines("unreachable"))), "unreachable");
     }
 }

@@ -381,6 +381,9 @@ fn link_of(view: &Result<g1::View, Said>) -> Result<String, Said> {
         if !v.row.listed {
             return Err(Said::bad("E_GOODS_UNLISTED", crate::house::i18n::t(crate::house::i18n::Key::GoodsLinkOff)));
         }
+        if v.ended_with_the_key() {
+            return Err(Said::bad(g1::E_GOODS_KEY_HANDED_ON, crate::house::i18n::t(crate::house::i18n::Key::RelistStateRekeyed)));
+        }
         if !v.link_state.is_empty() {
             return Err(Said::bad(&v.link_state, crate::fill!(crate::house::i18n::Key::GoodsNoLinkTodo; v.pending.join(&crate::house::i18n::t(crate::house::i18n::Key::ListJoin)))));
         }
@@ -1632,6 +1635,7 @@ pub(super) fn shown_out(s: &Shown) -> Out {
                 x.push(("draft", Out::B(v.row.draft)));
                 x.push(("link", Out::S(v.current_link().map(|l| l.link.clone()).unwrap_or_default())));
                 x.push(("linkState", Out::S(v.link_state.clone())));
+                x.push(("linksEnded", Out::N(v.rekeyed as u64)));
                 x.push(("listed", Out::B(v.row.listed)));
                 x.push(("pending", Out::A(v.pending.iter().map(|q| Out::S(q.clone())).collect())));
                 x.push(("revoked", Out::S(v.revoked.clone().unwrap_or_default())));

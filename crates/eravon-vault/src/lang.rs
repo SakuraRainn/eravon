@@ -1385,7 +1385,6 @@ pub enum Key {
     IdRotateDeposits,
     IdRotateHanded,
     IdRotateLetExpire,
-    IdRotateRevoke,
     IdRotateSeries,
     IdRotateVoid,
     IdRotateWords,
@@ -4343,7 +4342,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4229] = [
+    pub const ALL: [Key; 4228] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -5618,7 +5617,6 @@ impl Key {
         Key::IdRotateDeposits,
         Key::IdRotateHanded,
         Key::IdRotateLetExpire,
-        Key::IdRotateRevoke,
         Key::IdRotateSeries,
         Key::IdRotateVoid,
         Key::IdRotateWords,
@@ -8576,7 +8574,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4229] = [
+pub const TABLE: [(Key, &str, &str); 4228] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -9859,12 +9857,11 @@ pub const TABLE: [(Key, &str, &str); 4229] = [
     (Key::IdRotateCases, "进行中的案件转归新钥", "Open cases moving to the new key"),
     (Key::IdRotateCasesUnread, "{0} 上进行中的案件未完整读取,实际数量可能更多", "Open cases on {0} were not fully read; there may be more"),
     (Key::IdRotateOrders, "需补登记的已付款订单", "Paid orders to re-register"),
-    (Key::IdRotateOffers, "需补登记的在售商品", "Items on sale to re-register"),
+    (Key::IdRotateOffers, "下架的在售版本", "Versions on sale taken down"),
     (Key::IdRotateDeposits, "重签后押金改由新钥支付", "After re-signing, deposits are paid by the new key"),
     (Key::IdRotateHanded, "接任后作废的确认", "Confirmations void after the accession"),
     (Key::IdRotateLetExpire, "到期退款,不补登记", "Let it refund instead"),
-    (Key::IdRotateRevoke, "撤下,不补登记", "Take it down instead"),
-    (Key::IdRotateSeries, "分期 {0} 仅上板 {1}/{2} 期:换钥后才上板的后续各期将无法付款", "Only {1}/{2} installments of series {0} are on the board: installments posted after the key change cannot be paid"),
+    (Key::IdRotateSeries, "分期 {0}(已上板 {1}/{2} 期):换钥后,尚未付款的各期将无法付款", "Series {0} ({1}/{2} installments on the board): after the key change, installments not yet paid can no longer be paid"),
     (Key::IdRotateVoid, "旧钥已签署但未提交的回执、操作与和解,接任后作废", "Receipts, actions and settlements signed by the old key but not submitted become void after the handover"),
     (Key::IdRotateWords, "新钥的 12 个助记词,仅显示一次", "The 12 recovery words of the new key, shown only once"),
     (Key::IdRotateSwept, "{0}:旧钥余额 {1} 已转入新钥", "{0}: the old key's {1} moved to the new key"),
@@ -10036,7 +10033,7 @@ pub const TABLE: [(Key, &str, &str); 4229] = [
     (Key::PlAllHiddenDocs, "候选均已隐藏:判官文档或行会名录均未通过校验", "All candidates are hidden: no judge document or guild roster passed the checks"),
     (Key::PlPriceStale, "价源已过期:所有候选的价源均未更新,无法付款", "The price source has expired: no candidate's price source has been updated, so payment is unavailable"),
     (Key::PlAllHiddenUnregistered, "候选均已隐藏:以调用方式同意的候选,卖家均未登记", "All candidates are hidden: none of the sellers of candidates that consent by call are registered"),
-    (Key::PlAllHiddenRetired, "候选均已隐藏:要约由卖家已更换的旧钥签署,登记簿中也没有", "All candidates are hidden: the offers were signed by an old key the seller has replaced, and the registry does not have it either"),
+    (Key::PlAllHiddenRetired, "候选均已隐藏:卖家已换钥,此链接失效", "All candidates are hidden: the seller has changed the key, so this link no longer works"),
     (Key::PlRevoked, "卖家已撤下该清单", "The seller has withdrawn this listing"),
     (Key::PlDepositShort, "卖家押金不足,该候选无法付款", "The seller's deposit is short; this candidate cannot be paid"),
     (Key::PlHistory, "全部历史", "Whole history"),
@@ -10807,7 +10804,7 @@ pub const TABLE: [(Key, &str, &str); 4229] = [
     (Key::RelistStateReady, "待重新发布", "Ready to publish again"),
     (Key::RelistStateFinish, "旧版待撤下", "Old version to take down"),
     (Key::RelistStateCompany, "公司商品 · 请通过提案发布", "Company product · Publish through a proposal"),
-    (Key::RelistStateRekeyed, "已换钥 · 不会自动更新,请重新发布。补登记过的旧链接在到期前仍可付款", "Key changed · Not updated automatically; publish it again. Old links you re-registered can be paid until they expire"),
+    (Key::RelistStateRekeyed, "已换钥 · 旧链接已失效,请重新发布并分发新链接", "Key changed · Old links no longer work; publish it again and give out the new link"),
     (Key::RelistAutoSoonN, "另有 {0} 件开着自动更新,将自行重新发布", "{0} more update automatically and will publish by themselves"),
     (Key::RelistFaultN, "「{0}」未完成:{1}", "\"{0}\" not done: {1}"),
     (Key::ErrEP3EXPIRED, "该付款链接已过期", "This payment link has expired"),
@@ -11184,8 +11181,8 @@ pub const TABLE: [(Key, &str, &str); 4229] = [
     (Key::ErrFormFileNext, "出错的文件见详情", "See details for the file with the error"),
     (Key::ErrEACTGAS, "该候选的名单过长,开案或抽签无法在一笔交易内完成", "This candidate's roster is too long; opening the case or the draw cannot complete in one transaction"),
     (Key::ErrEACTGASNext, "请选择其他候选,或请行会缩短名单或更换路由器", "Please choose another candidate, or ask the guild to shorten the roster or change the router"),
-    (Key::ErrEP3OFFERRETIRED, "要约由卖家已更换的旧钥签署,登记簿中也没有", "The offer was signed by an old key the seller has replaced, and the registry does not have it either"),
-    (Key::ErrEP3OFFERRETIREDNext, "请卖家用现行钥重新签署,或选择其他候选", "Please ask the seller to sign again with the current key, or choose another candidate"),
+    (Key::ErrEP3OFFERRETIRED, "卖家已换钥,此链接失效", "The seller has changed the key, so this link no longer works"),
+    (Key::ErrEP3OFFERRETIREDNext, "请向卖家要新链接", "Please ask the seller for a link sent after the key change"),
     (Key::ErrUNPLACED, "该清单不是由卖家本人登上公告板", "This listing was not posted to the board by the seller"),
     (Key::ErrUNPLACEDNext, "请向卖家索取其本人发出的链接", "Please ask the seller for a link they sent themselves"),
     (Key::ErrSELLERKEYRETIRED, "该清单是卖家换钥后用旧钥登板的", "This listing was posted with the old key after the seller changed keys"),
@@ -11973,7 +11970,7 @@ pub const TABLE: [(Key, &str, &str); 4229] = [
     (Key::IdRotateUsed, "{0}席已使用过,换钥需要支付网络手续费", "The {0} seat has been used; changing its key costs a network fee"),
     (Key::IdRotateUsedBoth, "买家席与卖家席都已使用过,换钥需要支付网络手续费", "Both seats have been used; changing their keys costs network fees"),
     (Key::IdRotateVault, "押金金库 {0} 需在 {1} 上为新密钥登记,登记前新发布的商品无法付款。请在「钱包」中设置金库", "Vault {0} has to register the new key on {1}; until then items you publish cannot be paid for. Set the vault in Wallet"),
-    (Key::IdRotateGoods, "在售商品不会自动以新密钥重新发布。补登记的旧链接在到期前仍可付款,撤下的旧链接失效", "Items on sale are not republished under the new key automatically. Old links you re-register can be paid until they expire; those you take down stop working"),
+    (Key::IdRotateGoods, "换钥后,此前发出的商品链接全部失效。商品需重新发布,并分发新链接", "After the key change, every product link sent before stops working. Publish the products again and give out the new links"),
     (Key::GoodsNAgain, "{0} 条链待重新发布", "To republish on {0} chains"),
     (Key::GoodsVaultUnheld, "押金金库尚未在 {0} 上为当前密钥登记,登记前买家无法付款。请在「钱包」中设置金库", "The vault has not registered the current key on {0}; buyers cannot pay until it does. Set the vault in Wallet"),
     (Key::GoodsVaultUnread, "未能读到押金金库在 {0} 上的登记", "The vault's registration on {0} could not be read"),
@@ -12392,7 +12389,7 @@ pub const TABLE: [(Key, &str, &str); 4229] = [
     (Key::PhonePlAllHiddenDocs, "判官资料均未通过校验", "No judge details passed the checks"),
     (Key::PhoneErrEP3QUOTE, "未能读取报价原文", "Cannot read the quote text"),
     (Key::PhonePlAllHiddenUnregistered, "卖家均未登记", "None of the sellers are registered"),
-    (Key::PhonePlAllHiddenRetired, "要约钥已更换", "The offer key has been replaced"),
+    (Key::PhonePlAllHiddenRetired, "卖家已换钥", "The seller has changed the key"),
     (Key::PhonePlRevoked, "已撤下", "Taken down"),
     (Key::PhonePlKeyNoPick, "未选候选", "No candidate chosen"),
     (Key::PhonePlKeyNoPayout, "未填写退款地址", "No refund address"),

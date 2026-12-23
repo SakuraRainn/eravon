@@ -566,6 +566,9 @@ impl Shell {
 
     fn reads_for(&mut self, cause: crate::house::refresh::Cause, only: Option<String>) {
         use crate::house::action::Action as Step;
+        if matches!(cause, crate::house::refresh::Cause::Endpoints | crate::house::refresh::Cause::Switch) {
+            self.desk.chased.clear();
+        }
         self.desk.sh.refresh_at = Some(self.desk.pace_now());
         let quiet = cause == crate::house::refresh::Cause::Period;
         if !self.unlocked() {
@@ -1224,6 +1227,7 @@ impl Shell {
         self.desk.drop_typed();
         self.desk.probes.clear();
         self.desk.missed_at = None;
+        self.desk.chased.clear();
         self.desk.period_at = None;
         eravon_chain::read::forget_checked();
         crate::house::audits::renew();
@@ -1321,7 +1325,7 @@ impl Shell {
         };
         let period = left(self.desk.sh.refresh_at, self.desk.sh.refresh_every);
         let round = left(self.desk.period_at, self.desk.sh.refresh_every);
-        let missed = self.desk.probes.iter().any(|r| r.missed()).then(|| left(self.desk.missed_at, eravon_literals::constants::READ_REFRESH_SECS).unwrap_or(0));
+        let missed = (!self.desk.misses().is_empty()).then(|| left(self.desk.missed_at, eravon_literals::constants::READ_REFRESH_SECS).unwrap_or(0));
         let door = crate::house::approve::next_due(self).map(|t| t.saturating_sub(now));
         let watch = self.desk.watch.as_ref().filter(|_| self.desk.focused).map(|w| w.at.saturating_add(eravon_literals::constants::DETAIL_READ_SECS).saturating_sub(now));
         let said = said_left(self.desk.sync_said_at, crate::house::desk::wall_now());
@@ -1437,14 +1441,14 @@ impl Shell {
             self.reads_for(crate::house::refresh::Cause::Period, None);
         }
         self.period_turn();
-        if open
-            && !self.house_in_flight(Kind::Sync)
-            && self.desk.probes.iter().any(|r| r.missed())
-            && (self.desk.missed_at.is_none() || crate::house::refresh::due(self.desk.missed_at, self.desk.pace_now(), eravon_literals::constants::READ_REFRESH_SECS))
-        {
-            self.desk.probes.clear();
-            self.desk.missed_at = Some(self.desk.pace_now());
-            self.refresh_for(crate::house::refresh::Cause::Page, None);
+        if open && !self.house_in_flight(Kind::Sync) && (self.desk.missed_at.is_none() || crate::house::refresh::due(self.desk.missed_at, self.desk.pace_now(), eravon_literals::constants::READ_REFRESH_SECS)) {
+            let new = self.desk.misses();
+            if !new.is_empty() {
+                self.desk.probes.clear();
+                self.desk.chased.extend(new);
+                self.desk.missed_at = Some(self.desk.pace_now());
+                self.refresh_for(crate::house::refresh::Cause::Page, None);
+            }
         }
         self.pay_owed();
         if open {
@@ -1943,6 +1947,28 @@ mod loading_turn_tests {
 #[cfg(test)]
 mod relist_after_sweep_tests {
     use super::{relist_turn_of, Ask, Kind, Landed, RelistTurn, Shell, Site};
+
+    #[test]
+    fn a_read_the_refresh_did_not_fill_is_chased_once_and_a_new_one_again() {
+        use eravon_chain::recall::{Recall, Store, Want};
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        let t = eravon_chain::transport::Auto::web_roots().expect("a transport");
+        let table = eravon_chain::endpoints::Table::new(1, vec!["http://127.0.0.1:9".into()]).expect("a table");
+        let drawn = |who: &str| {
+            let r = Recall::over(std::sync::Arc::new(Store { chain: 1, ..Store::default() }));
+            let _ = eravon_chain::recall::within(&r, || eravon_chain::read::balance(&t, &table, &format!("0x{who:0>40}"), "latest"));
+            r
+        };
+        sh.desk.probes.push(drawn("1"));
+        let first = sh.desk.misses();
+        assert!(matches!(first.as_slice(), [(1, Want::Read(..))]), "a read the page did not find is chased: {first:?}");
+        sh.desk.chased.extend(first);
+        sh.desk.probes.clear();
+        sh.desk.probes.push(drawn("1"));
+        assert!(sh.desk.misses().is_empty() && sh.desk.probes.iter().any(|r| r.missed()), "victim: one whose window, left alone, reads every chain twice a minute for a read no refresh fills");
+        sh.desk.probes.push(drawn("2"));
+        assert_eq!(sh.desk.misses().len(), 1, "another read is chased as before");
+    }
 
     #[test]
     fn reads_asked_through_the_desktop_do_not_put_the_periodic_round_off() {
