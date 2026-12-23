@@ -379,7 +379,7 @@ fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Ve
             let order = crate::house::sync::chains_of(data, addr, crate::house::sync::TRADE);
             let groups = eravon_goods::goods::groups(rows, &order);
             let n = groups.iter().filter(|g| g.pieces.iter().any(|p| !p.row.draft && p.row.listed)).count() as u64;
-            let (d, a) = (data.to_string(), addr.to_string());
+            let shelf = eravon_goods::goods::relist::Shelf::of(data, addr).ok();
             let items = eravon_cli::deskops::relist::items(data, addr).unwrap_or_default();
             let cands = cands_of(data, addr).1;
             let make = move |now: u64| -> Vec<Goods> {
@@ -395,7 +395,7 @@ fn goods_of(data: &str, addr: &str) -> (Result<u64, Said>, Box<dyn Fn(u64) -> Ve
                         continue;
                     }
                     let name = g.lead_row().name.clone();
-                    let expiries: Vec<u64> = live.iter().map(|r| eravon_goods::goods::view(&d, &a, &r.id, now).ok().and_then(|v| v.links.first().map(|l| l.expiry)).unwrap_or(0)).collect();
+                    let expiries: Vec<u64> = live.iter().map(|r| shelf.as_ref().map_or(0, |s| s.first_expiry(&r.id, now))).collect();
                     let owed = live.iter().zip(&expiries).filter(|(r, _)| !r.pending.is_empty()).map(|(r, e)| (r.pending.iter().all(|p| p == eravon_goods::goods::POST), *e)).collect::<Vec<(bool, u64)>>();
                     if !owed.is_empty() {
                         let at = owed.iter().map(|(_, e)| *e).filter(|e| *e != 0).min().unwrap_or(0);

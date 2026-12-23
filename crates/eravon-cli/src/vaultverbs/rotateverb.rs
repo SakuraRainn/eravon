@@ -114,6 +114,7 @@ fn list_rows(l: &Checklist) -> Vec<(&'static str, Out)> {
         ("orders", items(&l.orders)),
         ("refunds", Out::A(l.refunds.iter().map(|(id, st)| Out::O(vec![("id", Out::S(id.clone())), seat(st)])).collect())),
         ("refused", Out::A(l.refused.iter().map(|(st, n, w)| Out::O(vec![("name", Out::S(n.clone())), seat(st), ("why", Out::S(w.clone()))])).collect())),
+        ("usedOnChain", judged(&l.judged)),
         ("terms", Out::A(l.terms.iter().map(|(id, c, h, _, st)| Out::O(vec![("chainId", Out::N(*c)), ("id", Out::S(id.clone())), seat(st), ("termsHash", Out::S(hex(h)))])).collect())),
         ("txs", Out::N(l.txs)),
         ("txsAtMost", Out::N(l.txs_most)),
@@ -122,6 +123,10 @@ fn list_rows(l: &Checklist) -> Vec<(&'static str, Out)> {
         ("stranded", Out::A(l.stranded.iter().map(|(k, c, st)| Out::O(vec![("chainId", Out::N(*c)), ("key", Out::S(k.clone())), seat(st)])).collect())),
         ("unswept", Out::A(l.unswept.iter().map(|c| Out::N(*c)).collect())),
     ]
+}
+
+fn judged(v: &[(eravon_store::vault::Seat, String)]) -> Out {
+    Out::A(v.iter().map(|(seat, why)| Out::O(vec![("seat", Out::S(seat.word().to_string())), ("why", Out::S(why.clone()))])).collect())
 }
 
 fn swept(d: &[rotate::Swept]) -> Out {
@@ -196,6 +201,7 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
         ("old", Out::S(d.finished.clone().unwrap_or_else(|| who.to_ascii_lowercase()))),
         ("sent", Out::A(d.sent.iter().map(|(what, ch, tx)| Out::O(vec![("chainId", Out::N(*ch)), ("tx", Out::S(tx.clone())), ("what", Out::S((*what).to_string()))])).collect())),
         ("swept", swept(&d.swept)),
+        ("usedOnChain", judged(&d.judged)),
         ("owed", owed(&d.owed)),
         ("owedOther", Out::N(d.owed_other as u64)),
         ("unswept", Out::A(d.unswept.iter().map(|c| Out::N(*c)).collect())),

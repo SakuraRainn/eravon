@@ -182,6 +182,30 @@ impl Drop for OnRoad {
     }
 }
 
+static LISTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn listed() {
+    if ON_ROAD.with(|r| r.get()) {
+        LISTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn opened() {
+    if ON_ROAD.with(|r| r.get()) {
+        OPENED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub fn opens() -> u64 {
+    OPENED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn lists() -> u64 {
+    LISTED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn touch() {
     if ON_ROAD.with(|r| r.get()) {
         TOUCHED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

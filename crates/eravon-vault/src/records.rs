@@ -95,7 +95,7 @@ pub fn bind(data: &str) -> Result<PathBuf, Fault> {
 
 pub fn seat_of(addr: &str) -> Result<(crate::identity::Row, Role), Fault> {
     let want = crate::key::Address::parse(addr).ok_or_else(|| Fault::known(Known::NoIdentity, addr.to_string()))?;
-    let reg = crate::register::read()?.unwrap_or_default();
+    let reg = crate::kept::register()?;
     row_of_key(&reg, want).ok_or_else(|| Fault::known(Known::NoIdentity, addr.to_string()))
 }
 

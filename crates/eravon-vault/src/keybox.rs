@@ -2,7 +2,7 @@ use crate::fault::{Fault, Known};
 use eravon_seal::keybox as vault;
 
 pub use vault::{
-    begin_lock, below_floor, floor, lock, member, params, pin_digits_only, pin_trouble, set_light_kdf, Held, LocalKey, NewBook, PinFor, PinTrouble, Plain, PrimaryKind, State, BIND_DOMAIN, IV_LEN, LOCAL_INFO, MEMBER_INFO, NAMES_INFO, NEXT, PIN_LEN, PROBE_KDF, SHAPE, SHAPE_V1, SHAPE_V2,
+    begin_lock, below_floor, floor, member, params, pin_digits_only, pin_trouble, set_light_kdf, Held, LocalKey, NewBook, PinFor, PinTrouble, Plain, PrimaryKind, State, BIND_DOMAIN, IV_LEN, LOCAL_INFO, MEMBER_INFO, NAMES_INFO, NEXT, PIN_LEN, PROBE_KDF, SHAPE, SHAPE_V1, SHAPE_V2,
     WRONG_LIMIT,
 };
 
@@ -47,6 +47,11 @@ pub fn tries_left() -> Result<u64, Fault> {
 pub fn set_pin(pin: &str) -> Result<(), Fault> {
     mark();
     Ok(vault::set_pin(&may_write()?, pin)?)
+}
+
+pub fn lock() {
+    vault::lock();
+    crate::kept::let_go();
 }
 
 pub fn unlock(pin: &str) -> Result<(), Fault> {
@@ -209,12 +214,12 @@ pub fn open_with_credential(now: u64, pass: Option<&str>) -> Result<Opened, erav
     match vault::master_is_this(&at) {
         Ok(true) => Ok(Opened(())),
         Ok(false) => {
-            vault::lock();
+            lock();
             eravon_seal::credential::remove(&dir, account)?;
             Err(Trouble::new(Code::CredentialShape, format!("{} master", eravon_seal::credential::path(&dir, account).display())))
         }
         Err(t) => {
-            vault::lock();
+            lock();
             Err(t)
         }
     }

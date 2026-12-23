@@ -18,6 +18,7 @@ mod tests {
     struct Book {
         chain: u64,
         down: bool,
+        limits: u32,
         l1: u128,
         current: BTreeMap<String, String>,
         pending: BTreeMap<String, String>,
@@ -144,6 +145,10 @@ mod tests {
                     format!("\"0x{}\"", self.many(&data).unwrap_or_else(|| self.view(&data)))
                 }
                 "eth_getBalance" => format!("\"0x{:x}\"", self.natives.get(&first).copied().unwrap_or(0)),
+                "eth_getTransactionCount" if self.limits > 0 => {
+                    self.limits -= 1;
+                    return format!("{{\"error\":{{\"code\":-32005,\"message\":\"rate limit exceeded\"}},\"id\":{id},\"jsonrpc\":\"2.0\"}}");
+                }
                 "eth_getTransactionCount" => format!("\"0x{:x}\"", self.counts.get(&first).copied().unwrap_or(0)),
                 "eth_estimateGas" => "\"0x5208\"".into(),
                 "eth_sendRawTransaction" => match self.take(&eravon::hexfmt::decode(&first).unwrap_or_default()) {
@@ -306,6 +311,60 @@ mod tests {
         let two = h.go(&seller);
         assert!(two.left.is_empty() && h.office(Seat::Seller) != seller && h.office(Seat::Buyer) != buyer, "victim: a seller who cannot change the key again: {:?}", two.left);
         assert!(rotate::turned_before(&h.data, &h.seller) && !rotate::turned_before(&home(&[&a]).data, &h.seller), "a key changed once is known as such");
+    }
+
+    fn asked(h: &Home) -> crate::fault::R<rotate::Done> {
+        let reach = Reach { opts: crate::send::Opts { wait: Some(5), ..Default::default() }, ..Reach::default() };
+        rotate::continue_on(&In { data: &h.data, s: &h.s, reach: &reach, seat: Seat::Buyer, old: &h.buyer, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &BOTH_SEATS }, WRITER)
+    }
+
+    #[test]
+    fn an_identity_never_used_is_changed_here_once_its_chains_are_read_and_not_a_step_before() {
+        let (a, b) = (Node::start(1), Node::start(11_155_111));
+        let h = home(&[&a, &b]);
+        b.on(|x| x.down = true);
+        let f = asked(&h).expect_err("one chain cannot be read");
+        assert!(matches!(&f, crate::fault::Fault::Down { token, why, .. } if token == rotate::E_ROTATE_UNSURE && why.contains("11155111") && why.contains(&h.buyer)), "victim: one with a new identity and no ETH who is asked for a network fee and is not told which chain could not be read: {f:?}");
+        assert!(eravon_vault::accounts::next_of(&h.data, &h.buyer).is_none() && eravon_vault::accounts::next_of(&h.data, &h.seller).is_none(), "no key is made and no chain is left half way");
+        b.on(|x| (x.down, x.limits) = (false, 4));
+        let one = asked(&h).expect("read after waiting out the limit");
+        assert!(one.left.is_empty() && one.sent.is_empty() && one.judged.is_empty(), "{:?} {:?}", one.left, one.judged);
+        assert!(h.office(Seat::Buyer) != h.buyer && h.office(Seat::Seller) != h.seller, "both seats have their new key");
+        assert!(a.on(|x| x.sent.is_empty()) && b.on(|x| x.sent.is_empty()), "nothing is sent");
+    }
+
+    #[test]
+    fn a_change_left_at_the_first_step_on_every_chain_finishes_here_when_the_key_was_never_used() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        let (new, _) = eravon_vault::accounts::next_words(&h.s, &h.buyer).expect("a new key waits");
+        for (seat, old) in [(Seat::Buyer, &h.buyer), (Seat::Seller, &h.seller)] {
+            let next = if seat == Seat::Buyer { new.clone() } else { eravon_vault::accounts::next_of(&h.data, old).expect("the other seat's") };
+            eravon_vault::store::change_identity(&h.data, &next, |t| t.rotation.push(eravon_store::settings::Passed { from: old.clone(), chain: 1, ..Default::default() })).expect("left at the first step");
+        }
+        let one = asked(&h).expect("victim: one whose change stopped for a fee it never needed, asked for it again on every run");
+        assert!(one.left.is_empty() && one.sent.is_empty() && h.office(Seat::Buyer).eq_ignore_ascii_case(&new), "{:?} {:?}", one.left, one.sent);
+        assert_eq!(one.owed_other, 0);
+    }
+
+    #[test]
+    fn a_seat_that_cannot_be_judged_waits_and_the_one_in_use_goes_on() {
+        let (a, b) = (Node::start(1), Node::start(11_155_111));
+        let h = home(&[&a, &b]);
+        for n in [&a, &b] {
+            n.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18))].into());
+        }
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        b.on(|x| x.down = true);
+        let one = h.go(&h.seller);
+        assert_ne!(h.office(Seat::Seller), h.seller, "the seller seat is changed where its chain answers");
+        assert!(one.left.iter().any(|l| l.detail.contains(rotate::E_ROTATE_UNSURE) && l.what.eq_ignore_ascii_case(&h.buyer)), "the buyer seat is named as waiting: {:?}", one.left);
+        assert!(one.judged.iter().any(|(s, _)| *s == Seat::Seller), "why the seller seat goes on chain is said: {:?}", one.judged);
+        assert_eq!(h.office(Seat::Buyer), h.buyer);
+        b.on(|x| x.down = false);
+        let two = h.go(&h.seller);
+        assert!(two.left.is_empty() && h.office(Seat::Buyer) != h.buyer, "victim: a seller whose other seat stays on the old key for good: {:?}", two.left);
+        assert!(a.whats(&h.buyer).is_empty() && b.whats(&h.buyer).is_empty(), "nothing is sent for it");
     }
 
     #[test]

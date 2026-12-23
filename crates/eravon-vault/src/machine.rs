@@ -468,7 +468,7 @@ fn without_password(c: eravon_net::Choice) -> eravon_net::Choice {
 }
 
 pub fn proxy_now() -> eravon_net::Choice {
-    match read_face() {
+    match crate::kept::face() {
         Ok(m) if m.held => proxy_choice(&m),
         Ok(_) => LAST_ROUTE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(eravon_net::Choice::System),
         Err(_) => eravon_net::Choice::System,
@@ -476,8 +476,8 @@ pub fn proxy_now() -> eravon_net::Choice {
 }
 
 pub fn rest_keys_now() -> Vec<(String, String)> {
-    match read_face() {
-        Ok(m) if m.held => m.rest_keys.0,
+    match crate::kept::face() {
+        Ok(m) if m.held => m.rest_keys.0.clone(),
         _ => Vec::new(),
     }
 }

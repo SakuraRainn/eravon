@@ -109,8 +109,8 @@ fn column_holder(co: &eravon_cli::company::Company) -> &str {
 }
 
 
-pub(crate) fn product_and_seller(data: &str, owners: &[String], instance: &str) -> (String, String) {
-    eravon_cli::deskops::buyerpage::product_and_seller(data, owners, instance, &crate::house::i18n::t(crate::house::i18n::Key::PlGoodsPrivate))
+pub(crate) fn product_and_seller(files: &eravon_cli::deskops::buyerpage::Files, instance: &str) -> (String, String) {
+    files.product_and_seller(instance, &crate::house::i18n::t(crate::house::i18n::Key::PlGoodsPrivate))
 }
 
 fn company_of(w: &eravon_cli::shared::Wire, data: &str, me: &str) -> Option<Result<eravon_cli::company::Company, Said>> {

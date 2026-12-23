@@ -54,17 +54,22 @@ pub fn put(fields: Vec<(String, Value)>) {
     }
 }
 
+pub fn before(at: &std::path::Path) -> std::path::PathBuf {
+    let mut p = at.as_os_str().to_os_string();
+    p.push(".1");
+    std::path::PathBuf::from(p)
+}
+
 fn append(at: &std::path::Path, line: &[u8]) -> Result<(), String> {
     use std::io::Write;
+    if std::fs::metadata(at).is_ok_and(|m| m.is_file() && m.len() + line.len() as u64 > CAP_BYTES) {
+        std::fs::rename(at, before(at)).map_err(|e| e.to_string())?;
+    }
     let mut o = std::fs::OpenOptions::new();
     o.append(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     let mut f = o.open(at).map_err(|e| e.to_string())?;
-    let size = f.metadata().map_err(|e| e.to_string())?.len();
-    if size + line.len() as u64 > CAP_BYTES {
-        return Err(format!("over {CAP_BYTES} bytes"));
-    }
     f.write_all(line).map_err(|e| e.to_string())
 }
 
@@ -76,12 +81,18 @@ mod tests {
     }
 
     #[test]
-    fn a_line_past_the_cap_is_not_written_and_the_file_stays_as_it_was() {
+    fn a_full_file_steps_aside_and_the_newest_lines_are_kept() {
         let at = std::env::temp_dir().join(format!("eravon-asks-cap-{}", std::process::id()));
-        std::fs::write(&at, vec![b'x'; usize::try_from(super::CAP_BYTES).unwrap_or(0) - 3]).expect("a full file");
-        assert!(super::append(&at, b"1234\n").is_err(), "victim: one whose disk fills from a file left on");
-        assert!(super::append(&at, b"12").is_ok());
-        assert_eq!(std::fs::metadata(&at).expect("the file").len(), super::CAP_BYTES - 1);
+        let full = usize::try_from(super::CAP_BYTES).unwrap_or(0);
+        for round in [b'x', b'y'] {
+            std::fs::write(&at, vec![round; full - 3]).expect("a nearly full file");
+            super::append(&at, b"12").expect("it still fits");
+            super::append(&at, b"last\n").expect("victim: one tracing why a chain was not read, whose lines stop hours before it happened");
+            assert_eq!(std::fs::read(&at).expect("the file"), b"last\n");
+            let kept = std::fs::read(super::before(&at)).expect("the one before");
+            assert!(kept.len() == full - 1 && kept[0] == round, "two files at most: victim: one whose disk fills from a file left on");
+        }
+        let _ = std::fs::remove_file(super::before(&at));
         let _ = std::fs::remove_file(&at);
     }
 }

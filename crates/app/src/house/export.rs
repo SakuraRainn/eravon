@@ -134,8 +134,9 @@ impl Export {
             self.short = short;
             let mut picks = got?;
             if self.buyer {
+                let files = eravon_cli::deskops::buyerpage::Files::of(data, &owners);
                 for p in picks.iter_mut() {
-                    let (product, seller) = crate::house::buyer_orders::product_and_seller(data, &owners, &p.row.instance);
+                    let (product, seller) = crate::house::buyer_orders::product_and_seller(&files, &p.row.instance);
                     if p.row.product.is_empty() {
                         p.row.product = product;
                     }

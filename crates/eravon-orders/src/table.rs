@@ -96,6 +96,11 @@ pub const CONFIRM_HANDED: &str = "confirmHanded";
 
 pub const CONFIRM_BY: &str = "confirmBy";
 
+pub fn pack_of(bytes: &[u8]) -> Option<std::sync::Arc<eravon_link::pack::Pack>> {
+    let read = eravon_vault::kept::worked("pack", bytes, || eravon_link::pack::pack(bytes).ok().map(std::sync::Arc::new));
+    (*read).clone()
+}
+
 pub fn hand_holds(w: &Wire<'_>, by: &str, instance: &str) -> Result<bool, Why> {
     eravon_watch::order::still_acting(w, by, instance)
 }
@@ -124,7 +129,7 @@ pub fn hand_outs(data: &str, owners: &[String]) -> Result<Vec<HandOut>, Why> {
         };
         for r in rows.into_iter().filter(|r| r.kind == Kind::OrderFile) {
             let Some(by) = hand_of(&r, o) else { continue };
-            let chain = s.part(o, Box_::Packs, &r.id, "pack.json").ok().and_then(|p| eravon_link::pack::pack(&p).ok()).map_or(0, |p| p.listing.chain_id);
+            let chain = s.part(o, Box_::Packs, &r.id, "pack.json").ok().and_then(|p| pack_of(&p)).map_or(0, |p| p.listing.chain_id);
             out.push(HandOut { record: r.id.clone(), instance: r.field("instance").unwrap_or_default().to_ascii_lowercase(), chain, by });
         }
     }
@@ -229,10 +234,10 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
             Side::Buyer => None,
         };
         let pack = match (&order, side) {
-            (None, Side::Buyer) => s.part(me, b, &r.id, "pack.json").ok().and_then(|p| eravon_link::pack::pack(&p).ok()),
+            (None, Side::Buyer) => s.part(me, b, &r.id, "pack.json").ok().and_then(|p| pack_of(&p)),
             _ => None,
         };
-        let until = pack.as_ref().map(open_until).unwrap_or(0);
+        let until = pack.as_ref().map(|p| open_until(p)).unwrap_or(0);
         let party = match (&order, &pack) {
             (Some(o), _) => o.buyer_key.to_ascii_lowercase(),
             (None, Some(p)) => p.listing.order.seller_key.to_ascii_lowercase(),
@@ -244,7 +249,7 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
         };
         let listing = match (&order, side) {
             (Some(o), _) => eravon_watch::order::part(data, me, &o.id, &eravon_watch::order::part_listing()).ok().and_then(|b| eravon_link::listing::listing(&b).ok()),
-            (None, Side::Buyer) => pack.map(|p| p.listing),
+            (None, Side::Buyer) => pack.map(|p| p.listing.clone()),
             (None, Side::Seller) => None,
         };
         let on = match (&order, &listing) {
@@ -262,7 +267,7 @@ fn locals_on(data: &str, me: &str, side: Side, only: Option<u64>) -> Result<Vec<
                 (None, Side::Buyer) => s
                     .part(me, b, &r.id, "pack.json")
                     .ok()
-                    .and_then(|p| eravon_link::pack::pack(&p).ok())
+                    .and_then(|p| pack_of(&p))
                     .is_some_and(|p| eravon_watch::poll::made_under(p.listing.chain_id, &p.listing.logic, "").1),
                 (None, Side::Seller) => false,
             };
@@ -458,6 +463,8 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
         pairs.retain(|(l, c)| is(l, c));
     }
     let labels = crate::label::all(data, me)?;
+    let goods = std::cell::OnceCell::new();
+    let shelf = |hashes: &[&str]| goods.get_or_init(|| eravon_goods::goods::relist::Shelf::of(data, me).ok()).as_ref()?.by_terms(data, hashes).map(|d| d.name);
     let inputs: Vec<(Option<State>, bool, String, status::Seen)> = pairs.iter().map(|(l, _)| local_inputs(l.as_ref(), side, reach.wire())).collect();
     let reads_chain = |l: &Option<Local>, c: &Option<a3::Case>, local: Option<State>| -> bool {
         c.is_some() || matches!(local, Some(State::Deployed) | Some(State::Expired)) || (side == Side::Buyer && l.is_some()) || (unscanned.is_some() && l.is_some())
@@ -545,7 +552,7 @@ fn rows_on(data: &str, owners: &[String], keys: &[String], side: Side, reach: &R
             .and_then(|b| eravon_link::receipt::receipt(&b).ok())
             .map(|r| r.terms_hash)
             .unwrap_or_default();
-        let product = product_named(data, me, product, &terms_hash, chain.as_ref());
+        let product = product_named(&shelf, product, &terms_hash, chain.as_ref());
         rows.push(Row {
             chain_id: reach.on(),
             instance,
@@ -594,7 +601,7 @@ fn local_inputs(l: Option<&Local>, side: Side, w: Option<&Wire<'_>>) -> (Option<
 }
 
 pub fn reread(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row) -> Result<(), Why> {
-    reread_with(data, owner, side, w, row, None, &chain_time(w))
+    reread_with(&locals(data, owner, side, row.chain_id)?, side, w, row, None, &chain_time(w))
 }
 
 pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &mut Row)]) -> Vec<Result<(), Why>> {
@@ -605,11 +612,17 @@ pub fn reread_many(data: &str, side: Side, w: &Wire<'_>, rows: &mut [(String, &m
     };
     view::ahead_cases(w, &rows.iter().map(|(_, r)| (r.instance.clone(), r.case_id.clone())).collect::<Vec<_>>());
     let clock = if rows.is_empty() { Ok(0) } else { chain_time(w) };
-    rows.iter_mut().zip(events.iter_mut()).map(|((owner, row), evs)| reread_with(data, owner, side, w, row, evs.take(), &clock)).collect()
+    let mut read: std::collections::BTreeMap<(String, u64), Result<Vec<Local>, Why>> = std::collections::BTreeMap::new();
+    rows.iter_mut()
+        .zip(events.iter_mut())
+        .map(|((owner, row), evs)| {
+            let mine = read.entry((owner.to_ascii_lowercase(), row.chain_id)).or_insert_with(|| locals(data, owner, side, row.chain_id));
+            reread_with(mine.as_ref().map_err(Clone::clone)?, side, w, row, evs.take(), &clock)
+        })
+        .collect()
 }
 
-fn reread_with(data: &str, owner: &str, side: Side, w: &Wire<'_>, row: &mut Row, events: Option<Vec<view::Ev>>, clock: &Result<u64, Why>) -> Result<(), Why> {
-    let locals = locals(data, owner, side, row.chain_id)?;
+fn reread_with(locals: &[Local], side: Side, w: &Wire<'_>, row: &mut Row, events: Option<Vec<view::Ev>>, clock: &Result<u64, Why>) -> Result<(), Why> {
     let l = locals.iter().find(|l| l.instance.eq_ignore_ascii_case(&row.instance));
     let chain = view::case_if_deployed_with(w, &row.instance, &row.case_id, row.block.unwrap_or(0), events)?;
     (row.local, row.handed, row.note, row.seen) = local_inputs(l, side, Some(w));
@@ -652,13 +665,13 @@ pub fn keep_ended(data: &str, writer: &str, owner: &str, record: &str, state: St
 
 pub const PART_GOODS_TEXT: &str = eravon_goods::goods::PART_GOODS_TEXT;
 
-fn product_named(data: &str, me: &str, product: String, terms_hash: &str, chain: Option<&CaseView>) -> String {
+fn product_named(shelf: &dyn Fn(&[&str]) -> Option<String>, product: String, terms_hash: &str, chain: Option<&CaseView>) -> String {
     if !product.is_empty() {
         return product;
     }
     let opened = chain.and_then(|v| v.events.iter().find(|e| e.name == "Opened")).map(|e| e.args.clone()).unwrap_or_default();
     let hashes: Vec<&str> = std::iter::once(terms_hash).chain(opened.iter().map(String::as_str)).collect();
-    eravon_goods::goods::by_terms(data, me, &hashes).map(|d| d.name).unwrap_or_default()
+    shelf(&hashes).unwrap_or_default()
 }
 
 fn terms_facts(data: &str, me: &str, o: &Order) -> (String, String) {

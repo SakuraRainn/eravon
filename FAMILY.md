@@ -106,6 +106,7 @@ Files the components' files declare or reach that are in no component's home, ea
 - `crates/eravon-os/src/musl.rs`: this product's own: the headless command line's static (musl) build gives renameat2 as the system call, since the musl it is built with has no wrapper; ZIKARON takes the same form into os-platform in a later release.
 - `crates/eravon-chain/src/deploy.rs`: this product's preset facts for the read layer (block pace, preset nodes, preset registry, log index nodes), taken from the factory table in eravon-literals; ZIKARON keeps its own deploy table outside its components too, and the kit's files reach it by the same function names.
 - `crates/eravon-vault/src/update.rs`: this product's own seam: which version runs here, told by the window's update file to the machine settings, which live in a lower crate here and in the window's crate at ZIKARON.
+- `crates/eravon-vault/src/kept.rs`: this product's own: the records, parts, settings and register read from this home, kept while the disk has not moved and let go when the vault is locked; the parts' files reach it only through `lock` and the register's reader.
 - Tests of this product's own among the components' files and test files (31).
 - ZIKARON's registered tests placed here under another name (5) and not carried (444).
 <!-- family-manifest:none:end -->

@@ -209,7 +209,7 @@ impl RotView {
 
 pub fn refused_line(lang: crate::house::i18n::Lang, name: &str, why: &str) -> String {
     let line = crate::house::refusal::line(lang, name, why);
-    match crate::house::refusal::next(lang, name).filter(|_| name == eravon_cli::vaultverbs::rotate::E_ROTATE_DESKTOP) {
+    match crate::house::refusal::next(lang, name).filter(|_| [eravon_cli::vaultverbs::rotate::E_ROTATE_DESKTOP, eravon_cli::vaultverbs::rotate::E_ROTATE_UNSURE].contains(&name)) {
         Some(next) => format!("{line} \u{b7} {next}"),
         None => line,
     }

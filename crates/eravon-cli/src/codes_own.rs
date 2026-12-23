@@ -518,7 +518,7 @@ pub fn lower_names() -> Vec<&'static str> {
     v
 }
 
-pub const DOWN: [&str; 572] = [
+pub const DOWN: [&str; 573] = [
     "E_A1_PAST_CONTRACT",
     "E_A1_PAST_LISTING",
     "E_A1_READ",
@@ -1070,6 +1070,7 @@ pub const DOWN: [&str; 572] = [
     "E_V_ROTATE_NOT_LANDED",
     "E_V_ROTATE_NO_CHAIN",
     "E_V_ROTATE_RECORD",
+    "E_V_ROTATE_UNSURE",
     "E_V_ROTATE_UNUSED",
     "E_V_ROTATE_WORDS_GONE",
     "E_WALLET_CHAIN",

@@ -16,7 +16,7 @@ pub use save::{confirm_fees, delete, note_fund, note_payout, post, publish, publ
 mod view;
 pub mod limit;
 pub mod relist;
-pub use view::{Kept, LinkRow, Row, View, by_terms, row_on_sale, chain_here, chain_of, item_chain, piece_chain, company_check, company_version, kept, dirty, export_proposal, list, listed_order, live_bytes, load, load_edit, name_of, names, on_disk, proposal_dir, proposal_time, record, records, revoke_dir, selling_on, signed_words, stored, stamp_chain, terms_hashes, terms_of, using, view, SendFault, Sent, REVOKED_BY_COMPANY};
+pub use view::{Kept, LinkRow, Row, View, by_terms, row_on_sale, chain_here, chain_of, item_chain, piece_chain, company_check, company_version, kept, dirty, export_proposal, list, listed_order, live_bytes, of_company, load, load_edit, name_of, names, on_disk, proposal_dir, proposal_time, record, records, revoke_dir, selling_on, signed_words, stored, stamp_chain, terms_hashes, terms_of, using, view, SendFault, Sent, REVOKED_BY_COMPANY};
 use view::*;
 pub const FEES_SHOWN: &str = field::FEES_SHOWN;
 pub const TERMS_ID: &str = field::TERMS_ID;

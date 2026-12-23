@@ -99,23 +99,25 @@ impl Filter {
 pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
     let goods = |e: g1::Fault| super::No::new(e.name(), vec![e.detail()]);
     let rows = g1::list(data, me, "").map_err(goods)?;
+    let shelf = relist::Shelf::of(data, me).map_err(goods)?;
     let mut out = Vec::new();
     for r in rows.iter().filter(|r| g1::row_on_sale(r)) {
-        let Ok(rec) = g1::record(data, me, &r.id) else { continue };
-        let reasons = relist::reasons_of(&rec);
+        let Some(rec) = shelf.record(&r.id) else { continue };
+        let reasons = relist::reasons_of(rec);
         if reasons.is_empty() {
             continue;
         }
+        let Some(stands) = shelf.standing(&r.id) else { continue };
         let fees = |k: &str| rec.field(k).and_then(eravon_goods::resolve::fees_of_text).unwrap_or_default();
         let owed = !eravon_goods::next::rows_of_text(rec.field(relist::NEXT_OWED).unwrap_or_default()).is_empty();
-        let stale = relist::superseded(data, me, &r.id).map(|v| !v.is_empty()).unwrap_or(false);
+        let stale = stands.has_superseded();
         let pending = |w: &str| r.pending.iter().any(|p| p == w);
         let resigning = r.pending.iter().any(|p| eravon_goods::resign::Reason::of(p).is_some() || p == g1::PRESIGN || p == g1::FEES_DUE);
-        let state = if g1::company_version(data, me, &r.id) {
+        let state = if g1::of_company(rec) {
             State::Company
-        } else if !relist::signed_by_me(data, me, &r.id) {
+        } else if !stands.signed_by_me() {
             State::Rekeyed
-        } else if !resigning && !relist::content_kept(data, me, &r.id) {
+        } else if !resigning && !stands.content_kept() {
             State::Changed
         } else if pending(g1::FEES_DUE) {
             State::Fees
@@ -142,8 +144,8 @@ pub fn items(data: &str, me: &str) -> Result<Vec<Item>, super::No> {
             fees_new: fees("feesNew"),
             auto: eravon_goods::opening::auto_relist_for(data, me, &r.id),
             stage: r.series.as_ref().map(|s| (s.id.clone(), s.stage)),
-            done_at: relist::done_at(&rec),
-            fault: relist::fault_of(&rec),
+            done_at: relist::done_at(rec),
+            fault: relist::fault_of(rec),
         });
     }
     Ok(out)

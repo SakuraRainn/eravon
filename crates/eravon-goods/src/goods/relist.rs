@@ -17,6 +17,98 @@ pub struct Version {
     pub next_tx: Option<String>,
 }
 
+pub struct Shelf {
+    s: eravon_vault::store::Store,
+    me: String,
+    owners: Vec<(String, Vec<eravon_store::record::Record>)>,
+}
+
+impl Shelf {
+    pub fn of(data: &str, me: &str) -> Result<Shelf, Fault> {
+        let s = eravon_vault::store::open_read(data)?;
+        let mut owners = Vec::new();
+        for owner in eravon_vault::store::archive_of(data, me)? {
+            match s.list(&owner, Box_::Products) {
+                Ok(rows) => owners.push((owner, rows)),
+                Err(eravon_store::fault::Fault::Missing(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(Shelf { s, me: me.to_string(), owners })
+    }
+
+    fn at(&self, id: &str) -> Option<(&str, &[eravon_store::record::Record], &eravon_store::record::Record)> {
+        self.owners.iter().find_map(|(o, rows)| rows.iter().find(|r| r.id == id).map(|r| (o.as_str(), rows.as_slice(), r)))
+    }
+
+    pub fn record(&self, id: &str) -> Option<&eravon_store::record::Record> {
+        self.at(id).map(|(_, _, r)| r)
+    }
+
+    pub fn standing(&self, id: &str) -> Option<Standing> {
+        let (owner, rows, rec) = self.at(id)?;
+        Some(Standing { current: version_in(rec), all: versions_in(&self.s, owner, rows, id), me: self.me.clone() })
+    }
+
+    fn live_links(rows: &[eravon_store::record::Record], id: &str, now: u64) -> Vec<(u64, u64)> {
+        let prefix = format!("listing-{id}-v");
+        let number = |r: &eravon_store::record::Record, k: &str| r.field(k).and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
+        rows.iter()
+            .filter(|r| r.kind == Kind::Payload && r.id.starts_with(&prefix) && r.field(field::LINK).is_some() && r.field(field::POSTED_TX).is_some())
+            .map(|r| (number(r, field::VERSION), number(r, field::EXPIRY)))
+            .filter(|(_, e)| *e >= now)
+            .collect()
+    }
+
+    pub fn first_expiry(&self, id: &str, now: u64) -> u64 {
+        let Some((_, rows, _)) = self.at(id) else { return 0 };
+        Shelf::live_links(rows, id, now).into_iter().max_by_key(|(v, _)| *v).map_or(0, |(_, e)| e)
+    }
+
+    pub fn by_terms(&self, data: &str, hashes: &[&str]) -> Option<Draft> {
+        super::view::by_terms_in(&self.s, &self.owners, data, &self.me, hashes)
+    }
+
+    pub fn has_live_link(&self, owner: &str, id: &str, now: u64) -> bool {
+        self.owners.iter().find(|(o, _)| o == owner).is_some_and(|(_, rows)| !Shelf::live_links(rows, id, now).is_empty())
+    }
+}
+
+pub struct Standing {
+    current: u64,
+    all: Vec<Version>,
+    me: String,
+}
+
+impl Standing {
+    fn now(&self) -> Option<&Version> {
+        self.all.iter().find(|v| v.version == self.current)
+    }
+
+    pub fn signed_by_me(&self) -> bool {
+        self.now().and_then(|v| eravon_terms::doc::terms(&v.terms).ok()).is_none_or(|t| t.seller_key.eq_ignore_ascii_case(&self.me))
+    }
+
+    pub fn content_kept(&self) -> bool {
+        let Some(new) = self.now() else { return true };
+        let Some(old) = self.all.iter().filter(|v| v.version < self.current && v.posted.is_some() && !v.revoked).max_by_key(|v| v.version) else { return true };
+        same(old, new, &[])
+    }
+
+    pub fn superseded(self) -> Vec<Version> {
+        let current = self.current;
+        self.all.into_iter().filter(|v| v.version < current && v.posted.is_some() && !v.revoked && v.next_tx.is_some()).collect()
+    }
+
+    pub fn has_superseded(&self) -> bool {
+        self.all.iter().any(|v| v.version < self.current && v.posted.is_some() && !v.revoked && v.next_tx.is_some())
+    }
+}
+
+fn version_in(rec: &eravon_store::record::Record) -> u64 {
+    rec.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0)
+}
+
 pub fn versions(data: &str, me: &str, id: &str) -> Result<Vec<Version>, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let owner = super::view::owner_in(&s, data, me, id)?;
@@ -25,11 +117,15 @@ pub fn versions(data: &str, me: &str, id: &str) -> Result<Vec<Version>, Fault> {
         Err(eravon_store::fault::Fault::Missing(_)) => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
     };
+    Ok(versions_in(&s, &owner, &rows, id))
+}
+
+fn versions_in(s: &eravon_vault::store::Store, owner: &str, rows: &[eravon_store::record::Record], id: &str) -> Vec<Version> {
     let prefix = format!("terms-{id}-v");
     let mut out = Vec::new();
     for r in rows.iter().filter(|r| r.kind == Kind::TermsDocument && r.id.starts_with(&prefix)) {
         let Some(version) = r.id[prefix.len()..].parse::<u64>().ok() else { continue };
-        let Ok(terms) = s.part(&owner, Box_::Products, &r.id, PART_TERMS) else { continue };
+        let Ok(terms) = s.part(owner, Box_::Products, &r.id, PART_TERMS) else { continue };
         let listing = rows.iter().find(|l| l.kind == Kind::Payload && l.id == listing_id(id, version));
         let posted = listing.and_then(|l| Some((l.field(field::POSTED_TX)?.to_string(), l.field(field::POSTED_HASH)?.to_string())));
         out.push(Version {
@@ -43,7 +139,7 @@ pub fn versions(data: &str, me: &str, id: &str) -> Result<Vec<Version>, Fault> {
         });
     }
     out.sort_by_key(|v| v.version);
-    Ok(out)
+    out
 }
 
 fn same(old: &Version, new: &Version, _keys: &[String]) -> bool {
@@ -237,25 +333,12 @@ fn next_landed(c: &Ctx<'_>, owed: &[(String, Vec<Row>)], tx: &str) -> Result<(),
     Ok(())
 }
 
-pub fn signed_by_me(data: &str, me: &str, id: &str) -> bool {
-    let Ok(all) = versions(data, me, id) else { return true };
-    let current = record(data, me, id).ok().and_then(|r| r.field(field::VERSION).and_then(|x| x.parse::<u64>().ok())).unwrap_or(0);
-    all.iter().find(|v| v.version == current).and_then(|v| eravon_terms::doc::terms(&v.terms).ok()).is_none_or(|t| t.seller_key.eq_ignore_ascii_case(me))
-}
-
-pub fn content_kept(data: &str, me: &str, id: &str) -> bool {
-    let Ok(all) = versions(data, me, id) else { return true };
-    let current = record(data, me, id).ok().and_then(|r| r.field(field::VERSION).and_then(|x| x.parse::<u64>().ok())).unwrap_or(0);
-    let Some(new) = all.iter().find(|v| v.version == current) else { return true };
-    let Some(old) = all.iter().filter(|v| v.version < current && v.posted.is_some() && !v.revoked).max_by_key(|v| v.version) else { return true };
-    let keys = eravon_vault::store::keys_of(data, me).unwrap_or_default();
-    same(old, new, &keys)
+fn standing(data: &str, me: &str, id: &str) -> Result<Standing, Fault> {
+    Ok(Standing { current: version_in(&record(data, me, id)?), all: versions(data, me, id)?, me: me.to_string() })
 }
 
 pub fn superseded(data: &str, me: &str, id: &str) -> Result<Vec<Version>, Fault> {
-    let all = versions(data, me, id)?;
-    let current = record(data, me, id)?.field(field::VERSION).and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
-    Ok(all.into_iter().filter(|v| v.version < current && v.posted.is_some() && !v.revoked && v.next_tx.is_some()).collect())
+    Ok(standing(data, me, id)?.superseded())
 }
 
 pub const RELIST_DONE: &str = "relistDone";

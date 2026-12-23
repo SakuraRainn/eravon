@@ -11,14 +11,11 @@ fn in_a_test_build_a_read_before_any_place_lands_nowhere_real_and_a_second_place
         std::env::set_var(eravon_os::HOME_VAR, "/eravon-no-such-home");
         std::env::remove_var(eravon_os::DATA_VAR);
     }
-    let read = std::panic::catch_unwind(|| places::get().clone());
-    assert!(read.is_err(), "victim: one whose real key box a test opens because it read the data place before setting one: {read:?}");
-    let base = std::env::temp_dir().join(format!("eravon-place-guard-{}", std::process::id()));
-    let (a, b) = (base.join("a"), base.join("b"));
-    assert!(places::set(at(&a)), "the first place is taken");
-    assert!(!places::set(at(&a)), "the same place again is no change and says so");
-    assert!(eravon_vault::testing::same(places::get(), &at(&a)), "the place set is the place read");
-    let other = std::panic::catch_unwind(|| places::set(at(&b)));
-    assert!(other.is_err(), "victim: a test that set its own place and silently used another's");
-    assert!(eravon_vault::testing::same(places::get(), &at(&a)), "the place stays");
+    let read = places::get().clone();
+    assert!(read.machine_dir.is_none() && read.user_home.as_ref().is_some_and(|h| h.starts_with(std::env::temp_dir())), "victim: one whose real key box a test opens because it read the data place before setting one: {read:?}");
+    let machine = eravon_vault::home::machine_dir().expect("a machine folder");
+    assert!(machine.starts_with(std::env::temp_dir()), "the folder it leads to is the run's own: {}", machine.display());
+    let other = std::panic::catch_unwind(|| places::set(at(&std::env::temp_dir().join("eravon-place-guard"))));
+    assert!(other.is_err(), "victim: a test that set its own place after one was read, and silently used the other");
+    assert!(eravon_vault::testing::same(places::get(), &read), "the place stays");
 }

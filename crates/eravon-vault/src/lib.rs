@@ -32,6 +32,7 @@ pub mod firstseat;
 pub mod fault;
 pub mod feature;
 pub mod home;
+pub mod kept;
 pub mod identity;
 pub mod landwire;
 pub mod lang;

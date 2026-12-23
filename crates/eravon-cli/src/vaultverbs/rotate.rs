@@ -61,6 +61,7 @@ pub struct Checklist {
     pub refused: Vec<(Seat, String, String)>,
     pub former_on: Vec<(u64, String)>,
     pub local: Vec<Seat>,
+    pub judged: Vec<(Seat, String)>,
 }
 
 impl Checklist {
@@ -95,6 +96,7 @@ impl Checklist {
         }
         self.stranded.extend(l.stranded);
         self.refused.extend(l.refused);
+        self.judged.extend(l.judged);
         for f in l.former_on {
             if !self.former_on.contains(&f) {
                 self.former_on.push(f);
@@ -166,6 +168,7 @@ pub const E_ROTATE_HELD: &str = "E_V_ROTATE_HELD";
 pub const E_ROTATE_DESKTOP: &str = "E_V_ROTATE_DESKTOP";
 pub const E_ROTATE_FEE: &str = "E_V_ROTATE_FEE";
 pub const E_ROTATE_NOTHING_LEFT: &str = "E_V_ROTATE_NOTHING_LEFT";
+pub const E_ROTATE_UNSURE: &str = "E_V_ROTATE_UNSURE";
 
 pub fn home_chain(data: &str, key: &str) -> Option<u64> {
     eravon_vault::store::network(data, key).ok()
@@ -416,57 +419,98 @@ pub fn used_on_chain(i: &In<'_>, seat: Seat, key: &str) -> Trace {
     let mut wires = Vec::new();
     for (chain, _) in nets {
         match wire_on(i.reach, i.data, key, chain) {
-            Ok(Some(w)) => wires.push(w),
+            Ok(Some(w)) => wires.push((chain, w)),
             Ok(None) => miss(format!("链 {chain}"), "没有这条链的节点".into()),
             Err(f) => miss(format!("链 {chain}"), format!("{}:{}", f.name(), f.detail())),
         }
     }
-    for w in &wires {
-        let chain = w.chain_id;
-        match eravon_chain::sending::pending_nonce(&w.t, &w.table, key) {
-            Ok((0, _)) => {}
-            Ok(_) => return Trace::Used(format!("链 {chain} 发过交易")),
-            Err(f) => miss(format!("链 {chain} 发送序号"), f.detail()),
-        }
-        match a1::chain::entered(&w.t, &w.table, key) {
-            Ok(r) if r.value => return Trace::Used(format!("链 {chain} 换钥簿")),
-            Ok(_) => {}
-            Err(f) => miss(format!("链 {chain} 换钥簿"), f.detail()),
-        }
-        match seg_of(w, key, None) {
-            Seg::Open => {}
-            Seg::Unread(why) => miss(format!("链 {chain} 换钥簿"), why),
-            _ => return Trace::Used(format!("链 {chain} 换钥簿")),
-        }
-    }
-    if let Some(why) = unread {
-        return Trace::Unread(why);
-    }
     let side = if seat == Seat::Seller { eravon_scan::scan::Side::Seller } else { eravon_scan::scan::Side::Buyer };
-    for w in &wires {
-        let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
-        match eravon_orders::table::table(i.data, key, side, &sw).and_then(eravon_orders::table::Table::complete) {
-            Ok(t) if t.rows.is_empty() => {}
-            Ok(_) => return Trace::Used(format!("链 {} 有案", w.chain_id)),
-            Err((n, why)) => return Trace::Unread(format!("链 {} 订单:{n}:{why}", w.chain_id)),
+    let traces = eravon_chain::endpoints::each_chain_here(wires, |chain, w| Ok::<Trace, ()>(trace_on(&w, chain, key, side)), |_, _| ());
+    for (chain, got) in traces {
+        match got {
+            eravon_chain::endpoints::Got::Read(Trace::Used(what)) => return Trace::Used(what),
+            eravon_chain::endpoints::Got::Read(Trace::Unread(why)) => {
+                unread.get_or_insert(why);
+            }
+            eravon_chain::endpoints::Got::Read(Trace::Unused) => {}
+            _ => {
+                unread.get_or_insert_with(|| format!("链 {chain}:没有读完"));
+            }
         }
     }
-    Trace::Unused
+    unread.map_or(Trace::Unused, Trace::Unread)
+}
+
+fn patiently<T>(ask: impl Fn() -> Result<T, String>) -> Result<T, String> {
+    let mut got = ask();
+    for n in 0..RESTS_WAITED {
+        let Err(why) = &got else { break };
+        if !why.contains(LIMITED) {
+            break;
+        }
+        eravon_chain::action::step_aside(eravon_chain::endpoints::REST_FIRST * (1 << n) + std::time::Duration::from_millis(100));
+        got = ask();
+    }
+    got
+}
+
+const LIMITED: &str = "rate-limited";
+const RESTS_WAITED: u32 = 3;
+
+fn trace_on(w: &Wire, chain: u64, key: &str, side: eravon_scan::scan::Side) -> Trace {
+    let unread = |ask: &str, why: String| Trace::Unread(format!("链 {chain} {ask}:{why}"));
+    match patiently(|| eravon_chain::sending::pending_nonce(&w.t, &w.table, key).map_err(|f| format!("{}:{}", f.name(), f.detail()))) {
+        Ok((0, _)) => {}
+        Ok(_) => return Trace::Used(format!("链 {chain} 发过交易")),
+        Err(why) => return unread("发送序号", why),
+    }
+    match patiently(|| a1::chain::entered(&w.t, &w.table, key).map_err(|f| format!("{}:{}", f.name(), f.detail()))) {
+        Ok(r) if r.value => return Trace::Used(format!("链 {chain} 换钥簿")),
+        Ok(_) => {}
+        Err(why) => return unread("换钥簿", why),
+    }
+    let cases = || eravon_scan::scan::by_keys(&w.t, &w.table, &w.logic, side, &[key.to_string()], 0, eravon_chain::seam::Upto::Latest, &[]).map_err(|f| format!("{}:{}", f.name(), f.detail()));
+    match patiently(cases) {
+        Ok(got) if got.cases.is_empty() => Trace::Unused,
+        Ok(_) => Trace::Used(format!("链 {chain} 有案")),
+        Err(why) => unread("订单", why),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Way {
+    Here,
+    Chains(String),
+}
+
+type Ways = Vec<(Seat, R<Way>)>;
+
+fn way_of(i: &In<'_>, new: Option<&str>) -> R<Way> {
+    if let Some(n) = new {
+        let pass = passed_of(i.data, n, i.old);
+        if pass.iter().any(|p| p.step == STEP_LOCAL) {
+            return Ok(Way::Here);
+        }
+        if let Some(p) = pass.iter().find(|p| p.done) {
+            return Ok(Way::Chains(format!("链 {} 已换到新钥", p.chain)));
+        }
+    }
+    match used_on_chain(i, i.seat, i.old) {
+        Trace::Unused => Ok(Way::Here),
+        Trace::Used(why) => Ok(Way::Chains(why)),
+        Trace::Unread(why) => Err(named(E_ROTATE_UNSURE, format!("{} {} · {why}", i.seat.word(), i.old.to_ascii_lowercase()))),
+    }
+}
+
+fn way_in(ways: &Ways, i: &In<'_>, new: &str) -> R<Way> {
+    ways.iter().find(|(seat, _)| *seat == i.seat).map_or_else(|| way_of(i, Some(new)), |(_, w)| w.clone())
 }
 
 pub const STEP_LOCAL: &str = "local";
 
-fn went_local(data: &str, new: &str, from: &str) -> bool {
-    passed_of(data, new, from).iter().any(|p| p.step == STEP_LOCAL)
-}
-
-fn local_seat(i: &In<'_>, new: &str) -> R<bool> {
-    let pass = passed_of(i.data, new, i.old);
-    if pass.iter().any(|p| p.step == STEP_LOCAL) {
-        return Ok(true);
-    }
-    if pass.iter().any(|p| p.done) || used_on_chain(i, i.seat, i.old) != Trace::Unused {
-        return Ok(false);
+fn lay_here(i: &In<'_>, new: &str) -> R<()> {
+    if passed_of(i.data, new, i.old).iter().any(|p| p.step == STEP_LOCAL) {
+        return Ok(());
     }
     let from = i.old.to_ascii_lowercase();
     let chains: Vec<u64> = nets_of(i.data, i.old).into_iter().map(|(c, _)| c).collect();
@@ -477,8 +521,7 @@ fn local_seat(i: &In<'_>, new: &str) -> R<bool> {
             t.rotation.push(eravon_store::settings::Passed { from: from.clone(), chain: *c, done: true, step: STEP_LOCAL.into(), ..eravon_store::settings::Passed::default() });
         }
     })
-    .map_err(|e| named(E_ROTATE_RECORD, format!("没用过的一席在本机换钥没能记下,一笔也没发:{}", e.detail())))?;
-    Ok(true)
+    .map_err(|e| named(E_ROTATE_RECORD, format!("没用过的一席在本机换钥没能记下,一笔也没发:{}", e.detail())))
 }
 
 fn sends_gate(i: &In<'_>) -> R<()> {
@@ -553,19 +596,12 @@ pub fn pending_new(i: &In<'_>) -> Option<String> {
     found
 }
 
-fn stays_local(i: &In<'_>, new: Option<&str>) -> bool {
-    match new {
-        Some(n) if went_local(i.data, n, i.old) => true,
-        Some(n) if passed_of(i.data, n, i.old).iter().any(|p| p.done) => false,
-        _ => used_on_chain(i, i.seat, i.old) == Trace::Unused,
-    }
-}
-
 pub fn checklist(i: &In<'_>, new: Option<&str>) -> R<Checklist> {
-    let mut out = if stays_local(i, new) {
-        Checklist { local: vec![i.seat], owed_other: new.map_or(Ok(0), |k| other_owed(i.data, k))?, ..Checklist::default() }
-    } else {
-        seat_list(i, new)?
+    let mut out = match way_of(i, new) {
+        Ok(Way::Here) => Checklist { local: vec![i.seat], owed_other: new.map_or(Ok(0), |k| other_owed(i.data, k))?, ..Checklist::default() },
+        Ok(Way::Chains(why)) => Checklist { judged: vec![(i.seat, why)], ..seat_list(i, new)? },
+        Err(Fault::Down { token, why, .. }) => Checklist { refused: vec![(i.seat, token, why)], ..Checklist::default() },
+        Err(f) => return Err(f),
     };
     let others: Vec<(Seat, String, Option<String>)> = match new {
         Some(k) => seat_pairs(i.data, i.old, k)?.into_iter().filter(|(s, ..)| *s != i.seat).map(|(s, o, n)| (s, o, Some(n))).collect(),
@@ -583,9 +619,20 @@ pub fn checklist(i: &In<'_>, new: Option<&str>) -> R<Checklist> {
             continue;
         }
         let j = In { data: i.data, s: i.s, reach: i.reach, seat, old: &old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
-        if stays_local(&j, newk.as_deref()) {
-            out.local.push(seat);
-            continue;
+        match way_of(&j, newk.as_deref()) {
+            Ok(Way::Here) => {
+                out.local.push(seat);
+                continue;
+            }
+            Ok(Way::Chains(why)) => out.judged.push((seat, why)),
+            Err(f) => {
+                let (token, why) = match f {
+                    Fault::Down { token, why, .. } => (token, why),
+                    f => (f.name().to_string(), f.detail()),
+                };
+                out.refused.push((seat, token, why));
+                continue;
+            }
         }
         match seat_list(&j, newk.as_deref()) {
             Ok(l) => out.join(l),
@@ -850,6 +897,7 @@ pub struct Done {
     pub owed_other: usize,
     pub unswept: Vec<u64>,
     pub used: Vec<String>,
+    pub judged: Vec<(Seat, String)>,
     pub backup_again: bool,
 }
 
@@ -1478,7 +1526,7 @@ mod tests {
         let walks = || super::walked(&j, Some(&new_b)).iter().map(|x| x.0).collect::<Vec<_>>();
         let every: Vec<u64> = super::nets_of(&data, &old_b).into_iter().map(|(c, _)| c).collect();
         assert!(every.len() > 1 || every.contains(&11_155_111), "the buyer seat's home holds the added chain: {every:?}");
-        super::passes_begun(&i, &new, &[home, 11_155_111]).expect("记录落得下");
+        super::passes_begun(&i, &new, &[home, 11_155_111], &super::BOTH_SEATS.map(|st| (st, Ok(super::Way::Chains("发过交易".into())))).to_vec()).expect("记录落得下");
         assert_eq!(walks(), every, "victim: a person of two seats whose buyer key stays current on the second chain after rotating from the seller seat");
         assert_eq!(super::passed_of(&data, &new_b, &old_b).iter().map(|p| (p.chain, p.done)).collect::<Vec<_>>(), every.iter().map(|c| (*c, false)).collect::<Vec<_>>(), "the other seat's pass is recorded before its chains are walked");
         assert_eq!(super::passed_of(&data, &new, &seller).len(), 2, "this seat's own pass as listed");
@@ -1616,33 +1664,43 @@ pub fn continue_on(i: &In<'_>, writer: &str) -> R<Done> {
     sends_gate(i)?;
     if let Some(former) = eravon_vault::accounts::waiting_other(i.data, i.old) {
         let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
-        let mut done = hand_on(&j, i.old.to_ascii_lowercase(), None, Vec::new(), writer)?;
+        let mut done = hand_on(&j, i.old.to_ascii_lowercase(), (None, Vec::new()), writer, Ways::new())?;
         done.finished = Some(former.clone());
         return Ok(done);
     }
     if let Some(former) = unfinished(i)? {
         let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old: &former, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
-        let mut done = hand_on(&j, i.old.to_ascii_lowercase(), None, Vec::new(), writer)?;
+        let mut done = hand_on(&j, i.old.to_ascii_lowercase(), (None, Vec::new()), writer, Ways::new())?;
         done.finished = Some(former.clone());
         return Ok(done);
     }
     held_gate(i)?;
-    let (new, phrase) = resume_new(i, writer)?;
-    let (phrase, left) = phrase.map_or((None, Vec::new()), |(p, l)| (p, l));
-    hand_on(i, new, phrase, left, writer)
+    let (new, words, ways) = resume_new(i, writer)?;
+    hand_on(i, new, words.unwrap_or_default(), writer, ways)
 }
 
-fn resume_new(i: &In<'_>, writer: &str) -> R<(String, Option<(Option<String>, Vec<Left>)>)> {
-    match pending_new(i) {
-        Some(p) => Ok((p, None)),
-        None => {
-            let local = used_on_chain(i, i.seat, i.old) == Trace::Unused;
-            let mine: Vec<u64> = if local { Vec::new() } else { seat_list(i, None)?.chains.iter().filter(|c| c.seat == i.seat).map(|c| c.chain).collect() };
-            let (a, p, left) = make_new(i, writer)?;
-            passes_begun(i, &a, &mine)?;
-            Ok((a, Some((p, left))))
-        }
+type Words = (Option<String>, Vec<Left>);
+
+fn resume_new(i: &In<'_>, writer: &str) -> R<(String, Option<Words>, Ways)> {
+    if let Some(p) = pending_new(i) {
+        return Ok((p, None, Ways::new()));
     }
+    let next = |key: &str| eravon_vault::accounts::next_of(i.data, key);
+    let own = way_of(i, next(i.old).as_deref())?;
+    let mut ways: Ways = Vec::new();
+    if let Some(o) = eravon_vault::accounts::other_seat(i.data, i.old).filter(|o| i.sends.contains(&other_of(i.seat)) && !passed_by(i.data, o)) {
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat: other_of(i.seat), old: &o, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
+        let way = way_of(&j, next(&o).as_deref());
+        if own == Way::Here {
+            way.clone()?;
+        }
+        ways.push((other_of(i.seat), way));
+    }
+    let mine: Vec<u64> = if own == Way::Here { Vec::new() } else { seat_list(i, None)?.chains.iter().filter(|c| c.seat == i.seat).map(|c| c.chain).collect() };
+    ways.push((i.seat, Ok(own)));
+    let (a, p, left) = make_new(i, writer)?;
+    passes_begun(i, &a, &mine, &ways)?;
+    Ok((a, Some((p, left)), ways))
 }
 
 
@@ -1768,9 +1826,14 @@ fn stranded_of(i: &In<'_>) -> Vec<(String, u64)> {
     out
 }
 
-fn hand_on(i: &In<'_>, new: String, phrase: Option<String>, left: Vec<Left>, writer: &str) -> R<Done> {
+fn hand_on(i: &In<'_>, new: String, (phrase, left): Words, writer: &str, ways: Ways) -> R<Done> {
     let mut done = Done { new: new.clone(), phrase, left, ..Done::default() };
     let pairs = seat_pairs(i.data, i.old, &new)?;
+    let own = pairs.iter().find(|(seat, ..)| *seat == i.seat).map(|(_, old, newk)| {
+        let j = In { data: i.data, s: i.s, reach: i.reach, seat: i.seat, old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
+        way_in(&ways, &j, newk)
+    });
+    let ways: Ways = ways.into_iter().filter(|(seat, _)| *seat != i.seat).chain(own.transpose()?.map(|w| (i.seat, Ok(w)))).collect();
     let mut first: Option<Fault> = None;
     let (mut landed, mut unlanded) = (false, false);
     let mut mine = 0..0;
@@ -1781,7 +1844,20 @@ fn hand_on(i: &In<'_>, new: String, phrase: Option<String>, left: Vec<Left>, wri
         }
         let j = In { data: i.data, s: i.s, reach: i.reach, seat: *seat, old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
         let from = done.chains.len();
-        if local_seat(&j, newk)? {
+        let way = way_in(&ways, &j, newk);
+        if let Err(f) = way {
+            done.left.push(Left::of(old, None, &f));
+            if eravon_vault::accounts::next_of(i.data, old).is_some_and(|n| n.eq_ignore_ascii_case(newk)) {
+                wait.push(*seat);
+            }
+            first.get_or_insert(f);
+            continue;
+        }
+        if let Ok(Way::Chains(why)) = &way {
+            done.judged.push((*seat, why.clone()));
+        }
+        if way == Ok(Way::Here) {
+            lay_here(&j, newk)?;
             let (took, stop) = carry_over(&j, newk, writer, &mut done);
             if *seat == i.seat {
                 mine = from..from;
@@ -1950,15 +2026,23 @@ pub const STEP_READ: &str = "read";
 pub const STEP_DECLARE: &str = "declare";
 pub const STEP_ACCEDE: &str = "accede";
 
-fn passes_begun(i: &In<'_>, new: &str, mine: &[u64]) -> R<()> {
-    pass_begun(i.data, new, i.old, mine)?;
+fn passes_begun(i: &In<'_>, new: &str, mine: &[u64], ways: &Ways) -> R<()> {
+    match way_in(ways, i, new)? {
+        Way::Here => lay_here(i, new)?,
+        Way::Chains(_) => pass_begun(i.data, new, i.old, mine)?,
+    }
     for (seat, old, newk) in seat_pairs(i.data, i.old, new)? {
         if seat == i.seat || !i.sends.contains(&seat) || passed_by(i.data, &old) {
             continue;
         }
         let j = In { data: i.data, s: i.s, reach: i.reach, seat, old: &old, now: i.now, let_expire: i.let_expire, revoke: i.revoke, coins: i.coins, sends: i.sends };
-        if local_seat(&j, &newk)? {
-            continue;
+        match way_in(ways, &j, &newk) {
+            Ok(Way::Here) => {
+                lay_here(&j, &newk)?;
+                continue;
+            }
+            Ok(Way::Chains(_)) => {}
+            Err(_) => continue,
         }
         let set: Vec<u64> = walked(&j, None).into_iter().map(|(c, _)| c).collect();
         pass_begun(i.data, &newk, &old, &set)?;

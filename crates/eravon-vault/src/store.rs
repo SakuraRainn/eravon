@@ -27,11 +27,17 @@ pub(crate) fn put_file(path: &Path, d: Doc, plain: &[u8]) -> R<()> {
     eravon_store::mirror::gate(&shown(path))?;
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    crate::local::put(&dir, &name, d, plain).map_err(sf)
+    let forget = || [dir.as_path(), path].into_iter().for_each(crate::kept::forget);
+    forget();
+    let done = crate::local::put(&dir, &name, d, plain).map_err(sf);
+    forget();
+    done
 }
 
 pub(crate) fn get_file(path: &Path, d: Doc) -> R<Vec<u8>> {
-    crate::local::read(path, d).map_err(sf)?.ok_or_else(|| Fault::Missing(shown(path)))
+    let b = crate::local::read(path, d).map_err(sf)?.ok_or_else(|| Fault::Missing(shown(path)))?;
+    crate::reads::opened();
+    Ok(b)
 }
 
 
@@ -52,6 +58,45 @@ fn file_in(dir: &Path, stem: &str) -> R<Option<(PathBuf, Doc)>> {
         }
     }
     Ok(None)
+}
+
+fn single(path: &Path, d: Doc) -> R<Vec<u8>> {
+    if let Some(b) = crate::kept::take_file(path) {
+        return Ok(b);
+    }
+    let stands = crate::kept::of(path);
+    let b = get_file(path, d)?;
+    crate::kept::keep_file(path, stands, &b);
+    Ok(b)
+}
+
+fn record_in(dir: &Path) -> R<Option<(PathBuf, Record)>> {
+    if let Some((path, crate::kept::What::Record(rec))) = crate::kept::take(dir, records::RECORD) {
+        return Ok(Some((path, rec)));
+    }
+    let stands = crate::kept::of(dir);
+    let Some((path, d)) = file_in(dir, records::RECORD)? else { return Ok(None) };
+    let sealed = crate::kept::of(&path);
+    let rec = Record::open(&get_file(&path, d)?)?;
+    if records::of_record(rec.kind) != d {
+        return Err(Fault::Kind(format!("{} 封作 {},信封里是 {}", shown(&path), d.tag(), rec.kind.word())));
+    }
+    crate::kept::keep(dir, records::RECORD, stands, &path, sealed, crate::kept::What::Record(rec.clone()));
+    Ok(Some((path, rec)))
+}
+
+fn part_in(dir: &Path, name: &str) -> R<Option<Vec<u8>>> {
+    if let Some((_, crate::kept::What::Part(b))) = crate::kept::take(dir, name) {
+        return Ok(Some(b));
+    }
+    let stands = crate::kept::of(dir);
+    let Some((path, d)) = file_in(dir, name)? else { return Ok(None) };
+    let sealed = crate::kept::of(&path);
+    let b = get_file(&path, d)?;
+    if b.len() <= crate::kept::PART_MOST {
+        crate::kept::keep(dir, name, stands, &path, sealed, crate::kept::What::Part(b.clone()));
+    }
+    Ok(Some(b))
 }
 
 #[derive(Debug)]
@@ -227,14 +272,9 @@ impl Store {
         seam::need_address(addr)?;
         seam::need_name("记录号", id)?;
         let dir = records::record_dir(addr, b, id).map_err(sf)?;
-        let (path, sealed_as) = file_in(&dir, records::RECORD)?.ok_or_else(|| Fault::Missing(shown(&dir)))?;
-        let rec = Record::open(&get_file(&path, sealed_as)?)?;
-        let path = shown(&path);
-        if records::of_record(rec.kind) != sealed_as {
-            return Err(Fault::Kind(format!("{path} 封作 {},信封里是 {}", sealed_as.tag(), rec.kind.word())));
-        }
+        let (path, rec) = record_in(&dir)?.ok_or_else(|| Fault::Missing(shown(&dir)))?;
         if rec.id != id {
-            return Err(Fault::Form(format!("{path} 上写的号是 {},不是 {id}", rec.id)));
+            return Err(Fault::Form(format!("{} 上写的号是 {},不是 {id}", shown(&path), rec.id)));
         }
         Ok(rec)
     }
@@ -244,22 +284,20 @@ impl Store {
         seam::need_name("记录号", id)?;
         seam::need_name("零件名", name)?;
         let dir = records::record_dir(addr, b, id).map_err(sf)?;
-        let (path, d) = file_in(&dir, name)?.ok_or_else(|| Fault::Missing(format!("{}/{name}", shown(&dir))))?;
-        get_file(&path, d)
+        part_in(&dir, name)?.ok_or_else(|| Fault::Missing(format!("{}/{name}", shown(&dir))))
     }
 
     pub fn list(&self, addr: &str, b: Box_) -> R<Vec<Record>> {
         seam::need_address(addr)?;
         let dir = records::box_dir(addr, b).map_err(sf)?;
+        crate::reads::listed();
         let mut out = Vec::new();
         for tok in atomic::strict_entries(&shown(&dir), seam::token_ok)? {
-            let at = dir.join(&tok);
-            let Some((path, d)) = file_in(&at, records::RECORD)? else { continue };
-            let rec = Record::open(&get_file(&path, d)?)?;
+            let Some((path, rec)) = record_in(&dir.join(&tok))? else { continue };
             if records::record_name(b, &rec.id).map_err(sf)? != tok {
                 return Err(Fault::Sealed(format!("swapped · {}: 里住的是 {},目录名不是它的名", shown(&path), rec.id)));
             }
-            out.push(self.get(addr, b, &rec.id)?);
+            out.push(rec);
         }
         record::newest_first(&mut out);
         Ok(out)
@@ -275,6 +313,7 @@ impl Store {
             return Err(Fault::Kind(format!("{id} 是 {},不是 {}", old.kind.word(), kind.word())));
         }
         let dir = records::record_dir(addr, b, id).map_err(sf)?;
+        crate::kept::forget(&dir);
         atomic::retire_dir(&shown(&dir), id)
     }
 
@@ -336,7 +375,7 @@ impl Store {
 
     pub fn candidates_seen(&self, addr: &str) -> R<Vec<Candidate>> {
         seam::need_address(addr)?;
-        let v: In = doc::open(seam::V_CANDIDATES, &get_file(&records::single_path(addr, Doc::Candidates).map_err(sf)?, Doc::Candidates)?)?;
+        let v: In = doc::open(seam::V_CANDIDATES, &single(&records::single_path(addr, Doc::Candidates).map_err(sf)?, Doc::Candidates)?)?;
         let mut rows = record::candidate_rows_seen(&v)?;
         record::newest_first_by(&mut rows, |r| r.added_at, |r| r.address.as_bytes());
         Ok(rows)
@@ -344,7 +383,7 @@ impl Store {
 
     pub fn candidates(&self, addr: &str) -> R<Vec<(String, String, String, u64)>> {
         seam::need_address(addr)?;
-        let v: In = doc::open(seam::V_CANDIDATES, &get_file(&records::single_path(addr, Doc::Candidates).map_err(sf)?, Doc::Candidates)?)?;
+        let v: In = doc::open(seam::V_CANDIDATES, &single(&records::single_path(addr, Doc::Candidates).map_err(sf)?, Doc::Candidates)?)?;
         let mut rows = record::candidate_rows(&v)?;
         record::candidates_newest_first(&mut rows);
         Ok(rows)
@@ -491,7 +530,7 @@ pub fn others_on(data: &str) -> bool {
 
 pub fn read_global(data: &str) -> R<Global> {
     records::bind(data).map_err(sf)?;
-    Global::open(&get_file(&records::global_path().map_err(sf)?, Doc::GlobalSettings)?)
+    Global::open(&single(&records::global_path().map_err(sf)?, Doc::GlobalSettings)?)
 }
 
 pub fn write_identity(data: &str, addr: &str, s: &Identity) -> R<()> {
@@ -509,7 +548,7 @@ pub fn one_identity_file(data: &str, a: &str, b: &str) -> R<bool> {
 pub fn read_identity(data: &str, addr: &str) -> R<Identity> {
     seam::need_address(addr)?;
     records::bind(data).map_err(sf)?;
-    Identity::open(&get_file(&records::single_path(addr, Doc::IdentitySettings).map_err(sf)?, Doc::IdentitySettings)?)
+    Identity::open(&single(&records::single_path(addr, Doc::IdentitySettings).map_err(sf)?, Doc::IdentitySettings)?)
 }
 
 pub fn endpoints(data: &str, addr: &str, chain: u64) -> R<Vec<String>> {

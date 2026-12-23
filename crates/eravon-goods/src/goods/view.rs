@@ -159,7 +159,11 @@ pub fn company_check(c: &Ctx<'_>, id: &str) -> Result<(Vec<crate::company::Reg>,
 
 pub fn company_version(data: &str, me: &str, id: &str) -> bool {
     let Ok(s) = eravon_vault::store::open_read(data) else { return false };
-    owner_in(&s, data, me, id).is_ok_and(|o| s.get(&o, Box_::Products, id).is_ok_and(|r| r.field(field::COMPANY).is_some()))
+    owner_in(&s, data, me, id).is_ok_and(|o| s.get(&o, Box_::Products, id).is_ok_and(|r| of_company(&r)))
+}
+
+pub fn of_company(r: &eravon_store::record::Record) -> bool {
+    r.field(field::COMPANY).is_some()
 }
 
 pub(super) fn owner_in(s: &eravon_vault::store::Store, data: &str, me: &str, id: &str) -> Result<String, Fault> {
@@ -294,18 +298,20 @@ pub fn terms_hashes(data: &str, me: &str, id: &str) -> Result<Vec<String>, Fault
 }
 
 pub fn by_terms(data: &str, me: &str, hashes: &[&str]) -> Option<Draft> {
+    super::relist::Shelf::of(data, me).ok()?.by_terms(data, hashes)
+}
+
+pub(super) fn by_terms_in(s: &eravon_vault::store::Store, owners: &[(String, Vec<eravon_store::record::Record>)], data: &str, me: &str, hashes: &[&str]) -> Option<Draft> {
     let want: Vec<String> = hashes.iter().map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).filter(|h| !h.is_empty()).collect();
     if want.is_empty() {
         return None;
     }
-    let s = eravon_vault::store::open_read(data).ok()?;
-    for owner in eravon_vault::store::archive_of(data, me).ok()? {
-        let Ok(rows) = s.list(&owner, Box_::Products) else { continue };
+    for (owner, rows) in owners {
         let held = rows.iter().find(|r| r.kind == Kind::TermsDocument && r.field(field::TERMS_HASH).is_some_and(|h| want.iter().any(|w| h.trim_start_matches("0x").eq_ignore_ascii_case(w))));
         let Some(id) = held.and_then(|r| piece_of_terms(&r.id)) else { continue };
         let Some(r) = rows.iter().find(|r| r.kind == Kind::Product && r.id == id) else { continue };
-        let chain = item_chain(&s, &owner, r, data, me);
-        return s.part(&owner, Box_::Products, &id, PART_DRAFT).ok().and_then(|b| Draft::open(&b, chain));
+        let chain = item_chain(s, owner, r, data, me);
+        return s.part(owner, Box_::Products, &id, PART_DRAFT).ok().and_then(|b| Draft::open(&b, chain));
     }
     None
 }
@@ -506,16 +512,13 @@ pub fn signed_words(data: &str, me: &str) -> Result<Vec<eravon_cands::view::Sign
 
 pub fn selling_on(data: &str, me: &str, chain: u64, now: u64) -> Result<usize, Fault> {
     let s = eravon_vault::store::open_read(data)?;
+    let shelf = super::relist::Shelf::of(data, me)?;
     let mut n = 0;
     for (owner, r) in records(data, me)?.into_iter().filter(|(_, r)| r.kind == Kind::Product) {
         if chain_of(&s, &owner, &r) != Some(chain) || r.field(field::DRAFT) != Some("false") || r.field(field::REVOKED).is_some() {
             continue;
         }
-        let prefix = format!("listing-{}-v", r.id);
-        let live = s.list(&owner, Box_::Products)?.into_iter().filter(|x| x.kind == Kind::Payload && x.id.starts_with(&prefix)).any(|x| {
-            let expiry = x.field(field::EXPIRY).and_then(|e| e.parse::<u64>().ok()).unwrap_or(0);
-            x.field(field::LINK).is_some() && x.field(field::POSTED_TX).is_some() && expiry >= now
-        });
+        let live = shelf.has_live_link(&owner, &r.id, now);
         if live {
             n += 1;
         }

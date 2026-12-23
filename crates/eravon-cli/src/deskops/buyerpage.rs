@@ -1,5 +1,4 @@
 use eravon_dispute::view::CaseView;
-use eravon_link as k3;
 use eravon_standard as a1;
 
 use eravon_literals::json::Out;
@@ -50,7 +49,7 @@ pub struct Case {
 impl Case {
     pub fn past(&self) -> bool {
         self.chain.as_ref().is_some_and(|v| v.past)
-                || self.pack.as_ref().and_then(|b| k3::pack::pack(b).ok()).is_some_and(|p| eravon_literals::constants::generation_of_logic(p.chain_id, &p.listing.logic).is_some_and(|g| g.is_past()))
+                || self.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)).is_some_and(|p| eravon_literals::constants::generation_of_logic(p.chain_id, &p.listing.logic).is_some_and(|g| g.is_past()))
     }
 }
 
@@ -60,7 +59,7 @@ pub fn unopened(c: &Case) -> Option<a1::order::Order> {
     if c.chain.as_ref().is_some_and(|v| v.phase != 0) {
         return None;
     }
-    let pk = c.pack.as_ref().and_then(|b| k3::pack::pack(b).ok())?;
+    let pk = c.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b))?;
     crate::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev).ok()
 }
 
@@ -76,7 +75,7 @@ pub fn closed(w: &Wire, c: &Case, now: u64) -> Result<Option<Take>, eravon_stand
     if a1::precheck::in_window(o.offer.expiry.min(o.open_by), now).is_err() {
         return Ok(Some(Take::Lapsed));
     }
-    let logic = c.pack.as_ref().and_then(|b| k3::pack::pack(b).ok()).map_or_else(|| w.logic.clone(), |p| p.listing.logic);
+    let logic = c.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)).map_or_else(|| w.logic.clone(), |p| p.listing.logic.clone());
     Ok(a1::chain::revoked(&w.t, &w.table, &logic, &o.offer.seller_key, &o.offer.terms_hash)?.value.then_some(Take::Revoked))
 }
 
@@ -156,7 +155,7 @@ pub fn back_page(data: &str, r: &BRow) -> Option<String> {
 }
 
 pub fn receipt_of(pack: Option<&[u8]>) -> Option<String> {
-    let pk = eravon_link::pack::pack(pack?).ok()?;
+    let pk = eravon_orders::table::pack_of(pack?)?;
     Some(eravon_link::transport::encode_receipt(&pk.receipt.bytes))
 }
 
@@ -192,7 +191,7 @@ pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, 
     if !pre_open(r) {
         return None;
     }
-    let pk = r.pack.as_ref().and_then(|b| eravon_link::pack::pack(b).ok())?;
+    let pk = r.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b))?;
     Some((|| {
         let have = U256::from_be(&eravon_standard::chain::erc20_balance(&w.t, &w.table, &r.row.token, &r.row.instance).map_err(|e| Said::bad(&e.name(), e.detail()))?.value);
         let need = pk.listing.order.amount;
@@ -231,7 +230,7 @@ pub fn budget_of(w: &Wire, r: &BRow, now: Option<u64>) -> Option<Result<Budget, 
 }
 
 pub fn deposit_short(w: &Wire, r: &BRow) -> bool {
-    let Some(pk) = r.pack.as_ref().and_then(|b| eravon_link::pack::pack(b).ok()) else { return false };
+    let Some(pk) = r.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)) else { return false };
     let Ok(o) = crate::shared::order_of(pk.listing.terms_text.as_bytes(), pk.receipt.candidate, &pk.receipt.buyer_key, &pk.receipt.buyer_payout, pk.receipt.open_by, &pk.receipt.prev) else { return false };
     let sw = eravon_watch::Wire { t: &w.t, table: &w.table, chain_id: w.chain_id, logic: &w.logic, registries: &w.registries };
     matches!(crate::buyer::pay_gate(&sw, &o), crate::buyer::Gate::DepositShort(..))
@@ -281,28 +280,48 @@ pub fn company_of(w: &Wire, data: &str, me: &str, shut: &dyn Fn(String, String, 
     })
 }
 
-fn local(data: &str, owners: &[String], instance: &str) -> Option<(String, String, Access, Option<Vec<u8>>, String)> {
-    let st = eravon_vault::store::open_read(data).ok()?;
-    for o in owners {
-        let Ok(list) = st.list(o, Box_::Packs) else { continue };
-        if let Some(r) = list.into_iter().find(|r| r.kind == Kind::OrderFile && r.field("instance").is_some_and(|x| x.eq_ignore_ascii_case(instance))) {
-            let pack = st.part(o, Box_::Packs, &r.id, "pack.json").ok();
-            let seller = st
-                .part(o, Box_::Packs, &r.id, "rebuilt.json")
-                .ok()
-                .and_then(|b| eravon_literals::json::read(&b).ok().and_then(|v| v.get("seller").and_then(|x| x.as_str()).map(str::to_string)))
-                .unwrap_or_default();
-            return Some((o.clone(), r.id.clone(), Access::of(r.field("mode").unwrap_or("key")), pack, seller));
+type Local = (String, String, Access, Option<Vec<u8>>, String);
+
+pub struct Files {
+    st: Option<eravon_vault::store::Store>,
+    by: std::collections::BTreeMap<String, (String, String, Access)>,
+}
+
+impl Files {
+    pub fn of(data: &str, owners: &[String]) -> Files {
+        let st = eravon_vault::store::open_read(data).ok();
+        let mut by = std::collections::BTreeMap::new();
+        for o in owners {
+            let Some(Ok(list)) = st.as_ref().map(|st| st.list(o, Box_::Packs)) else { continue };
+            for r in list.into_iter().filter(|r| r.kind == Kind::OrderFile) {
+                let Some(instance) = r.field("instance").map(str::to_ascii_lowercase) else { continue };
+                let access = Access::of(r.field("mode").unwrap_or("key"));
+                by.entry(instance).or_insert_with(|| (o.clone(), r.id.clone(), access));
+            }
         }
+        Files { st, by }
     }
-    None
+
+    fn at(&self, instance: &str) -> Option<Local> {
+        let (o, id, access) = self.by.get(&instance.to_ascii_lowercase())?.clone();
+        let part = |name: &str| self.st.as_ref()?.part(&o, Box_::Packs, &id, name).ok();
+        let pack = part("pack.json");
+        let seller = part("rebuilt.json").and_then(|b| eravon_literals::json::read(&b).ok().and_then(|v| v.get("seller").and_then(|x| x.as_str()).map(str::to_string))).unwrap_or_default();
+        Some((o, id, access, pack, seller))
+    }
+
+    pub fn product_and_seller(&self, instance: &str, private: &str) -> (String, String) {
+        let Some((_, _, _, pack, rebuilt_seller)) = self.at(instance) else { return Default::default() };
+        let (product, pack_seller) = facts(pack.as_deref(), private);
+        (product, if pack_seller.is_empty() { rebuilt_seller } else { pack_seller })
+    }
 }
 
 fn fill_from_pack(row: &mut Row, pack: Option<&[u8]>) {
     if !row.token.is_empty() && !row.amount.is_empty() && !row.buyer.is_empty() {
         return;
     }
-    let Some(pk) = pack.and_then(|b| eravon_link::pack::pack(b).ok()) else { return };
+    let Some(pk) = pack.and_then(|b| eravon_orders::table::pack_of(b)) else { return };
     if row.buyer.is_empty() {
         row.buyer = pk.receipt.buyer_key.to_ascii_lowercase();
     }
@@ -314,20 +333,14 @@ fn fill_from_pack(row: &mut Row, pack: Option<&[u8]>) {
     }
 }
 
-pub fn product_and_seller(data: &str, owners: &[String], instance: &str, private: &str) -> (String, String) {
-    let Some((_, _, _, pack, rebuilt_seller)) = local(data, owners, instance) else { return Default::default() };
-    let (product, pack_seller) = facts(pack.as_deref(), private);
-    (product, if pack_seller.is_empty() { rebuilt_seller } else { pack_seller })
-}
-
 pub fn product_held(pack: Option<&[u8]>) -> bool {
-    let Some(pk) = pack.and_then(|b| eravon_link::pack::pack(b).ok()) else { return false };
+    let Some(pk) = pack.and_then(|b| eravon_orders::table::pack_of(b)) else { return false };
     let held = pk.attachments.iter().map(|a| a.text_md.clone()).find(|t| eravon_goods::terms::goods_of(&pk.listing.terms.block, Some(t)).is_some());
     eravon_goods::terms::goods_of(&pk.listing.terms.block, held.as_deref()).is_some()
 }
 
 fn facts(pack: Option<&[u8]>, private: &str) -> (String, String) {
-    let Some(pk) = pack.and_then(|b| eravon_link::pack::pack(b).ok()) else { return Default::default() };
+    let Some(pk) = pack.and_then(|b| eravon_orders::table::pack_of(b)) else { return Default::default() };
     let held = pk.attachments.iter().map(|a| a.text_md.clone()).find(|t| eravon_goods::terms::goods_of(&pk.listing.terms.block, Some(t)).is_some());
     let title = match eravon_goods::terms::goods_of(&pk.listing.terms.block, held.as_deref()) {
         Some(text) => eravon_goods::terms::name_of(&text),
@@ -373,11 +386,12 @@ pub fn rows_unread(s: &eravon_vault::session::Session, data: &str, me: &str, cha
     *owners_out = owners.clone();
     let t = eravon_orders::table::rows_unread(data, &owners, &keys, eravon_scan::scan::Side::Buyer, chain, why).map_err(|(n, d)| Said::bad(&n, d))?;
     let unscanned = t.unscanned.as_ref().map(|(n, d)| Said::bad(n, d.clone()));
+    let files = Files::of(data, &owners);
     let rows = t
         .rows
         .into_iter()
         .map(|mut row| {
-            let (owner, record, access, pack, rebuilt_seller) = local(data, &owners, &row.instance).unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new()));
+            let (owner, record, access, pack, rebuilt_seller) = files.at(&row.instance).unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new()));
             fill_from_pack(&mut row, pack.as_deref());
             let (product, pack_seller) = facts(pack.as_deref(), p.private_goods);
             let seller = if pack_seller.is_empty() { rebuilt_seller } else { pack_seller };
@@ -402,10 +416,11 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
     let co = company_of(w, data, me, p.company_shut);
     let co_addr = eravon_vault::store::parties_of(data, me).map_err(|e| Said::bad(e.name(), e.detail()))?.into_iter().nth(1);
     let now = std::cell::OnceCell::new();
+    let files = Files::of(data, &owners);
     let rows: Vec<BRow> = t.rows
         .into_iter()
         .map(|mut row| {
-            let l = local(data, &owners, &row.instance);
+            let l = files.at(&row.instance);
             let (owner, record, access, pack, rebuilt_seller) = l.unwrap_or((me.to_ascii_lowercase(), String::new(), Access::Key, None, String::new()));
             fill_from_pack(&mut row, pack.as_deref());
             if row.decimals.is_none() && eravon_vault::tokens::find(p.tokens, w.table.on, &row.token).is_none() && !row.token.is_empty() {
@@ -441,7 +456,7 @@ fn rows_for(s: &eravon_vault::session::Session, data: &str, me: &str, w: &Wire, 
                 .filter_map(|r| {
                     let c = r.case();
                     let o = unopened(&c).filter(|o| a1::precheck::in_window(o.offer.expiry.min(o.open_by), now).is_ok())?;
-                    let logic = c.pack.as_ref().and_then(|b| k3::pack::pack(b).ok()).map_or_else(|| w.logic.clone(), |p| p.listing.logic);
+                    let logic = c.pack.as_ref().and_then(|b| eravon_orders::table::pack_of(b)).map_or_else(|| w.logic.clone(), |p| p.listing.logic.clone());
                     let k = a1::order::addr_of("卖家钥", &o.offer.seller_key).ok()?;
                     Some((logic, a1::call::revoked(&k, &o.offer.terms_hash).ok()?))
                 })
@@ -781,7 +796,7 @@ pub fn delivery_files(d: &eravon_orders::detail::Delivery) -> Out {
 
 pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: FeeLine) -> Out {
     let ov = eravon_orders::detail::overview(data, &r.owner, &r.row, None);
-    let terms = match r.pack.as_deref().and_then(|b| k3::pack::pack(b).ok()) {
+    let terms = match r.pack.as_deref().and_then(|b| eravon_orders::table::pack_of(b)) {
         Some(_) => "saved",
         None => "missing",
     };
@@ -807,7 +822,7 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
         .map(|v| Out::A(v.iter().map(|m| Out::O(vec![("at", Out::N(m.at)), ("name", Out::S(m.name.clone())), ("say", Out::S(m.say.clone())), ("tx", Out::S(m.tx.clone()))])).collect()))
         .unwrap_or_else(|(n, d)| Said::bad(&n, d).out());
     let fee = eravon_orders::detail::fee(&r.row);
-    let judge_fee = match (&r.row.chain, r.pack.as_deref().and_then(|b| k3::pack::pack(b).ok())) {
+    let judge_fee = match (&r.row.chain, r.pack.as_deref().and_then(|b| eravon_orders::table::pack_of(b))) {
         (None, Some(pk)) => match usize::try_from(pk.receipt.candidate) {
             Ok(n) => crate::deskops::paypage::signed_premium(w, &pk.listing, n, &pk.receipt.buyer_key).map_or_else(|(n, d)| Said::bad(&n, d).out(), Out::S),
             Err(_) => Said::bad("E_P3_QUOTE", "清单没有这一位候选").out(),
@@ -818,7 +833,7 @@ pub fn detail_out(data: &str, r: &BRow, w: &Wire, owners: &[String], fee_line: F
         },
     };
     let judge = if ov.judge.addr.is_empty() {
-        r.pack.as_deref().and_then(|b| k3::pack::pack(b).ok()).and_then(|pk| eravon_orders::detail::chosen(&pk.listing, pk.receipt.candidate)).unwrap_or_default()
+        r.pack.as_deref().and_then(|b| eravon_orders::table::pack_of(b)).and_then(|pk| eravon_orders::detail::chosen(&pk.listing, pk.receipt.candidate)).unwrap_or_default()
     } else {
         ov.judge.addr.clone()
     };

@@ -3480,6 +3480,8 @@ pub enum Key {
     ErrEVROTATEFEENext,
     ErrEVROTATENOTHINGLEFT,
     ErrEVROTATENOTHINGLEFTNext,
+    ErrEVROTATEUNSURE,
+    ErrEVROTATEUNSURENext,
     IdRotateLocalBuyer,
     IdRotateLocal,
     IdRotateFreshSay,
@@ -4326,7 +4328,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4212] = [
+    pub const ALL: [Key; 4214] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -7696,6 +7698,8 @@ impl Key {
         Key::ErrEVROTATEFEENext,
         Key::ErrEVROTATENOTHINGLEFT,
         Key::ErrEVROTATENOTHINGLEFTNext,
+        Key::ErrEVROTATEUNSURE,
+        Key::ErrEVROTATEUNSURENext,
         Key::IdRotateLocalBuyer,
         Key::IdRotateLocal,
         Key::IdRotateFreshSay,
@@ -8542,7 +8546,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4212] = [
+pub const TABLE: [(Key, &str, &str); 4214] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -11924,6 +11928,8 @@ pub const TABLE: [(Key, &str, &str); 4212] = [
     (Key::ErrEVROTATEFEENext, "请向所写的地址转入所差的金额,再点「续做」", "Send the missing amount to the address shown, then choose to continue"),
     (Key::ErrEVROTATENOTHINGLEFT, "没有要续做的换钥", "No key change is left to finish"),
     (Key::ErrEVROTATENOTHINGLEFTNext, "要再换一次密钥,请重新发起换钥", "To change the key again, please start a new key change"),
+    (Key::ErrEVROTATEUNSURE, "未能读到这把密钥在链上的记录,没有换钥", "This key's records on the chain could not be read, so it was not changed"),
+    (Key::ErrEVROTATEUNSURENext, "请稍后再试。仍读不到时,请在设置里更换这条链的节点", "Please try again later. If it still cannot be read, change this chain's node in Settings"),
     (Key::IdRotateLocalBuyer, "买家席未使用过,在本机直接换到新钥,不发送交易", "The buyer seat has never been used; it switches to a new key on this device without sending a transaction"),
     (Key::IdRotateLocal, "卖家席未使用过,在本机直接换到新钥,不发送交易", "The seller seat has never been used; it switches to a new key on this device without sending a transaction"),
     (Key::IdRotateFreshSay, "新建身份并切换,不发送链上交易", "Creates a new identity and switches to it, without sending an on-chain transaction"),
