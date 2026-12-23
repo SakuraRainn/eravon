@@ -185,7 +185,7 @@ pub(super) fn alone(name: &str, flag: &str) -> bool {
         return true;
     }
     let me = std::env::current_exe().expect("this test binary");
-    let short = if std::env::temp_dir().as_os_str().len() <= 20 { std::env::temp_dir() } else { std::path::PathBuf::from("/tmp") };
+    let short = if cfg!(windows) || std::env::temp_dir().as_os_str().len() <= 20 { std::env::temp_dir() } else { std::path::PathBuf::from("/tmp") };
     let out = std::process::Command::new(me).args([name.to_string(), format!("--{}", "exact"), "--test-threads=1".to_string()]).env(flag, "1").env(eravon_os::DATA_VAR, short.join(format!("eravon-door-{}", std::process::id()))).env("TMPDIR", &short).output().expect("the child runs");
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     false

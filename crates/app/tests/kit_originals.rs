@@ -202,7 +202,7 @@ fn bench(tag: &str, seat: &'static str) -> Bench {
     let (machine, kit, drop) = (h.root.join("zk"), h.root.join("package"), h.root.join("drop"));
     copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../eravon-zikaron/tests/fixtures/zikaron-0.1.4-kit"), &kit);
     std::fs::create_dir_all(machine.join("kits")).expect("the machine folder");
-    let row = format!("{{\"form\":\"zikaron.kits-index/1\",\"kits\":[{{\"contents\":[],\"created\":1790000000,\"id\":\"{KIT}\",\"note_md\":\"n\",\"path\":\"{}\",\"root\":\"0x{}\"}}]}}", kit.display(), "48".repeat(32));
+    let row = format!("{{\"form\":\"zikaron.kits-index/1\",\"kits\":[{{\"contents\":[],\"created\":1790000000,\"id\":\"{KIT}\",\"note_md\":\"n\",\"path\":\"{}\",\"root\":\"0x{}\"}}]}}", kit.display().to_string().replace('\\', "\\\\"), "48".repeat(32));
     std::fs::write(machine.join("kits/index.json"), row).expect("the index");
     std::fs::create_dir_all(&drop).expect("the folder");
     std::fs::write(drop.join("a.txt"), b"delivered").expect("the file");

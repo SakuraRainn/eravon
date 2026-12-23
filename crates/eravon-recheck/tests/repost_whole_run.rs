@@ -18,8 +18,12 @@ struct Chain {
     key: String,
     hash: String,
     instance: String,
+    closed: Option<u64>,
     froms: Arc<Mutex<Vec<String>>>,
 }
+
+const STRANGER: &str = "0x7777777777777777777777777777777777777777777777777777777777777777";
+const NOTHING: &str = "0x8888888888888888888888888888888888888888888888888888888888888888";
 
 fn hex_of(s: &str) -> u64 {
     u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(u64::MAX)
@@ -48,13 +52,22 @@ impl Chain {
         )
     }
 
+    fn closed_log(&self, at: u64) -> String {
+        let ev = eravon_standard::sol::INSTANCE_EVENTS.iter().find(|e| e.name == "Closed").expect("the standard's event");
+        let topic: String = ev.topic0().iter().map(|b| format!("{b:02x}")).collect();
+        format!(r#"[{{"address":"{}","topics":["0x{topic}"],"data":"0x{}","blockNumber":"0x{at:x}","transactionHash":"0x{}","transactionIndex":"0x0","blockHash":"0x{}","logIndex":"0x0","removed":false}}]"#, self.instance, word(0).repeat(5), "c1".repeat(32), "55".repeat(32))
+    }
+
     fn payment_log(&self) -> String {
+        self.transfer_log(PAID_AT, 1_000_000_000, &self.paid)
+    }
+
+    fn transfer_log(&self, at: u64, value: u64, tx: &str) -> String {
         format!(
-            r#"[{{"address":"0x0bd6a91e7c1cd1a2b6540872af19a6a4f3b06792","topics":["{TRANSFER_TOPIC}","0x000000000000000000000000{}","0x000000000000000000000000{}"],"data":"0x{}","blockNumber":"0x{PAID_AT:x}","transactionHash":"{}","transactionIndex":"0x0","blockHash":"0x{}","logIndex":"0x0","removed":false}}]"#,
+            r#"{{"address":"0x0bd6a91e7c1cd1a2b6540872af19a6a4f3b06792","topics":["{TRANSFER_TOPIC}","0x000000000000000000000000{}","0x000000000000000000000000{}"],"data":"0x{}","blockNumber":"0x{at:x}","transactionHash":"{tx}","transactionIndex":"0x0","blockHash":"0x{}","logIndex":"0x0","removed":false}}"#,
             "a7".repeat(20),
             self.instance.trim_start_matches("0x"),
-            word(1_000_000_000),
-            self.paid,
+            word(value),
             "33".repeat(32)
         )
     }
@@ -80,8 +93,12 @@ impl Transport for Chain {
                 let from = b.split("\"fromBlock\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_string();
                 let to = b.split("\"toBlock\":\"").nth(1).and_then(|r| r.split('"').next()).map(hex_of).unwrap_or(u64::MAX);
                 self.froms.lock().unwrap().push(from.clone());
-                if hex_of(&from) <= PAID_AT && PAID_AT <= to { self.payment_log() } else { "[]".to_string() }
+                let late = self.closed.map(|c| (c + 1, self.transfer_log(c + 1, 7, STRANGER)));
+                let nothing = (PAID_AT + 1, self.transfer_log(PAID_AT + 1, 0, NOTHING));
+                let rows: Vec<String> = [(PAID_AT, self.payment_log()), nothing].into_iter().chain(late).filter(|(at, _)| (hex_of(&from)..=to).contains(at)).map(|(_, l)| l).collect();
+                format!("[{}]", rows.join(","))
             }
+            "eth_getLogs" if b.to_ascii_lowercase().contains(&self.instance) && self.closed.is_some() => self.closed_log(self.closed.unwrap_or_default()),
             "eth_getLogs" => "[]".to_string(),
             "eth_getTransactionReceipt" if b.contains(&self.repost) => format!(r#"{{"status":"0x1","blockNumber":"0x{REPOSTED_AT:x}","logs":[{}]}}"#, self.posted_log()),
             "eth_getTransactionReceipt" => r#"{"status":"0x1","blockNumber":"0x3","logs":[]}"#.to_string(),
@@ -100,6 +117,10 @@ fn case() -> eravon_recheck::dossier::Case {
 }
 
 fn whole_run(keep_payment_row: bool) -> (Vec<Item>, Vec<String>, String) {
+    whole_run_of(keep_payment_row, None)
+}
+
+fn whole_run_of(keep_payment_row: bool, closed: Option<u64>) -> (Vec<Item>, Vec<String>, String) {
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
     let mut c = case();
     let paid = c.rows.iter().find(|r| r.kind == "fund").map(|r| r.tx.clone()).expect("the fixture has a payment row");
@@ -113,7 +134,7 @@ fn whole_run(keep_payment_row: bool) -> (Vec<Item>, Vec<String>, String) {
         c.rows.retain(|r| r.kind != "fund");
     }
     let froms = Arc::new(Mutex::new(Vec::new()));
-    let t = Chain { repost, paid: paid.clone(), listing: c.listing_bytes.clone(), key: c.listing.terms_hash.to_ascii_lowercase(), hash: c.posted.hash.to_ascii_lowercase(), instance: c.instance.to_ascii_lowercase(), froms: froms.clone() };
+    let t = Chain { repost, paid: paid.clone(), listing: c.listing_bytes.clone(), key: c.listing.terms_hash.to_ascii_lowercase(), hash: c.posted.hash.to_ascii_lowercase(), instance: c.instance.to_ascii_lowercase(), closed, froms: froms.clone() };
     let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).expect("a node table");
     let items = eravon_recheck::check::run(&t, &table, &c, &eravon_recheck::check::Opts::default()).expect("the re-check runs to its end");
     let froms = froms.lock().unwrap().clone();
@@ -139,4 +160,14 @@ fn a_repost_after_the_payment_keeps_the_payment_owed_and_its_row_missing_reads_i
     let complete = item(&items, Name::Complete);
     assert_eq!(complete.state, State::Mismatch, "victim: a buyer or judge whose dossier, exported after a stranger reposted the listing, drops the payment row and the re-check still reads complete: {}", complete.read);
     assert!(complete.read.to_ascii_lowercase().contains(&paid), "the payment is named as owed and missing: {}", complete.read);
+}
+
+#[test]
+fn what_a_stranger_sends_a_closed_case_is_not_missing_from_its_dossier() {
+    let (items, _, paid) = whole_run_of(false, Some(REPOSTED_AT + 50));
+    let complete = item(&items, Name::Complete);
+    let said = complete.read.to_ascii_lowercase();
+    assert!(said.contains(&paid), "the payment is still owed: {said}");
+    assert!(!said.contains(STRANGER) && !said.contains(NOTHING), "victim: a party whose dossier of a closed case is told to lack a stranger's transfer: {said}");
+    assert!(said.contains(&(REPOSTED_AT + 50).to_string()) && !said.contains("链头"), "it says where the read ended: {said}");
 }

@@ -9,7 +9,7 @@ use eravon_casepost::{blossom, event, hexs, moving};
 
 const NOW: u64 = 1_765_000_000;
 const ME: [u8; 32] = [0x52; 32];
-const BIG: usize = 4 << 20;
+const BIG: usize = 16 << 20;
 
 fn trusted() {
     static ROOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -53,7 +53,7 @@ fn a_file_sent_and_fetched_on_a_slow_https_server_shows_its_share_climb_with_the
     trusted();
     let me = Me::of(&stand::keys::Raw(ME), "").unwrap();
     let pk = hexs::lower(&event::xonly(&me.comm).unwrap());
-    let st = stand::start(&stand::Knobs { tls: tls::on().expect("the stand's https config"), pace_ms: 8, get_keys: vec![pk], ..Default::default() }).expect("the local stand listens");
+    let st = stand::start(&stand::Knobs { tls: tls::on().expect("the stand's https config"), pace_ms: 2, get_keys: vec![pk], ..Default::default() }).expect("the local stand listens");
     assert!(st.files.starts_with("https://localhost:"), "{}", st.files);
     let data: Vec<u8> = (0..BIG).map(|i| (i * 31 % 251) as u8).collect();
     let ((blob, key), up, up_last) = watched("outgoing-1", || book::put_file("大文件.bin", &data, &[st.files.clone()], &me.comm, NOW).expect("the file goes up"));

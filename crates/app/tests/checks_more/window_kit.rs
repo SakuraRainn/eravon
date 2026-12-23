@@ -361,7 +361,7 @@ fn a_bundle_preview_lists_its_products_while_a_token_is_missing_and_reads_again_
     };
     let script = format!(
         r#"{{"steps":[{{"do":"set-way","to":"http://127.0.0.1:9"}},{{"do":"page","to":"goods"}},{{"do":"pe-bundle-import","file":"{}"}},{{"do":"snap"}},{{"do":"page","to":"settings"}},{{"do":"set-token-add","a":"0x00000000000000000000000000000000000000e7","label":"MOCK","d":"18"}},{{"do":"page","to":"goods"}},{{"do":"snap"}}]}}"#,
-        zip.display()
+        zip.display().to_string().replace('\\', "\\\\")
     );
     let r = app::house::drive::Run { data: &data, lang: Lang::Zh, budget_ms: 4000, now: 1_758_412_800, door_tallied: Default::default(), registries: Vec::new(), home: root.join("home").display().to_string(), passcode: Some("Qw7Rt2Lp".to_string()) };
     if let Err(e) = app::house::drive::run_with(script.as_bytes(), &r, &mut own) {

@@ -173,13 +173,19 @@ pub fn code_at<T: Transport>(t: &T, table: &Table, addr: &str, block: Option<u64
     Ok(a2::read::code(t, table, addr, &at)?.0)
 }
 
-pub fn logs_of<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Option<String>], at: usize, from: u64) -> R<Vec<Log>> {
+pub fn logs_to<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Option<String>], at: usize, from: u64, to: Option<u64>) -> R<Vec<Log>> {
     let any: Vec<Vec<String>> = topics.iter().map(|x| x.iter().cloned().collect()).collect();
-    logs_any_of(t, table, addr, &any, at, from)
+    let mut out = logs_between(t, table, addr, &any, at, from, to)?;
+    out.retain(|l| to.is_none_or(|b| l.block <= b));
+    Ok(out)
 }
 
 pub fn logs_any_of<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Vec<String>], at: usize, from: u64) -> R<Vec<Log>> {
-    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(Some(addr), topics.to_vec(), at, from.max(1), a2::seam::Upto::of_range(0, None, None)?))?;
+    logs_between(t, table, addr, topics, at, from, None)
+}
+
+fn logs_between<T: Transport>(t: &T, table: &Table, addr: &str, topics: &[Vec<String>], at: usize, from: u64, to: Option<u64>) -> R<Vec<Log>> {
+    let (rows, _) = a2::read::logs_asked(t, table, &a2::read::LogAsk::named(Some(addr), topics.to_vec(), at, from.max(1), a2::seam::Upto::of_range(0, to, None)?))?;
     let mut out = Vec::new();
     for r in &rows {
         let l = Log::read(r)?;

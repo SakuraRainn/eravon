@@ -1211,9 +1211,10 @@ fn decision(c: &Case, entry: &crate::dossier::Entry, evs: &[Event]) -> R<Vec<Ite
 fn complete<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Item> {
     let o = owed(t, table, c, s)?;
     let owed = &o.txs;
+    let span = format!("代币 Transfer 自第 {} 块读到{}", o.start.block, read_to(o.closed));
     let from = match &o.unread {
-        None => format!("代币 Transfer 自第 {} 块读:{}", o.start.block, o.start.said),
-        Some(e) => format!("代币 Transfer 自第 {} 块读至链头未读完({}:{}),未计;{}", o.start.block, e.name(), e.detail(), o.start.said),
+        None => format!("{span}:{}", o.start.said),
+        Some(e) => format!("{span},没有读完({}:{}),未计;{}", e.name(), e.detail(), o.start.said),
     };
     let rows: BTreeSet<String> = c.rows.iter().map(|r| r.tx.to_ascii_lowercase()).collect();
     let missing: Vec<&str> = owed.iter().filter(|x| !rows.contains(*x)).map(String::as_str).collect();
@@ -1221,7 +1222,7 @@ fn complete<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Item> {
         return Ok(Item::mismatch(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔里,这 {} 笔不是任何一行的 tx:[{}];{from}", owed.len(), missing.len(), missing.join(", "))));
     }
     if let Some(e) = &o.unread {
-        return Ok(Item::unread(Name::Complete, L_COMPLETE, format!("除代币 Transfer 外链上该成行的 {} 笔都在卷宗行里", owed.len()), format!("代币 Transfer 自第 {} 块读至链头未读完({}:{});{}", o.start.block, e.name(), e.detail(), o.start.said)));
+        return Ok(Item::unread(Name::Complete, L_COMPLETE, format!("除代币 Transfer 外链上该成行的 {} 笔都在卷宗行里", owed.len()), format!("{span},没有读完({}:{});{}", e.name(), e.detail(), o.start.said)));
     }
     if matches!(&s.settle, Some(Settle { args: None, .. })) {
         return Ok(Item::unread(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔都在卷宗行里;{from}", owed.len()), "settle 调用未读:两把钥下其余摘要的 Consented 未计".into()));
@@ -1229,22 +1230,29 @@ fn complete<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Item> {
     Ok(Item::pass(Name::Complete, L_COMPLETE, format!("链上该成行的 {} 笔都是卷宗某一行的 tx;{from}", owed.len())))
 }
 
-pub fn transfers<T: Transport>(t: &T, table: &Table, c: &Case, post: Option<u64>) -> R<(Start, R<Vec<String>>)> {
+pub fn transfers<T: Transport>(t: &T, table: &Table, c: &Case, post: Option<u64>, closed: Option<u64>) -> R<(Start, R<Vec<String>>)> {
     let transfer = [Some(hex(&a1::sol::ERC20_TRANSFER_EV.topic0())), None, Some(topic(&c.instance)?)];
     let start = transfer_start(t, table, c, post);
-    let got = read::logs_of(t, table, &c.listing.token, &transfer, 2, start.block).map(|l| l.into_iter().map(|l| l.tx.to_ascii_lowercase()).collect());
+    let none = |l: &a3::log::Log| l.data.len() == 32 && l.data.iter().all(|b| *b == 0);
+    let got = read::logs_to(t, table, &c.listing.token, &transfer, 2, start.block, closed).map(|l| l.into_iter().filter(|l| !none(l)).map(|l| l.tx.to_ascii_lowercase()).collect());
     Ok((start, got))
+}
+
+fn read_to(closed: Option<u64>) -> String {
+    closed.map_or_else(|| "链头".to_string(), |b| format!("第 {b} 块(实例在这一块发了 Closed)"))
 }
 
 struct Owed {
     txs: BTreeSet<String>,
     start: Start,
+    closed: Option<u64>,
     unread: Option<Fault>,
 }
 
 fn owed<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Owed> {
     let mut owed: BTreeSet<String> = s.evs.iter().map(|e| e.log.tx.to_ascii_lowercase()).collect();
-    let (start, got) = transfers(t, table, c, s.post.as_ref().map(|p| p.block))?;
+    let closed = s.evs.iter().find(|e| e.ev.name == "Closed").map(|e| e.log.block);
+    let (start, got) = transfers(t, table, c, s.post.as_ref().map(|p| p.block), closed)?;
     let unread = match got {
         Ok(l) => {
             owed.extend(l);
@@ -1282,5 +1290,5 @@ fn owed<T: Transport>(t: &T, table: &Table, c: &Case, s: &Seen) -> R<Owed> {
         let topics = [Some(topic(seller)?), Some(c.listing.terms_hash.to_ascii_lowercase())];
         owed.extend(read::logic_logs(t, table, &c.logic, &keys_of(c), &a1::sol::REVOKED_EV.topic0(), &topics)?.into_iter().filter(|l| l.block <= b).map(|l| l.tx.to_ascii_lowercase()));
     }
-    Ok(Owed { txs: owed, start, unread })
+    Ok(Owed { txs: owed, start, closed, unread })
 }

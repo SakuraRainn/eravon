@@ -19,7 +19,17 @@ enum Before {
 struct Chain {
     before: Before,
     paid_tx: String,
+    more: Vec<(u64, u64, String)>,
     froms: Arc<Mutex<Vec<String>>>,
+    tos: Arc<Mutex<Vec<u64>>>,
+}
+
+fn row(block: u64, value: u64, tx: &str) -> String {
+    format!(
+        r#"{{"address":"0x0bd6a91e7c1cd1a2b6540872af19a6a4f3b06792","topics":["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef","0x000000000000000000000000{}","0x000000000000000000000000622b076b538fe6532d966c47a744c05f4a6d0cf3"],"data":"0x{value:064x}","blockNumber":"0x{block:x}","transactionHash":"{tx}","transactionIndex":"0x0","blockHash":"0x{}","logIndex":"0x0","removed":false}}"#,
+        "a7".repeat(20),
+        "33".repeat(32)
+    )
 }
 
 fn hex_of(s: &str) -> u64 {
@@ -46,17 +56,10 @@ impl Transport for Chain {
                 let from = b.split("\"fromBlock\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_string();
                 let to = b.split("\"toBlock\":\"").nth(1).and_then(|r| r.split('"').next()).map(hex_of).unwrap_or(u64::MAX);
                 self.froms.lock().unwrap().push(from.clone());
-                if hex_of(&from) <= PAID_AT && PAID_AT <= to {
-                    format!(
-                        r#"[{{"address":"0x0bd6a91e7c1cd1a2b6540872af19a6a4f3b06792","topics":["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef","0x000000000000000000000000{}","0x000000000000000000000000622b076b538fe6532d966c47a744c05f4a6d0cf3"],"data":"0x{:064x}","blockNumber":"0x{PAID_AT:x}","transactionHash":"{}","transactionIndex":"0x0","blockHash":"0x{}","logIndex":"0x0","removed":false}}]"#,
-                        "a7".repeat(20),
-                        1_000_000_000u64,
-                        self.paid_tx,
-                        "33".repeat(32)
-                    )
-                } else {
-                    "[]".to_string()
-                }
+                self.tos.lock().unwrap().push(to);
+                let paid = [(PAID_AT, 1_000_000_000, self.paid_tx.clone())];
+                let rows: Vec<String> = paid.iter().chain(&self.more).filter(|(at, _, _)| (hex_of(&from)..=to).contains(at)).map(|(at, v, tx)| row(*at, *v, tx)).collect();
+                format!("[{}]", rows.join(","))
             }
             _ => "null".to_string(),
         };
@@ -76,17 +79,24 @@ struct Read {
     start: eravon_recheck::check::Start,
     txs: Result<Vec<String>, String>,
     froms: Vec<String>,
+    tos: Vec<u64>,
 }
 
 fn read(before: Before, post: Option<u64>) -> Read {
+    read_with(before, post, None, Vec::new())
+}
+
+fn read_with(before: Before, post: Option<u64>, closed: Option<u64>, more: Vec<(u64, u64, String)>) -> Read {
     eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
     let froms = Arc::new(Mutex::new(Vec::new()));
-    let t = Chain { before, paid_tx: format!("0x{}", "9a".repeat(32)), froms: froms.clone() };
+    let tos = Arc::new(Mutex::new(Vec::new()));
+    let t = Chain { before, paid_tx: format!("0x{}", "9a".repeat(32)), more, froms: froms.clone(), tos: tos.clone() };
     let table = Table::new(1, vec!["http://127.0.0.1:1".into()]).expect("a node table");
     let c = case();
-    let (start, got) = eravon_recheck::check::transfers(&t, &table, &c, post).expect("the read starts");
+    let (start, got) = eravon_recheck::check::transfers(&t, &table, &c, post, closed).expect("the read starts");
     let froms = froms.lock().unwrap().clone();
-    Read { start, txs: got.map_err(|e| e.detail()), froms }
+    let tos = tos.lock().unwrap().clone();
+    Read { start, txs: got.map_err(|e| e.detail()), froms, tos }
 }
 
 fn floor() -> u64 {
@@ -132,4 +142,16 @@ fn no_post_read_starts_at_the_deploy_floor() {
     let r = read(Before::Empty, None);
     never_from_zero(&r);
     assert_eq!(r.start.block, floor());
+}
+
+#[test]
+fn a_transfer_of_nothing_and_one_after_the_case_closed_are_no_rows_owed() {
+    let tx = |b: &str| format!("0x{}", b.repeat(32));
+    let closed = PAID_AT + 100;
+    let more = || vec![(PAID_AT + 1, 0, tx("01")), (closed, 5, tx("02")), (closed + 1, 5, tx("03")), (closed + 1, 0, tx("04"))];
+    let r = read_with(Before::Funded, Some(POSTED_AT), Some(closed), more());
+    assert_eq!(r.txs.expect("read"), vec![tx("9a"), tx("02")], "victim: a party whose dossier of a closed case reads incomplete once a stranger sends its instance nothing, or anything");
+    assert!(!r.tos.is_empty() && r.tos.iter().all(|t| *t <= closed), "nothing past the closing block is asked for: {:?}", r.tos);
+    let r = read_with(Before::Funded, Some(POSTED_AT), None, more());
+    assert_eq!(r.txs.expect("read"), vec![tx("9a"), tx("02"), tx("03")], "a case still open owes every payment up to the head, a stranger's too");
 }

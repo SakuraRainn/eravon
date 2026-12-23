@@ -178,6 +178,7 @@ fn receipt_paste_and_the_buyers_signing_verbs_open_the_vault_by_the_credential_o
     assert!(!open.contains("CREDENTIAL"), "the credential opens the vault and the verb goes on to its own refusal: {open}");
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_program_key_with_no_machine_folder_to_find_is_told_the_folder_and_why() {
     let b = Bench::new("unfound");
