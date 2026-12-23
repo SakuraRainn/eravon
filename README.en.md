@@ -5,6 +5,8 @@
 Version 0.1.5. `main` is under development; stable versions are on the `stable` branch and the
 [releases page](https://github.com/kaptonia/eravon/releases).
 
+Latest preview: [0.1.5.1](https://github.com/kaptonia/eravon/releases/tag/v0.1.5.1) (not anchored).
+
 Eravon lets a seller sell goods through payment links whose funds are held on chain until the order completes, with a
 judge or a guild of judges named in the terms to rule a dispute. The seller publishes products and follows orders in
 the desktop app; the buyer opens the payment link in the same desktop app or the Android app, checks it step by step and pays; the Android app is buyer side only. Every order
