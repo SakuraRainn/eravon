@@ -9,7 +9,7 @@ const NOW: &str = "1758412900";
 
 fn shop(tag: &str) -> (Home, String) {
     let mut h = Home::bare(tag);
-    h.lay_released("tests/fixtures/round-start-shop");
+    h.lay_released("tests/fixtures/earlier-shop");
     h.address = SELLER.into();
     // SAFETY: only one test in this file sets the home, and the other reads no environment in this process; the in-process reads and writes below take the home it names.
     unsafe { std::env::set_var(eravon_os::HOME_VAR, &h.home) };

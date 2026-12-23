@@ -1177,7 +1177,8 @@ impl Shell {
         let before = self.desk.post.inbox.as_ref().and_then(|r| r.as_ref().ok()).map(|(n, _)| *n);
         self.desk.post.inbox_gen = Some(g);
         self.desk.post.inbox_before = before;
-        let _ = crate::house::exec::run(self, &crate::house::act::Act::of(crate::house::action::Action::MsgInbox));
+        let quiet = vec![(crate::house::post::page::QUIET.to_string(), "true".to_string())];
+        let _ = crate::house::exec::run(self, &crate::house::act::Act { step: crate::house::action::Action::MsgInbox, args: quiet });
         crate::house::post::page::after_write(self);
     }
 
@@ -1440,7 +1441,7 @@ impl Shell {
         if self.desk.sync_said_at.is_some_and(|at| wall >= at.saturating_add(crate::house::refresh::SYNC_SAID_SECS)) {
             self.desk.sync_said_at = None;
         }
-        if !self.desk.pending_url.is_empty() && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() && self.desk.web.is_none() {
+        if !self.desk.pending_url.is_empty() && !self.house_in_flight(Kind::PayLink) && !self.page_in_flight(Kind::Bo) && !self.covered() && !crate::house::web::waits_for_a_person(self) {
             if let Some(u) = self.desk.pending_url.pop_front() {
                 self.take_url(&u);
             }

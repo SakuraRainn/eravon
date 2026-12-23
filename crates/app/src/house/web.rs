@@ -101,6 +101,10 @@ pub fn take(sh: &mut Shell, u: &str) {
     sh.desk.web = Some(card);
 }
 
+pub fn waits_for_a_person(sh: &Shell) -> bool {
+    sh.desk.web.as_ref().is_some_and(|c| c.done.as_ref().is_none_or(|d| !d.opened))
+}
+
 pub fn kind(text: &str) -> &'static str {
     let t = text.trim();
     match (w::prove_of(t).is_some(), w::login_of(t).is_some()) {

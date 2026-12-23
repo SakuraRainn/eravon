@@ -226,6 +226,24 @@ mod tests {
             assert!(said.ends_with("_EXPIRED") && opened().is_empty() && sh.desk.web.is_none(), "victim: a person whose late press still signs: {said}");
             sh.desk.clock = Some(NOW);
         }
+        let go = |sh: &mut crate::shell::Shell| crate::house::exec::run(sh, &crate::house::act::Act::with(Action::WebAnswer, &[("v", "go")])).expect("answered");
+        let (first, second) = (login(None, NOW + 600), prove(&k.buyer, NOW + 600));
+        sh.take_url(&first);
+        sh.take_url(&second);
+        assert!(crate::house::web::kind(&first) == "login" && sh.desk.pending_url.len() == 1, "a card that asks is not pushed aside");
+        sh.desk.pending_url.clear();
+        go(&mut sh);
+        assert_eq!(opened().len(), 1);
+        sh.take_url(&second);
+        assert!(sh.desk.pending_url.is_empty() && sh.desk.web.as_ref().is_some_and(|c| c.done.is_none() && matches!(c.want, crate::house::web::Want::Prove(_))), "victim: a person signed in who goes on to prove an address and sees nothing happen until the old card is closed");
+        OPENED.lock().expect("the stand-in").0 = false;
+        go(&mut sh);
+        assert_eq!(opened().len(), 1);
+        sh.take_url(&first);
+        assert!(sh.desk.pending_url.len() == 1 && sh.desk.web.as_ref().is_some_and(|c| c.done.is_some()), "victim: one whose browser did not open and whose return address, to be copied by hand, is taken off the screen");
+        OPENED.lock().expect("the stand-in").0 = true;
+        sh.desk.pending_url.clear();
+        sh.desk.web = None;
         sh.desk.sh.set_seat(Seat::Buyer);
         sh.desk.sh.paylink = Some(crate::house::paylink::PayLink::default());
         for (u, head) in [(prove(&k.buyer, NOW + 600), Key::PvNotPay), (login(None, NOW + 600), Key::LgNotPay)] {

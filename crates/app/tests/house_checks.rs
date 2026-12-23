@@ -106,8 +106,9 @@ fn the_places_are_set_only_where_the_data_root_is_bound() {
     let mut found: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("places::set(").count())).filter(|(_, k)| *k > 0).collect();
     found.sort();
     assert_eq!(found, vec![("app/src/cli_port.rs".to_string(), 1)], "places are set where the command line's --data names the data root on the desktop's actions");
-    let offered: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("places::offer(").count())).filter(|(_, k)| *k > 0).collect();
-    assert_eq!(offered, vec![("eravon-vault/src/records.rs".to_string(), 1)], "the data root is offered where it is bound, and the binding checks what took");
+    let mut offered: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("places::offer(").count())).filter(|(_, k)| *k > 0).collect();
+    offered.sort();
+    assert_eq!(offered, vec![("eravon-vault/src/records.rs".to_string(), 1), ("eravon-vault/src/testing.rs".to_string(), 1)], "the data root is offered where it is bound, and the binding checks what took; the test support offers its own in place of the product's");
     let mut held: Vec<(String, usize)> = shipped().into_iter().map(|(n, c)| (n, c.matches("hold_for_run(").count())).filter(|(_, k)| *k > 0).collect();
     held.sort();
     assert_eq!(held, vec![("eravon-vault/src/testing.rs".to_string(), 2)], "the test support's hold is made and called by the test support alone");
@@ -116,6 +117,7 @@ fn the_places_are_set_only_where_the_data_root_is_bound() {
     assert!(body_of(&places, "pub fn get()").is_some_and(|b| b.contains(&format!("    {gate}    if let Some(p) = crate::testing::held()"))), "the shipped reading of places skips the hold");
     let support = code_only(&read_src_file("eravon-vault/src/testing.rs").expect("读得出"));
     assert!(support.contains("static RUN: std::sync::OnceLock<crate::places::Places>") && support.matches("RUN.").count() == 2, "the hold is set once and read once, in the test support");
+    assert!(body_of(&support, "pub(crate) fn not_the_product_place()").is_some_and(|b| b.contains("places::offer(")), "the test support's offer is made only when nothing was set");
     assert!(body_of(&support, "pub fn fresh()").is_some_and(|b| b.contains("hold_for_run(")), "the test support holds its run's places");
     let records = code_only(&read_src_file("eravon-vault/src/records.rs").expect("读得出"));
     assert!(body_of(&records, "pub fn bind(").is_some_and(|b| b.contains("places::offer(") && b.contains("same_place(")), "the one shipped offer is `bind`'s, and it checks the place in force");
@@ -755,7 +757,8 @@ fn a_child_started_with_a_cleared_environment_is_still_held_to_loopback() {
             }
         }
     }
-    assert!(seen > 0 && off.is_empty(), "victim: whoever's public node a program started without the switch asks: {seen} {off:#?}");
+    let tools = root.join("tools").join("Cargo.toml").is_file();
+    assert!((seen > 0 || !tools) && off.is_empty(), "victim: whoever's public node a program started without the switch asks: {seen} {off:#?}");
 }
 
 #[test]

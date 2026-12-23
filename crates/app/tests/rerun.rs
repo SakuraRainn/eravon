@@ -60,9 +60,9 @@ fn of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer() {
     let n = node();
     n.set(Scene { refuse: true, ..Scene::default() });
     let _ = h.send(&n);
-    n.set(Scene { refuse: true, latest: 0, pending: Some(0), ..Scene::default() });
+    n.set(Scene { refuse: true, base: Some(ABOVE), ..Scene::default() });
     let _ = h.send(&n);
-    assert_eq!(recorded(&h.record()).len(), 2, "both asked after");
+    assert_eq!(recorded(&h.record()).len(), 2, "the first priced out: signed again, both kept");
     n.set(Scene { receipt: included(1), latest: 1, pending: Some(1), ..Scene::default() });
     let r = h.send(&n);
     assert_eq!((r.code, r.get("txHash")), (0, n.hash(0)), "{}", r.text);
@@ -70,17 +70,22 @@ fn of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer() {
     assert_eq!(recorded(&h.record()), vec![], "the other at its nonce can never be included");
 }
 
+const ABOVE: &str = "0x12a05f200";
+
 #[test]
-fn held_by_no_node_with_its_nonce_unused_it_is_signed_again_at_that_nonce() {
+fn held_by_no_node_with_its_nonce_unused_the_same_bytes_go_out_again() {
     let h = Home::new("rerun-unused");
     let n = node();
     n.set(Scene { refuse: true, ..Scene::default() });
     let _ = h.send(&n);
-    n.set(Scene { refuse: true, latest: 0, pending: Some(5), ..Scene::default() });
-    let r = h.send(&n);
-    assert_eq!(n.broadcasts(), 2, "{}", r.text);
-    let got = recorded(&h.record());
-    assert_eq!(got.iter().map(|(nonce, _)| *nonce).collect::<Vec<_>>(), vec![0, 0], "both at nonce zero");
+    for base in ["0x35a4e900", "0x3b9aca00"] {
+        n.set(Scene { refuse: true, base: Some(base), latest: 0, pending: Some(5), ..Scene::default() });
+        let r = h.send(&n);
+        let raws = n.raws.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(raws.len() > 1 && raws.iter().all(|x| *x == raws[0]), "victim: one whose transaction did not make a block and who runs the command again: a second one at its nonce, which a node holding the first refuses as underpriced: {}", r.text);
+        assert_eq!(recorded(&h.record()).iter().map(|(nonce, _)| *nonce).collect::<Vec<_>>(), vec![0], "one row still");
+    }
+    assert_eq!(n.broadcasts(), 3);
 }
 
 #[cfg(unix)]

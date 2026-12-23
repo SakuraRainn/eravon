@@ -548,6 +548,10 @@ fn a_relay_refused_on_the_phone_still_says_why_on_its_settings_page() {
     let mut s = Door::open("door-phone", Seat::Buyer);
     let _ = crate::house::exec::run(&mut s.sh, &Act::with(Step::SetInboxAdd, &[("url", "not a relay")]));
     s.quiet();
+    super::listen::poke();
+    let now = super::listen::generation();
+    s.until("the inbox is read again behind the page", |sh| sh.desk.post.inbox_gen.is_some_and(|g| g >= now));
+    s.quiet();
     let page = crate::house::handset::shown_out(&s.sh, "settings");
     assert!(!super::rows::text(&page, "postSaid").is_empty(), "victim: a person on the phone whose relay is not added and who is not told why");
 }

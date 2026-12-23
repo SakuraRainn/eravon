@@ -27,17 +27,21 @@ pub fn same(a: &crate::places::Places, b: &crate::places::Places) -> bool {
     a.key_account == b.key_account && a.machine_dir == b.machine_dir && a.user_home == b.user_home
 }
 
-#[track_caller]
 pub(crate) fn not_the_product_place() {
-    if let Some(why) = product_place_outside(eravon_os::data_dir().ok().as_deref(), &std::env::temp_dir()) {
-        panic!("{}: {why}", std::panic::Location::caller());
+    let temp = std::env::temp_dir();
+    if let Some(p) = instead_of_the_product(eravon_os::data_dir().ok().as_deref(), &temp) {
+        crate::places::offer(p);
     }
 }
 
-pub fn product_place_outside(place: Option<&std::path::Path>, temp: &std::path::Path) -> Option<String> {
+pub fn instead_of_the_product(place: Option<&std::path::Path>, temp: &std::path::Path) -> Option<crate::places::Places> {
     let place = place?;
-    let under = |root: &std::path::Path| place.starts_with(root) || nearest(place).starts_with(nearest(root));
-    (!under(temp)).then(|| format!("the data place was read before any was set, and the product's own place {} is outside the temporary directory {}; set eravon_vault::places first, or run with HOME under the temporary directory", place.display(), temp.display()))
+    if place.starts_with(temp) || nearest(place).starts_with(nearest(temp)) {
+        return None;
+    }
+    let home = temp.join(format!("eravon-vault-home-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&home);
+    Some(crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: None, user_home: Some(home) })
 }
 
 fn nearest(p: &std::path::Path) -> PathBuf {
@@ -106,9 +110,10 @@ mod tests {
         assert_eq!(super::not_taken(false, Some(&at("/t/a")), &at("/t/a")), None, "the same place again is no change");
         assert!(super::not_taken(false, Some(&at("/t/a")), &at("/t/b")).is_some(), "victim: a test that set its own place and silently used another test's");
         let temp = std::env::temp_dir();
-        assert_eq!(super::product_place_outside(Some(&temp.join("home/Library/Application Support/ERAVON")), &temp), None);
-        assert_eq!(super::product_place_outside(None, &temp), None, "no home: no place to land on");
+        assert!(super::instead_of_the_product(Some(&temp.join("home/Library/Application Support/ERAVON")), &temp).is_none());
+        assert!(super::instead_of_the_product(None, &temp).is_none(), "no home: no place to land on");
         let real = PathBuf::from("/eravon-no-such-home/Library/Application Support/ERAVON");
-        assert!(super::product_place_outside(Some(&real), &temp).is_some(), "victim: one whose real key box a test opens with a test passcode");
+        let own = super::instead_of_the_product(Some(&real), &temp).expect("victim: one whose real key box a test opens with a test passcode");
+        assert!(own.user_home.is_some_and(|h| h.starts_with(&temp)) && own.machine_dir.is_none(), "a run that set nothing has a home of its own under the temporary directory, wherever it is run");
     }
 }

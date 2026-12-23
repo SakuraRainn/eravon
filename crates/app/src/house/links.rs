@@ -7,12 +7,13 @@ use crate::task::Kind;
 impl Shell {
     pub(crate) fn take_url(&mut self, u: &str) {
         use crate::house::action::Action as Step;
-        if self.house_in_flight(Kind::PayLink) || self.page_in_flight(Kind::Bo) || self.covered() || self.desk.web.is_some() {
+        if self.house_in_flight(Kind::PayLink) || self.page_in_flight(Kind::Bo) || self.covered() || crate::house::web::waits_for_a_person(self) {
             self.desk.pending_url.push_back(u.to_string());
             self.desk.sh.toast(Toast { tone: Tone::Note, head: crate::house::i18n::t(crate::house::i18n::Key::ToastLinkQueued), next: String::new(), detail: None });
             self.desk.flush();
             return;
         }
+        self.desk.web = None;
         let d = crate::house::link::dispatch(u);
         self.desk.sh.links.push((d.kind, d.bytes));
         if crate::house::link::route(&d) == crate::house::link::Route::Order {

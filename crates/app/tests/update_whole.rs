@@ -426,7 +426,6 @@ fn a_small_version_is_taken_only_with_the_switch_on_held_to_its_checksum_alone_a
     let st = stand(Arc::default(), None);
     let home = tmp("small-home");
     unsafe { std::env::set_var(eravon_os::HOME_VAR, &home) };
-    app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(home.join("machine")), user_home: None });
     app::keybox::set_pin("27618394").expect("a vault of this test");
     u::set_source(Some(st.source(1, "0x00000000000000000000000000000000000000a1")));
     let asked = || st.missed.lock().unwrap_or_else(|e| e.into_inner()).clone();

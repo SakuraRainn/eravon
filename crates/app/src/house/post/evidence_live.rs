@@ -155,7 +155,9 @@ fn a_relay_that_takes_no_binding_makes_no_second_submission_and_only_it_is_tried
     eravon_casepost::table::set_stations(Some(s));
     super::ops::card_out(&super::ops::laid(Some(&d.b.session), &d.b.data, NOW + 400, true), &d.b.me);
     let mine = post::mine_of(&d.b.here(), &d.b.me);
-    assert_eq!(mine.published.iter().map(|(_, t)| *t).collect::<Vec<_>>(), vec![NOW, NOW + 400], "only the one owed is given a binding: {:?}", mine.published);
+    let mut when: Vec<u64> = mine.published.iter().map(|(_, t)| *t).collect();
+    when.sort_unstable();
+    assert_eq!(when, vec![NOW, NOW + 400], "only the one owed is given a binding: {:?}", mine.published);
 }
 
 #[test]
