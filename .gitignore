@@ -2,3 +2,7 @@ target/
 
 # Packaging output
 dist/
+
+# Nix build output
+result
+result-*
