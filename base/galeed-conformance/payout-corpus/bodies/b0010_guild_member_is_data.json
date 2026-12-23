@@ -1,0 +1,1 @@
+{"act":"referral","broker":"0xa20f0b0d04c36ed80e71e0fd77b07670eb940b6b","chainId":1,"from":1700000000,"guild":"0x4420823cfde6f1c26b30f90ec7dd01e4887534e7","issued":0,"kind":"x","schedule":[{"bps":3000,"days":180},{"bps":2000,"days":180},{"bps":1000}],"split":{},"until":1734560000}

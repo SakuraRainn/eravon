@@ -720,10 +720,15 @@ the new key, the new key's first act on the book, fills the declaration's
 `to` from the new key's own signature, never by hand, names as the
 accession's `holder` the key it moves from, never a holder found by scanning
 logs, and reads `current(holder)` after the accession to see the move
-landed. A key's tool moves its record on the book of every chain the family
-declares a book for (§9), on each as the family declares it, whether or not
-the record has left anything there (a document, a seat, a panel, an account
-at a venue), since a guild may list the record on any of them. A judge's
+landed. A key's tool moves its record on the book of every chain its home has
+added, on each as the family declares the book there (§9), whether or not
+the record has left anything on that chain (a document, a seat, a panel, an
+account at a venue), since a guild may list the record on any of them. On a
+chain the home adds after a move the book holds no move: the key in office
+is its own record there, and so is each key it succeeded; before it adds a
+chain, the tool reads that chain's book and balances for every key the
+record succeeded and names each that has entered the book or holds anything
+there. A judge's
 tool also has the ledger carry the succession on every chain of its basis
 (`galeed/1` §5.7, §6.6), the ledger's lineage being the seat's authority and
 the book only the way to the new key (§9). What a reader would refuse never
@@ -856,8 +861,10 @@ never by this law:
   declares (§1). A book answers for the chain it lives on: on a chain whose
   book never recorded a move, the address that moved is its own current key,
   so the family declares, where it registers its literals (§8), for each
-  chain the book its readers resolve identities on there, and a record moves
-  on the book of every chain the family declares one for (§7).
+  chain the book its readers resolve identities on there; a record moves on
+  the book of every chain its home has added (§7), and on a chain the home
+  never added the address that moved elsewhere stays its own current key,
+  a reader there seeing no move.
 - **Who a guild admits, and how it governs.** No cap on how long a roster
   may live, no required cadence, no minimum size, no admission rule, and no
   opinion on the guild's account form: a single key, a multisig, a timelock,

@@ -1,0 +1,1 @@
+{"broker":"0xa20f0b0d04c36ed80e71e0fd77b07670eb940b6b","chainId":1,"from":1700000000,"schedule":[{"bps":3000,"days":180},{"bps":2000,"days":180},{"bps":1000}],"split":{},"until":1734560000}

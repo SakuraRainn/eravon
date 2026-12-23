@@ -279,6 +279,7 @@ No crate depends on `base/` by path.
 | `eravon.dossier/1` (dossiers) | `base/docs/eravon-dossier-v1.md` |
 | `eravon.standard/1` (the Eravon standard: the on-chain contracts as a `galeed.venue/1` venue) | `base/docs/eravon-standard-v1.md` |
 | `galeed/1`, `galeed.roster/1`, `galeed.venue/1`, `galeed.papers/1` | `base/docs/galeed-v1.md`, `base/docs/galeed-roster-v1.md`, `base/docs/galeed-venue-v1.md`, `base/docs/galeed-papers-v1.md` |
+| `galeed.payout/1` (referral shares and guild dues; carried with the base, not used by Eravon) | `base/docs/galeed-payout-v1.md` |
 | `courtevidence/2` (evidence manifests and judge recipient keys; manifests in either `spec` literal are read, `courtevidence/1` is written; evidence is encrypted only to a post-quantum hybrid recipient key) | `base/docs/courtevidence-v2.md`, `base/docs/courtevidence-v1.md` |
 | `eravon.complaint/1` (complaint files) | `docs/complaint.md` |
 

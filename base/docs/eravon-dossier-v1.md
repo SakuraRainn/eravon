@@ -633,8 +633,13 @@ under this law, and the exporter says so.
 
 - **Completeness.** Whether the rows are every transaction the instance
   saw: the chain; the reader lists every transaction carrying an event of
-  the instance, a `Transfer` of the listing's `token` to the instance (the
-  buyer's payment, a stranger's included), the board's `Posted` at
+  the instance, a `Transfer` of the listing's `token` to the instance whose
+  `value` is not zero and which, where the instance emitted `Closed`, lies
+  in a block at or before the block of that `Closed` (the buyer's payment,
+  a stranger's included; a `Transfer` of zero, and one in a block after
+  the instance's `Closed`, is no row this dossier owes, while a `sweep`
+  that later pushes the money out carries an event of the instance and
+  stays owed), the board's `Posted` at
   `posted.tx`, or a log of the logic under this case (every `Consented` under one
   of three pairs, §5.1's `consent` row's with its first narrowed to the
   receipt's candidate: that candidate's offer digest under `sellerKey`,

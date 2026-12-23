@@ -14,7 +14,10 @@ The chain-facing references of the judge's ledger.
   `root`, `pending`, `entered`, and the `Declared` and `Acceded` logs) and
   the standard router `GaleedRouter` (`galeed.venue/1` section 4:
   `route(RouteView)` over a rule table fixed at construction, `rules()`),
-  each with its forge suite and its codeHash in CODEHASH.md.
+  each with its forge suite and its codeHash in CODEHASH.md; and the public
+  split `GaleedSplit` (`galeed.payout/1` section 8: `open`, `addressOf`,
+  `termsOf` on the one standard, `release` and `owed` on each instance), with
+  its suite and its identity in CODEHASH.md.
 - `fixtures/`: seventy-six recordings with expected outputs, the chain-facing
   corpus: a scanner replays each recording and must reproduce the expected
   fragment byte for byte, or fail where the fixture records a failing scan.

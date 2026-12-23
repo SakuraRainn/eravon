@@ -715,3 +715,41 @@ the venue replay's 6; `identity.sh` recomputes the twelve values
 text's own sha256 after this naming is
 `0x7ec2c54da3ac8fbbae93ce50902d16ad17ff3a194310e567110ce9e2c2752135` (before
 it, `0x79bbc1bc30bdd28773b902cce31cd5ea79c8db64966fc8d6d776a5f2a83dfd44`).
+
+## Textbook revision of 2026-12-20: the transfers a dossier owes
+
+The judge settled two things on 2026-12-20. A transfer of zero is no row a
+dossier owes. And once an instance has emitted `Closed`, only what leaves it
+counts: a `Transfer` of the listing's token into the instance in a block
+after that `Closed` is no row the dossier owes, while a `sweep` that pushes
+such money out carries an event of the instance and stays owed.
+
+§6's Completeness bullet had listed every `Transfer` of the listing's
+`token` to the instance, a stranger's included, with no floor on the amount
+and no end in time. Anyone could then add an owed row to a closed case by
+transferring nothing to its instance, and a dossier exported before that
+answered incomplete from then on; and whoever indexes logs for this reading
+had to follow the transfers into every instance for ever. Money that reaches
+an instance after it closed is none of the case's: the standard holds it as
+the buyer's stray and `sweep` pushes it to `buyerPayout`
+(`eravon.standard/1` §8), by a transaction that carries the instance's
+`Swept` and is listed as before. The sentence now names the transfers owed,
+those whose `value` is not zero and which, where the instance emitted
+`Closed`, lie in a block at or before the block of that `Closed`. What rows
+a case owes is settled in the block in which it closes.
+
+The sentence is prose outside the grammar and measured by no corpus: the
+core and its digest are unchanged, as `criterion-digest-dossier.sh`
+recomputes
+(`0x93ae4df7f2058a724d5da8ef38925e7d3b99a2f2861c40b4a42d3c61a350bf3d`),
+`gen.py --seed 1` rebuilds the committed corpus byte for byte, and
+`compare.py dossier`, the criterion against the predictions, reads zero at
+seeds 1 to 6. `eravon.terms/1` and `eravon.link/1` recompute their digests
+likewise, and so do the five GALEED cores this tree carries. The text's own
+sha256 after this revision is
+`0x345fb463b5c3bd2f3e6417cb59cc6826a6493d2f45d71417e3a6b5c8785526f7` (before
+it, `0x7ec2c54da3ac8fbbae93ce50902d16ad17ff3a194310e567110ce9e2c2752135`).
+
+The places of this text that speak of block 0 (§5.1 twice, §6 once) state
+the range an evidence basis declares, a value readers must write alike, and
+stand as they were.

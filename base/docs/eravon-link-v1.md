@@ -759,8 +759,10 @@ has used, the version's prefix takes it and the client's address moves.
   hash is the standard's `boardCodeHash` (`eravon.standard/1` §7b,
   CODEHASH.md), keeps those whose `hash` topic equals the link's `hash` (one
   byte string, the board hashing what it emits), and hands those bytes to
-  `resolveLink` (§3.3); it takes the bytes only where every endpoint it
-  asked answers the same, shows a listing that resolves only where one of
+  `resolveLink` (§3.3); it takes the bytes only where at least two of the
+  endpoints it asked answer the same and none that answered answers
+  otherwise, an endpoint that gave no answer counting for neither, shows a
+  listing that resolves only where one of
   those logs carries the `key` topic that is the listing's `terms.hash`, the
   key a desk finds it by (`eravon.standard/1` §2) and a dossier's reader
   tests at `posted.tx` (`eravon.dossier/1` §5.1), and shows no order it
@@ -858,9 +860,11 @@ has used, the version's prefix takes it and the client's address moves.
   digest)`, the digest being §2.4's under the logic's domain for a
   candidate, §4.4's `orderDigest` for a receipt, and §8.3's for a
   settlement) at a `logic` they have already matched to a declared standard,
-  and taking a digest as registered only where every endpoint they read
-  answers that the registry holds it, never on one endpoint's word and never
-  on an answer that it does not. A buyer's client shows a by-call candidate,
+  and taking a digest as registered only where at least two of the
+  endpoints they read answer that the registry holds it and none that
+  answered answers that it does not, an endpoint that gave no answer
+  counting for neither, and never on one endpoint's word. A buyer's client
+  shows a by-call candidate,
   and so signs or registers an order on it, only where the offer's digest is
   registered under `sellerKey`, and consents to a by-call settlement, by
   countersigning it or by registering its digest, only where the
@@ -870,8 +874,9 @@ has used, the version's prefix takes it and the client's address moves.
   `cancel` (`eravon.standard/1` §4), and for a settlement until its `expiry`
   or the case's terminal, while the seller alone chooses whether to complete
   it, by its own `init` or `settle` or by registering later.
-- **Reading the chain for §6.** A reader takes §6.1's records from block 0
-  to the head it read: the board's `Posted` logs from an account whose code
+- **Reading the chain for §6.** A reader takes §6.1's records from block 0,
+  or from a later block before which the chain holds none of them, to the
+  head it read: the board's `Posted` logs from an account whose code
   hash is `boardCodeHash`, the logic's logs from a `logic` it matched to a
   declared standard, the logs of every account whose code hash is that
   standard's `proxyCodeHash`, and the `Declared` and `Acceded` logs of the
@@ -929,9 +934,10 @@ has used, the version's prefix takes it and the client's address moves.
   nothing, the buyer asking the seller for another version.
 - **Rotation.** A seller or a buyer that continues its record moves it on
   the succession book, the current key's `declare` and the new key's
-  `accede` (`galeed.roster/1` §4), on the book of every chain the family
-  declares one for, whether or not the record has left anything there
-  (`galeed.roster/1` §7); one that does not continue takes a new key that
+  `accede` (`galeed.roster/1` §4), on the book of every chain the home has
+  added, whether or not the record has left anything on it, a chain added
+  after the move starting from the key then in office (`galeed.roster/1`
+  §7); one that does not continue takes a new key that
   enters no book, its former key staying the current key of its own record
   for the cases it opened. Before it moves, a client lists what the move
   changes: every case in flight is acted on by the new key from the
@@ -1053,18 +1059,19 @@ core, nothing else), as `criterion-digest-link.sh` computes it, is
 
 `0x25eb3810d9a870633608d36054a8399e1445435caa703c7ed5e8fd1bae8f11dc`
 
-named on 2026-10-27 and named again on 2026-11-16, the same digest, so that
-§11.4 reads the GALEED passages it cites as they stand on 2026-11-16; the
-review record beside this text (docs/eravon-link-v1-review.md) records how
-it converged. The fuzzing of this core was the three implementation seats'
-differential probing across the same six rounds (the inputs counted at
-`eravon.terms/1` §10.5), over the receipt's every hex member under every
-break of its form, `prev` missing, misplaced, doubled and signed over
-another `prev`, a later stage's receipt, pack and settlement under every
-candidate and both consent forms, and the listings of a series, with zero
-disagreements; the closing round's first measurement, the programs
-unchanged, was zero at seeds 1 to 6 over 4,505 cases per seed. The fuzzing
-of the deferral over the core named on 2026-10-19
+named on 2026-10-27 and named again on 2026-11-16 and on 2026-12-13, the
+same digest, so that §11.4 reads the GALEED passages it cites as they stand
+on 2026-12-13; the review record beside this text
+(docs/eravon-link-v1-review.md) records how it converged. The fuzzing of
+this core was the three implementation seats' differential probing across
+the same six rounds (the inputs counted at `eravon.terms/1` §10.5), over the
+receipt's every hex member under every break of its form, `prev` missing,
+misplaced, doubled and signed over another `prev`, a later stage's receipt,
+pack and settlement under every candidate and both consent forms, and the
+listings of a series, with zero disagreements; the closing round's first
+measurement, the programs unchanged, was zero at seeds 1 to 6 over 4,505
+cases per seed. The fuzzing of the deferral over the core named on
+2026-10-19
 (`0x29ff5e4651ee99cdc94521157ef96ad1e943473bea645cc24a569fb4429c80ef`) was
 run across the five rounds of the revision of 2026-10-17 and the two of
 2026-10-18 and 2026-10-19: the two transports' prefix and base64url scans

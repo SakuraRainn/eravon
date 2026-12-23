@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Arc-level branch witnessing of a criterion program over its corpus (a measure,
 never a criterion; see BOUNDARY-AUDIT.md).
-Usage: bcov.py core|scan|papers|roster <out.json>
+Usage: bcov.py core|scan|papers|roster|payout <out.json>
 Records every (prev_line -> line) arc executed inside the criterion files, then
 lists every branch point (if/elif, while, for, try-handler) whose arms were not
 both taken. Tooling only; the criterion is never modified."""
@@ -14,6 +14,8 @@ elif mode == 'papers':
     FILES = [os.path.join(ROOT, 'papers-py', f) for f in ('gpp.py','gppdoc.py','gppdoor.py')]
 elif mode == 'roster':
     FILES = [os.path.join(ROOT, 'roster-py', f) for f in ('gro.py','grolaw.py')]
+elif mode == 'payout':
+    FILES = [os.path.join(ROOT, 'payout-py', f) for f in ('gpo.py','gpolaw.py')]
 else:
     FILES = [os.path.join(ROOT, 'scan-py', 'scan_replay.py')]
 TARGET = set(FILES)
@@ -70,6 +72,16 @@ elif mode == 'roster':
     sys.settrace(tracer)
     for c in m['cases']:
         run_main(gro.main, ['gro'] + (c['argv'] if 'argv' in c else [c['cmd']] + c['args'])); cases += 1
+    sys.settrace(None)
+    os.chdir(cwd)
+elif mode == 'payout':
+    sys.path.insert(0, os.path.join(ROOT, 'impl-py')); sys.path.insert(0, os.path.join(ROOT, 'roster-py')); sys.path.insert(0, os.path.join(ROOT, 'payout-py')); import gpo
+    C = os.environ.get('PAYOUT_CORPUS') or os.path.join(ROOT, 'payout-corpus')
+    m = json.load(open(os.path.join(C, 'manifest.json')))
+    cwd = os.getcwd(); os.chdir(C)
+    sys.settrace(tracer)
+    for c in m['cases']:
+        run_main(gpo.main, ['gpo'] + (c['argv'] if 'argv' in c else [c['cmd']] + c['args'])); cases += 1
     sys.settrace(None)
     os.chdir(cwd)
 else:

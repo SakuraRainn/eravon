@@ -1,0 +1,1 @@
+{"act":"referral","broker":"0xa20f0b0d04c36ed80e71e0fd77b07670eb940b6b","chainId":1,"from":1700000000,"payout":"0xe03753c9bdfa0ff0169dc9575674066676cfb0f4","schedule":[{"bps":2500,"days":10},{"bps":1000}],"until":1734560000}

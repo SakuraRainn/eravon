@@ -952,3 +952,117 @@ the venue replay's 6; `identity.sh` recomputes the twelve values
 text's own sha256 after this naming is
 `0xd42962fc6802d6279e24a317b4073406d873c028f96b3d95441db27c201cb6bc` (before
 it, `0xaedb87e90c778d89a11ace06603847e1808befd6896336d11d376645da0662ee`).
+
+## Textbook revision of 2026-12-12: the chains a move covers
+
+The judge settled on 2026-12-12 that a record moves on every chain its home
+has added, a chain added later starting from the key then in office. §10's
+Rotation bullet had named every chain the family declares a book for, as
+`galeed.roster/1` §7 then did; the client moves the record on the chains its
+home has added. The sentence now names those chains and says from which key
+a later chain starts, and `galeed.roster/1` §7 is revised by the same act.
+
+The sentence is prose outside the grammar and measured by no corpus: the
+core and its digest are unchanged, as `criterion-digest-link.sh` recomputes
+(`0x25eb3810d9a870633608d36054a8399e1445435caa703c7ed5e8fd1bae8f11dc`),
+`gen.py --seed 1` rebuilds the committed corpus byte for byte, and
+`compare.py link`, the criterion against the predictions, reads zero at
+seeds 1 to 6. The text's own sha256 after this revision is
+`0x46cf4f03bbf2103838088d0504f177d7c873c00ba198049ae153955ca0c94797` (before
+it, `0xd42962fc6802d6279e24a317b4073406d873c028f96b3d95441db27c201cb6bc`).
+
+Left to the judge: §11.4 reads the GALEED passages this text cites as they
+stand on the date §11.5 names, 2026-11-16, and §10 now cites
+`galeed.roster/1` §7 for a rule that entered that section on 2026-12-12. The
+bullet states the rule in full by itself, and no predicate of this law reads
+the cited section. Naming the core again at the same digest, as on
+2026-11-16, would bring the date and the citation together.
+
+## Named again on 2026-12-13: the GALEED texts of that date
+
+The judge ordered the naming on 2026-12-13, the textbook revision above
+having brought §10 to cite a rule that entered `galeed.roster/1` §7 on
+2026-12-12. §11.5 names the core again at the digest of 2026-10-27, and
+§11.4 reads the GALEED passages this text cites as they stand on 2026-12-13.
+
+Of the passages this text cites, two moved since 2026-11-16, both in
+`galeed.roster/1` and both cited by §10, outside the grammar: §7, whose
+sentence on the chains a record's move covers now names the chains its home
+has added, says from which key a later chain starts, and has the tool read
+the former keys' records and balances before it adds one; and §9, whose
+sentence on a key's records names the same chains and says what stands on a
+chain the home never added. `galeed.roster/1` §4 and §4.2, `galeed/1` and
+`galeed.venue/1` §7 read as they did. The sentences `courtevidence/2`
+brought into `galeed.venue/1` §2.8 and §5 and `galeed.papers/1` §6.1 on
+2026-12-04 are cited nowhere here. The core's reading is unchanged.
+
+The core is unchanged in every byte: `criterion-digest-link.sh` recomputes
+`0x25eb3810d9a870633608d36054a8399e1445435caa703c7ed5e8fd1bae8f11dc`, seed 1
+rebuilds byte for byte, and the corpus shows zero differences from
+prediction at seeds 1 to 6. `eravon.terms/1` cites neither section, and
+`eravon.dossier/1` cites them for the guild's covenant document and for the
+book a reader declares, sentences that read as they did, so both keep their
+naming of 2026-11-16. The text's own sha256 after this naming is
+`0x2ce71ac94d21c13df929afeaf3eb3c451af1239ee61b2b91c88a295ffc29c6c1` (before
+it, `0x46cf4f03bbf2103838088d0504f177d7c873c00ba198049ae153955ca0c94797`).
+
+## Textbook revision of 2026-12-20: where a reader begins to read the chain
+
+The judge settled on 2026-12-20 that the sentence telling a reader where to
+begin is revised with the dossier's sentence of the same date. §10's Reading
+bullet had a reader take §6.1's records from block 0 to the head it read,
+the one sentence of the family's texts that says from which block a reader
+asks. Before the contracts were deployed a chain holds none of those
+records, so a reading from the deployment block answers what a reading from
+block 0 answers; the client reads each chain from the block in which that
+chain's succession book was deployed, and a log index that serves mainnet
+refuses a read from block 0 that names no address. The sentence was not
+wrong and led a reader to a reading that cannot be made.
+
+It now keeps the premise and fixes no block: a reader takes the records from
+block 0, or from a later block before which the chain holds none of them.
+Which block meets that on a chain is the reader's to answer for.
+
+The sentence is prose outside the grammar and measured by no corpus: the
+core and its digest are unchanged, as `criterion-digest-link.sh` recomputes
+(`0x25eb3810d9a870633608d36054a8399e1445435caa703c7ed5e8fd1bae8f11dc`),
+`gen.py --seed 1` rebuilds the committed corpus byte for byte, and
+`compare.py link`, the criterion against the predictions, reads zero at
+seeds 1 to 6. §11.5's naming of 2026-12-13 stands. The text's own sha256
+after this revision is
+`0x46feaa9dc616aec21db092d1b4e503297c49af0e30734c1920ee9852e0a41657` (before
+it, `0x2ce71ac94d21c13df929afeaf3eb3c451af1239ee61b2b91c88a295ffc29c6c1`).
+
+The other places that speak of block 0 (`eravon.dossier/1` §5.1 and §6,
+`eravon.standard/1` §1, `galeed.papers/1` §9.2) state the range an evidence
+basis declares and stand as they were.
+
+## Textbook revision of 2026-12-22: two endpoints that agree and none that differs
+
+The judge approved on 2026-12-22 that the two sentences of §10 which asked
+every endpoint to answer alike ask for agreement without dissent. The
+Fetching bullet had a client take a listing's bytes only where every
+endpoint it asked answers the same; the Consent by call bullet had the two
+clients take a digest as registered only where every endpoint they read
+answers that the registry holds it. Each now asks that at least two of the
+endpoints answer so and that none which answered answers otherwise; an
+endpoint that gave no answer counts for neither. One endpoint's word is
+still not enough, as the second sentence goes on saying, and one answer that
+differs still decides against. What changes is the endpoint that does not
+answer, which under the earlier wording withheld the listing or the consent
+from the client and now withholds nothing where two others agree.
+
+The sentences are prose outside the grammar: no predicate of the core takes
+the endpoints or their number for an input, and no corpus measures them. The
+core and its digest are unchanged, as `criterion-digest-link.sh` recomputes
+(`0x25eb3810d9a870633608d36054a8399e1445435caa703c7ed5e8fd1bae8f11dc`),
+`gen.py --seed 1` rebuilds the committed corpus byte for byte, and
+`compare.py link`, the criterion against the predictions, reads zero at
+seeds 1 to 6; `eravon.terms/1` and `eravon.dossier/1` recompute their
+digests likewise. §11.5's naming of 2026-12-13 stands. The text's own sha256
+after this revision is
+`0xc9e36922c82840e00d6c64a5c4c4eaa52241562563b0f1f753eee2eaf5d3a545` (before
+it, `0x46feaa9dc616aec21db092d1b4e503297c49af0e30734c1920ee9852e0a41657`).
+
+The earlier section of this record that states the rule as every endpoint
+answering stands as the record of its day.

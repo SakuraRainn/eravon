@@ -139,3 +139,120 @@ hash; an account delegated by EIP-7702 carries the delegation designator
 as its code, whose hash pins the delegate's address and none of the
 delegate's code, so a guild names a deployed router and never a delegated
 account.
+
+# GaleedSplit identity
+
+The public split of `galeed.payout/1` section 8: one standard at one address
+on every chain, and one instance per terms.
+
+| value | |
+|---|---|
+| creation code hash (`keccak256` of the standard's creation code) | `0x407af368b8d188002feabe03fa69891c540ff178e30cf99e090dd97333b1d752` |
+| standard's address | `0xefcbf02574be70dbe44d03bcb68317589a48b7bf` |
+| standard's codeHash (`keccak256` of its runtime bytecode at that address) | `0xca4ff74f4caca2c377ee1e6122ae83940a87ee31f5447aa1f3c0675ec32b456c` |
+| instance's codeHash (`keccak256` of an instance's runtime bytecode) | `0x69d0d6d4ac7b1feaf4d1a8a9e670cdc29c552b9691d33412989e32e7ed73f88d` |
+
+Runtime bytecode length: 4076 bytes for the standard (the limit is 24,576),
+45 bytes for an instance.
+
+Settings: the same `foundry.toml` as the registry. The settings leave the
+compiler's metadata out of the bytecode, so comments and layout are outside
+it; any change to the code or to the settings that reaches the bytecode
+changes the creation code, and with it every value above.
+
+How the values follow from one another. The standard is deployed through the
+public deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C` with the salt
+`keccak256("galeed/split")`
+(`0x9a20c180176cdeca8156e12bb25a4d9fc135d8fdb1a259faae965c5bb4a87e55`) and
+the creation code, which takes no constructor argument, so that its address
+is the last twenty bytes of `keccak256(0xff ‖ deployer ‖ salt ‖ creation
+code hash)` on every chain, whoever sends the deployment. The runtime code
+holds one immutable, the standard's own address, so its codeHash is the
+codeHash at that address and at no other: a copy deployed elsewhere carries
+another hash, and a reader that pins the split pins the address and the hash
+together. An instance is the EIP-1167 minimal proxy to the standard,
+`363d3d373d3d3d363d73 ‖ standard ‖ 5af43d82803e903d91602b57fd5bf3`, created
+by the standard with CREATE2 under the salt `keccak256(abi.encode(shares,
+rest))`; every instance on every chain carries those forty-five bytes.
+`test_identityIsTheOneCodehashRecords` and
+`test_instanceIsTheMinimalProxyToTheStandard` of the suite deploy the
+standard through the deployer's code and hold the four values and the length
+to the constants written in the test file.
+
+Interface read by the laws: `galeed.payout/1` section 9.2 reads
+`termsOf(address)` on the standard, the fixed table of the instance a seat's
+payout names, and the code hash at the standard's address; a judge's desk
+calls `open(Share[],address)` before it registers an instance and
+`release(address)` on an instance to settle a token, and anyone may call
+either. The parameter the law's interface names `shares` carries the fixed
+table (the word `fixed` is reserved in the language). The standard keeps one
+thing in storage, the set of the instances it opened, and `termsOf` answers
+from that set alone: an address outside it is answered the empty table and
+the zero address without being called, whatever code and storage it
+carries, a copy of an instance's forty-five bytes with storage written by
+its own creation code among them, and no address can make `termsOf` revert.
+Beyond the five functions and three events of that section the code carries
+`init`, which only the standard calls and only in the transaction that
+creates an instance, `terms()`, an instance's own view of what it was
+opened with, which `termsOf` reads for the instances of that set, and
+`pay(address,address,uint256)`, the one payment of a release, which only the
+instance itself calls. The errors are `BadTerms()` (terms outside their
+form, from `open` and `addressOf`), `NotStandard()` (a call of the
+standard's that reached an instance, `init` from any other sender, or
+`init` reaching the standard itself), `NotInstance()` (`release` on an
+address with no terms, the standard itself among them), `Busy()` (`release`
+entered while it runs), `NoBalance()` (the token did not answer
+`balanceOf`), `LowGas()` (below), `NotSelf()` (`pay` from any sender but the
+instance), and `Unpaid()` (the transfer inside `pay` was not made; `release`
+catches it).
+
+Payment: `release` makes each payment in a call of its own to `pay`. Inside
+it the transfer is made where the token's `transfer` does not revert and
+answers nothing or an answer whose first word is one; where the token
+answers anything else, the transfer is made only if the instance's balance
+fell by the amount or more across the call; in every other case the call
+reverts and takes with it whatever the token did. A part that is kept
+therefore leaves the token's books as they stood before the attempt, and a
+token that moves the amount and answers false is paid once. Money that
+reaches an instance in the middle of one of its transfers is new money for
+the next release where the token answered nothing or true, and undoes the
+payment it arrived in, itself included, where the token answered otherwise
+and the balance did not fall by the amount all the same. An address that
+holds several rows is paid them together and tried once a release, so one
+`Held` carries everything kept for it; `Held` states an amount then owed and
+is no figure to add up, `owed` is. `galeed.payout/1` section 8.2 states what
+follows for the kinds of token it names.
+
+Fork floor: `release` holds its re-entry lock in transient storage (`TLOAD`,
+`TSTORE`) and the code copies memory with `MCOPY`, so the split runs only on
+a chain at Cancun or later: before it neither `open` nor `release` goes
+through.
+
+Gas: before each payment `release` sets aside 10,000 gas for its closing
+steps and 50,000 for each row still to come, the rest payee among them and a
+row it will skip as well, which is more than booking back a part it could
+not pay takes, reverts `LowGas()` where no more than that is left, and gives
+the payment's call an equal part of what is left beyond it; so every later
+payment has its part whatever the earlier ones burn. A payment that fails
+counts as the payee's failure, and its part is kept, only where its call was
+given 300,000 gas or more; where it fails in a call given less, `release`
+reverts `LowGas()` and nothing changes. A release that went through
+therefore paid every payee or kept a part after a call of at least that
+size, and the least gas at which a release goes through pays every transfer
+that takes up to some 260,000 gas more than a plain token's. A transfer
+heavier than its call fails like any other, its part is kept, and a release
+sent with more gas pays it. Measured under the gas schedule of Cancun, these
+figures being the same under Prague's and Osaka's, with a plain token and
+payees that never held it, through the instance's proxy, for one, two, four
+and eight rows, every figure being gas of the call to the instance, to which
+a transaction adds its own 21,000 and its calldata's, 432 for a token
+address without a zero byte: a release that pays everyone uses 152,680,
+209,382, 323,269 and 552,975 gas before refunds and goes through from
+269,107, 381,371, 605,899 and 1,054,956 gas given; a release that keeps its
+first row's part goes through from 806,750, 1,187,835, 1,950,006 and
+3,474,348 gas given, of which the unused part returns, and one that keeps a
+later part alone from less. The suite holds each of these figures as an
+equality. A chain that prices storage otherwise moves every figure of this
+paragraph, the three constants staying as they are in the code; a call of
+`open` that runs short of gas while it creates the instance reverts whole,
+in a narrow band of limits with `Panic(0x01)`, and leaves nothing.

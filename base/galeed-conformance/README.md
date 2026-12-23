@@ -121,6 +121,33 @@ and read against this.
 - `bcov.py roster <out.json>`: branch-arm witnessing of the registry
   criterion over its corpus.
 
+## The payout layer (`galeed.payout/1`, docs/galeed-payout-v1.md)
+
+- `payout-py/`: the criterion candidate of the payout law, pure Python 3
+  over the `galeed/1` core and the `galeed.roster/1` core above (`gpo.py`,
+  `gpolaw.py`): the first for the hashes, the canonical form of its answers
+  and the audit, the second for the reader, the decoding of a guild
+  covenant and the replay of the succession book. Its release digest is
+  computed by `criterion-digest-payout.sh` (sha256 over the two files'
+  digest lines followed by the two upstream core digests) and named by
+  §14.5 of that law.
+- `HARNESS-PAYOUT.md`: the command-line contract every candidate implements
+  (`gpo read-doc|read-body|verdict|overall`).
+- `ledger-view.py`: a gauge that prints what the `galeed/1` core decides
+  for an audit input in the shape the payout law reads (the lineage, each
+  ledger entry with its bytes and its `ANCHORED` row), for an independent
+  implementation that takes the upstream readings from the frozen core.
+- `payout-corpus/gen.py`: the corpus generator; seed 1 is committed; the
+  manifest carries the boundary list the law's §14.1 makes a precondition
+  and the sha256 of every corpus file.
+- `compare-payout.py`: runs a candidate named by `GPO_CANDIDATE` and the
+  criterion over the payout corpus, by the rules `compare-roster.py` keeps,
+  prints the manifest's seed and sha256 first, and checks that every
+  boundary of the list has a case on either side with different
+  predictions.
+- `bcov.py payout <out.json>`: branch-arm witnessing of the payout
+  criterion over its corpus.
+
 ## The evidence layer (`courtevidence/1`, docs/courtevidence-v1.md)
 
 - `evidence-py/`: the criterion candidate of the evidence law, pure Python
@@ -165,4 +192,5 @@ Review records: `docs/galeed-v1-review.md`; the papers law's rounds are
 recorded in `docs/galeed-papers-v1-review.md`, the roster law's in
 `docs/galeed-roster-v1-review.md`, the evidence law's in
 `docs/courtevidence-v1-review.md`, its successor's in
-`docs/courtevidence-v2-review.md`.
+`docs/courtevidence-v2-review.md`, the payout law's in
+`docs/galeed-payout-v1-review.md`.
