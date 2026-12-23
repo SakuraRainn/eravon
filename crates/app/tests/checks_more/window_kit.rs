@@ -103,6 +103,7 @@ fn a_window_left_alone_wakes_for_the_refresh_period() {
     w.shell().desk.clock = Some(1_000);
     w.shell().desk.sh.refresh_at = Some(1_000);
     w.shell().desk.sh.refresh_every = 60;
+    w.shell().desk.period_at = Some(1_000);
     let mut woke = w.pass_wakes(&ctx, 0.01);
     for _ in 0..20 {
         if woke >= std::time::Duration::from_secs(1) {
@@ -114,6 +115,16 @@ fn a_window_left_alone_wakes_for_the_refresh_period() {
     w.shell().desk.clock = Some(1_060);
     let _ = w.pass_wakes(&ctx, 0.01);
     assert_eq!(w.shell().desk.sh.refresh_at, Some(1_060), "the pass that woke started the period's refresh");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while w.shell().house_busy() && std::time::Instant::now() < until {
+        w.pass(&ctx, 0.01);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(w.shell().desk.period_at, Some(1_060));
+    w.shell().desk.sh.refresh_at = Some(1_110);
+    w.shell().desk.clock = Some(1_120);
+    let _ = w.pass_wakes(&ctx, 0.01);
+    assert_eq!((w.shell().desk.period_at, w.shell().desk.sh.refresh_at), (Some(1_120), Some(1_110)), "victim: a seller whose script asks every few seconds: the round that updates products comes at its own time, whatever was read since");
 }
 
 #[test]

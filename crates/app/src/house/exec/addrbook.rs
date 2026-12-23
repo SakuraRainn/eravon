@@ -32,7 +32,11 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
             let to = a.opt("to").unwrap_or_default().to_string();
             write(sh, a, Change::Remove { to: &to })
         }
-        Step::OrderLabel => a.arg("instance").and_then(|i| if a.opt("role") == Some("judge") { judge_of(sh, &i, a.opt("to")) } else { party_of(sh, &i) }).and_then(|to| {
+        Step::OrderLabel => a.arg("instance").and_then(|i| match (a.opt("to").filter(|t| !t.trim().is_empty()), a.opt("role")) {
+            (Some(to), _) => member_of(sh, &i, to.trim()),
+            (None, Some("judge")) => judge_of(sh, &i),
+            (None, _) => party_of(sh, &i),
+        }).and_then(|to| {
             let label = a.opt("label").or_else(|| a.opt("v")).unwrap_or_default().to_string();
             write(sh, a, Change::Pin { to: &to, label: &label })
         }),
@@ -95,13 +99,18 @@ fn party_of(sh: &Shell, instance: &str) -> Result<String, String> {
     Err(format!("{}: {i}", eravon_orders::label::E_NO_ORDER))
 }
 
-fn judge_of(sh: &Shell, instance: &str, to: Option<&str>) -> Result<String, String> {
+fn member_of(sh: &Shell, instance: &str, to: &str) -> Result<String, String> {
+    let same = |a: &str| a.eq_ignore_ascii_case(to);
+    if party_in_tables(sh, instance).is_some_and(|p| same(&p)) || crate::house::post::facts::load_case(&sh.desk.data, &sh.desk.addr, None, &instance.trim().to_ascii_lowercase()).is_some_and(|f| f.has(to)) || party_of(sh, instance).is_ok_and(|p| same(&p)) {
+        return Ok(to.to_ascii_lowercase());
+    }
+    Err(format!("{}: {to} is not on order {instance}", eravon_orders::label::E_NO_ORDER))
+}
+
+fn judge_of(sh: &Shell, instance: &str) -> Result<String, String> {
     let seat = sh.desk.seat().store();
     let c = crate::house::post::case_ref(&sh.desk.data, &sh.desk.addr, seat, instance)?;
     let m = crate::house::post::ops::members(&sh.desk.data, &sh.desk.addr, &c)?;
-    if let Some(t) = to.filter(|t| !t.is_empty()) {
-        return m.judges.iter().find(|j| j.address.eq_ignore_ascii_case(t)).map(|j| j.address.clone()).ok_or_else(|| format!("{}: {t} is not a judge of this order", eravon_orders::label::E_NO_ORDER));
-    }
     m.judges.last().map(|j| j.address.clone()).ok_or_else(|| format!("{}: no judge has a seat yet", eravon_orders::label::E_NO_ORDER))
 }
 

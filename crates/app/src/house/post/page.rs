@@ -408,7 +408,7 @@ pub fn list(a: &Ask, c: &CaseRef, line_word: &str, after: u64, count: usize, unr
     let line = match &m {
         Some(m) => ops::line_of(line_word, m, &a.me)?,
         None if line_word == "all" || line_word == "group" => Line::Group,
-        None => book.entries.iter().map(|e| e.line.clone()).find(|l| *l != Line::Group).unwrap_or(Line::Group),
+        None => book.entries.iter().map(|e| e.line.clone()).find(|l| *l != Line::Group).ok_or_else(|| ops::no(ops::E_CHAIN_UNREAD, format!("the members of order {} are not read yet on this machine", c.case.venue)))?,
     };
     if let Some(i) = one
         && !book.entries.iter().any(|e| e.letter.id_hex() == i)

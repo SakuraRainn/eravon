@@ -276,6 +276,21 @@ fn line_of(shell: &Shell, verb: &str) -> Option<app::house::shell::Toast> {
 }
 
 #[test]
+fn an_approval_whose_command_still_waits_answers_it_and_says_so_in_the_window() {
+    if super::alone_in(module_path!(), "an_approval_whose_command_still_waits_answers_it_and_says_so_in_the_window") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("told");
+    let asked = send(&b.place(), b.signing(Some("60")).to_bytes());
+    until(&mut shell, |s| app::house::approve::awaiting(s).is_some());
+    app::house::approve::approve(&mut shell);
+    let r = served(&mut shell, asked).expect("the command that waits has its answer");
+    assert!(!matches!(r, Reply::Queued { .. } | Reply::Closed), "{r:?}");
+    until(&mut shell, |s| line_of(s, "seller-offer-sign").is_some());
+    assert!(line_of(&shell, "seller-offer-sign").is_some(), "victim: one who approved a signing and never learned in the window whether it was done");
+}
+
+#[test]
 fn an_approved_request_running_when_the_desktop_locks_is_said_by_its_own_landing() {
     if super::alone_in(module_path!(), "an_approved_request_running_when_the_desktop_locks_is_said_by_its_own_landing") {
         return;

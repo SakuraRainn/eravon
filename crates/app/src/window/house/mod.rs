@@ -80,6 +80,33 @@ fn sheet_acting(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::new(SHEET_ACTING)).unwrap_or(false))
 }
 
+fn folded(text: &str, most: usize) -> String {
+    let most = most.max(8);
+    let mut out: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let mut left: Vec<char> = line.chars().collect();
+        while left.len() > most {
+            let at = left[..most].iter().rposition(|c| matches!(c, '-' | ' ' | '/' | ',')).map(|i| i + 1).filter(|i| *i > most / 2).unwrap_or(most);
+            out.push(left.drain(..at).collect());
+        }
+        out.push(left.into_iter().collect());
+    }
+    out.join("\n")
+}
+
+fn whole_val(ui: &egui::Ui, text: &str) -> Val {
+    let wide = |s: &str, f: egui::FontId| ui.painter().layout_no_wrap(s.to_string(), f, egui::Color32::BLACK).size().x;
+    let one = wide(&"0".repeat(20), eravon_ui::tokens::Type::MonoSmall.font()) / 20.0;
+    let label = crate::house::i18n::t(crate::house::i18n::Key::DoorAskFlags);
+    let labels = [Some(label.as_str()), crate::lang::twin(&label)].into_iter().flatten().map(|l| wide(l, eravon_ui::tokens::Type::Note.font())).fold(0.0, f32::max);
+    let room = ui.available_width() - labels - 32.0;
+    let fits = |w: f32| (w / one.max(1.0)).floor() as usize;
+    if text.split('\n').all(|l| l.chars().count() <= fits(room - 56.0)) {
+        return Val::mono(text.to_string());
+    }
+    Val::figure(folded(text, fits(room)))
+}
+
 impl Win {
     pub(super) fn house(&mut self, a: Act) -> crate::house::act::Said {
         if a.step == Step::PePublish || a.step == Step::PePublishGo {
@@ -544,7 +571,7 @@ impl Win {
         let goods = q.args.iter().find(|(n, _)| n == "instance").and_then(|(_, i)| crate::house::post::page::goods_of(&self.shell, i));
         let (_, go, back) = Self::sheet_with(ctx, "door-ask", eravon_ui::metrics::MODAL_W, |ui, keys| {
             Self::sheet_head(ui, &t(crate::house::i18n::Key::DoorAskTitle), &if message { t(crate::house::i18n::Key::MsgAgentSub) } else { String::new() });
-            let mut rows: Vec<(String, Val)> = vec![(t(crate::house::i18n::Key::DoorAskVerb), if message { Val::text(t(crate::house::i18n::Key::MsgAgentVerb)) } else { Val::mono(q.verb.clone()) })];
+            let mut rows: Vec<(String, Val)> = vec![(t(crate::house::i18n::Key::DoorAskVerb), if message { Val::text(t(crate::house::i18n::Key::MsgAgentVerb)) } else { whole_val(ui, &q.verb) })];
             if message {
                 rows = crate::house::post::words::agent_rows(&q.args, goods.as_deref(), judge_named.as_deref()).into_iter().map(|(k, v, mono)| (k, if mono { Val::mono(v) } else { Val::text(v) })).collect();
             } else {
@@ -552,7 +579,7 @@ impl Win {
                 let none = card.is_empty();
                 rows.extend(card.into_iter().map(|(k, v)| (k, Val::text(v))));
                 if none {
-                    rows.push((t(crate::house::i18n::Key::DoorAskFlags), Val::mono(flags.clone())));
+                    rows.push((t(crate::house::i18n::Key::DoorAskFlags), whole_val(ui, &flags)));
                 }
             }
             let rows: Vec<(&str, Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
@@ -713,4 +740,16 @@ pub(in crate::window) fn cli_anchor_seg(ui: &mut egui::Ui, machine: &crate::mach
         r.response.on_disabled_hover_text(t(Key::SetCliAnchorGrey));
     }
     r.inner.filter(|_| live)
+}
+
+#[cfg(test)]
+mod whole_tests {
+    #[test]
+    fn a_long_action_name_on_the_approval_card_is_folded_and_loses_no_letter() {
+        let verb = "seller-settings-post-station-default-everywhere";
+        let f = super::folded(verb, 20);
+        assert!(f.lines().count() > 1 && f.lines().all(|l| l.chars().count() <= 20), "{f}");
+        assert_eq!(f.replace('\n', ""), verb, "victim: one who approves a signing whose name was cut in the middle");
+        assert_eq!(super::folded("--to 0x01\n--amount 5", 20), "--to 0x01\n--amount 5", "short lines stay");
+    }
 }

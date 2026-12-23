@@ -780,6 +780,7 @@ fn narrowed(table: &Table) -> Option<Table> {
     if rows.len() == table.list.len() {
         return None;
     }
+    crate::endpoints::table_is(table.on, rows.iter().map(|e| crate::endpoints::place_of(e)).collect());
     let cut = Table { list: rows.clone(), trace: table.trace.iter().filter(|(e, _)| rows.contains(e)).cloned().collect(), chain: std::sync::OnceLock::new(), on: table.on, facts: table.facts, kin: table.kin.clone(), indexes: table.indexes.clone() };
     let _ = cut.chain.set(id);
     Some(cut)
@@ -2884,6 +2885,41 @@ mod tests {
         read();
         let again: Vec<u16> = t.asked.lock().unwrap()[first.len()..].to_vec();
         assert!(!again.is_empty() && again.iter().all(|p| *p == 31853), "only the one not heard, after a while: {again:?}");
+    }
+
+    #[test]
+    fn a_node_whose_only_neighbour_is_on_another_chain_does_not_rest_whole() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        #[derive(Clone)]
+        struct Astray;
+        impl Transport for Astray {
+            fn post(&self, url: &seam::Url, body: &[u8]) -> R<crate::transport::Answer> {
+                crate::ask::each_question(body, |b| {
+                    let b = String::from_utf8_lossy(b).to_string();
+                    let id = b.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("0").to_string();
+                    let result = if b.contains(seam::M_CHAIN_ID) { if url.port == 31984 { "\"0x5\"" } else { "\"0x7a69\"" } } else { "\"0x10\"" };
+                    Ok(crate::transport::Answer { status: 200, location: None, body: format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#).into_bytes() })
+                })
+            }
+        }
+        let limited = |port: u16| {
+            let place = crate::endpoints::place_of(&format!("http://127.0.0.1:{port}"));
+            for m in ["eth_call", "eth_getCode", "eth_getLogs"] {
+                crate::endpoints::rest(&place, m, &Trouble::Node(r#"{"code":-32005,"message":"rate limit"}"#.into()));
+            }
+            crate::endpoints::resting(&place, "eth_never_asked").is_some()
+        };
+        let on = |chain: u64, ports: &[u16]| Table::new(chain, ports.iter().map(|p| format!("http://127.0.0.1:{p}")).collect()).unwrap();
+        let who = "0x0000000000000000000000000000000000000001";
+        balance(&Astray, &on(9_001, &[31983]), who, "latest").expect("the good node is read");
+        let astray = on(9_001, &[31983, 31984]);
+        balance(&Astray, &astray, who, "latest").expect("the one of another chain is left out");
+        assert!(!limited(31983), "victim: one whose second node is set to another chain and whose only good node is then not asked for thirty seconds");
+        let beside = on(9_002, &[31985, 31986]);
+        assert!(limited(31985), "beside another of its chain it rests whole");
+        let alone = on(9_003, &[31985]);
+        assert!(crate::endpoints::resting(&crate::endpoints::place_of("http://127.0.0.1:31985"), "eth_never_asked").is_none(), "the only one of another chain: not kept from being asked");
+        drop((beside, alone));
     }
 
     #[test]

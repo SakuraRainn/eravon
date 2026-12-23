@@ -124,7 +124,13 @@ impl Shown<'_> {
             picked.extend(self.pending());
         }
         let cursor = picked.iter().filter_map(|m| if let Out::O(x) = m { x.iter().find(|(k, _)| *k == "seq").and_then(|(_, v)| if let Out::N(n) = v { Some(*n) } else { None }) } else { None }).max().unwrap_or(after);
-        o(vec![("ok", Out::B(true)), ("instance", s(&self.book.case.as_ref().map(|c| c.venue.clone()).unwrap_or_default())), ("line", s(&self.line_word(line))), ("live", Out::B(self.live)), ("pulledAt", self.pulled_at.map_or(Out::Null, Out::N)), ("cursor", Out::N(cursor)), ("more", Out::B(more)), ("messages", Out::A(picked))])
+        let mut m = vec![("ok", Out::B(true)), ("instance", s(&self.book.case.as_ref().map(|c| c.venue.clone()).unwrap_or_default())), ("line", s(&self.line_word(line))), ("live", Out::B(self.live)), ("pulledAt", self.pulled_at.map_or(Out::Null, Out::N)), ("cursor", Out::N(cursor)), ("more", Out::B(more)), ("messages", Out::A(picked))];
+        m.extend(self.unread_members());
+        o(m)
+    }
+
+    fn unread_members(&self) -> Option<(&'static str, Out)> {
+        self.members.is_none().then_some(("membersRead", Out::B(false)))
     }
 
     fn to_out(&self, address: &str, seat: &str, state: &str, why: &str, said: Option<super::words::Said>) -> Out {
@@ -212,7 +218,7 @@ impl Shown<'_> {
             let on_lines: Vec<Out> = mine.iter().filter(|l| self.members.is_some_and(|m| m.holds(l, a))).map(|l| s(&self.line_word(l))).collect();
             members.push(o(vec![("seat", s(&self.seat(a))), ("me", Out::B(a.eq_ignore_ascii_case(self.me))), ("address", s(a)), ("label", s(&self.label(a))), ("inBook", Out::B(eravon_addrbook::named(self.labels, a).is_some())), ("state", s(&state)), ("lines", Out::A(on_lines))]));
         }
-        o(vec![
+        let mut m = vec![
             ("ok", Out::B(true)),
             ("instance", s(&self.book.case.as_ref().map(|c| c.venue.clone()).unwrap_or_default())),
             ("live", Out::B(self.live)),
@@ -225,7 +231,9 @@ impl Shown<'_> {
             ("unread", Out::N(unread)),
             ("lines", Out::A(lines)),
             ("members", Out::A(members)),
-        ])
+        ];
+        m.extend(self.unread_members());
+        o(m)
     }
 }
 

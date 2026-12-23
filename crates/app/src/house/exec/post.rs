@@ -183,6 +183,34 @@ fn case(sh: &Shell, a: &Act) -> Result<CaseRef, String> {
     }
 }
 
+enum Which {
+    Here(CaseRef),
+    OnChain(String),
+}
+
+impl Which {
+    fn venue(&self) -> String {
+        match self {
+            Which::Here(c) => c.case.venue.clone(),
+            Which::OnChain(i) => i.clone(),
+        }
+    }
+
+    fn read(self, x: &Ask) -> Result<CaseRef, String> {
+        match self {
+            Which::Here(c) => Ok(c),
+            Which::OnChain(i) => crate::house::post::case_on_chain(&x.data, &x.me, x.seat, &i),
+        }
+    }
+}
+
+fn which(sh: &Shell, a: &Act) -> Result<Which, String> {
+    case(sh, a).map(Which::Here).or_else(|e| match a.opt("instance").filter(|i| e.starts_with(ops::E_CHAIN_UNREAD) && !i.trim().is_empty()) {
+        Some(i) => Ok(Which::OnChain(i.to_ascii_lowercase())),
+        None => Err(e),
+    })
+}
+
 fn spawn(sh: &mut Shell, step: Step, quiet: bool, f: impl FnOnce(Ask) -> Done + Send + 'static) -> Said {
     let a = ask(sh)?;
     let ok = sh.house_spawn(Kind::Post, crate::house::desk::Site::Page, crate::house::flow::Ask::Read, move |_| {
@@ -230,15 +258,15 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             })
         }
         Step::MsgLines => {
-            let c = case(sh, a)?;
-            let inst = c.case.venue.clone();
+            let c = which(sh, a)?;
+            let inst = c.venue();
             spawn(sh, step, quiet, move |x| {
-                let r = page::lines(&x, &c, true);
+                let r = c.read(&x).and_then(|c| page::lines(&x, &c, true));
                 Done { instance: Some(inst), lines: Some(r.clone()), ..Done::of(step, r) }
             })
         }
         Step::MsgList | Step::MsgLine | Step::MsgPick => {
-            let c = case(sh, a)?;
+            let c = which(sh, a)?;
             let line = a.opt("line").map(str::to_string).filter(|l| !l.is_empty()).unwrap_or_else(|| if sh.desk.post.line.is_empty() { "all".into() } else { sh.desk.post.line.clone() });
             if step == Step::MsgLine && line != sh.desk.post.line {
                 sh.desk.post.picked.clear();
@@ -264,10 +292,12 @@ fn go(sh: &mut Shell, a: &Act) -> Said {
             let count = num(a, "count")?.unwrap_or(200) as usize;
             let unread = a.opt("unread") == Some("true");
             let one = a.opt("message").filter(|m| !m.is_empty() && step == Step::MsgList).map(str::to_string);
-            let inst = c.case.venue.clone();
+            let inst = c.venue();
             spawn(sh, step, quiet, move |x| {
-                let r = page::list(&x, &c, &line, after, count, unread, one.as_deref());
-                let lines = page::lines(&x, &c, false);
+                let (r, lines) = match c.read(&x) {
+                    Ok(c) => (page::list(&x, &c, &line, after, count, unread, one.as_deref()), page::lines(&x, &c, false)),
+                    Err(e) => (Err(e.clone()), Err(e)),
+                };
                 Done { instance: Some(inst), line: Some(line), list: Some(r.clone()), lines: Some(lines), ..Done::of(step, r) }
             })
         }

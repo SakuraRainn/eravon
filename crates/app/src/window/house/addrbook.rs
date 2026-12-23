@@ -15,7 +15,7 @@ pub(in crate::window) enum BookWrite {
     Readdress { was: String, to: String },
     Rename { to: String, label: String },
     Remove { to: String },
-    Party { instance: String, label: String },
+    Party { instance: String, address: String, label: String },
 }
 
 impl Win {
@@ -201,7 +201,7 @@ impl Win {
         }
         self.shell.desk.book_form = Some(form.clone());
         if let (true, Some(i)) = (go, instance) {
-            self.own_book_write(BookWrite::Party { instance: i, label: form.label.trim().to_string() });
+            self.own_book_write(BookWrite::Party { instance: i, address, label: form.label.trim().to_string() });
         }
     }
 }

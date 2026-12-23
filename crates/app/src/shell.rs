@@ -469,13 +469,10 @@ impl Shell {
             return Err(Fault::known(Known::NoHome, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail211).to_string())));
         }
         if !self.settings_writable() {
-            return Err(Fault::known(
-                Known::ReadOnly,
-                crate::lang::both_of(|| match self.lock.as_ref() {
-                    Some(l) => crate::lang::filln(crate::lang::Key::Tail006, &[&(l.holder()).to_string()]),
-                    None => crate::lang::t(crate::lang::Key::Tail212).to_string(),
-                }),
-            ));
+            return Err(match self.lock.as_ref() {
+                Some(l) => crate::lock::read_only(l),
+                None => Fault::known(Known::ReadOnly, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail212).to_string())),
+            });
         }
         Ok(())
     }

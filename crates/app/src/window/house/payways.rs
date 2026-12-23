@@ -5,8 +5,9 @@ impl Win {
     pub(super) fn payout_card(&mut self, ctx: &egui::Context) {
         let Some((mut a, mut again)) = self.shell.desk.pay_payout.take() else { return };
         let t = |k: crate::house::i18n::Key| crate::house::i18n::get(crate::lang::lang(), k).0;
+        let first = self.shell.desk.sh.seller.pay.as_ref().is_some_and(|p| p.payout.is_empty());
         let (_, save, cancel) = Self::sheet_with(ctx, "pay-payout", eravon_ui::metrics::MODAL_W, |ui, keys| {
-            eravon_ui::sheet::title(ui, &t(crate::house::i18n::Key::SetChangePayout), "");
+            eravon_ui::sheet::title(ui, &t(if first { crate::house::i18n::Key::SetPayoutFirst } else { crate::house::i18n::Key::SetChangePayout }), "");
             field(ui, &t(crate::house::i18n::Key::SetPayout), None, |ui| {
                 let _ = input::field(ui, &mut a, "0x…", ui.available_width(), input::Look { mono: true, ..input::Look::default() });
             });

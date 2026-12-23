@@ -486,6 +486,20 @@ fn a_payment_held_for_approval_is_answered_with_its_own_once_the_person_approves
 }
 
 #[test]
+fn the_lines_of_an_order_of_others_are_refused_as_not_this_seats_and_not_as_not_read_yet() {
+    if !alone(&name("the_lines_of_an_order_of_others_are_refused_as_not_this_seats_and_not_as_not_read_yet"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("door-others", Seat::Buyer);
+    for (verb, args) in [("message-lines", vec![("instance", OTHERS)]), ("message-list", vec![("instance", OTHERS), ("line", "all")])] {
+        let v = format!("{:?}", s.ask(verb, &args));
+        assert!(v.contains("E_MSG_NO_CASE") && !v.contains("E_MSG_CHAIN_UNREAD"), "victim: one who asks for an order that is not theirs, is told it is not read yet, and asks again without end: {verb} {v}");
+    }
+}
+
+const OTHERS: &str = "0x00000000000000000000000000000000000000ee";
+
+#[test]
 fn a_command_through_the_door_with_nothing_else_going_on_is_answered_as_it_always_was() {
     if !alone(&name("a_command_through_the_door_with_nothing_else_going_on_is_answered_as_it_always_was"), FLAG) {
         return;

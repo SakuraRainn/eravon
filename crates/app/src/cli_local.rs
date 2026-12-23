@@ -121,8 +121,10 @@ pub fn action_of(a: &Asked) -> R<Action> {
         }
         "order-label" => {
             let mut v = vec![("instance", need(a, "instance")?), ("label", arg(a, "label").unwrap_or_default())];
-            if let Some(r) = arg(a, "role") {
-                v.push(("role", r));
+            for k in ["role", "to"] {
+                if let Some(x) = arg(a, k) {
+                    v.push((k, x));
+                }
             }
             Action::House(Act::with(Step::OrderLabel, &v))
         }

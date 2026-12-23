@@ -254,10 +254,7 @@ pub(super) fn migrate_start(shell: &Shell, to: &str) -> Result<(std::path::PathB
             ))
         }
         Some(l) if !l.mode().writable() => {
-            return Err(crate::fault::Fault::known(
-                crate::fault::Known::ReadOnly,
-                crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&(l.holder()).to_string()])),
-            ))
+            return Err(crate::lock::read_only(l))
         }
         Some(_) => {}
     }

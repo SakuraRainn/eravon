@@ -28,8 +28,7 @@ const NONCE: usize = 24;
 const SALT: usize = 32;
 
 pub fn file_stem(now: u64) -> String {
-    let (y, m, d, _, _, _) = crate::when::civil(now);
-    format!("eravon-backup-{y:04}-{m:02}-{d:02}")
+    format!("eravon-backup-{}", crate::when::day(now))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

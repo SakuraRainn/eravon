@@ -1335,6 +1335,8 @@ pub enum Key {
     SetSwitched,
     SetRemoved,
     SetPayoutSaved,
+    SetPayoutFirst,
+    SetPayoutFirstSaved,
     SetPasscodeSaved,
     SetExported,
     SetBackupHint,
@@ -4341,7 +4343,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4227] = [
+    pub const ALL: [Key; 4229] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -5566,6 +5568,8 @@ impl Key {
         Key::SetSwitched,
         Key::SetRemoved,
         Key::SetPayoutSaved,
+        Key::SetPayoutFirst,
+        Key::SetPayoutFirstSaved,
         Key::SetPasscodeSaved,
         Key::SetExported,
         Key::SetBackupHint,
@@ -8572,7 +8576,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4227] = [
+pub const TABLE: [(Key, &str, &str); 4229] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -9809,6 +9813,8 @@ pub const TABLE: [(Key, &str, &str); 4227] = [
     (Key::SetSwitched, "已切换", "Switched"),
     (Key::SetRemoved, "已删除", "Deleted"),
     (Key::SetPayoutSaved, "收款地址已更换", "Payout address changed"),
+    (Key::SetPayoutFirst, "设置收款地址", "Set payout address"),
+    (Key::SetPayoutFirstSaved, "收款地址已设置", "Payout address set"),
     (Key::SetPasscodeSaved, "口令已改", "Changed"),
     (Key::SetExported, "已导出", "Exported"),
     (Key::SetBackupHint, "至少 8 位", "At least 8 characters"),

@@ -546,17 +546,35 @@ impl Shell {
     }
 
     pub(crate) fn refresh_for(&mut self, cause: crate::house::refresh::Cause, only: Option<String>) {
+        if cause == crate::house::refresh::Cause::Period {
+            self.period_now();
+        }
+        self.reads_for(cause, only);
+    }
+
+    fn period_now(&mut self) {
+        if self.period_draw() {
+            self.desk.period_at = Some(self.desk.pace_now());
+        }
+    }
+
+    pub(crate) fn period_turn(&mut self) {
+        if self.unlocked() && !self.covered() && !self.house_in_flight(Kind::Sync) && crate::house::refresh::due(self.desk.period_at, self.desk.pace_now(), self.desk.sh.refresh_every) {
+            self.period_now();
+        }
+    }
+
+    fn reads_for(&mut self, cause: crate::house::refresh::Cause, only: Option<String>) {
         use crate::house::action::Action as Step;
         self.desk.sh.refresh_at = Some(self.desk.pace_now());
         let quiet = cause == crate::house::refresh::Cause::Period;
-        if quiet {
-            self.period_draw();
-        }
         if !self.unlocked() {
             self.desk.refresh_again = None;
             self.desk.tr.push(Step::Refresh, crate::house::mark::FEATURE, "锁着,不读".into());
             return;
         }
+        let now = self.desk.pace_now();
+        self.desk.period_at.get_or_insert(now);
         if !self.desk.seat_reads() {
             for o in &mut self.desk.sh.on {
                 o.sync.table = crate::house::shell::Table::Unread;
@@ -1206,6 +1224,7 @@ impl Shell {
         self.desk.drop_typed();
         self.desk.probes.clear();
         self.desk.missed_at = None;
+        self.desk.period_at = None;
         eravon_chain::read::forget_checked();
         crate::house::audits::renew();
         if let Some(c) = self.desk.pay_cancel.take() {
@@ -1216,21 +1235,25 @@ impl Shell {
         self.desk.flush();
     }
 
-    fn period_draw(&mut self) {
+    fn period_draw(&mut self) -> bool {
         if self.desk.addr.is_empty() || !self.unlocked() {
-            return;
+            return true;
         }
         if self.desk.seat() == Seat::Buyer {
-            if !self.page_in_flight(Kind::Bo) {
-                self.spawn_bo_at(Site::Page, false, |s, data, me, mut cur| {
-                    cur.draw_due(s, data, me);
-                    cur
-                });
+            if self.page_in_flight(Kind::Bo) {
+                return false;
             }
-            return;
+            self.spawn_bo_at(Site::Page, false, |s, data, me, mut cur| {
+                cur.draw_due(s, data, me);
+                cur
+            });
+            return true;
         }
-        if self.desk.seat() != Seat::Seller || self.page_in_flight(Kind::Orders) {
-            return;
+        if self.desk.seat() != Seat::Seller {
+            return true;
+        }
+        if self.page_in_flight(Kind::Orders) {
+            return false;
         }
         let (data, addr) = (self.desk.data.clone(), self.desk.addr.clone());
         let key = crate::house::orders::Key::of(&self.desk.session, &addr);
@@ -1266,6 +1289,7 @@ impl Shell {
                 self.desk.swept_at = was;
             }
         }
+        went
     }
 
     pub(crate) fn relist_turn(&mut self) {
@@ -1276,7 +1300,7 @@ impl Shell {
         match relist_turn_of(self.desk.relist_owed, open, self.desk.sweep_flying, self.sweep_due(), self.page_in_flight(Kind::Orders), self.page_in_flight(Kind::Goods)) {
             RelistTurn::Idle => self.desk.relist_owed = false,
             RelistTurn::Wait => {}
-            RelistTurn::Sweep => self.period_draw(),
+            RelistTurn::Sweep => self.period_now(),
             RelistTurn::Ask => {
                 let key = crate::house::orders::Key::of(&self.desk.session, &self.goods_key());
                 if self.spawn_goods_at(Site::Sheet("relist"), move |gd, data, addr, _field, _signer| gd.updates_after_sweep(data, addr, &key)) {
@@ -1296,11 +1320,12 @@ impl Shell {
             Some(if now < t { 0 } else { t.saturating_add(every).saturating_sub(now) })
         };
         let period = left(self.desk.sh.refresh_at, self.desk.sh.refresh_every);
+        let round = left(self.desk.period_at, self.desk.sh.refresh_every);
         let missed = self.desk.probes.iter().any(|r| r.missed()).then(|| left(self.desk.missed_at, eravon_literals::constants::READ_REFRESH_SECS).unwrap_or(0));
         let door = crate::house::approve::next_due(self).map(|t| t.saturating_sub(now));
         let watch = self.desk.watch.as_ref().filter(|_| self.desk.focused).map(|w| w.at.saturating_add(eravon_literals::constants::DETAIL_READ_SECS).saturating_sub(now));
         let said = said_left(self.desk.sync_said_at, crate::house::desk::wall_now());
-        [period, missed, door, watch, said].into_iter().flatten().min().map(|s| std::time::Duration::from_secs(s.max(1)))
+        [period, round, missed, door, watch, said].into_iter().flatten().min().map(|s| std::time::Duration::from_secs(s.max(1)))
     }
 
     fn open_row(&self) -> Option<eravon_orders::table::Row> {
@@ -1409,8 +1434,9 @@ impl Shell {
         let open = self.unlocked();
         self.post_tick(open);
         if open && !self.covered() && !self.house_in_flight(Kind::Sync) && crate::house::refresh::due(self.desk.sh.refresh_at, self.desk.pace_now(), self.desk.sh.refresh_every) {
-            self.refresh_for(crate::house::refresh::Cause::Period, None);
+            self.reads_for(crate::house::refresh::Cause::Period, None);
         }
+        self.period_turn();
         if open
             && !self.house_in_flight(Kind::Sync)
             && self.desk.probes.iter().any(|r| r.missed())
@@ -1917,6 +1943,21 @@ mod loading_turn_tests {
 #[cfg(test)]
 mod relist_after_sweep_tests {
     use super::{relist_turn_of, Ask, Kind, Landed, RelistTurn, Shell, Site};
+
+    #[test]
+    fn reads_asked_through_the_desktop_do_not_put_the_periodic_round_off() {
+        let mut sh = Shell::boot(eravon_ui::skin::Dressed { found: eravon_ui::fonts::Found::none(), missing: Vec::new() });
+        sh.desk.sh.refresh_every = 60;
+        sh.desk.clock = Some(1_000);
+        sh.desk.period_at = Some(1_000);
+        for at in (1_015..1_060).step_by(15) {
+            sh.desk.clock = Some(at);
+            sh.refresh_for(crate::house::refresh::Cause::Key, None);
+        }
+        assert_eq!((sh.desk.sh.refresh_at, sh.desk.period_at), (Some(1_045), Some(1_000)), "victim: a seller whose script asks every fifteen seconds and whose products are never updated by themselves");
+        sh.desk.clock = Some(1_060);
+        assert!(crate::house::refresh::due(sh.desk.period_at, 1_060, 60) && !crate::house::refresh::due(sh.desk.sh.refresh_at, 1_060, 60));
+    }
 
     #[test]
     fn the_one_key_waits_for_the_sweep_the_address_change_started_and_reads_only_after_it() {

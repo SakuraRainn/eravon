@@ -106,6 +106,60 @@ fn a_new_judge_is_followed_by_the_sellers_window_without_a_letter_sent() {
     }
 }
 
+fn names(s: &Door) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = eravon_orders::label::all(&s.d.b.data, &s.d.b.me).expect("the book").into_iter().map(|e| (e.address.to_ascii_lowercase(), e.label)).collect();
+    all.sort();
+    all
+}
+
+fn named(s: &mut Door, to: &str, label: &str) -> Result<String, String> {
+    let r = crate::house::exec::run(&mut s.sh, &Act::with(Step::OrderLabel, &[("instance", INSTANCE), ("to", to), ("label", label)]));
+    s.quiet();
+    r
+}
+
+fn a_name_lands_on_the_address_shown(tag: &str, seat: Seat) {
+    let mut s = opened(tag, seat);
+    let (me, judge) = (s.d.b.me.to_ascii_lowercase(), s.d.b.chain.judge.to_ascii_lowercase());
+    let other = kept(&s).parties.iter().take(2).map(|p| p.to_ascii_lowercase()).find(|p| *p != me).expect("the other party");
+    let sorted = |mut v: Vec<(String, String)>| {
+        v.sort();
+        v
+    };
+    named(&mut s, &judge, "甲判官").expect("the judge is on the order");
+    assert_eq!(names(&s), vec![(judge.clone(), "甲判官".into())], "victim: one who names the judge and finds the name on the other party");
+    eravon_orders::label::change(&s.d.b.data, crate::house::seam::WRITER, NOW, &s.d.b.me, eravon_orders::label::Change::Remove { to: &judge }).expect("taken out");
+    named(&mut s, &other, "对方甲").expect("the other party is on the order");
+    assert_eq!(names(&s), vec![(other.clone(), "对方甲".into())]);
+    named(&mut s, &judge, "甲判官").expect("beside a named party");
+    named(&mut s, &judge, "判官甲").expect("named again");
+    let both = sorted(vec![(other.clone(), "对方甲".into()), (judge.clone(), "判官甲".into())]);
+    assert_eq!(names(&s), both, "the other party's name is as it was, letter for letter");
+    let no = named(&mut s, "0x00000000000000000000000000000000000000ee", "路人").expect_err("nobody on this order");
+    assert!(no.contains(eravon_orders::label::E_NO_ORDER) && names(&s) == both, "refused by name and written on no one else: {no}");
+    replaced(&s, NOW);
+    read_round(&mut s);
+    settles(&mut s, "the next judge sits", |s| judges(s) == vec![next_judge()]);
+    named(&mut s, &judge, "前任判官").expect("a judge who left is still one of the order");
+    assert_eq!(names(&s), sorted(vec![(other.clone(), "对方甲".into()), (judge.clone(), "前任判官".into())]));
+    crate::house::exec::run(&mut s.sh, &Act::with(Step::OrderLabel, &[("instance", INSTANCE), ("label", "老主顾")])).expect("no address given: the other party, as before");
+    assert_eq!(names(&s), sorted(vec![(other, "老主顾".into()), (judge, "前任判官".into())]));
+}
+
+#[test]
+fn a_name_saved_from_the_buyers_window_lands_on_the_address_the_sheet_shows() {
+    if alone(&name("a_name_saved_from_the_buyers_window_lands_on_the_address_the_sheet_shows"), FLAG) {
+        a_name_lands_on_the_address_shown("name-buyer", Seat::Buyer);
+    }
+}
+
+#[test]
+fn a_name_saved_from_the_sellers_window_lands_on_the_address_the_sheet_shows() {
+    if alone(&name("a_name_saved_from_the_sellers_window_lands_on_the_address_the_sheet_shows"), FLAG) {
+        a_name_lands_on_the_address_shown("name-seller", Seat::Seller);
+    }
+}
+
 #[test]
 fn a_judge_or_a_party_that_hands_over_its_key_is_followed_on_the_next_round() {
     if !alone(&name("a_judge_or_a_party_that_hands_over_its_key_is_followed_on_the_next_round"), FLAG) {

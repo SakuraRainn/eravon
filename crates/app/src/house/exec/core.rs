@@ -51,6 +51,7 @@ pub(super) fn run(sh: &mut Shell, a: &Act) -> Option<Said> {
                 sh.refresh_for(crate::house::refresh::Cause::Period, None);
                 return Ok(format!("周期到 · {at}"));
             }
+            sh.period_turn();
             Ok(format!("未到时 · {at}"))
         }),
         Step::Refresh => Ok(refresh(sh)),

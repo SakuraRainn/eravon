@@ -639,7 +639,7 @@ impl Win {
             W::Readdress { was, to } => self.step(Step::BookReaddress, &[("was", was.as_str()), ("to", to.as_str())]),
             W::Rename { to, label } => self.step(Step::BookRename, &[("to", to.as_str()), ("label", label.as_str())]),
             W::Remove { to } => self.step(Step::BookRemove, &[("to", to.as_str())]),
-            W::Party { instance, label } => self.step(Step::OrderLabel, &[("instance", instance.as_str()), ("label", label.as_str())]),
+            W::Party { instance, address, label } => self.step(Step::OrderLabel, &[("instance", instance.as_str()), ("to", address.as_str()), ("label", label.as_str())]),
         }
     }
 }

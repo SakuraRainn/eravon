@@ -123,9 +123,12 @@ mod tests {
         let disk = || {
             let mut m = std::collections::BTreeMap::new();
             files(&root, &mut m);
+            m.retain(|k, _| !k.ends_with("/identity.json"));
             m
         };
-        let before = disk();
+        let data = root.join("data").display().to_string();
+        let settings = |who: &str| eravon_vault::store::read_identity(&data, who).expect("the settings read");
+        let (before, was) = (disk(), settings(&k.buyer));
         for (a, name) in [(&k.buyer, "买家"), (&k.other, "买家"), (&k.seller, "卖家"), (&k.old, "旧钥")] {
             let u = prove(&a.to_ascii_uppercase().replacen("0X", "0x", 1), NOW + 600);
             d.shell_mut().take_url(&u);
@@ -155,6 +158,9 @@ mod tests {
         d.step(Action::WebAnswer, &st(&[("v", "go")])).expect("confirmed");
         assert!(painted(&mut d).contains("无法打开浏览器。请复制返回地址,在浏览器中打开。"));
         assert_eq!(disk(), before, "nothing of it stays on this machine");
+        let now = settings(&k.buyer);
+        assert!([&k.buyer, &k.other, &k.seller, &k.old].iter().all(|a| now.signed_out.iter().any(|(_, x)| x.eq_ignore_ascii_case(a))), "only that these keys signed outside, for the fee taken from them later: {:?}", now.signed_out);
+        assert_eq!(eravon_store::settings::Identity { signed_out: Vec::new(), ..now }, was, "and nothing of the site");
         let trace = format!("{:?}", d.shell_mut().desk.tr);
         assert!(!trace.contains(ACCOUNT) && !trace.contains(NONCE) && !trace.contains("eravon_proof"), "victim: a person whose trace, sent to someone, carries the proof: {trace}");
         let _ = std::fs::remove_dir_all(&root);

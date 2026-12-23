@@ -14,6 +14,14 @@ pub fn written_elsewhere(home: &crate::home::Home) -> Option<String> {
     take(home).ok().filter(|l| l.mode() == Mode::Reader).map(|l| l.holder().to_string())
 }
 
+pub fn read_only(l: &Lock) -> Fault {
+    let f = Fault::known(crate::fault::Known::ReadOnly, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&l.holder().to_string()])));
+    if l.mode() == Mode::OtherMachine {
+        return f.worded(Some(crate::lang::Key::ErrESTOREOTHERMACHINE), Some(crate::lang::Key::ErrESTOREOTHERMACHINENext));
+    }
+    f
+}
+
 pub fn holds_writer_at(held: Option<&std::path::Path>, home: &crate::home::Home) -> bool {
     eravon_store::lock::holds_writer_at(held, &at(home))
 }

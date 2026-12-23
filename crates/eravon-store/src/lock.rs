@@ -70,6 +70,7 @@ impl Lock {
             return Ok(());
         }
         write_mark(home)?;
+        self._file.iter().for_each(writer::stamp);
         self.mode = Mode::Writer;
         self.holder = format!("pid {}", std::process::id());
         self.trouble = None;

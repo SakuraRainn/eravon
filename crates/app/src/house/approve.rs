@@ -16,6 +16,7 @@ pub struct Told {
     pub answer: std::sync::mpsc::Receiver<Reply>,
     pub req: Request,
     pub home: Option<std::path::PathBuf>,
+    pub back: Option<std::sync::mpsc::Sender<Reply>>,
 }
 
 fn home_of(shell: &Shell) -> Option<std::path::PathBuf> {
@@ -130,12 +131,7 @@ fn run_approved(shell: &mut Shell) {
     }
     let Some(i) = shell.desk.door_held.iter().position(|h| h.approved) else { return };
     let Some(h) = shell.desk.door_held.remove(i) else { return };
-    if h.open_until.is_some() {
-        shell.desk.door_cleared = true;
-        shell.door_do(h.asked);
-        shell.desk.door_cleared = false;
-        return;
-    }
+    let back = h.open_until.is_some().then_some(h.asked.answer);
     let (tx, rx) = std::sync::mpsc::channel();
     let req = h.asked.req.clone();
     shell.desk.door_cleared = true;
@@ -145,7 +141,7 @@ fn run_approved(shell: &mut Shell) {
         Some(crate::door::Doing::Verb { serial, .. }) => Some(*serial),
         None => None,
     };
-    shell.desk.door_told.push(Told { verb: req.verb.clone(), serial, answer: rx, req, home: h.home });
+    shell.desk.door_told.push(Told { verb: req.verb.clone(), serial, answer: rx, req, home: h.home, back });
 }
 
 pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
@@ -155,7 +151,7 @@ pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
             Some(serial) => match landed.iter().find(|o| o.serial == serial) {
                 Some(o) => Some(match &o.result {
                     Ok(crate::task::Done::Door(r)) => r.clone(),
-                    Err(f) if f.which() == Some(Known::VaultLocked) && !shell.unlocked() => {
+                    Err(f) if t.back.is_none() && f.which() == Some(Known::VaultLocked) && !shell.unlocked() => {
                         let (answer, _) = std::sync::mpsc::channel();
                         shell.desk.door_held.push_front(Held { asked: Asked { req: t.req, answer }, open_until: None, home: t.home, approved: true });
                         continue;
@@ -174,6 +170,9 @@ pub fn told(shell: &mut Shell, landed: &[crate::task::Outcome]) {
         };
         match got {
             Some(r) => {
+                if let Some(back) = &t.back {
+                    let _ = back.send(r.clone());
+                }
                 crate::house::remeasure(shell);
                 let (tone, head, detail) = outcome(&t.verb, &r);
                 shell.desk.door_lines.push_back(crate::house::shell::Toast { tone, head, next: String::new(), detail });

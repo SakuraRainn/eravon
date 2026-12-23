@@ -54,7 +54,7 @@ fn step(sh: &mut Shell, a: &Act) -> Said {
                     };
                     crate::house::settings::payout_own_land(&data, &addr, on, now, &w(crate::house::i18n::Key::SetPayoutSaved))
                 }
-                None => crate::house::settings::payout_land(&data, &addr, &a.arg("a")?, &a.arg("again")?, now, &w(crate::house::i18n::Key::SetPayoutSaved)),
+                None => crate::house::settings::payout_land(&data, &addr, &a.arg("a")?, &a.arg("again")?, now, &w(if pay.payout.is_empty() { crate::house::i18n::Key::SetPayoutFirstSaved } else { crate::house::i18n::Key::SetPayoutSaved })),
             });
             pay.reread_payout(&data, &addr);
             (said_of(&pay.said), eravon_literals::trace::Feature::S9)

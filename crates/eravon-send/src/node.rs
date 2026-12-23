@@ -1046,6 +1046,7 @@ pub fn tx_as_held(urls: &[NodeAddr], chain: u64, tx: &str) -> AsHeld {
 
 pub fn forget_serving() {
     SERVES.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    endpoints::forget_tables();
 }
 
 pub fn balance(eps: &[Endpoint], chain: u64, who: &[u8; 20]) -> Result<(u128, Reading), Trouble> {

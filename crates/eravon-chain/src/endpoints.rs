@@ -414,15 +414,26 @@ fn wholes() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String,
     WHOLES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-static BESIDE: std::sync::Mutex<std::collections::BTreeMap<u64, std::collections::BTreeSet<String>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+type Tables = std::collections::BTreeMap<u64, std::collections::BTreeSet<String>>;
+
+static TABLES: std::sync::Mutex<Tables> = std::sync::Mutex::new(Tables::new());
+
+fn tables() -> std::sync::MutexGuard<'static, Tables> {
+    TABLES.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub fn table_is(chain: u64, places: Vec<String>) {
-    let held = if places.len() > 1 { places.into_iter().collect() } else { std::collections::BTreeSet::new() };
-    BESIDE.lock().unwrap_or_else(|e| e.into_inner()).insert(chain, held);
+    tables().insert(chain, places.into_iter().collect());
+}
+
+pub fn forget_tables() {
+    tables().clear();
 }
 
 fn stands_beside_another(place: &str) -> bool {
-    BESIDE.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| t.contains(place))
+    let t = tables();
+    let mut of = t.values().filter(|x| x.contains(place)).peekable();
+    of.peek().is_some() && of.all(|x| x.len() > 1)
 }
 
 fn a_method_rests(place: &str, method: &str, said: &crate::rpc::Trouble, now: std::time::Instant) {

@@ -77,7 +77,9 @@ impl Stand {
         ];
         if let Some(h) = &self.holder {
             m.push(("heldBy", Out::S(h.writer.clone())));
-            m.push(("heldPid", Out::N(u64::from(h.pid))));
+            if h.pid > 0 {
+                m.push(("heldPid", Out::N(u64::from(h.pid))));
+            }
         }
         if let Some(o) = &self.other {
             m.push(("otherMachine", Out::S(o.clone())));

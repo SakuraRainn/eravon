@@ -59,6 +59,11 @@ impl CaseFacts {
         out
     }
 
+    pub fn has(&self, who: &str) -> bool {
+        let same = |a: &String| a.eq_ignore_ascii_case(who);
+        self.parties.iter().any(same) || self.current.iter().any(|(k, v)| same(k) || same(v)) || self.judges_ever().iter().any(same)
+    }
+
     pub fn holds_seat(&self, lineage: &[String]) -> bool {
         let n = eravon_casepost::member::role_count(&self.roles).max(2).min(self.parties.len());
         let now_of = |a: &str| self.current.iter().find(|(k, _)| k.eq_ignore_ascii_case(a)).map(|(_, v)| v.clone()).unwrap_or_else(|| a.to_string());

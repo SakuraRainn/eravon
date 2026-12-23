@@ -426,6 +426,9 @@ pub fn probe(data: &str) -> R<Option<Words>> {
 fn read_words(data: &str) -> Words {
     let unread = Words { pid: 0, since: 0, writer: NO_HOLDER.into() };
     let Ok(b) = atomic::read_file(&seam::lock_path(data)) else { return unread };
+    if let Some(pid) = std::str::from_utf8(&b).ok().and_then(|t| t.trim().strip_prefix("pid ")).and_then(|p| p.parse().ok()) {
+        return Words { pid, ..unread };
+    }
     let Ok(v) = doc::open(seam::V_LOCK, &b) else { return unread };
     Words {
         pid: doc::need_u64(&v, "pid").ok().and_then(|p| u32::try_from(p).ok()).unwrap_or(0),
@@ -555,7 +558,9 @@ mod tests {
         let e = need_writer(&d, "w", 9).err().expect("refused");
         assert_eq!(e.name(), "E_STORE_OTHER_MACHINE");
         assert!(e.detail().contains(other), "{}", e.detail());
+        std::fs::write(seam::lock_path(&d), b"{\"pid\":1,\"since\":1,\"v\":\"eravon.store.lock/1\",\"writer\":\"gone\"}").expect("the words of a program that is gone");
         assert_eq!(take_over(&d).expect("taken over"), Mode::Writer);
+        assert_eq!(read_words(&d).pid, std::process::id(), "victim: one told that a program gone for an hour holds the data, and who looks for it in vain");
         need_writer(&d, "w", 9).expect("written here now");
         assert_eq!(mark_of(&d).expect("read"), Some(lock::this_machine().expect("me")));
         assert_eq!(other_machine(&d).expect("read"), None, "this machine's own mark is no other machine");
