@@ -169,6 +169,9 @@ pub fn rotate(c: &Ctx, f: &Flags) -> R<Out> {
     if !told {
         keep = part;
     }
+    if send && keep && !part && !flag_on(f, "--once-more")? && rotate::turned_before(&c.data, &who) {
+        return Err(rotate::named(rotate::E_ROTATE_NOTHING_LEFT, format!("没有要续做的:上一次换钥已经办完,现行钥是 {}。要再换一次,加 --once-more true", rotate::in_office(&c.data, &who))));
+    }
     if !send {
         let Some((from, _, l)) = listing.filter(|_| keep) else {
             return Ok(ok(vec![("continue", Out::B(keep)), ("old", Out::S(who.to_ascii_lowercase())), ("unfinished", Out::B(part))]));

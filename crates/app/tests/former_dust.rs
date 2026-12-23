@@ -51,3 +51,14 @@ fn what_a_move_out_leaves_on_the_former_key_is_dust_on_an_l1_and_on_an_op_chain_
         assert_eq!(n.asked("eth_feeHistory"), before, "{chain}: no fee is asked to tell it");
     }
 }
+
+#[test]
+fn a_row_the_move_would_refuse_for_its_fee_is_not_listed() {
+    let have = 31_500 * (2 * BASE + TIP) - 1;
+    for chain in [1u64, 10] {
+        let (_n, w) = wire(chain, scene(chain, have));
+        let m = eravon_cli::former::run(&w, FORMER, OFFICE, &[], true, &eravon_cli::send::Opts::default(), &mut |_| Ok(String::new()), &|| true);
+        assert!(m.sent.is_empty() && m.stop.is_some(), "{chain}: the move is refused: {:?}", m.moved);
+        assert!(!eravon_cli::shared::former_movable(&w, None, &Ok::<_, ()>(have.to_string())), "{chain}: victim: one shown a row on a former key whose move is refused every time");
+    }
+}

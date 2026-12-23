@@ -368,9 +368,11 @@ fn the_phone_fetches_through_the_desktop_check_and_hands_only_checked_bytes_to_t
     let _ = std::fs::remove_file(app::update_phone::record_in(&machine));
     let _ = std::fs::remove_dir_all(app::update_phone::packages_in(&machine));
     let mut h = app::house::handset::boot(&start, Arc::new(|| {})).unwrap_or_else(|e| panic!("the phone engine boots again: {e}"));
-    let here = u::shown(u::here());
-    let same = app::update_phone::apk_name(u::here());
-    let tag = format!("v{here}-android.2");
+    let (major, minor, patch, small) = u::here();
+    let full = (major, minor, patch, 0);
+    let here = u::shown(full);
+    let same = app::update_phone::apk_name(full);
+    let tag = format!("v{here}-android.{}", small + 2);
     p.lay(&tag, &[same.clone(), u::SUMS.to_string(), format!("eravon-{here}.zkit")]);
     {
         let mut f = p.files.lock().unwrap_or_else(|e| e.into_inner());

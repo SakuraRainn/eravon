@@ -3,7 +3,7 @@ use eravon_literals::schema::{T_ARR, T_BOOL, T_INT, T_PATH, T_STR};
 
 use crate::seam;
 
-const TYPES: [(&str, &str); 167] = [
+const TYPES: [(&str, &str); 168] = [
     ("--address", T_STR),
     ("--advance", T_STR),
     ("--after", T_INT),
@@ -95,6 +95,7 @@ const TYPES: [(&str, &str); 167] = [
     ("--now", T_INT),
     ("--old", T_STR),
     ("--on", T_BOOL),
+    ("--once-more", T_BOOL),
     ("--open-by", T_INT),
     ("--open-window", T_INT),
     ("--orders-left", T_INT),

@@ -1,7 +1,7 @@
 use super::Kind;
 use crate::lang::Key;
 
-pub const META: [(Key, &str, Kind); 2254] = [
+pub const META: [(Key, &str, Kind); 2260] = [
     (Key::SeatPick, "seat.pick", Kind::Name),
     (Key::ChipNoKey, "chip.noKey", Kind::Name),
     (Key::ChipSwitchHead, "chip.switchHead", Kind::Name),
@@ -2122,6 +2122,12 @@ pub const META: [(Key, &str, Kind); 2254] = [
     (Key::CandsUnreadDiscarded, "cands.unreadDiscarded", Kind::Hint),
     (Key::ErrEVROTATEHELD, "err.E_V_ROTATE_HELD", Kind::Hint),
     (Key::ErrEVROTATEHELDNext, "err.E_V_ROTATE_HELD.next", Kind::Hint),
+    (Key::IdRotateFeeShort, "id.rotateFeeShort", Kind::Hint),
+    (Key::ErrEVROTATEFEE, "err.E_V_ROTATE_FEE", Kind::Hint),
+    (Key::ErrEVROTATEFEENext, "err.E_V_ROTATE_FEE.next", Kind::Hint),
+    (Key::ErrEVROTATENOTHINGLEFT, "err.E_V_ROTATE_NOTHING_LEFT", Kind::Hint),
+    (Key::ErrEVROTATENOTHINGLEFTNext, "err.E_V_ROTATE_NOTHING_LEFT.next", Kind::Hint),
+    (Key::IdRotateLocalBuyer, "id.rotateLocalBuyer", Kind::Hint),
     (Key::ErrEVROTATEDESKTOP, "err.E_V_ROTATE_DESKTOP", Kind::Hint),
     (Key::ErrEVROTATEDESKTOPNext, "err.E_V_ROTATE_DESKTOP.next", Kind::Hint),
     (Key::ErrES7TRANSCRIPT, "err.E_S7_TRANSCRIPT", Kind::Hint),

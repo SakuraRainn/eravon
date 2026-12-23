@@ -3475,6 +3475,12 @@ pub enum Key {
     CandsUnreadDiscarded,
     ErrEVROTATEHELD,
     ErrEVROTATEHELDNext,
+    IdRotateFeeShort,
+    ErrEVROTATEFEE,
+    ErrEVROTATEFEENext,
+    ErrEVROTATENOTHINGLEFT,
+    ErrEVROTATENOTHINGLEFTNext,
+    IdRotateLocalBuyer,
     IdRotateLocal,
     IdRotateFreshSay,
     IdRotateFreshDone,
@@ -4320,7 +4326,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4206] = [
+    pub const ALL: [Key; 4212] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -7685,6 +7691,12 @@ impl Key {
         Key::CandsUnreadDiscarded,
         Key::ErrEVROTATEHELD,
         Key::ErrEVROTATEHELDNext,
+        Key::IdRotateFeeShort,
+        Key::ErrEVROTATEFEE,
+        Key::ErrEVROTATEFEENext,
+        Key::ErrEVROTATENOTHINGLEFT,
+        Key::ErrEVROTATENOTHINGLEFTNext,
+        Key::IdRotateLocalBuyer,
         Key::IdRotateLocal,
         Key::IdRotateFreshSay,
         Key::IdRotateFreshDone,
@@ -8530,7 +8542,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4206] = [
+pub const TABLE: [(Key, &str, &str); 4212] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -11907,6 +11919,12 @@ pub const TABLE: [(Key, &str, &str); 4206] = [
     (Key::CandsUnreadDiscarded, "所提供的约法由已退任的钥签署,审计已排除", "The provided covenant was signed by a retired key and was excluded by the audit"),
     (Key::ErrEVROTATEHELD, "卖家钥上还有余额", "The seller key still holds a balance"),
     (Key::ErrEVROTATEHELDNext, "请前往钱包转出余额,或选择仍要换钥", "Please transfer the balance out in the wallet, or choose to change keys anyway"),
+    (Key::IdRotateFeeShort, "{0}密钥 {1} 缺少 {2} 支付链上手续费,还差约 {3}", "The {0} key {1} is short of {2} for the network fee, by about {3}"),
+    (Key::ErrEVROTATEFEE, "手续费不足,这把密钥没有发出交易", "Not enough for the network fee; this key sent no transaction"),
+    (Key::ErrEVROTATEFEENext, "请向所写的地址转入所差的金额,再点「续做」", "Send the missing amount to the address shown, then choose to continue"),
+    (Key::ErrEVROTATENOTHINGLEFT, "没有要续做的换钥", "No key change is left to finish"),
+    (Key::ErrEVROTATENOTHINGLEFTNext, "要再换一次密钥,请重新发起换钥", "To change the key again, please start a new key change"),
+    (Key::IdRotateLocalBuyer, "买家席未使用过,在本机直接换到新钥,不发送交易", "The buyer seat has never been used; it switches to a new key on this device without sending a transaction"),
     (Key::IdRotateLocal, "卖家席未使用过,在本机直接换到新钥,不发送交易", "The seller seat has never been used; it switches to a new key on this device without sending a transaction"),
     (Key::IdRotateFreshSay, "新建身份并切换,不发送链上交易", "Creates a new identity and switches to it, without sending an on-chain transaction"),
     (Key::IdRotateFreshDone, "已新建身份并切换", "New identity created and switched to"),

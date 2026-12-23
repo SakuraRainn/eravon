@@ -424,13 +424,17 @@ pub fn former_movable<E>(w: &Wire, token: Option<&str>, held: &Result<String, E>
     }
 }
 
-pub const MOVE_OUT_BASE_FEES: u64 = 63_000;
+const PLAIN_TRANSFER_GAS: u64 = 21_000;
+
+const NOWHERE: &str = "0x0000000000000000000000000000000000000001";
 
 fn more_than_dust(w: &Wire, have: &str) -> Option<bool> {
     let base = eravon_chain::clock::base_fee(&w.t, &w.table)?;
-    let kept = k2::u256::U256::from_u64(base).mul_wide(&k2::u256::U256::from_u64(MOVE_OUT_BASE_FEES));
+    let fees = eravon_chain::gas::Fees::of(Some(u128::from(base)), None);
     let have = k2::u256::U256::from_dec(have)?;
-    Some(have.cmp_u(&k2::u256::U256([kept.0[0], kept.0[1], kept.0[2], kept.0[3]])) == std::cmp::Ordering::Greater)
+    let call = Call { to: NOWHERE.to_string(), data: Vec::new() };
+    let room = crate::former::eth_room(w, &call, eravon_chain::send::limit_for(PLAIN_TRANSFER_GAS), &have, Some(&(fees.cap, fees.tip))).ok()?;
+    Some(!room.avail.is_zero())
 }
 
 pub fn wire(f: &Flags, ctx: &Ctx, who: Option<&str>) -> R<Wire> {

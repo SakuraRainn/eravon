@@ -156,6 +156,11 @@ impl RotView {
         self.refused.iter().map(|(seat, name, why)| format!("{} \u{b7} {}", seat_word(lang, *seat), refused_line(lang, name, why))).collect()
     }
 
+    pub fn local_lines(&self, lang: crate::house::i18n::Lang) -> Vec<String> {
+        use crate::house::i18n::Key;
+        self.local.iter().map(|s| crate::house::i18n::get(lang, if *s == eravon_store::vault::Seat::Seller { Key::IdRotateLocal } else { Key::IdRotateLocalBuyer }).0).collect()
+    }
+
     pub fn opens_on_resume(&self) -> bool {
         self.new.is_empty() && self.awaiting()
     }

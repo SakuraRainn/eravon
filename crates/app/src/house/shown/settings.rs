@@ -152,7 +152,7 @@ pub fn rotate_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
                 ("chains", if keep { pairs(&chains) } else { Out::Null }),
                 ("fresh", opt((!keep).then(|| w(lang, if v.new.is_empty() { Key::IdRotateFreshSay } else { Key::IdRotateFreshDone })))),
                 ("left", Out::A(v.left.iter().map(|x| s(x.clone())).collect())),
-                ("local", opt((listing && !v.local.is_empty()).then(|| w(lang, Key::IdRotateLocal)))),
+                ("local", opt((listing && !v.local.is_empty()).then(|| v.local_lines(lang).join("\n")))),
                 ("new", opt((!v.new.is_empty()).then(|| v.new.clone()))),
                 ("orderIds", Out::A(v.order_ids.iter().map(|x| s(x.clone())).collect())),
                 ("phrase", Out::B(!v.phrase.is_empty())),

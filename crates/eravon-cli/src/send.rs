@@ -764,6 +764,17 @@ pub fn fee_gap(detail: &str) -> Option<FeeGap> {
     Some(FeeGap { wei: need.saturating_sub(have).to_string(), native, chain })
 }
 
+pub fn have_want(said: &str) -> Option<(String, String)> {
+    let low = said.to_ascii_lowercase();
+    let at = low.find("insufficient funds")?;
+    let number = |mark: &str| -> Option<String> {
+        let rest = &low[at..][low[at..].find(mark)? + mark.len()..];
+        let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        (!n.is_empty()).then_some(n)
+    };
+    Some((number("have ")?, number("want ")?))
+}
+
 fn covers(balance: &str, need: &str) -> bool {
     let digits = |d: &str| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit());
     let wide = |d: &str| d.parse::<u128>().unwrap_or(u128::MAX);

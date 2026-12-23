@@ -313,8 +313,8 @@ impl Win {
                             if !*keep {
                                 states::hint(ui, &t(if v.new.is_empty() { crate::house::i18n::Key::IdRotateFreshSay } else { crate::house::i18n::Key::IdRotateFreshDone }));
                             }
-                            if listing && !v.local.is_empty() {
-                                states::hint(ui, &t(crate::house::i18n::Key::IdRotateLocal));
+                            for line in v.local_lines(lang).into_iter().filter(|_| listing) {
+                                states::hint(ui, &line);
                             }
                             if v.backup_again {
                                 states::hint(ui, &t(crate::house::i18n::Key::IdRotateBackupAgain));

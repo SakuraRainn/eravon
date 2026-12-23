@@ -292,6 +292,12 @@ pub fn next_of(data: &str, key: &str) -> Option<String> {
     row.office(role_of(seat))?.next.map(|n| crate::key::Address(n).hex())
 }
 
+pub fn in_office_of(data: &str, key: &str) -> Option<String> {
+    records::bind(data).ok()?;
+    let (row, role) = records::seat_of(key).ok()?;
+    row.current(role).map(|a| a.hex().to_ascii_lowercase())
+}
+
 pub fn rotation_left(data: &str, key: &str) -> R<bool> {
     records::bind(data)?;
     let reg = crate::register::read()?.unwrap_or_default();

@@ -1,4 +1,6 @@
 pub mod rotate;
+#[cfg(test)]
+mod rotate_live;
 pub mod rotateverb;
 
 use eravon_literals::json::Out;

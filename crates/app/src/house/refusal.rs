@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 381] = [
+pub const NAMES: [&str; 383] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -134,6 +134,8 @@ pub const NAMES: [&str; 381] = [
     "E_V_ROTATE_ENTERED",
     "E_V_ROTATE_NOT_LANDED",
     "E_V_ROTATE_HELD",
+    "E_V_ROTATE_FEE",
+    "E_V_ROTATE_NOTHING_LEFT",
     "E_V_ROTATE_DESKTOP",
     "E_P7_AGAIN",
     "E_A1_PRECHECK",
@@ -481,6 +483,11 @@ fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
     let by_cause = match name {
         "E_V_DOWN" => eravon_cli::fault::down_of(detail).and_then(|(_, token, why)| first(lang, token, why)),
         "E_V_PRECHECK" => fee_line(lang, detail).or_else(|| eravon_cli::send::fee_native(detail).map(|n| fee_gate(lang, n))).or_else(|| eravon_cli::fault::precheck_of(detail).and_then(|(g, _)| gate(lang, g))),
+        eravon_cli::vaultverbs::rotate::E_ROTATE_FEE => eravon_cli::vaultverbs::rotate::fee_whose(detail).and_then(|(seat, key, rest)| {
+            let seat = seat.map(|s| crate::house::settings::seat_word(lang, s)).unwrap_or_default();
+            let (coin, short) = fee_short_of(lang, &rest)?;
+            Some(i18n::filln_in(lang, i18n::Key::IdRotateFeeShort, &[&seat, &key, &coin, &short]))
+        }),
         "E_A1_PRECHECK" => detail.split_once(':').and_then(|(g, _)| gate(lang, g)),
         "E_CHAIN_EXECUTION" => eravon_chain::fault::contract_said(detail).map(|c| match c {
             eravon_chain::fault::Contract::Named(n) => i18n::filln_in(lang, i18n::Key::ToastContractRefused, &[i18n::contract::said(lang, n).unwrap_or(n)]),
@@ -493,10 +500,15 @@ fn first(lang: Lang, name: &str, detail: &str) -> Option<String> {
     by_cause.or_else(|| own(name).map(|k| i18n::get(lang, k).0)).or_else(|| what(lang, name))
 }
 
-pub fn fee_line(lang: Lang, detail: &str) -> Option<String> {
+fn fee_short_of(lang: Lang, detail: &str) -> Option<(String, String)> {
     let gap = eravon_cli::send::fee_gap(detail)?;
     let coin = gap.native.unwrap_or_else(|| i18n::get(lang, i18n::Key::WlNative).0);
     let short = eravon_literals::units::pair(&gap.wei, Some(eravon_literals::constants::NATIVE_DECIMALS), Some(&coin), crate::house::coin::words(lang)).0;
+    Some((coin, short))
+}
+
+pub fn fee_line(lang: Lang, detail: &str) -> Option<String> {
+    let (coin, short) = fee_short_of(lang, detail)?;
     Some(i18n::filln_in(lang, i18n::Key::WlFeeShort, &[&coin, &short]))
 }
 
@@ -841,5 +853,15 @@ mod tests {
         }
         let other = eravon_cli::fault::Fault::Precheck { gate: "funds".into(), why: "x".into() };
         assert_eq!(fee_line(Lang::Zh, &other.detail()), None);
+    }
+
+    #[test]
+    fn a_rotation_short_of_its_fee_names_the_seat_the_key_and_what_is_missing() {
+        let key = "0x60526c65a346c9218f9b8bd124444f826f792780";
+        let short = eravon_cli::send::fee_short(10, "0", "66150000000000").detail();
+        for (lang, seat) in [(Lang::Zh, "买家"), (Lang::En, "Buyer")] {
+            let said = line(lang, eravon_cli::vaultverbs::rotate::E_ROTATE_FEE, &format!("buyer {key} · {short}"));
+            assert!(said.contains(seat) && said.contains(key) && said.contains("0.000066") && !said.contains("当前钱包"), "victim: a seller told a wallet lacks ETH while the wallet on the screen has plenty: {said}");
+        }
     }
 }

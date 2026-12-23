@@ -20,7 +20,7 @@ mod company;
 pub use company::{CompanyCard, CompanyOpen, company_gate, company_label, company_plan, kind_key};
 mod general;
 mod rotate;
-pub use rotate::{refused_line as rotate_refused_line, sends as rotate_sends, unread_why, Cell as RotCell, RotView};
+pub use rotate::{seat_word, refused_line as rotate_refused_line, sends as rotate_sends, unread_why, Cell as RotCell, RotView};
 mod cli;
 pub use cli::{cli_read, cli_word};
 pub use general::{every_of, every_parse, every_words, lang_now, look_now, look_of, reading_now, zone_now, zone_of, EVERY_MAX};

@@ -1,0 +1,361 @@
+
+#[cfg(test)]
+mod tests {
+    use crate::vaultverbs::rotate::{self, In, Reach, BOTH_SEATS};
+    use eravon_standard::{call, sol};
+    use eravon_store::vault::Seat;
+    use std::collections::BTreeMap;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    const PIN: &str = "48261537";
+    const PHRASE: &str = "test test test test test test test test test test test junk";
+    const NOW: u64 = 1_790_000_000;
+    const WRITER: &str = "rotate-live";
+    const GWEI: u128 = 1_000_000_000;
+
+    #[derive(Default)]
+    struct Book {
+        chain: u64,
+        down: bool,
+        l1: u128,
+        current: BTreeMap<String, String>,
+        pending: BTreeMap<String, String>,
+        entered: Vec<String>,
+        consents: Vec<String>,
+        natives: BTreeMap<String, u128>,
+        counts: BTreeMap<String, u64>,
+        sent: Vec<(String, String, &'static str)>,
+    }
+
+    fn hex(b: &[u8]) -> String {
+        eravon::hexfmt::encode(b)
+    }
+
+    fn word(n: u128) -> String {
+        format!("{n:064x}")
+    }
+
+    fn addr(a: &str) -> String {
+        format!("{:0>64}", a.trim_start_matches("0x").to_ascii_lowercase())
+    }
+
+    fn key_at(data: &[u8], i: usize) -> String {
+        format!("0x{}", &hex(data.get(4 + 32 * i..36 + 32 * i).unwrap_or(&[0; 32]))[26..])
+    }
+
+    impl Book {
+        fn view(&self, data: &[u8]) -> String {
+            let is = |f: sol::Fun| data.get(..4) == Some(f.selector().as_slice());
+            let zero = "0".repeat(64);
+            if is(sol::SUCCESSION_CURRENT) {
+                let k = key_at(data, 0);
+                return addr(self.current.get(&k).unwrap_or(&k));
+            }
+            if is(sol::SUCCESSION_PENDING) {
+                return self.pending.get(&key_at(data, 0)).map_or(zero, |k| addr(k));
+            }
+            if is(sol::SUCCESSION_ENTERED) {
+                return word(u128::from(self.entered.contains(&key_at(data, 0))));
+            }
+            if data.get(..4) == Some(&eravon_terms::derive::keccak(b"getEthBalance(address)")[..4]) {
+                return word(self.natives.get(&key_at(data, 0)).copied().unwrap_or(0));
+            }
+            if data.get(..4) == Some(&eravon::cryptox::keccak256(b"getL1Fee(bytes)")[..4]) {
+                return word(self.l1);
+            }
+            zero
+        }
+
+        fn many(&self, b: &[u8]) -> Option<String> {
+            if b.get(..4)? != [0x82, 0xad, 0x56, 0xcb] {
+                return None;
+            }
+            let b = &b[4..];
+            let at = |i: usize| b.get(i + 24..i + 32).map_or(0, |w| w.iter().fold(0usize, |n, x| (n << 8) | *x as usize));
+            let arr = at(0);
+            let n = at(arr);
+            let base = arr + 32;
+            let (mut head, mut tail, mut off) = (word(0x20) + &word(n as u128), String::new(), 32 * n);
+            for i in 0..n {
+                let t = base + at(base + 32 * i);
+                let bytes = t + at(t + 64);
+                let out = self.view(b.get(bytes + 32..bytes + 32 + at(bytes))?);
+                let one = [word(1), word(0x40), word((out.len() / 2) as u128), out].concat();
+                head.push_str(&word(off as u128));
+                off += one.len() / 2;
+                tail.push_str(&one);
+            }
+            Some(head + &tail)
+        }
+
+        fn take(&mut self, raw: &[u8]) -> Result<String, String> {
+            let tx = eravon_chain::tx::from_raw(raw).expect("a signed transaction");
+            let from = hex(&tx.sender.expect("its sender"));
+            let to = hex(&tx.to.expect("its receiver"));
+            let items = eravon_chain::rlp::decode_all(&raw[1..]).expect("rlp");
+            let num = |i: usize| items.list().expect("a list")[i].bytes().expect("a number").iter().fold(0u128, |n, x| (n << 8) | u128::from(*x));
+            let (value, want) = (num(6), num(3) * num(4) + num(6) + self.l1);
+            let hash = hex(&tx.hash);
+            let have = self.natives.get(&from).copied().unwrap_or(0);
+            if have < want {
+                return Err(format!("insufficient funds for gas * price + value: have {have} want {want}"));
+            }
+            let is = |f: sol::Fun| tx.input.get(..4) == Some(f.selector().as_slice());
+            let what = if is(sol::SUCCESSION_DECLARE) {
+                self.pending.insert(from.clone(), key_at(&tx.input, 0));
+                "declare"
+            } else if is(sol::SUCCESSION_ACCEDE) {
+                let holder = key_at(&tx.input, 0);
+                assert_eq!(self.pending.remove(&holder).as_deref(), Some(from.as_str()), "only the key declared accedes");
+                self.current.insert(holder.clone(), from.clone());
+                self.entered.extend([holder, from.clone()]);
+                "accede"
+            } else if is(sol::CONSENT) {
+                self.consents.push(hex(&tx.input[tx.input.len() - 32..]));
+                "consent"
+            } else {
+                "coin"
+            };
+            *self.natives.entry(from.clone()).or_default() -= value + 21_000 * num(3);
+            *self.natives.entry(to).or_default() += value;
+            *self.counts.entry(from.clone()).or_default() += 1;
+            self.l1 += self.l1 / 8;
+            self.sent.push((hash.clone(), from, what));
+            Ok(hash)
+        }
+
+        fn answer(&mut self, body: &str) -> String {
+            let req = eravon::json::parse(body.as_bytes()).unwrap_or(eravon::json::Value::Null);
+            let id = body.split("\"id\":").nth(1).and_then(|x| x.split([',', '\u{7d}']).next()).unwrap_or("1").trim().to_string();
+            let params: Vec<eravon::json::Value> = req.member("params").and_then(|x| x.as_arr()).cloned().unwrap_or_default();
+            let first = params.first().and_then(|x| x.as_str()).unwrap_or_default().to_ascii_lowercase();
+            let head = 0x40 + self.sent.len();
+            let found = self.sent.iter().any(|(h, ..)| *h == first);
+            let said = match req.member("method").and_then(|m| m.as_str()).unwrap_or("") {
+                "eth_chainId" => format!("\"0x{:x}\"", self.chain),
+                "eth_blockNumber" => format!("\"0x{head:x}\""),
+                "eth_getBlockByNumber" | "eth_getBlockByHash" => format!("{{\"baseFeePerGas\":\"0x{GWEI:x}\",\"hash\":\"0x{}\",\"number\":\"0x{head:x}\",\"parentHash\":\"0x{}\",\"timestamp\":\"0x{NOW:x}\"}}", "ab".repeat(32), "aa".repeat(32)),
+                "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".into(),
+                "eth_getCode" => if self.l1 > 0 && first == hex(&eravon_chain::send::DATA_FEE_ORACLE) { "\"0x60\"".into() } else { "\"0x\"".into() },
+                eravon_chain::seam::M_GET_LOGS => "[]".into(),
+                "eth_call" => {
+                    let data = params.first().and_then(|x| x.member("data").or_else(|| x.member("input"))).and_then(|v| v.as_str()).and_then(eravon::hexfmt::decode).unwrap_or_default();
+                    format!("\"0x{}\"", self.many(&data).unwrap_or_else(|| self.view(&data)))
+                }
+                "eth_getBalance" => format!("\"0x{:x}\"", self.natives.get(&first).copied().unwrap_or(0)),
+                "eth_getTransactionCount" => format!("\"0x{:x}\"", self.counts.get(&first).copied().unwrap_or(0)),
+                "eth_estimateGas" => "\"0x5208\"".into(),
+                "eth_sendRawTransaction" => match self.take(&eravon::hexfmt::decode(&first).unwrap_or_default()) {
+                    Ok(h) => format!("\"{h}\""),
+                    Err(why) => return format!("{{\"error\":{{\"code\":-32000,\"message\":\"{why}\"}},\"id\":{id},\"jsonrpc\":\"2.0\"}}"),
+                },
+                "eth_getTransactionReceipt" if found => format!("{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x40\",\"gasUsed\":\"0x5208\",\"logs\":[],\"status\":\"0x1\",\"transactionHash\":\"{first}\",\"transactionIndex\":\"0x0\"}}", "ab".repeat(32)),
+                _ => "null".into(),
+            };
+            format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",\"result\":{said}}}")
+        }
+    }
+
+    struct Node {
+        url: String,
+        book: Arc<Mutex<Book>>,
+    }
+
+    impl Node {
+        fn start(chain: u64) -> Node {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let url = format!("http://{}", l.local_addr().expect("addr"));
+            let book = Arc::new(Mutex::new(Book { chain, ..Book::default() }));
+            let held = book.clone();
+            std::thread::spawn(move || {
+                for mut s in l.incoming().flatten() {
+                    let held = held.clone();
+                    std::thread::spawn(move || {
+                        let (mut raw, mut buf) = (Vec::new(), [0u8; 4096]);
+                        let body = loop {
+                            match s.read(&mut buf) {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => raw.extend_from_slice(&buf[..n]),
+                            }
+                            let text = String::from_utf8_lossy(&raw).to_string();
+                            if let Some(i) = text.find("\r\n\r\n") {
+                                let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                                if raw.len() >= i + 4 + len {
+                                    break text[i + 4..].to_string();
+                                }
+                            }
+                        };
+                        let mut b = held.lock().unwrap_or_else(|e| e.into_inner());
+                        if b.down {
+                            return;
+                        }
+                        let said = b.answer(&body);
+                        drop(b);
+                        let _ = s.write_all(format!("HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}", said.len()).as_bytes());
+                    });
+                }
+            });
+            Node { url, book }
+        }
+
+        fn on<R>(&self, f: impl FnOnce(&mut Book) -> R) -> R {
+            f(&mut self.book.lock().unwrap_or_else(|e| e.into_inner()))
+        }
+
+        fn whats(&self, from: &str) -> Vec<&'static str> {
+            self.on(|b| b.sent.iter().filter(|(_, f, _)| f == from).map(|(.., w)| *w).collect())
+        }
+    }
+
+    struct Home {
+        data: String,
+        s: eravon_vault::session::Session,
+        seller: String,
+        buyer: String,
+    }
+
+    fn home(nodes: &[&Node]) -> Home {
+        use eravon_vault::onboard;
+        eravon_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let data = eravon_vault::testing::fresh();
+        let seller = onboard::land(&data, onboard::Mode::First, Seat::Seller, "主钥", false, onboard::Source::Words(PHRASE), PIN, None, None, NOW).expect("first run").address.to_ascii_lowercase();
+        let mut s = eravon_vault::session::Session::locked(&data);
+        s.unlock(PIN).expect("opens");
+        let (row, _) = eravon_vault::records::seat_of(&seller).expect("the identity");
+        let buyer = row.address(eravon_vault::vault::role_of(Seat::Buyer)).expect("the buyer key").hex().to_ascii_lowercase();
+        onboard::seat(&data, Seat::Buyer, &buyer, eravon_vault::chains::Ground::On(1), NOW).expect("the buyer seat");
+        for k in [&seller, &buyer] {
+            eravon_vault::store::change_home(&data, k, |h| {
+                for (i, n) in nodes.iter().enumerate() {
+                    let c = eravon_seal::ground::Chain { nodes: vec![n.url.clone()], ..eravon_seal::ground::Chain::new(n.on(|b| b.chain), eravon_seal::ground::Standing::Earlier, [0x11; 20], 0) };
+                    if i == 0 { eravon_vault::chains::only(h, c) } else { eravon_vault::chains::put(h, c, eravon_vault::chains::Measured::default()) }
+                }
+            })
+            .expect("the nodes are kept");
+        }
+        Home { data, s, seller, buyer }
+    }
+
+    impl Home {
+        fn go(&self, old: &str) -> rotate::Done {
+            let reach = Reach { opts: crate::send::Opts { wait: Some(5), ..Default::default() }, ..Reach::default() };
+            let i = In { data: &self.data, s: &self.s, reach: &reach, seat: Seat::Seller, old, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &BOTH_SEATS };
+            rotate::continue_on(&i, WRITER).expect("the rotation runs")
+        }
+
+        fn office(&self, seat: Seat) -> String {
+            eravon_vault::accounts::active(&self.data, seat).expect("read").expect("a key in office").to_ascii_lowercase()
+        }
+
+        fn sells(&self, id: &str, owner: &str, signer: &str, chain: u64) -> String {
+            use eravon_goods::{draft::Draft, goods, terms};
+            let ladder = vec![("驳回".to_string(), 0), ("全额退款".to_string(), 10_000)];
+            let judges = vec![eravon_goods::resolve::JudgeEl { judge: "0x00000000000000000000000000000000000000b1".into(), amanah_hash: format!("0x{}", "11".repeat(32)), quote: "0x0102".into(), source: None }];
+            let doc = terms::generate(&terms::Parts {
+                chain_id: chain, name: id, description: "", delivery_note: "", goods_private: false, delivery_private: false, seller_key: signer, seller_payout: signer, seller_fund: signer,
+                token: "0x00000000000000000000000000000000000000a4", amount: "1000", t1_secs: 86_400, t2_secs: 3_600, open_window: 7_200, buyer_may_open: true, ladder: &ladder, judges: &judges, guilds: &[], nonce: 1, expiry: 2_000_000_000, series: None,
+            });
+            let st = eravon_vault::store::open_write(&self.data, WRITER, NOW).expect("writable");
+            let tid = format!("terms-{id}-{}", &signer[2..8]);
+            let put = |kind, id: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]| {
+                let _ = st.put(owner, kind, id, fields, parts, NOW).expect("written");
+            };
+            put(eravon_store::record::Kind::Payload, &tid, &[], &[(goods::PART_TERMS.to_string(), doc.bytes.clone())]);
+            let fields = [("draft", "false"), ("listed", "true"), ("version", "1"), (goods::TERMS_ID, tid.as_str())].map(|(k, v)| (k.to_string(), v.to_string()));
+            put(eravon_store::record::Kind::Product, id, &fields, &[(goods::PART_DRAFT.to_string(), Draft { name: id.to_string(), ..Draft::default() }.seal())]);
+            let t = eravon_terms::doc::terms(&doc.bytes).expect("terms");
+            hex(&eravon_terms::derive::offer_digest_at(&t, 0).expect("an offer"))
+        }
+    }
+
+    #[test]
+    fn a_chain_that_was_down_gets_the_offers_decided_when_the_rotation_began_and_the_card_names_the_key_in_office() {
+        let (a, b) = (Node::start(1), Node::start(11_155_111));
+        let h = home(&[&a, &b]);
+        for n in [&a, &b] {
+            n.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18)), (h.buyer.clone(), 10u128.pow(18))].into());
+        }
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        let kept = h.sells("g-b", &h.seller, &h.seller, 11_155_111);
+        b.on(|x| x.down = true);
+        let one = h.go(&h.seller);
+        let new = h.office(Seat::Seller);
+        assert!(new != h.seller && one.new == new && !one.left.is_empty(), "one chain handed over, the other stopped: {:?}", one.left);
+        assert!(one.owed.iter().any(|x| x.chain == 11_155_111 && x.id == "g-b"), "victim: a seller not told that a link on the stopped chain waits: {:?}", one.owed);
+        h.sells("g-b", &h.seller, &new, 11_155_111);
+        b.on(|x| x.down = false);
+        let two = h.go(&h.seller);
+        assert!(b.on(|x| x.consents.contains(&kept)), "victim: a seller whose links on a chain that was down are void once the key is changed: {:?}", b.on(|x| x.sent.iter().map(|s| s.2).collect::<Vec<_>>()));
+        assert!(two.left.is_empty() && two.owed.is_empty() && two.owed_other == 0, "{:?} {:?}", two.left, two.owed);
+        assert_eq!(two.new, new, "victim: one who copies the new key off the card and is paid on the key just retired");
+    }
+
+    #[test]
+    fn a_seat_never_used_on_chain_takes_its_new_key_here_and_the_next_change_goes_through() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        a.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18))].into());
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        let one = h.go(&h.seller);
+        let (seller, buyer) = (h.office(Seat::Seller), h.office(Seat::Buyer));
+        assert!(one.left.is_empty() && one.owed_other == 0, "victim: a seller whose buyer seat was never used, told it lacks ETH: {:?}", one.left);
+        assert!(seller != h.seller && buyer != h.buyer, "both seats have their new key");
+        assert!(a.whats(&h.buyer).is_empty() && a.whats(&buyer).is_empty(), "nothing is sent for the buyer seat");
+        assert_eq!(a.whats(&h.seller).first(), Some(&"declare"));
+        let two = h.go(&seller);
+        assert!(two.left.is_empty() && h.office(Seat::Seller) != seller && h.office(Seat::Buyer) != buyer, "victim: a seller who cannot change the key again: {:?}", two.left);
+        assert!(rotate::turned_before(&h.data, &h.seller) && !rotate::turned_before(&home(&[&a]).data, &h.seller), "a key changed once is known as such");
+    }
+
+    #[test]
+    fn the_fee_handed_to_the_new_key_covers_an_l1_fee_that_rises_before_it_is_used() {
+        let a = Node::start(10);
+        a.on(|x| x.l1 = 222_998_308);
+        let h = home(&[&a]);
+        a.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18))].into());
+        h.sells("g-a", &h.seller, &h.seller, 10);
+        let one = h.go(&h.seller);
+        assert!(one.left.is_empty(), "victim: one whose key change stops half way for a few wei: {:?}", one.left);
+        assert_eq!(a.whats(&h.office(Seat::Seller)).iter().filter(|w| **w == "accede").count(), 1);
+    }
+
+    #[test]
+    fn a_key_that_cannot_pay_is_named_with_its_seat_and_what_is_missing() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        let reach = Reach { opts: crate::send::Opts { wait: Some(5), ..Default::default() }, ..Reach::default() };
+        let i = In { data: &h.data, s: &h.s, reach: &reach, seat: Seat::Seller, old: &h.seller, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &BOTH_SEATS };
+        let f = rotate::continue_on(&i, WRITER).expect_err("nothing to pay with");
+        let crate::fault::Fault::Down { token, why, .. } = &f else { panic!("{f:?}") };
+        let (seat, key, rest) = rotate::fee_whose(why).expect("whose key");
+        assert_eq!((token.as_str(), seat, key.as_str()), (rotate::E_ROTATE_FEE, Some(Seat::Seller), h.seller.as_str()), "victim: one told a wallet lacks ETH while the wallet on the screen has plenty");
+        assert!(crate::send::fee_gap(&rest).is_some_and(|g| g.wei.parse::<u128>().is_ok_and(|n| n > 0)), "{rest}");
+        assert!(call::declare(&h.seller).is_ok());
+    }
+
+    #[test]
+    fn going_on_with_nothing_left_does_not_change_the_key_again_unless_it_is_asked_for() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        a.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18))].into());
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        let run = |extra: &[(&str, &str)]| {
+            let mut s = eravon_vault::session::Session::locked(&h.data);
+            s.unlock(PIN).expect("opens");
+            let mut c = crate::home::session_ctx(h.data.clone(), NOW, WRITER.into(), Seat::Seller, s);
+            c.stand_on(1);
+            let f = crate::shared::Flags::named(&[&[("continue", "true"), ("send", "true"), ("leave-coins", "true"), ("wait", "5")], extra].concat());
+            crate::vaultverbs::rotateverb::rotate(&c, &f)
+        };
+        run(&[]).expect("the first change is started by the same command");
+        let (key, sent) = (h.office(Seat::Seller), a.on(|x| x.sent.len()));
+        assert_ne!(key, h.seller);
+        let f = run(&[]).expect_err("nothing left");
+        assert!(matches!(&f, crate::fault::Fault::Down { token, why, .. } if token == rotate::E_ROTATE_NOTHING_LEFT && why.contains(&key) && why.contains("--once-more")), "{f:?}");
+        assert_eq!((h.office(Seat::Seller), a.on(|x| x.sent.len())), (key.clone(), sent), "victim: one who pressed twice and changed the key again");
+        run(&[("once-more", "true")]).expect("asked for by name");
+        assert_ne!(h.office(Seat::Seller), key);
+    }
+}
