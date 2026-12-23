@@ -443,6 +443,11 @@ pub fn auto_picked(items: &[Item]) -> Vec<&Item> {
 }
 
 
+pub fn clear_of_orders<'a>(data: &str, me: &str, picked: Vec<&'a Item>) -> Vec<&'a Item> {
+    let mut busy: std::collections::BTreeMap<u64, bool> = std::collections::BTreeMap::new();
+    picked.into_iter().filter(|i| !*busy.entry(i.chain).or_insert_with(|| !crate::send::ours_in_flight(data, me, i.chain).is_empty())).collect()
+}
+
 pub fn held_by_orders<'a>(data: &'a str, me: &'a str) -> impl Fn(&str) -> bool + 'a {
     move |h: &str| eravon_watch::limit::held_on(data, me, h)
 }

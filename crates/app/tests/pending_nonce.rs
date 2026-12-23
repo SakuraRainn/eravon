@@ -232,4 +232,36 @@ fn an_order_send_in_flight_is_judged_held_lost_or_void_and_a_send_over_a_nonce_g
     let r = run(&h, "seller-wallet-send", &["--chain", "1", "--endpoint", a.url.as_str(), "--endpoint", b.url.as_str(), "--endpoint", c.url.as_str(), "--to", "0x00000000000000000000000000000000000000b0", "--to-again", "0x00000000000000000000000000000000000000b0", "--amount", "1000", "--send", "true", "--wait", "0"]);
     let nonce = r.text.split("\"nonce\":").nth(1).and_then(|x| x.split([',', '}']).next()).and_then(|x| x.trim().parse::<u64>().ok());
     assert_eq!(nonce, Some(6), "victim: a seller whose own order send at 5 sits in one node's pool and whose next send takes 5 and pushes it out: {} {}", r.text, r.err);
+    an_order_another_program_is_working_on(&h);
+}
+
+fn an_order_another_program_is_working_on(h: &Home) {
+    laid(h, "busy", &buyer(0xd1));
+    let (a, b) = (node(), node());
+    on(&a, &b, (5, 5), (5, 5), (false, false));
+    let home = eravon_vault::store::home_at(h.data_s(), &h.address).expect("read").expect("a home");
+    let held = eravon_store::atomic::open_lock(&eravon_watch::send::turn_path(&home, "busy").to_string_lossy()).expect("the lock");
+    assert!(eravon_os::lock_now(held.file()));
+    let r = deploy(h, "busy", &a, &b);
+    assert_eq!((r.code, r.get("downToken")), (1, "E_WATCH_ORDER_BUSY".to_string()), "victim: a seller whose script read `ok: true` for a case that was never opened: {} {}", r.text, r.err);
+    assert_eq!((a.broadcasts(), b.broadcasts()), (0, 0));
+    assert_eq!(pending(h, "busy"), Some((H0.to_string(), 5)), "nothing of the order is changed");
+    let looked = with(h, "seller-watch", &a, &b, &["--id", "busy", "--send", "false"]);
+    assert_ne!(looked.get("downToken"), "E_WATCH_ORDER_BUSY", "a look that sends nothing is no failure: {}", looked.text);
+    drop(held);
+    let r = deploy(h, "busy", &a, &b);
+    assert!(a.broadcasts() + b.broadcasts() > 0, "victim: a seller whose program was cut off and who then waits ten minutes: {} {}", r.text, r.err);
+
+    let items = |chain: u64| eravon_cli::deskops::relist::Item { id: "p".into(), chain, group: "p".into(), name: "p".into(), version: 1, reasons: vec!["payout".into()], state: eravon_cli::deskops::relist::State::Ready, fees_old: Vec::new(), fees_new: Vec::new(), auto: true, stage: None, done_at: None, fault: None };
+    let (here, there) = (items(1), items(10));
+    let clear: Vec<u64> = eravon_cli::deskops::relist::clear_of_orders(h.data_s(), &h.address, vec![&here, &there]).iter().map(|i| i.chain).collect();
+    assert_eq!(clear, vec![10], "victim: a seller whose case being opened is pushed out by a product posted at its nonce");
+
+    laid(h, "claimed", &buyer(0xd2));
+    let (a, b) = (node(), node());
+    for n in [&a, &b] {
+        n.set(Scene { chain: Some(1), latest: 6, pending: Some(6), receipt: Some(format!("{{\"blockNumber\":\"0x9\",\"gasUsed\":\"0x5208\",\"status\":\"0x1\",\"transactionHash\":\"{H0}\",\"logs\":[]}}")), call: Some("0".repeat(64)), ..Scene::default() });
+    }
+    let r = deploy(h, "claimed", &a, &b);
+    assert!(r.text.contains("\"landed\":{") && r.text.contains(H0), "victim: a seller whose program was cut off after sending and who is never told what became of it: {} {}", r.text, r.err);
 }

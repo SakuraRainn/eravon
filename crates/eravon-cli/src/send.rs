@@ -368,7 +368,11 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
         Ok(x)
     };
     let Some(last) = open.last().cloned() else {
-        return closed(deliver_key_ours(key_of, o, w, who, call, value, &mut record(&dir), ours));
+        let got = deliver_key_ours(key_of, o, w, who, call, value, &mut record(&dir), ours);
+        if let (None, Err(Fault::Refused { tx_hash, used: true, .. })) = (o.nonce, &got) {
+            sent::void(&dir, &seal, &[(0, hash_of(tx_hash)?)]).map_err(record_fault)?;
+        }
+        return closed(got);
     };
     let answered = |r: &sent::Rec, receipt: Result<Option<a2send::Receipt>, Fault>| Delivered {
         tx_hash: r.tx_hex(),
@@ -422,7 +426,7 @@ fn direct_at(dir: &std::path::Path, key_of: &dyn Fn() -> R<[u8; 32]>, o: &Opts, 
             let again = Opts { nonce: Some(last.nonce), fees: Some(fees), gas_limit: Some(gas_limit), ..o.clone() };
             let got = if replay { deliver_key_landed(key_of, &again, w, who, call, value, &mut |_, _, _| Ok(())) } else { deliver_key_landed(key_of, &again, w, who, call, value, &mut record(&dir)) };
             match got {
-                Err(Fault::Refused { tx_hash, why }) if still_pooled(&why) => {
+                Err(Fault::Refused { tx_hash, why, .. }) if still_pooled(&why) => {
                     if hash_of(&tx_hash)? != last.tx {
                         sent::void(&dir, &seal, &[(last.nonce, hash_of(&tx_hash)?)]).map_err(record_fault)?;
                     }
@@ -481,6 +485,24 @@ pub fn deliver_key_landed(
     deliver_key_ours(key_of, o, w, who, call, value, land, &[])
 }
 
+struct Handed {
+    nonce: u64,
+    tx: String,
+    nodes: Vec<String>,
+}
+
+type Line = std::sync::Arc<std::sync::Mutex<Option<Handed>>>;
+
+fn line_of(chain: u64, who: &str) -> Line {
+    static LINES: std::sync::Mutex<std::collections::BTreeMap<(u64, String), Line>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    LINES.lock().unwrap_or_else(|e| e.into_inner()).entry((chain, who.to_ascii_lowercase())).or_default().clone()
+}
+
+fn past_own(w: &Wire, last: Option<&Handed>, told: u64) -> u64 {
+    let Some(h) = last.filter(|h| h.nonce >= told && h.nodes == w.table.list) else { return told };
+    if w.table.nodes().iter().any(|n| a2send::held_at(&w.t, n, &h.tx)) { h.nonce + 1 } else { told }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn deliver_key_ours(
     key_of: &dyn Fn() -> R<[u8; 32]>,
@@ -499,6 +521,8 @@ pub fn deliver_key_ours(
         return Err(fee_short(w.chain_id, &balance, &need));
     }
 
+    let line = line_of(w.chain_id, who);
+    let mut last = line.lock().unwrap_or_else(|e| e.into_inner());
     let nonce = match (o.nonce, &o.via) {
         (Some(n), _) => n,
         (None, Via::Table) => a2send::next_nonce(&w.t, &w.table, who, ours)?.0,
@@ -508,6 +532,7 @@ pub fn deliver_key_ours(
             public.max(private)
         }
     };
+    let nonce = if o.nonce.is_some() { nonce } else { past_own(w, last.as_ref(), nonce) };
 
     let tx = a1::tx::assemble(
         w.chain_id,
@@ -529,7 +554,10 @@ pub fn deliver_key_ours(
 
     let carried = eravon_watch::order::Broadcast { nonce, max_fee: max_fee.clone(), priority_fee: priority_fee.clone(), gas_limit };
 
-    let sent = land_then_hand(land, &carried, w, &raw, &tx_hash, &o.via)?;
+    let sent = land_then_hand(land, &carried, w, &raw, &tx_hash, &o.via);
+    *last = Some(Handed { nonce, tx: tx_hash, nodes: w.table.list.clone() });
+    drop(last);
+    let sent = sent?;
     let receipt = settle(o.wait, w, &sent);
     Ok(Delivered {
         tx_hash: sent.tx_hash,
@@ -568,7 +596,8 @@ fn hand_by(w: &Wire, raw: &[u8], tx_hash: &str, via: &Via) -> R<a2send::Sent> {
 
 fn refused_by(tx_hash: &str, each: &[(eravon_chain::seam::NodeAt, eravon_chain::fault::Fault)]) -> Fault {
     let said: Vec<String> = each.iter().map(|(n, f)| format!("{n}: {}", f.detail())).collect();
-    Fault::Refused { tx_hash: tx_hash.to_string(), why: said.join("; ") }
+    let used = each.iter().any(|(_, f)| eravon_chain::fault::refusal(f) == Some(eravon_chain::said::Refusal::NonceUsed));
+    Fault::Refused { tx_hash: tx_hash.to_string(), why: said.join("; "), used }
 }
 
 fn unheard(tx_hash: &str, f: eravon_chain::fault::Fault) -> Fault {
@@ -1176,6 +1205,37 @@ mod tests {
         assert!(landed_at <= handed[0], "landed before the bytes went out: {landed_at} vs {handed:?}");
         assert_eq!(nonce, 0);
         assert!(tx.starts_with("0x") && tx.len() == 66, "{tx}");
+    }
+
+    #[test]
+    fn two_sends_of_one_key_at_once_take_two_nonces_though_the_node_counts_neither_yet() {
+        let landed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(u64, String)>::new()));
+        let last = landed.clone();
+        let (at, asked) = node_by(move |m, _| match m {
+            "eth_sendRawTransaction" => {
+                std::thread::sleep(Duration::from_millis(100));
+                last.lock().unwrap().last().map(|(_, tx)| format!("\"{tx}\""))
+            }
+            "eth_getTransactionByHash" => Some("{\"blockNumber\":null}".into()),
+            _ => None,
+        });
+        let k = [0x5au8; 32];
+        let who = shared::address_of(&k).expect("an address");
+        let o = Opts { wait: Some(0), ..Opts::default() };
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    deliver_key_landed(&|| Ok(k), &o, &wire(&at), &who, &call(), "0", &mut |n, tx, _| {
+                        landed.lock().unwrap().push((n, tx.to_string()));
+                        Ok(())
+                    })
+                    .expect("handed over")
+                });
+            }
+        });
+        let nonces: Vec<u64> = landed.lock().unwrap().iter().map(|(n, _)| *n).collect();
+        assert_eq!(nonces, vec![0, 1, 2], "victim: a seller whose window posts a product while a case is claimed: both took one nonce and the claim never went out");
+        assert_eq!(asked.lock().unwrap().iter().filter(|(m, _)| m == "eth_sendRawTransaction").count(), 3);
     }
 
     #[test]

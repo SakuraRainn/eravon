@@ -254,6 +254,7 @@ pub struct Ticked {
     pub order: Order,
     pub sent: Option<(&'static str, String)>,
     pub refused: Option<(String, String)>,
+    pub landed: Option<(String, String)>,
 }
 
 fn deploy_call(w: &Wire<'_>, d: &Deal) -> Result<a1::call::Call, Why> {
@@ -380,7 +381,7 @@ pub fn bump(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, id: &str
         }
     };
     order::save(data, writer, now, me, &o, &[])?;
-    Ok(Ticked { order: o, sent: None, refused })
+    Ok(Ticked { order: o, sent: None, refused, landed: None })
 }
 
 fn mined(o: &mut Order, what: &str, tx: &str) {
@@ -405,7 +406,7 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
     if let Err(gap) = nonce_gap(w, &from, at.nonce) {
         o.note = format!("未发送:{}:{}", gap.0, gap.1);
         order::save(data, writer, now, me, &o, &[])?;
-        return Ok(Ticked { order: o, sent: None, refused: Some(gap) });
+        return Ok(Ticked { order: o, sent: None, refused: Some(gap), landed: None });
     }
     let d = poll::deal(data, me, &o, w)?;
     let (call, what) = match what.as_str() {
@@ -458,7 +459,7 @@ fn again(data: &str, writer: &str, now: u64, me: &str, w: &Wire<'_>, mut o: Orde
         }
         None => saved?,
     }
-    Ok(Ticked { order: o, sent, refused })
+    Ok(Ticked { order: o, sent, refused, landed: None })
 }
 
 fn replace(p: &mut dyn Post, call: &a1::call::Call, at: &Broadcast, land: Land<'_>) -> Result<String, Why> {
@@ -550,49 +551,64 @@ fn void_judged(said: &[(eravon_chain::seam::NodeAt, Option<eravon_chain::read::V
 }
 
 
-pub const TURN_STALE_SECS: u64 = 600;
 pub const TURN_NOTE: &str = "这一单正在轮";
+pub const TURN_BUSY: &str = "E_WATCH_ORDER_BUSY";
+pub const TURN_BUSY_SAYS: &str = "另一个程序正在处理这一单,这一次没有发送;稍后再试";
+const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+const OTHER_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub fn turn_path(home: &std::path::Path, id: &str) -> std::path::PathBuf {
     home.join(format!("ticking-{id}.lock"))
 }
 
-struct Turn(std::path::PathBuf);
+type Going = (std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>>, std::sync::Condvar);
+
+static GOING: Going = (std::sync::Mutex::new(std::collections::BTreeSet::new()), std::sync::Condvar::new());
+
+struct Turn {
+    at: std::path::PathBuf,
+    lock: Option<eravon_os::LockFile>,
+}
 
 impl Turn {
-    fn take(data: &str, me: &str, id: &str, now: u64) -> Option<Turn> {
+    fn take(data: &str, me: &str, id: &str, wait: std::time::Duration) -> Option<Turn> {
         let Ok(Some(home)) = eravon_vault::store::home_at(data, me) else {
-            return Some(Turn(std::path::PathBuf::new()));
+            return Some(Turn { at: std::path::PathBuf::new(), lock: None });
         };
-        Turn::take_at(turn_path(&home, id), now)
+        Turn::take_at(turn_path(&home, id), wait)
     }
 
-    fn take_at(at: std::path::PathBuf, now: u64) -> Option<Turn> {
-        for _ in 0..2 {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&at) {
-                Ok(mut f) => {
-                    let _ = std::io::Write::write_all(&mut f, now.to_string().as_bytes());
-                    return Some(Turn(at));
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let since = std::fs::read_to_string(&at).ok().and_then(|x| x.trim().parse::<u64>().ok()).unwrap_or(0);
-                    if now.saturating_sub(since) < TURN_STALE_SECS {
-                        return None;
-                    }
-                    let _ = std::fs::remove_file(&at);
-                }
-                Err(_) => return Some(Turn(std::path::PathBuf::new())),
+    fn take_at(at: std::path::PathBuf, wait: std::time::Duration) -> Option<Turn> {
+        let until = std::time::Instant::now() + wait;
+        let mut going = GOING.0.lock().unwrap_or_else(|e| e.into_inner());
+        while going.contains(&at) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return None;
             }
+            going = GOING.1.wait_timeout(going, left).unwrap_or_else(|e| e.into_inner()).0;
         }
-        None
+        going.insert(at.clone());
+        drop(going);
+        let mut turn = Turn { at, lock: None };
+        let Ok(file) = eravon_store::atomic::open_lock(&turn.at.to_string_lossy()) else { return Some(turn) };
+        let until = until.min(std::time::Instant::now() + OTHER_WAIT);
+        while !eravon_os::lock_now(file.file()) {
+            if std::time::Instant::now() >= until {
+                return None;
+            }
+            eravon_chain::action::step_aside(std::time::Duration::from_millis(250).min(until.saturating_duration_since(std::time::Instant::now())));
+        }
+        turn.lock = Some(file);
+        Some(turn)
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        if !self.0.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&self.0);
-        }
+        self.lock = None;
+        GOING.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.at);
+        GOING.1.notify_all();
     }
 }
 
@@ -608,14 +624,16 @@ pub fn tick(
     post: Option<&mut dyn Post>,
 ) -> Result<Ticked, Why> {
     crate::mark::mark(crate::mark::FEATURE);
-    let Some(_turn) = Turn::take(data, me, id, now) else {
+    let asked = opens == Opens::Yes;
+    let Some(_turn) = Turn::take(data, me, id, if asked { TURN_WAIT } else { std::time::Duration::ZERO }) else {
         let mut o = order::load(data, me, id)?;
-        o.note = TURN_NOTE.to_string();
-        return Ok(Ticked { order: o, sent: None, refused: None });
+        o.note = if asked { format!("未发送:{TURN_BUSY}:{TURN_BUSY_SAYS}") } else { TURN_NOTE.to_string() };
+        return Ok(Ticked { order: o, sent: None, refused: asked.then(|| (TURN_BUSY.to_string(), TURN_BUSY_SAYS.to_string())), landed: None });
     };
+    let mut landed = None;
     let mut o = order::load(data, me, id)?;
     if poll::past_held(data, me, &o) {
-        return Ok(Ticked { order: o, sent: None, refused: None });
+        return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
     }
     if crate::units::of(&o).is_none() {
         let th = order::part(data, me, &o.id, &order::part_receipt())
@@ -629,32 +647,35 @@ pub fn tick(
     }
     if o.state == State::Deployed {
         if opens == Opens::Read {
-            return Ok(Ticked { order: o, sent: None, refused: None });
+            return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
         }
         let sent = draw(data, writer, now, me, w, &mut o, post)?;
-        return Ok(Ticked { order: o, sent, refused: None });
+        return Ok(Ticked { order: o, sent, refused: None, landed: None });
     }
     if matches!(o.state, State::Cancelled) || (matches!(o.state, State::Expired | State::Revoked) && !o.expire_tx.is_empty()) {
-        return Ok(Ticked { order: o, sent: None, refused: None });
+        return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
     }
     let mut post = post;
     if let Some((what, tx)) = o.pending() {
         let from = post.as_ref().and_then(|p| p.from()).unwrap_or_else(|| me.to_string());
         match seen(w, &from, &tx, o.pending_at().as_ref())? {
-            Seen::Mined => mined(&mut o, &what, &tx),
+            Seen::Mined => {
+                mined(&mut o, &what, &tx);
+                landed = Some((what, tx));
+            }
             Seen::Reverted | Seen::Void => o.clear_pending(),
             Seen::Held => {
                 o.note = format!("已发出 {tx},等待上链;不重发");
                 order::save(data, writer, now, me, &o, &[])?;
-                return Ok(Ticked { order: o, sent: None, refused: None });
+                return Ok(Ticked { order: o, sent: None, refused: None, landed: None });
             }
             Seen::Unused => {
                 return match (post.take(), opens) {
-                    (_, Opens::Read) => Ok(Ticked { order: o, sent: None, refused: None }),
+                    (_, Opens::Read) => Ok(Ticked { order: o, sent: None, refused: None, landed: None }),
                     (None, _) => {
                         o.note = NO_KEY_NOTE.to_string();
                         order::save(data, writer, now, me, &o, &[])?;
-                        Ok(Ticked { order: o, sent: None, refused: Some(("E_VAULT_LOCKED".to_string(), NO_KEY_NOTE.to_string())) })
+                        Ok(Ticked { order: o, sent: None, refused: Some(("E_VAULT_LOCKED".to_string(), NO_KEY_NOTE.to_string())), landed: None })
                     }
                     (Some(p), _) => again(data, writer, now, me, w, o, p, Again::Lost),
                 };
@@ -754,7 +775,7 @@ pub fn tick(
         }
         None => saved?,
     }
-    Ok(Ticked { order: o, sent, refused })
+    Ok(Ticked { order: o, sent, refused, landed })
 }
 
 fn not_past(data: &str, me: &str, o: &Order) -> Result<(), Why> {
@@ -836,18 +857,30 @@ mod missed_tests {
 
 #[cfg(test)]
 mod turn_tests {
+    use std::time::Duration;
+
     #[test]
-    fn a_second_round_of_the_same_order_waits_its_turn_and_a_stale_turn_is_taken_over() {
+    fn one_order_is_gone_through_once_at_a_time_and_a_turn_ends_with_the_one_that_held_it() {
         let dir = std::env::temp_dir().join(format!("eravon-turn-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let at = super::turn_path(&dir, "o1");
-        let first = super::Turn::take_at(at.clone(), 1_000).expect("first round takes the turn");
-        assert!(super::Turn::take_at(at.clone(), 1_010).is_none(), "victim: a seller whose two rounds sign two deploys for one paid order");
-        assert!(super::Turn::take_at(super::turn_path(&dir, "o2"), 1_010).is_some(), "another order is not held up");
-        drop(first);
-        assert!(!at.exists(), "the turn is given back when the round ends");
-        std::fs::write(&at, "1000").expect("left by a crash");
-        assert!(super::Turn::take_at(at.clone(), 1_000 + super::TURN_STALE_SECS).is_some(), "a turn left by a crashed round does not hold the order forever");
+        let take = |id: &str, wait: u64| super::Turn::take_at(super::turn_path(&dir, id), Duration::from_millis(wait));
+        let first = take("o1", 0).expect("first round takes the turn");
+        assert!(take("o1", 0).is_none(), "victim: a seller whose two rounds sign two deploys for one paid order");
+        assert!(take("o2", 0).is_some(), "another order is not held up");
+        std::thread::scope(|s| {
+            let next = s.spawn(|| take("o1", 20_000).is_some());
+            std::thread::sleep(Duration::from_millis(50));
+            drop(first);
+            assert!(next.join().expect("joined"), "victim: a seller whose script opens a case while the open window goes through the same order: it is done next, not answered as done");
+        });
+        std::fs::write(&at, "1000").expect("a file left by a process that is gone");
+        assert!(take("o1", 0).is_some(), "victim: a seller whose program was cut off while opening a case and whose order then does nothing for ten minutes");
+        let other = eravon_store::atomic::open_lock(&at.to_string_lossy()).expect("another holder");
+        assert!(eravon_os::lock_now(other.file()));
+        assert!(take("o1", 0).is_none(), "one that still runs keeps its turn");
+        drop(other);
+        assert!(take("o1", 0).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

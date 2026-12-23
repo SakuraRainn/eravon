@@ -14,6 +14,7 @@ eravon-standard = { path = "../eravon-standard" }
 eravon-chain = { path = "../eravon-chain" }
 eravon-scan = { path = "../eravon-scan" }
 eravon-store = { path = "../eravon-store" }
+eravon-os = { path = "../eravon-os" }
 eravon-vault = { path = "../eravon-vault" }
 eravon-literals = { path = "../eravon-literals" }
 eravon-roster = { path = "../eravon-roster" }

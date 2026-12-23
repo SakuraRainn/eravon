@@ -88,7 +88,20 @@ fn holds<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> bool {
 enum Handed {
     Took,
     Stop(Fault),
-    Next(Fault, bool),
+    Next(Fault, Away),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Away {
+    Outright,
+    Used,
+    Limited,
+    Unknown,
+}
+
+fn none_took(each: &[(NodeAt, Fault, Away)]) -> bool {
+    let used = read::places(each.iter().filter(|(_, _, a)| *a == Away::Used).map(|(n, _, _)| n)) >= 2;
+    !each.is_empty() && each.iter().all(|(_, _, a)| matches!(a, Away::Outright | Away::Used) || (used && *a == Away::Limited))
 }
 
 fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Handed {
@@ -111,14 +124,20 @@ fn hand<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_hash: &str) -> Ha
             let said = ep.echoed().map(|w| w.as_str().map(str::to_string).unwrap_or_else(|| crate::wire::write(&w))).unwrap_or_default();
             return echo_other(format!("echo {endpoint} 答回的交易号是 {said},不是这一笔的 {tx_hash}"));
         }
-        let outright = crate::said::refused_outright(&tr);
+        let (outright, limited) = (crate::said::refused_outright(&tr), crate::said::says_rate_limited(&tr));
         let f = ep.fault(tr);
         let r = crate::fault::refusal(&f);
         let ask = matches!(f, Fault::Transport(_)) || matches!(r, Some(crate::said::Refusal::Pending | crate::said::Refusal::NonceUsed));
         if ask && holds(t, endpoint, tx_hash) {
             return Handed::Took;
         }
-        return Handed::Next(f, outright || matches!(r, Some(crate::said::Refusal::NonceUsed)));
+        let away = match &r {
+            Some(crate::said::Refusal::NonceUsed) => Away::Used,
+            _ if outright => Away::Outright,
+            _ if limited || r == Some(crate::said::Refusal::RateLimited) => Away::Limited,
+            _ => Away::Unknown,
+        };
+        return Handed::Next(f, away);
     }
 }
 
@@ -147,8 +166,7 @@ pub fn send_everywhere_said<T: Transport>(t: &T, table: &Table, raw: &[u8], tx_h
         return Err(Unsent::Failed(Fault::Usage("端点表是空的:发一笔要一个端点".into())));
     }
     let mut took: Option<NodeAt> = None;
-    let mut refused: Vec<(NodeAt, Fault)> = Vec::new();
-    let mut outright = true;
+    let mut each: Vec<(NodeAt, Fault, Away)> = Vec::new();
     for e in &table.nodes() {
         match hand(t, e, raw, tx_hash) {
             Handed::Took => {
@@ -156,17 +174,16 @@ pub fn send_everywhere_said<T: Transport>(t: &T, table: &Table, raw: &[u8], tx_h
             }
             Handed::Stop(f) if took.is_none() => return Err(Unsent::Failed(f)),
             Handed::Stop(_) => break,
-            Handed::Next(f, said) => {
-                outright &= said;
-                refused.push((e.clone(), f));
-            }
+            Handed::Next(f, away) => each.push((e.clone(), f, away)),
         }
     }
+    let outright = none_took(&each);
+    let refused: Vec<(NodeAt, Fault)> = each.into_iter().map(|(n, f, _)| (n, f)).collect();
     match took {
         Some(endpoint) => Ok(Sent { tx_hash: tx_hash.to_string(), endpoint }),
         None => match refused.iter().find(|(_, f)| matches!(f, Fault::Echo(_))) {
             Some((_, f)) => Err(Unsent::Failed(f.clone())),
-            None if !refused.is_empty() && outright => Err(Unsent::Refused(refused)),
+            None if outright => Err(Unsent::Refused(refused)),
             None => Err(Unsent::Failed(crate::ask::none_answered(refused))),
         },
     }
@@ -184,8 +201,8 @@ pub fn send_to_one_said<T: Transport>(t: &T, endpoint: &NodeAt, raw: &[u8], tx_h
     mark::mark(mark::FEATURE);
     match hand(t, endpoint, raw, tx_hash) {
         Handed::Took => Ok(Sent { tx_hash: tx_hash.to_string(), endpoint: endpoint.clone() }),
-        Handed::Next(f, true) => Err(Unsent::Refused(vec![(endpoint.clone(), f)])),
-        Handed::Stop(f) | Handed::Next(f, false) => Err(Unsent::Failed(f)),
+        Handed::Next(f, Away::Outright | Away::Used) => Err(Unsent::Refused(vec![(endpoint.clone(), f)])),
+        Handed::Stop(f) | Handed::Next(f, _) => Err(Unsent::Failed(f)),
     }
 }
 
@@ -540,6 +557,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_send_two_nodes_say_is_past_its_nonce_is_refused_though_a_third_is_limiting() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let three = Table::new(1, vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into(), "http://127.0.0.1:3".into()]).unwrap();
+        fn said(s: &str) -> R<&'static str> {
+            Err(crate::fault::node_refusal(s))
+        }
+        let limited: fn(u16, &str) -> R<&'static str> = |p, m| match m {
+            seam::M_SEND_RAW if p == 3 => said(r#"{"code":-32005,"message":"rate limit exceeded"}"#),
+            seam::M_SEND_RAW => said(r#"{"code":-32000,"message":"nonce too low"}"#),
+            _ => Ok("null"),
+        };
+        let got = send_everywhere_said(&bench(limited), &three, &[0x02], HASH);
+        assert!(matches!(&got, Err(Unsent::Refused(each)) if each.len() == 3), "victim: a seller told the nodes cannot be reached when both said another send had taken the nonce: {got:?}");
+        let cut: fn(u16, &str) -> R<&'static str> = |p, m| match m {
+            seam::M_SEND_RAW if p == 3 => Err(Fault::Transport("late".into())),
+            seam::M_SEND_RAW => said(r#"{"code":-32000,"message":"nonce too low"}"#),
+            _ => Ok("null"),
+        };
+        assert!(matches!(send_everywhere_said(&bench(cut), &three, &[0x02], HASH), Err(Unsent::Failed(_))), "one that may have taken it leaves it open");
+        let once: fn(u16, &str) -> R<&'static str> = |p, m| match m {
+            seam::M_SEND_RAW if p == 1 => said(r#"{"code":-32000,"message":"nonce too low"}"#),
+            seam::M_SEND_RAW => said(r#"{"code":-32005,"message":"rate limit exceeded"}"#),
+            _ => Ok("null"),
+        };
+        assert!(matches!(send_everywhere_said(&bench(once), &three, &[0x02], HASH), Err(Unsent::Failed(_))), "one place alone does not settle it");
+    }
+
     #[derive(Clone)]
     struct Counts {
         latest: [u64; 3],
@@ -636,6 +681,6 @@ mod tests {
 }
 
 fn echo_other(said: String) -> Handed {
-    Handed::Next(Fault::Echo(said), false)
+    Handed::Next(Fault::Echo(said), Away::Unknown)
 }
 

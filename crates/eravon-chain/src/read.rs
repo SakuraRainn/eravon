@@ -283,7 +283,13 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
                 }
                 return Ok((r, rows));
             }
-            Err(NoReading::Differ(d)) => return Err(Fault::Disagree(differ(method, &d))),
+            Err(NoReading::Differ(d)) => match pauses.get(round) {
+                Some(p) if receipt_unsettled(t, method, &answers, crate::settled::margin_of(table_chain(table))) => {
+                    crate::action::after_a_beat(*p, || ());
+                    round += 1;
+                }
+                _ => return Err(Fault::Disagree(differ(method, &d))),
+            },
             Err(NoReading::NoneAnswered(each)) => {
                 let failed = each.into_iter().map(|(name, m)| {
                     let node = NodeAt::new(name);
@@ -320,6 +326,15 @@ pub fn counted<X>(read: impl FnOnce() -> X) -> X {
     }
     let _back = Back(COUNTED.with(|c| c.replace(true)));
     read()
+}
+
+fn receipt_unsettled<T: Transport>(t: &T, method: &str, answers: &[(String, Result<W, Trouble>)], margin: u64) -> bool {
+    if method != seam::M_GET_RECEIPT {
+        return false;
+    }
+    let blocks: Vec<(&String, u64)> = answers.iter().filter_map(|(n, a)| Some((n, a.as_ref().ok()?.member("blockNumber").and_then(crate::tx::hex_qty)?))).collect();
+    let Some(block) = blocks.iter().map(|(_, b)| *b).max() else { return false };
+    !blocks.iter().any(|(n, _)| crate::patience::well_past(&mut Node::new(t, NodeAt::new((*n).clone())), block, margin))
 }
 
 fn receipts_not_kept<T: Transport>(t: &T, method: &str, answers: &mut [(String, Result<W, Trouble>)], margin: u64) -> bool {
@@ -2992,6 +3007,34 @@ mod tests {
         let lacks = Scene { down: vec![], rule: |p, _| if p == 31043 { r#"{"blockNumber":"0x5","status":"0x1"}"#.into() } else { r#"{"blockNumber":"0x5","gasUsed":"0x5208","status":"0x1"}"#.into() }, threads: Default::default() };
         let f = read_agreed(&lacks, &table(&[31043, 31044]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).unwrap_err();
         assert_eq!(f.name(), "E_CHAIN_DISAGREE", "{f:?}");
+    }
+
+    #[test]
+    fn a_receipt_just_in_a_block_that_two_nodes_give_differently_is_asked_again_and_an_old_one_is_not() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn receipt(hash: &str) -> String {
+            format!(r#"{{"blockNumber":"0x5","gasUsed":"0x5208","logs":[{{"address":"0x01","blockHash":"{hash}"}}],"status":"0x1"}}"#)
+        }
+        let fresh = Scene { down: vec![], rule: |p, m| match m {
+            m if m.contains(seam::M_GET_RECEIPT) => receipt(if p == 31061 && ASKED.fetch_add(1, Ordering::SeqCst) < 2 { "0xaa" } else { "0xbb" }),
+            _ => "\"0x6\"".into(),
+        }, threads: Default::default() };
+        let r = read_agreed(&fresh, &table(&[31061, 31062]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("victim: a seller told a product was not posted seconds before both nodes gave the same receipt");
+        assert_eq!((r.agreement, ASKED.load(Ordering::SeqCst)), (Agreement::Agreed, 3));
+        static OLD: AtomicUsize = AtomicUsize::new(0);
+        let old = Scene { down: vec![], rule: |p, m| match m {
+            m if m.contains(seam::M_GET_RECEIPT) => {
+                if p == 31063 {
+                    OLD.fetch_add(1, Ordering::SeqCst);
+                }
+                receipt(if p == 31063 { "0xaa" } else { "0xbb" })
+            }
+            _ => "\"0xfffff\"".into(),
+        }, threads: Default::default() };
+        let f = read_agreed(&old, &table(&[31063, 31064]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).unwrap_err();
+        assert_eq!((f.name(), OLD.load(Ordering::SeqCst)), ("E_CHAIN_DISAGREE".into(), 1), "long settled: told apart at once");
     }
 
     #[test]

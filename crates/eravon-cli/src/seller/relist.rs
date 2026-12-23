@@ -164,7 +164,7 @@ pub(super) fn watch_round(c: &Ctx, f: &Flags, who: &str) -> Option<(Out, Vec<(St
     let make = |chain: u64| goods_ctx_on(c, f, who, &signer, &registries, chain);
     sweep_all(c, who, &make);
     let items = rl::items(&c.data, who).ok()?;
-    let picked = rl::auto_picked(&items);
+    let picked = rl::clear_of_orders(&c.data, who, rl::auto_picked(&items));
     if picked.is_empty() {
         return None;
     }

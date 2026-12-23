@@ -226,6 +226,7 @@ pub(super) fn watch_order(c: &Ctx, f: &Flags, id: &str) -> R<Out> {
     let mut rows = order_rows(&t.order);
     let (taken, missed) = taken_down(c, f, &who, &mut txs);
     rows.extend(taken);
+    rows.extend(t.landed.as_ref().map(|(what, tx)| ("landed", Out::O(vec![("tx", Out::S(tx.clone())), ("what", Out::S(what.clone()))]))));
     rows.push(("sent", Out::S(t.sent.as_ref().map(|s| s.0.to_string()).unwrap_or_default())));
     rows.push(("txs", Out::A(txs)));
     rows.extend(w.rows());

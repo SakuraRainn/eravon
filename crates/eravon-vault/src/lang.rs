@@ -2782,6 +2782,8 @@ pub enum Key {
     ErrETXNOTYETNext,
     ErrESENDREFUSED,
     ErrESENDREFUSEDNext,
+    ErrEWATCHORDERBUSY,
+    ErrEWATCHORDERBUSYNext,
     ErrEVAULTNOIDENTITY,
     ErrEVAULTNOIDENTITYNext,
     ErrEVAULTMIGRATE,
@@ -4339,7 +4341,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4225] = [
+    pub const ALL: [Key; 4227] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -7011,6 +7013,8 @@ impl Key {
         Key::ErrETXNOTYETNext,
         Key::ErrESENDREFUSED,
         Key::ErrESENDREFUSEDNext,
+        Key::ErrEWATCHORDERBUSY,
+        Key::ErrEWATCHORDERBUSYNext,
         Key::ErrEVAULTNOIDENTITY,
         Key::ErrEVAULTNOIDENTITYNext,
         Key::ErrEVAULTMIGRATE,
@@ -8568,7 +8572,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4225] = [
+pub const TABLE: [(Key, &str, &str); 4227] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -11252,6 +11256,8 @@ pub const TABLE: [(Key, &str, &str); 4225] = [
     (Key::ErrETXNOTYETNext, "请勿另行发送:稍后重复同一操作,会先按交易哈希查询是否已上链", "Please do not send it again separately: repeating the same action later first checks by transaction hash whether it is on chain"),
     (Key::ErrESENDREFUSED, "所有节点都拒绝了这笔交易,未发送", "Every node refused the transaction; nothing was sent"),
     (Key::ErrESENDREFUSEDNext, "请调高手续费或改正后重新发送", "Raise the fee or correct it, then send it again"),
+    (Key::ErrEWATCHORDERBUSY, "另一个程序正在处理这一单,未发送", "Another program is working on this order; nothing was sent"),
+    (Key::ErrEWATCHORDERBUSYNext, "请稍后再试", "Try again in a moment"),
     (Key::ErrEVAULTNOIDENTITY, "该身份不存在", "This identity does not exist"),
     (Key::ErrEVAULTNOIDENTITYNext, "核对地址", "Check the address"),
     (Key::ErrEVAULTMIGRATE, "旧密钥库迁移失败", "Failed to migrate the old key store"),

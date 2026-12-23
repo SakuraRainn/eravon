@@ -96,7 +96,9 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
     let signer = eravon_goods::sign::Signer::of(None, &who);
     let registries = f.many("--registry");
     let mut each: Vec<(eravon_goods::goods::Row, R<Vec<(&'static str, Out)>>)> = Vec::new();
+    let mut gone: Vec<Option<String>> = Vec::new();
     for r in chosen {
+        let mut out = None;
         let got = (|| -> R<Vec<(&'static str, Out)>> {
             let w = shared::wire_on(f, c, Some(&who), r.chain)?;
             let g = goods_ctx_on(c, f, &who, &signer, &registries, r.chain);
@@ -109,7 +111,10 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
             match r2 {
                 Ok(x) => rows.extend(x),
                 Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == NOT_SENT => rows.extend(held_rows(&s.held)),
-                Err(e) => return Err(goods_down(e)),
+                Err(e) => {
+                    out = s.last.clone();
+                    return Err(goods_down(e));
+                }
             }
             rows.push(("txs", Out::A(s.rows)));
             if how == Sending::Post {
@@ -119,9 +124,10 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
             Ok(rows)
         })();
         each.push((r, got));
+        gone.push(out);
     }
     let lead = each.iter().position(|(r, _)| r.id == id).or(if each.is_empty() { None } else { Some(0) });
-    let chains: Vec<Out> = each.iter().map(|(r, got)| piece_answer(r, got)).collect();
+    let chains: Vec<Out> = each.iter().zip(&gone).map(|((r, got), tx)| piece_answer(r, got, tx.as_deref())).collect();
     if let Some((_, Err(e))) = each.iter().find(|(r, g)| r.id == id && g.is_err()).or_else(|| each.iter().find(|(_, g)| g.is_err())) {
         return Err(Fault::Group { stop: Box::new(e.clone()), chains: crate::fault::Rows(chains) });
     }
@@ -133,14 +139,17 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
     Ok(ok(rows))
 }
 
-fn piece_answer(r: &eravon_goods::goods::Row, got: &R<Vec<(&'static str, Out)>>) -> Out {
+fn sent_why(e: &Fault, tx: Option<&str>) -> Vec<(&'static str, Out)> {
+    let mut m = vec![("sent", Out::B(tx.is_some())), ("why", Out::O(e.extra().into_iter().chain([("detail", Out::S(e.detail()))]).collect::<Vec<_>>()))];
+    m.extend(tx.map(|t| ("tx", Out::S(t.to_string()))));
+    m
+}
+
+fn piece_answer(r: &eravon_goods::goods::Row, got: &R<Vec<(&'static str, Out)>>, tx: Option<&str>) -> Out {
     let mut m: Vec<(&'static str, Out)> = vec![("chainId", Out::N(r.chain)), ("id", Out::S(r.id.clone()))];
     match got {
         Ok(rows) => m.extend(rows.iter().filter(|(k, _)| *k != "txs" && *k != "endpointCount" && *k != "endpointSource").cloned()),
-        Err(e) => {
-            m.push(("sent", Out::B(false)));
-            m.push(("why", Out::O(e.extra().into_iter().chain([("detail", Out::S(e.detail()))]).collect::<Vec<_>>())));
-        }
+        Err(e) => m.extend(sent_why(e, tx)),
     }
     m.sort_by(|a, b| a.0.cmp(b.0));
     Out::O(m)
@@ -299,6 +308,7 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
     let (done, plan) = eravon_goods::goods::save_group(&make, id.as_deref(), &d, from, &chains, every, &set, own.as_deref().unwrap_or_default(), act).map_err(goods_down)?;
     let mut each: Vec<(u64, R<(eravon_goods::goods::Saved, Vec<(&'static str, Out)>)>)> = Vec::new();
     let sending = publish && crate::send::asked(f);
+    let mut gone: std::collections::BTreeMap<u64, String> = std::collections::BTreeMap::new();
     for x in done {
         let mut proposed = false;
         let got = match x.got {
@@ -324,7 +334,10 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                                 }
                                 Err(eravon_goods::goods::Fault::Unsent { name, .. }) if name == NOT_SENT => post_rows.extend(held_rows(&s.held)),
                                 Err(eravon_goods::goods::Fault::Proposes(_)) => proposed = true,
-                                Err(e) => out = Err(goods_down(e)),
+                                Err(e) => {
+                                    gone.extend(s.last.clone().map(|tx| (x.chain, tx)));
+                                    out = Err(goods_down(e));
+                                }
                             }
                             post_rows.push(("txs", Out::A(s.rows)));
                             post_rows.extend(vault_said(c, &w, &who));
@@ -362,7 +375,8 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                 Out::O(m)
             }
             Err(e) => {
-                let mut m = vec![("chainId", Out::N(*ch)), ("sent", Out::B(false)), ("why", Out::O(e.extra().into_iter().chain([("detail", Out::S(e.detail()))]).collect::<Vec<_>>()))];
+                let mut m = vec![("chainId", Out::N(*ch))];
+                m.extend(sent_why(e, gone.get(ch).map(String::as_str)));
                 if let Some(r) = pieces_now.iter().find(|r| r.chain == *ch) {
                     m.push(("id", Out::S(r.id.clone())));
                 }
@@ -765,6 +779,18 @@ mod tests {
         assert_eq!(token(&through), "E_VAULT_LOCKED");
         let other = super::record_down(eravon_goods::goods::Fault::from(eravon_store::fault::Fault::Io("盘读不成".into())));
         assert_eq!(token(&other), "E_STORE_IO");
+    }
+
+    #[test]
+    fn a_post_that_went_out_and_was_not_read_back_is_told_as_sent_with_its_transaction() {
+        let e = crate::fault::Fault::Down { layer: "S1", token: "E_GOODS_CHAIN".into(), why: "eth_getTransactionReceipt".into() };
+        let said = |tx: Option<&str>| {
+            let mut m = super::sent_why(&e, tx);
+            m.sort_by(|a, b| a.0.cmp(b.0));
+            String::from_utf8(eravon_literals::json::write(&eravon_literals::json::Out::O(m))).unwrap_or_default()
+        };
+        assert!(said(Some("0xaa")).contains(r#""sent":true,"tx":"0xaa""#), "victim: a seller told a product was not sent, who posts it again and pays twice: {}", said(Some("0xaa")));
+        assert!(said(None).contains(r#""sent":false"#) && !said(None).contains(r#""tx""#), "{}", said(None));
     }
 
     #[test]

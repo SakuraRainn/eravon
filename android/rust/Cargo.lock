@@ -1436,6 +1436,7 @@ dependencies = [
  "eravon-goods",
  "eravon-link",
  "eravon-literals",
+ "eravon-os",
  "eravon-roster",
  "eravon-scan",
  "eravon-standard",

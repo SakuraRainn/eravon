@@ -106,7 +106,7 @@ pub fn period(data: &str, addr: &str, now: u64, f: &Field, signer: &eravon_goods
         }
     }
     let items = rl::items(data, addr).ok()?;
-    let picked = rl::auto_picked(&items);
+    let picked = rl::clear_of_orders(data, addr, rl::auto_picked(&items));
     if picked.is_empty() {
         return None;
     }
