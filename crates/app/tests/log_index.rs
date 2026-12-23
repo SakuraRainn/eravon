@@ -191,9 +191,16 @@ fn when_no_public_node_holds_the_log_the_index_gave_a_read_by_event_alone_is_ref
     assert_eq!((r.code, r.get("downToken")), (4, "E_CHAIN_LOG_INDEX".to_string()), "{} {}", r.text, r.err);
     assert!(r.text.contains("LOG_NOT_IN_RECEIPT"), "named as the log index whose logs did not hold: {}", r.text);
     assert_eq!((addressless_logs_asked(&a), addressless_logs_asked(&b)), (0, 0), "no public node is asked the logs by event alone");
+    publics(&a, &b, &idx, (Some(false), Some(false)));
     let reading = instance_read(&a, &b, &idx);
     assert!(logs_asked(&a) >= 1 && logs_asked(&b) >= 1, "victim: one whose read of an order instance stops because the log index gave a log no node holds: each node reads the logs itself");
     assert!(matches!(reading.agreement, eravon_chain::read::Agreement::Agreed), "the two nodes' own reads are compared");
+    publics(&a, &b, &idx, (Some(true), None));
+    let before = (logs_asked(&a), logs_asked(&b));
+    let reading = instance_read(&a, &b, &idx);
+    assert_eq!((logs_asked(&a), logs_asked(&b)), before, "a node with no receipt of it is no evidence against the log index: no node reads the range itself");
+    let left: Vec<String> = reading.left.iter().map(|(n, w)| format!("{} {w}", n.said())).collect();
+    assert!(matches!(reading.agreement, eravon_chain::read::Agreement::Single) && left.iter().any(|l| l.contains("not-kept ") && l.contains(TX)), "victim: a buyer who cannot choose a judge for one node that keeps no old receipts: one node's word, and the other is named: {left:?}");
 }
 
 #[test]

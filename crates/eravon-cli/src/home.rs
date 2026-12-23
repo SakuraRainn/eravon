@@ -398,7 +398,10 @@ pub fn transport(pem: Option<&str>, proxy: Option<&str>, by_home: bool) -> R<Aut
     if by_home {
         eravon_chain::rest::hold_keys(machine_rest_keys());
     }
+    let mut way = None;
     match proxy {
+        Some(p) if windowed() => way = Some(eravon_chain::transport::choice_of(p)?),
+        None if windowed() => {}
         Some(p) => {
             eravon_chain::rpc::follow_the_terminal();
             eravon_chain::transport::set_way(eravon_chain::transport::choice_of(p)?);
@@ -406,10 +409,21 @@ pub fn transport(pem: Option<&str>, proxy: Option<&str>, by_home: bool) -> R<Aut
         None if by_home => machine_route(),
         None => eravon_chain::rpc::follow_the_terminal(),
     }
-    match pem {
-        Some(p) => Ok(Auto::with_pem_roots(&read_bounded(p)?)?),
-        None => Ok(Auto::web_roots()?),
-    }
+    let t = match pem {
+        Some(p) => Auto::with_pem_roots(&read_bounded(p)?)?,
+        None => Auto::web_roots()?,
+    };
+    Ok(t.by(way))
+}
+
+static WINDOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn in_the_window() {
+    WINDOWED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn windowed() -> bool {
+    WINDOWED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 fn machine_route() {

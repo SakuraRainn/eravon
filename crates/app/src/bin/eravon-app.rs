@@ -544,6 +544,7 @@ fn bundle_answer(f: &Flags) -> Result<Out, Misuse> {
 }
 
 fn gui(args: &[String]) -> ExitCode {
+    eravon_cli::home::in_the_window();
     let f = match flags(args) {
         Ok(f) => f,
         Err(m) => return misuse(&m),

@@ -332,7 +332,7 @@ pub const NETWORK_SEPOLIA: Network = Network {
     kind: PresetKind::Test,
     chain_id: 11_155_111,
     past: &[TRIAL_SEPOLIA],
-    factory: &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io"],
+    factory: &["https://sepolia.gateway.tenderly.co", "https://sepolia.drpc.org", "https://rpc.sepolia.ethpandaops.io"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_SEPOLIA,
     block_ms: 12_000,
@@ -352,7 +352,7 @@ pub const NETWORK_OP_SEPOLIA: Network = Network {
     kind: PresetKind::Test,
     chain_id: 11_155_420,
     past: &[],
-    factory: &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia-rpc.publicnode.com"],
+    factory: &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia.drpc.org"],
     registries: Slot::Fixed(JUDGE_REGISTRIES_OP_SEPOLIA),
     tokens: SETTLEMENT_TOKENS_OP_SEPOLIA,
     block_ms: 2_000,
@@ -1410,7 +1410,7 @@ mod tests {
     fn the_op_sepolia_row_is_the_one_read_off_its_chain_and_no_floor_is_above_a_deployment() {
         let n = network_of(11_155_420).expect("OP Sepolia is a preset");
         assert_eq!((n.name, n.kind, n.chain_id, n.block_ms, n.guild_lane, n.native), ("op-sepolia", PresetKind::Test, 11_155_420, 2_000, true, NATIVE_SYMBOL));
-        assert_eq!(n.factory, &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia-rpc.publicnode.com"]);
+        assert_eq!(n.factory, &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co", "https://optimism-sepolia.drpc.org"]);
         assert!(n.past.is_empty(), "no trial generation was ever deployed on OP Sepolia");
         let deployed: [(&str, u64); 6] = [
             (SUCCESSION_BOOK, 52_436_766),
@@ -1537,7 +1537,7 @@ mod tests {
     fn the_op_mainnet_row_is_the_one_read_off_its_chain_and_no_floor_is_above_a_deployment() {
         let op = network_of(10).expect("OP Mainnet is a preset");
         assert_eq!((op.name, op.kind, op.chain_id, op.block_ms, op.guild_lane), ("op-mainnet", PresetKind::Factory, 10, 2_000, true));
-        assert_eq!(op.factory, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com"]);
+        assert_eq!(op.factory, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism.drpc.org"]);
         assert_eq!(op.records_first_block, 159_372_716);
         assert_eq!(op.registry_from(judge_registry()), Some(160_086_536));
         assert_eq!(op.lowest_block(), 159_372_716);

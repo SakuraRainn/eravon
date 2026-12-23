@@ -403,7 +403,7 @@ fn quantity(v: Option<&In>) -> Option<u64> {
 }
 
 pub(crate) fn receipt(w: &Wire, tx: &str) -> Result<Option<Got>, (String, String)> {
-    let r = eravon_chain::read::read_agreed(&w.t, &w.table, eravon_chain::seam::M_GET_RECEIPT, vec![Out::S(tx.to_string())]).map_err(|f| (f.name().to_string(), f.detail()))?;
+    let r = eravon_chain::read::counted(|| eravon_chain::read::read_agreed(&w.t, &w.table, eravon_chain::seam::M_GET_RECEIPT, vec![Out::S(tx.to_string())])).map_err(|f| (f.name().to_string(), f.detail()))?;
     let v = r.value;
     if matches!(v, In::Null) {
         return Ok(None);

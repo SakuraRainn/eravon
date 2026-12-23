@@ -650,3 +650,49 @@ fn questions_limited_in_a_batch_taken_are_posted_again_after_the_tables_pause() 
     assert_eq!(r.limited, (0..6).map(|i| i % 2 == 0).collect::<Vec<_>>(), "the limited marked, the rest not");
     assert!(never.seen().singles.is_empty(), "no question asked alone");
 }
+
+struct Small {
+    place: &'static str,
+    most: usize,
+    asked: Vec<usize>,
+}
+
+impl Endpoint for Small {
+    fn call(&mut self, _: &str, _: &Value) -> Result<W, Trouble> {
+        Ok(W::of(Body::Null))
+    }
+    fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {
+        self.asked.push(asks.len());
+        Some(if asks.len() > self.most {
+            Err(Trouble::Transport(Broke::Status { node: self.place.into(), code: 400 }))
+        } else {
+            Ok(asks.iter().map(|(_, p)| Some(Ok(W::of(Body::Str(p.as_str().unwrap_or_default().to_string()))))).collect())
+        })
+    }
+    fn name(&self) -> String {
+        self.place.to_string()
+    }
+    fn place(&self) -> String {
+        self.place.to_string()
+    }
+}
+
+#[test]
+fn a_node_that_takes_only_small_batches_is_asked_in_batches_it_takes_and_the_size_is_remembered() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let many: Vec<crate::rpc::Ask<'_>> = (0..BATCH_MAX * 2 + 3).map(|i| ("eth_getTransactionReceipt", Value::Str(i.to_string()))).collect();
+    let mut node = Small { place: "three-at-most", most: 3, asked: Vec::new() };
+    let got = in_batches(&mut node, &many).expect("answered in batches; victim: one whose judge's record is checked a receipt at a time");
+    let said: Vec<String> = got.iter().map(|a| value(a).and_then(|w| w.as_str()).unwrap_or("unanswered").to_string()).collect();
+    assert_eq!(said, (0..many.len()).map(|i| i.to_string()).collect::<Vec<_>>(), "each question its own answer");
+    assert_eq!(node.asked[..4], [20, 10, 5, 2], "cut in half until it answers");
+    assert!(node.asked[3..].iter().all(|n| *n <= 2), "no larger batch once one is answered: {:?}", node.asked);
+    assert!(!unbatched().iter().any(|(p, _)| p == "three-at-most"), "it does take batches");
+    node.asked.clear();
+    in_batches(&mut node, &many).expect("answered");
+    assert!(node.asked.iter().all(|n| *n <= 2), "the size is remembered: {:?}", node.asked);
+    let mut none = Small { place: "none-at-all", most: 0, asked: Vec::new() };
+    assert!(in_batches(&mut none, &many).is_none());
+    assert_eq!(none.asked, [20, 10, 5, 2], "a node that takes none is asked no further");
+    assert!(unbatched().iter().any(|(p, m)| p == "none-at-all" && m == WHOLE), "and remembered as such");
+}

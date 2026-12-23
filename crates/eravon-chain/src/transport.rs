@@ -284,14 +284,23 @@ impl Transport for Tls {
 pub struct Auto {
     plain: Http,
     secure: Tls,
+    way: Option<eravon_net::Choice>,
+}
+
+thread_local! {
+    static WAY: std::cell::RefCell<Option<eravon_net::Choice>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn way_here() -> Option<eravon_net::Choice> {
+    WAY.with(|w| w.borrow().clone())
 }
 
 impl Auto {
     pub fn web_roots() -> R<Auto> {
-        Ok(Auto { plain: Http::default(), secure: Tls::web_roots()? })
+        Ok(Auto { plain: Http::default(), secure: Tls::web_roots()?, way: None })
     }
     pub fn with_pem_roots(pem: &[u8]) -> R<Auto> {
-        Ok(Auto { plain: Http::default(), secure: Tls::with_pem_roots(pem)? })
+        Ok(Auto { plain: Http::default(), secure: Tls::with_pem_roots(pem)?, way: None })
     }
     pub fn for_ca_file(path: Option<&str>) -> R<Auto> {
         match path {
@@ -308,6 +317,21 @@ impl Auto {
         }
         Auto::for_ca_file(ca)
     }
+    pub fn by(mut self, way: Option<eravon_net::Choice>) -> Auto {
+        self.way = way;
+        self
+    }
+    fn on_way<R>(&self, ask: impl FnOnce() -> R) -> R {
+        struct Back(Option<eravon_net::Choice>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                let was = self.0.take();
+                WAY.with(|w| *w.borrow_mut() = was);
+            }
+        }
+        let _back = self.way.clone().map(|c| Back(WAY.with(|w| w.borrow_mut().replace(c))));
+        ask()
+    }
     pub fn with_timeout(mut self, t: std::time::Duration) -> Auto {
         self.plain.limits.deadline = t;
         self.secure.limits.deadline = t;
@@ -317,23 +341,23 @@ impl Auto {
 
 impl Transport for Auto {
     fn post(&self, url: &Url, body: &[u8]) -> R<Answer> {
-        if url.scheme == "https" { self.secure.post(url, body) } else { self.plain.post(url, body) }
+        self.on_way(|| if url.scheme == "https" { self.secure.post(url, body) } else { self.plain.post(url, body) })
     }
 
     fn post_once(&self, url: &Url, body: &[u8]) -> R<Answer> {
-        if url.scheme == "https" { self.secure.post_once(url, body) } else { self.plain.post_once(url, body) }
+        self.on_way(|| if url.scheme == "https" { self.secure.post_once(url, body) } else { self.plain.post_once(url, body) })
     }
 
     fn post_way(&self, url: &Url, body: &[u8], once: bool) -> Result<Answer, (Fault, crate::rpc::Broke)> {
-        if url.scheme == "https" { self.secure.post_way(url, body, once) } else { self.plain.post_way(url, body, once) }
+        self.on_way(|| if url.scheme == "https" { self.secure.post_way(url, body, once) } else { self.plain.post_way(url, body, once) })
     }
 
     fn post_within(&self, url: &Url, body: &[u8], once: bool, within: std::time::Duration) -> Result<Answer, (Fault, crate::rpc::Broke)> {
-        if url.scheme == "https" { self.secure.post_within(url, body, once, within) } else { self.plain.post_within(url, body, once, within) }
+        self.on_way(|| if url.scheme == "https" { self.secure.post_within(url, body, once, within) } else { self.plain.post_within(url, body, once, within) })
     }
 
     fn get(&self, url: &Url) -> R<Vec<u8>> {
-        if url.scheme == "https" { self.secure.get(url) } else { self.plain.get(url) }
+        self.on_way(|| if url.scheme == "https" { self.secure.get(url) } else { self.plain.get(url) })
     }
 }
 

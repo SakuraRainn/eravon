@@ -33,6 +33,7 @@ pub enum Broke {
     NoKey { node: String },
     LogsBehind { node: String },
     HeadBehind { node: String, block: u64 },
+    ReceiptNotKept { node: String, block: u64 },
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -80,6 +81,7 @@ impl Broke {
             Broke::NoKey { node } => format!("NO_KEY_HERE {node}"),
             Broke::LogsBehind { node } => format!("LOGS_NOT_YET {node}"),
             Broke::HeadBehind { node, block } => format!("HEAD_NOT_YET {node} {block}"),
+            Broke::ReceiptNotKept { node, block } => format!("NO_RECEIPT {node} {block}"),
         }
     }
 }

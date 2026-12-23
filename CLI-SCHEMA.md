@@ -354,7 +354,7 @@ The other names a lower layer gives, each with its exit and, where it has one, t
 - `E_CASE_NOT_HELD` 1: This content is not on this device
 - `E_CASE_NOT_OPEN` 1: No case is open for this order yet
 - `E_CHAIN_ID` 1
-- `E_CHAIN_LOG_INDEX` 4: a read of logs by event alone (no contract address) on a chain given a log index node, where that node could not be read, its logs did not hold on a public node's receipt, or its head was before the range; such logs are not asked of the public nodes; `detail` names the log index node and what it said
+- `E_CHAIN_LOG_INDEX` 4: a read of logs by event alone (no contract address) on a chain given a log index node, where that node could not be read, a public node's receipt or block contradicted its logs, or its head was before the range (a public node that no longer keeps a receipt is left out by name, `not-kept`, and does not count against the log index); such logs are not asked of the public nodes; `detail` names the log index node and what it said
 - `E_CHAIN_OVER_ASKS` 4
 - `E_CHAIN_SHAPE` 4
 - `E_CHAIN_UNREACHED` 1

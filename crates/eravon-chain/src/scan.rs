@@ -868,7 +868,7 @@ fn whole_ask(place: &str, chain: u64, filter: &LogFilter, from: u64, to: u64, no
     if to < from {
         return Vec::new();
     }
-    if crate::action::log_index_serves_for(chain, &table_of(place, nodes), &filter_key(filter)) {
+    if crate::action::log_index_serves_for(chain, &table_of(place, nodes), &filter_key(filter), place) {
         return Vec::new();
     }
     if crate::patience::answered_width(place).is_some_and(|w| w < span_of(from, to)) {
@@ -1179,7 +1179,7 @@ fn index_read(open: &dyn Fn(&str) -> Option<Box<dyn Endpoint + Send>>, url: &str
 }
 
 fn index_or_asked(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, nodes: Option<&str>) -> Result<(Vec<W>, Option<u64>), Refusal> {
-    if crate::action::index_doubted(chain.id, &filter_key(filter)) {
+    if crate::action::index_doubted(chain.id, &filter_key(filter), &chain.ep.place()) {
         return asked(chain, filter, from, to, nodes).map(|l| (l, None));
     }
     let waits = !asks_nodes(&chain.ep.place(), chain.id, filter, nodes);
@@ -1189,6 +1189,7 @@ fn index_or_asked(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, nod
     match vouched(chain, &logs) {
         Ok(()) => {}
         Err(Unvouched::Node(r)) => return Err(r),
+        Err(Unvouched::Behind) => return asked(chain, filter, from, to, nodes).map(|l| (l, None)),
         Err(Unvouched::Index(lacks)) => {
             doubted(chain, filter, &table_of(&chain.ep.place(), nodes), lacks);
             return asked(chain, filter, from, to, nodes).map(|l| (l, None));
@@ -1240,6 +1241,7 @@ fn index_tail(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, table: 
                     match vouched(chain, &r.logs) {
                         Ok(()) => {}
                         Err(Unvouched::Node(refused)) => return Err(refused),
+                        Err(Unvouched::Behind) => return Err(unanswered(chain.id)),
                         Err(Unvouched::Index(lacks)) => {
                             doubted(chain, filter, table, lacks);
                             return Err(unanswered(chain.id));
@@ -1291,12 +1293,13 @@ impl Lacks {
 }
 
 enum Unvouched {
+    Behind,
     Node(Refusal),
     Index(Lacks),
 }
 
 fn doubted(chain: &Chain, filter: &LogFilter, table: &str, lacks: Lacks) {
-    crate::action::index_unvouched(chain.id, &filter_key(filter));
+    crate::action::index_unvouched(chain.id, &filter_key(filter), &chain.ep.place());
     let node = crate::action::log_indexes_of(chain.id, table).into_iter().next().unwrap_or_default();
     let method = if lacks == Lacks::TxHash { crate::rpc::GET_LOGS } else { "eth_getTransactionReceipt" };
     crate::action::index_missed(IndexMiss { chain: chain.id, node, method, said: IndexSaid::NotHeld { at: eravon_net::sayable(&chain.ep.place()), lacks } });
@@ -1320,7 +1323,13 @@ fn vouched(chain: &mut Chain, logs: &[W]) -> Result<(), Unvouched> {
     for t in txs {
         let receipt = chain.ask("eth_getTransactionReceipt", vec![Value::Str(hexfmt::encode(&t))]).map_err(Unvouched::Node)?;
         if receipt.is_null() {
-            return Err(Unvouched::Index(Lacks::Receipt(hexfmt::encode(&t))));
+            let tx = hexfmt::encode(&t);
+            let Some(l) = logs.iter().find(|l| tx_of(l) == Some(t)) else { continue };
+            return Err(match block_holds(chain, l, &tx) {
+                Holds::Not => Unvouched::Index(Lacks::Receipt(tx)),
+                Holds::NoBlockYet => Unvouched::Behind,
+                Holds::Unsaid => Unvouched::Node(Refusal::Unanswered { chain: chain.id, asked: Asked::NoReceipt(tx) }),
+            });
         }
         let held: Vec<String> = receipt.member("logs").and_then(W::as_arr).map(|ls| ls.iter().map(fact).collect()).unwrap_or_default();
         if logs.iter().filter(|l| tx_of(l) == Some(t)).any(|l| !held.contains(&fact(l))) {
@@ -1328,6 +1337,27 @@ fn vouched(chain: &mut Chain, logs: &[W]) -> Result<(), Unvouched> {
         }
     }
     Ok(())
+}
+
+enum Holds {
+    Not,
+    NoBlockYet,
+    Unsaid,
+}
+
+fn block_holds(chain: &mut Chain, log: &W, tx: &str) -> Holds {
+    let (Some(at), Some(hash)) = (crate::settled::block_of(log), log.member("blockHash").and_then(h32)) else { return Holds::Unsaid };
+    let b = match chain.ask("eth_getBlockByNumber", block_params(at)) {
+        Ok(b) if b.is_null() => return Holds::NoBlockYet,
+        Err(Refusal::Unanswered { asked: Asked::Declined { said, .. }, .. }) if crate::said::block_not_there(&Trouble::Node(said.clone())) => return Holds::NoBlockYet,
+        Ok(b) => b,
+        Err(_) => return Holds::Unsaid,
+    };
+    let all: Option<Vec<&str>> = b.member("transactions").and_then(W::as_arr).and_then(|all| all.iter().map(|t| t.as_str().or_else(|| t.member("hash").and_then(W::as_str))).collect());
+    match all {
+        Some(all) if b.member("hash").and_then(h32) == Some(hash) && !all.iter().any(|n| n.eq_ignore_ascii_case(tx)) => Holds::Not,
+        _ => Holds::Unsaid,
+    }
 }
 
 fn index_key(chain: u64, filter: &LogFilter, table: &str) -> Option<crate::settled::Key> {
@@ -1338,7 +1368,7 @@ fn index_key(chain: u64, filter: &LogFilter, table: &str) -> Option<crate::settl
 fn by_index(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: &mut Over) -> Option<Result<Vec<W>, Refusal>> {
     use crate::settled::{self, block_of, Entry, Settling};
     let table = table_of(&chain.ep.place(), over.list());
-    if crate::action::index_doubted(chain.id, &filter_key(filter)) {
+    if crate::action::index_doubted(chain.id, &filter_key(filter), &chain.ep.place()) {
         return None;
     }
     let key = index_key(chain.id, filter, &table)?;
@@ -1360,6 +1390,7 @@ fn by_index(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: &mu
     match vouched(chain, &unchecked) {
         Ok(()) => {}
         Err(Unvouched::Node(r)) => return Some(Err(r)),
+        Err(Unvouched::Behind) => return None,
         Err(Unvouched::Index(lacks)) => {
             doubted(chain, filter, &table, lacks);
             return None;

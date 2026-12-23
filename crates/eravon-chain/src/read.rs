@@ -259,6 +259,9 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
         let mut answers: Vec<(String, Result<W, Trouble>)> = came.into_iter().map(|(n, (r, _))| (n.written().to_string(), r)).collect();
         shared_below_top(&mut answers);
         let mut judged = crate::judge::judge(method, params, answers.clone());
+        if matches!(judged, Err(NoReading::NotYet { .. })) && receipts_not_kept(t, method, &mut answers, crate::settled::margin_of(table_chain(table))) {
+            judged = crate::judge::judge(method, params, answers.clone());
+        }
         if let Err(NoReading::NotYet { not_yet, .. }) = &judged {
             if !crate::judge::NOT_YET_METHODS.contains(&method) {
                 if last || round >= pauses.len() {
@@ -302,6 +305,36 @@ fn agreed_rows<T: Transport>(t: &T, table: &Table, method: &str, params: &Value)
             },
         }
     }
+}
+
+thread_local! {
+    static COUNTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn counted<X>(read: impl FnOnce() -> X) -> X {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            COUNTED.with(|c| c.set(self.0));
+        }
+    }
+    let _back = Back(COUNTED.with(|c| c.replace(true)));
+    read()
+}
+
+fn receipts_not_kept<T: Transport>(t: &T, method: &str, answers: &mut [(String, Result<W, Trouble>)], margin: u64) -> bool {
+    if method != seam::M_GET_RECEIPT || COUNTED.with(std::cell::Cell::get) {
+        return false;
+    }
+    let Some(block) = answers.iter().filter_map(|(_, a)| a.as_ref().ok()?.member("blockNumber").and_then(crate::tx::hex_qty)).max() else { return false };
+    let mut any = false;
+    for (name, a) in answers.iter_mut().filter(|(_, a)| matches!(a, Ok(w) if w.is_null())) {
+        if crate::patience::well_past(&mut Node::new(t, NodeAt::new(name.clone())), block, margin) {
+            *a = Err(Trouble::Transport(crate::rpc::Broke::ReceiptNotKept { node: eravon_net::sayable(name), block }));
+            any = true;
+        }
+    }
+    any
 }
 
 fn not_yet_split(method: &str, _params: &Value, _answers: Vec<(String, Result<W, Trouble>)>, _faults: &[(NodeAt, Option<Fault>)], has: Vec<NodeAt>, not_yet: Vec<NodeAt>) -> R<Reading> {
@@ -1577,6 +1610,9 @@ fn left_of(node: &NodeAt, refused: &crate::scan::Refusal) -> (String, Option<Fau
     }
     if let Refusal::Unanswered { chain, asked: Asked::NoAddress } = refused {
         return failed(Fault::LogIndex(index_unread(*chain, &refused.detail())));
+    }
+    if let Refusal::Unanswered { asked: Asked::NoReceipt(tx), .. } = refused {
+        return failed(Fault::Endpoint(format!("not-kept 节点 {node} 未保存这笔交易的回执:{tx}")));
     }
     match trouble {
         Some(tr) => {
@@ -3087,6 +3123,33 @@ mod tests {
         let f = block_by_hash(&s, &table(&[31090, 31091]), "0xb1").unwrap_err();
         assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().contains("的区块头各家说法不一") && f.detail().contains(":31091 在 slotNumber"), "{f:?}");
         assert!(HEADER_MEMBERS.iter().any(|(k, _)| *k == "blockAccessListHash") && HEADER_MEMBERS.last().map(|(k, _)| *k) == Some("slotNumber"));
+    }
+
+    #[test]
+    fn an_old_receipt_one_endpoint_no_longer_keeps_is_read_from_the_other_at_once_and_that_endpoint_is_named() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        fn rule(p: u16, b: &str) -> String {
+            match (b.contains(seam::M_BLOCK_NUMBER), p) {
+                (true, 31028) => "\"0x45\"".into(),
+                (true, _) => "\"0x1000\"".into(),
+                (_, 31024 | 31026 | 31028) => "null".into(),
+                (_, 31027) => r#"{"blockNumber":"0x5","from":"0x01","input":"0x"}"#.into(),
+                _ => r#"{"blockNumber":"0x5","gasUsed":"0x5208","status":"0x1"}"#.into(),
+            }
+        }
+        let s = Scene { down: vec![], rule, threads: Default::default() };
+        let r = read_agreed(&s, &table(&[31024, 31025]), seam::M_GET_RECEIPT, vec![Out::S("0xab".into())]).expect("read from the endpoint that keeps it; victim: a seller told the endpoints disagree on a payment hours old");
+        assert_eq!(r.agreement, Agreement::Single, "one endpoint's word, said as such");
+        assert!(matches!(r.left.as_slice(), [(n, w)] if n.said().contains("31024") && w.contains("not-kept ")), "the one that no longer keeps it is named: {:?}", r.left);
+        let asked = s.threads.lock().unwrap().len();
+        assert!(asked <= 6, "not asked again through the pauses: {asked}");
+        assert!(crate::sending::receipt_kept(&s, &table(&[31024, 31025]), "0xab").expect("looked back at").is_some());
+        let f = crate::sending::receipt(&s, &table(&[31024, 31025]), "0xab").expect_err("one endpoint's word does not count a sent transaction as landed");
+        assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().starts_with("not-yet "), "victim: one told a payment landed on the word of a single endpoint: {f:?}");
+        for (ports, method) in [([31028, 31029], seam::M_GET_RECEIPT), ([31026, 31027], seam::M_GET_TX)] {
+            let f = read_agreed(&s, &table(&ports), method, vec![Out::S("0xab".into())]).unwrap_err();
+            assert!(f.name() == "E_CHAIN_DISAGREE" && f.detail().starts_with("not-yet "), "{method}: a receipt not yet deep, and a transaction, are waited for as before: {f:?}");
+        }
     }
 
     #[test]

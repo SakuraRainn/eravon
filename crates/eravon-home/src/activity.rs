@@ -46,7 +46,7 @@ fn local(w: &Wire<'_>, r: &table::Row, o: Option<&eravon_watch::order::Order>) -
         if tx.is_empty() {
             continue;
         }
-        let Some(rc) = eravon_chain::sending::receipt(w.t, w.table, tx).map_err(|e| crate::why(e.name(), e.detail()))? else { continue };
+        let Some(rc) = eravon_chain::sending::receipt_kept(w.t, w.table, tx).map_err(|e| crate::why(e.name(), e.detail()))? else { continue };
         out.push(Act { at: detail::chain_time(w, rc.block)?, block: rc.block, tx_index: rc.index, pos: 0, order: table::name(r), product: r.product.clone(), say: say.to_string(), tx: tx.clone(), unread: None });
     }
     Ok(out)
@@ -63,7 +63,7 @@ fn ahead_local(w: &Wire<'_>, data: &str, me: &str, rows: &[table::Row]) {
         .filter(|tx| !tx.is_empty())
         .collect();
     eravon_chain::read::ahead_receipts(w.t, w.table, &txs);
-    detail::ahead_stamps(w, txs.iter().filter_map(|tx| eravon_chain::sending::receipt(w.t, w.table, tx).ok().flatten()).map(|rc| rc.block));
+    detail::ahead_stamps(w, txs.iter().filter_map(|tx| eravon_chain::sending::receipt_kept(w.t, w.table, tx).ok().flatten()).map(|rc| rc.block));
 }
 
 pub fn recent(w: &Wire<'_>, data: &str, me: &str, t: &Result<Table, Why>, n: usize) -> Result<Vec<Act>, Why> {

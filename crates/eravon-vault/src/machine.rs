@@ -468,6 +468,9 @@ fn without_password(c: eravon_net::Choice) -> eravon_net::Choice {
 }
 
 pub fn proxy_now() -> eravon_net::Choice {
+    if let Some(given) = eravon_chain::transport::way_here() {
+        return given;
+    }
     match crate::kept::face() {
         Ok(m) if m.held => proxy_choice(&m),
         Ok(_) => LAST_ROUTE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(eravon_net::Choice::System),

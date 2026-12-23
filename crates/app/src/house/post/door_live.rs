@@ -837,3 +837,70 @@ fn a_payment_whose_job_crashed_is_answered_as_maybe_sent() {
     assert_eq!((word(&v, "downToken").as_str(), word(&v, "mark").as_str()), ("E_OUTCOME_LOST", ""), "{v:?}");
     assert!(word(&v, "detail").contains("wallet-tx"), "victim: a person not told where to look before paying again: {v:?}");
 }
+
+fn socks_stub(to: u16) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("a port").port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let seen = kept.clone();
+            std::thread::spawn(move || {
+                let (mut hello, mut head) = ([0u8; 3], [0u8; 5]);
+                if s.read_exact(&mut hello).is_err() || s.write_all(&[5, 0]).is_err() || s.read_exact(&mut head).is_err() {
+                    return;
+                }
+                let mut rest = vec![0u8; head[4] as usize + 2];
+                if s.read_exact(&mut rest).is_err() || s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).is_err() {
+                    return;
+                }
+                seen.lock().expect("seen").push(String::from_utf8_lossy(&rest[..rest.len() - 2]).to_string());
+                let Ok(up) = std::net::TcpStream::connect(("127.0.0.1", to)) else { return };
+                let (mut s2, mut up2) = (s.try_clone().expect("clone"), up.try_clone().expect("clone"));
+                let mut up = up;
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut s2, &mut up2);
+                });
+                let _ = std::io::copy(&mut up, &mut s);
+            });
+        }
+    });
+    (port, seen)
+}
+
+#[test]
+fn the_windows_way_out_is_the_setting_whatever_a_command_through_the_door_came_with() {
+    if !alone(&name("the_windows_way_out_is_the_setting_whatever_a_command_through_the_door_came_with"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("door-proxy", Seat::Buyer);
+    let far = eravon_net::parse("https://node.invalid").expect("an address");
+    let way = || eravon_net::way_for(&far, std::time::Duration::ZERO).choice;
+    let set = |s: &mut Door, to: &str| {
+        s.quiet();
+        assert!(matches!(crate::action::apply(&mut s.sh, crate::action::Action::SetProxy { choice: to.to_string() }), crate::action::Applied::ProxySet(_)), "{to}: saved");
+    };
+    let now = NOW.to_string();
+    let mine = "socks5://127.0.0.1:9";
+    let typed = eravon_net::Choice::Manual(eravon_net::proxy_of(mine).expect("a proxy"));
+    for round in 0..2 {
+        for (to, want) in [("system", eravon_net::Choice::System), (mine, typed.clone()), ("none", eravon_net::Choice::Off), (mine, typed.clone()), ("system", eravon_net::Choice::System)] {
+            set(&mut s, to);
+            assert_eq!(way(), want, "round {round}, {to}: the next read goes the way just saved; victim: a person who set a proxy and is still seen by the node at their own address");
+            let v = s.ask("list", &[("now", &now)]);
+            assert!(v.member("misused").is_none(), "the command ran: {v:?}");
+            assert_eq!(way(), want, "round {round}, {to}: a command through the door changes nothing");
+        }
+    }
+    let node = s.d.chain.url.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).expect("the stub's port");
+    let (proxy, seen) = socks_stub(node);
+    set(&mut s, "none");
+    let through = format!("socks5://127.0.0.1:{proxy}");
+    let endpoint = format!("http://node.invalid:{node}");
+    let told = s.put("list", &[("now", &now), ("endpoint", &endpoint), ("chain", "1"), ("proxy", &through)]);
+    let v = s.answered(told);
+    assert!(seen.lock().expect("seen").iter().any(|h| h == "node.invalid"), "the command goes by the proxy it came with: {v:?}");
+    assert_eq!(way(), eravon_net::Choice::Off, "and the window keeps to its own");
+}

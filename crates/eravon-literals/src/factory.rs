@@ -29,7 +29,7 @@ pub const OP: Factory = Factory {
     name: "op-mainnet",
     native: "ETH",
     block_ms: 2_000,
-    nodes: &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com"],
+    nodes: &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism.drpc.org"],
 };
 
 pub const BASE: Factory = Factory {

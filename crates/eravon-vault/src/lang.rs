@@ -3381,6 +3381,7 @@ pub enum Key {
     ErrECOMPLAINTSIGNERNext,
     ErrECOMPLAINTFORMNext,
     TailHeadBehind,
+    TailReceiptNotKept,
     FaultWhatCredentialPassMissing,
     FaultWhatCredentialPassUnknown,
     FaultWhatCredentialNote,
@@ -4328,7 +4329,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4214] = [
+    pub const ALL: [Key; 4215] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -7599,6 +7600,7 @@ impl Key {
         Key::ErrECOMPLAINTSIGNERNext,
         Key::ErrECOMPLAINTFORMNext,
         Key::TailHeadBehind,
+        Key::TailReceiptNotKept,
         Key::FaultWhatCredentialPassMissing,
         Key::FaultWhatCredentialPassUnknown,
         Key::FaultWhatCredentialNote,
@@ -8546,7 +8548,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4214] = [
+pub const TABLE: [(Key, &str, &str); 4215] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -11829,6 +11831,7 @@ pub const TABLE: [(Key, &str, &str); 4214] = [
     (Key::ErrECOMPLAINTSIGNERNext, "请在该订单当事人钥所在的席位发起投诉", "Please file the complaint from the seat that holds this order's party key"),
     (Key::ErrECOMPLAINTFORMNext, "请重新生成;如仍不一致,请删除该文件", "Please generate it again; if it still does not match, delete the file"),
     (Key::TailHeadBehind, "区块高度尚未到达要读取的区块", "its head has not reached the block to be read yet"),
+    (Key::TailReceiptNotKept, "未保存这笔交易的回执", "it no longer keeps this transaction's receipt"),
     (Key::FaultWhatCredentialPassMissing, "命令行没有带程序钥。", "The command line brought no program key."),
     (Key::FaultWhatCredentialPassUnknown, "该程序钥无法打开凭据。", "This program key doesn't open the credential."),
     (Key::FaultWhatCredentialNote, "备注须为一行,1 至 40 个字。", "The note must be one line of 1 to 40 characters."),

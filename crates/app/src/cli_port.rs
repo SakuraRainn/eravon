@@ -409,6 +409,7 @@ pub(crate) fn run(shell: &mut Shell, req: eravon_cli::door::Request, answer: std
     use crate::fault::{Fault, Known};
     use crate::task::{Done, Kind};
     use eravon_cli::door::Reply;
+    eravon_cli::home::in_the_window();
     let data = req.home.clone();
     let started = crate::action::spawn_for(shell, Kind::Door, move || {
         let session = eravon_vault::session::Session::borrowed(&data).map_err(Fault::from)?;

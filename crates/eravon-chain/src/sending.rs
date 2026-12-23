@@ -235,6 +235,10 @@ pub fn receipt_once<T: Transport>(t: &T, endpoint: &NodeAt, tx_hash: &str) -> R<
 }
 
 pub fn receipt<T: Transport>(t: &T, table: &Table, tx_hash: &str) -> R<Option<Receipt>> {
+    crate::read::counted(|| receipt_kept(t, table, tx_hash))
+}
+
+pub fn receipt_kept<T: Transport>(t: &T, table: &Table, tx_hash: &str) -> R<Option<Receipt>> {
     let r = crate::read::read_agreed(t, table, seam::M_GET_RECEIPT, vec![Out::S(tx_hash.to_string())])?;
     read_receipt(&r.value, tx_hash)
 }

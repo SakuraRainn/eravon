@@ -199,6 +199,7 @@ pub fn of_trouble(node: &NodeAt, t: Trouble, kept: Option<Fault>) -> Fault {
                 rpc::Broke::NotJson => Fault::Endpoint(format!("malformed {node} {}", b.evidence())),
                 rpc::Broke::Shapeless { .. } => Fault::Endpoint(format!("malformed {}", b.evidence())),
                 rpc::Broke::Unserved { .. } | rpc::Broke::NoKey { .. } => Fault::Endpoint(b.evidence()),
+                rpc::Broke::ReceiptNotKept { node, block } => Fault::Endpoint(format!("not-kept 节点 {node} 未保存块 {block} 里这笔交易的回执")),
                 _ => Fault::Transport(b.evidence()),
             },
         },

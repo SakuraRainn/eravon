@@ -868,6 +868,10 @@
     },
     {
      "path": "crates/eravon-chain/src/ahead/tests.rs",
+     "name": "a_node_that_takes_only_small_batches_is_asked_in_batches_it_takes_and_the_size_is_remembered"
+    },
+    {
+     "path": "crates/eravon-chain/src/ahead/tests.rs",
      "name": "a_nodes_share_is_read_from_its_place_in_the_list"
     },
     {
@@ -1356,6 +1360,10 @@
     },
     {
      "path": "crates/eravon-send/src/node.rs",
+     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
+    },
+    {
+     "path": "crates/eravon-send/src/node.rs",
      "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
     },
     {
@@ -1591,7 +1599,15 @@
     },
     {
      "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
+     "name": "a_node_that_no_longer_keeps_a_receipt_leaves_the_read_and_the_index_is_not_doubted"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
      "name": "a_question_with_no_address_falls_back_to_no_node_and_names_the_log_index"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
+     "name": "a_question_with_no_address_is_read_by_the_node_that_keeps_the_receipt_and_none_keeping_it_names_the_nodes"
     },
     {
      "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
@@ -1612,6 +1628,10 @@
     {
      "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
      "name": "a_wait_for_the_log_index_asks_its_head_again_even_where_the_host_keeps_the_index_answers_in_the_action"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
+     "name": "an_index_doubted_on_one_node_still_serves_another"
     },
     {
      "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
@@ -3156,6 +3176,10 @@
     },
     {
      "path": "crates/eravon-chain/tests/named_facts.rs",
+     "name": "an_empty_answer_beside_one_given_is_not_yet_and_no_difference"
+    },
+    {
+     "path": "crates/eravon-chain/tests/named_facts.rs",
      "name": "named_facts_agreed_by_the_nodes_are_read_and_a_difference_in_them_is_not"
     },
     {
@@ -3249,6 +3273,10 @@
     {
      "path": "crates/eravon-send/src/node.rs",
      "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
+    },
+    {
+     "path": "crates/eravon-send/src/node.rs",
+     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
     },
     {
      "path": "crates/eravon-send/src/node.rs",

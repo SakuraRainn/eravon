@@ -338,10 +338,26 @@ fn batches(place: &str, method: &str) -> bool {
     !u.contains(&(place.to_string(), WHOLE.to_string())) && !u.contains(&(place.to_string(), method.to_string()))
 }
 
-fn refused(place: &str, t: &Trouble) {
-    if refuses_batches(t) {
-        UNBATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert((place.to_string(), WHOLE.to_string()));
+fn refused(place: &str, asked: usize, t: &Trouble) -> Stopped {
+    if !refuses_batches(t) {
+        return Stopped::Other;
     }
+    if asked > 2 {
+        let mut widths = WIDTHS.lock().unwrap_or_else(|e| e.into_inner());
+        let held = widths.get(place).copied().unwrap_or(BATCH_MAX);
+        if asked <= held {
+            widths.insert(place.to_string(), (asked / 2).max(2));
+        }
+        return Stopped::Wide;
+    }
+    UNBATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert((place.to_string(), WHOLE.to_string()));
+    Stopped::Other
+}
+
+static WIDTHS: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+pub fn batch_width(place: &str) -> usize {
+    WIDTHS.lock().unwrap_or_else(|e| e.into_inner()).get(place).copied().unwrap_or(BATCH_MAX)
 }
 
 fn refuses_batches(t: &Trouble) -> bool {
@@ -459,6 +475,7 @@ fn limit_in(kind: &[(&Option<Result<W, Trouble>>, bool)]) -> Trouble {
 enum Stopped {
     No,
     Limited,
+    Wide,
     Other,
 }
 
@@ -479,7 +496,7 @@ fn in_batches_said(ep: &mut dyn Endpoint, asks: &[crate::rpc::Ask<'_>], quick: b
     if left.len() < 2 {
         return Read { got: None, stopped: Stopped::No, limited: vec![false; asks.len()] };
     }
-    let laid: Vec<Vec<usize>> = left.chunks(BATCH_MAX).map(<[usize]>::to_vec).collect();
+    let laid: Vec<Vec<usize>> = left.chunks(batch_width(&place)).map(<[usize]>::to_vec).collect();
     let tables: Vec<std::sync::Mutex<std::vec::IntoIter<std::time::Duration>>> = laid.iter().map(|_| std::sync::Mutex::new(crate::patience::pauses(crate::patience::Class::RateLimited).into_iter())).collect();
     let mut ways: Vec<Box<dyn Endpoint + Send>> = Vec::new();
     while 1 + ways.len() < parallel(&place).min(laid.len()) {
@@ -561,6 +578,16 @@ fn in_batches_said(ep: &mut dyn Endpoint, asks: &[crate::rpc::Ask<'_>], quick: b
             done(&mut lock_queue());
             continue;
         }
+        let cut = |q: &mut Queue| {
+            for some in idx.chunks(batch_width(&place)).rev() {
+                q.parts.push_front(Part { idx: some.to_vec(), table: part.table, split: part.split });
+            }
+            done(q);
+        };
+        if idx.len() > batch_width(&place) {
+            cut(&mut lock_queue());
+            continue;
+        }
         let these: Vec<crate::rpc::Ask<'_>> = idx.iter().map(|i| (asks[*i].0, asks[*i].1.clone())).collect();
         let got = match one_batch(ep, &place, &these, &tables[part.table], quick) {
             Ok((got, left)) => {
@@ -608,6 +635,10 @@ fn in_batches_said(ep: &mut dyn Endpoint, asks: &[crate::rpc::Ask<'_>], quick: b
                     _ => leave(&idx),
                 }
                 done(&mut q);
+                continue;
+            }
+            Err(Stopped::Wide) => {
+                cut(&mut lock_queue());
                 continue;
             }
             Err(why) => {
@@ -726,8 +757,7 @@ fn posted(ep: &mut dyn Endpoint, place: &str, part: &[crate::rpc::Ask<'_>], tabl
                 crate::action::step_aside(crate::patience::waited(next.ok_or(Stopped::Limited)?));
             }
             Err(t) => {
-                refused(place, &t);
-                return Err(Stopped::Other);
+                return Err(refused(place, part.len(), &t));
             }
         }
     }

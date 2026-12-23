@@ -259,7 +259,7 @@ fn round_refused(used: &[(u64, String)], r: &scan::Refusal) -> Why {
     let (chain, method, trouble) = match r {
         Refusal::Unanswered { chain, asked: Asked::Declined { method, said, .. } } => (*chain, method, rpc::Trouble::Node(said.clone())),
         Refusal::Unanswered { chain, asked: Asked::Broke { method, broke } } => (*chain, method, rpc::Trouble::Transport(broke.clone())),
-        Refusal::Unanswered { chain, asked: Asked::OverAsks { .. } } => {
+        Refusal::Unanswered { chain, asked: Asked::OverAsks { .. } | Asked::NoReceipt(_) } => {
             return match used.iter().find(|(c, _)| c == chain) {
                 Some((_, url)) => Why::Text(format!("{} {}", eravon_net::sayable(url), scan_tail(r))),
                 None => Why::Text(scan_tail(r)),
