@@ -867,13 +867,26 @@ fn seller_items(i: &In<'_>, out: &mut Checklist) -> R<()> {
     let rows = eravon_goods::goods::list(i.data, i.old, "").map_err(|e| Fault::State(e.detail()))?;
     let mut series: Vec<(String, u64, u64)> = Vec::new();
     let set: Vec<u64> = nets(i, None).into_iter().map(|(c, _)| c).collect();
-    for r in rows.iter().filter(|r| r.listed && !r.draft) {
-        let Ok(Some(bytes)) = eravon_goods::goods::terms_of(i.data, i.old, &r.id) else { continue };
-        let Ok(t) = k2::doc::terms(&bytes) else { continue };
-        if !set.contains(&t.chain_id) || !t.seller_key.eq_ignore_ascii_case(i.old) {
-            continue;
+    for r in rows.iter().filter(|r| !r.draft && !r.revoked) {
+        let outside = eravon_goods::goods::payable(i.data, i.old, &r.id, i.now).map_err(|e| Fault::State(e.detail()))?;
+        let mut seen: Option<k2::doc::Terms> = None;
+        let mut funded = false;
+        for v in outside {
+            let Ok(t) = k2::doc::terms(&v.terms) else { continue };
+            if !set.contains(&t.chain_id) || !t.seller_key.eq_ignore_ascii_case(i.old) {
+                continue;
+            }
+            funded |= t.seller_fund.eq_ignore_ascii_case(i.old);
+            if t.buyer_may_open {
+                for c in 0..(t.judges.len() + t.guilds.len()) as u64 {
+                    out.offers.push((r.id.clone(), t.chain_id, k2::derive::offer_digest_at(&t, c)?, i.seat));
+                }
+                out.terms.push((r.id.clone(), t.chain_id, k2::doc::terms_hash(&v.terms), t.logic.clone(), i.seat));
+            }
+            seen = Some(t);
         }
-        if t.seller_fund.eq_ignore_ascii_case(i.old) {
+        let Some(t) = seen else { continue };
+        if funded {
             out.deposits.push(r.id.clone());
             out.deposit_chains.push((r.id.clone(), t.chain_id));
         }
@@ -882,12 +895,6 @@ fn seller_items(i: &In<'_>, out: &mut Checklist) -> R<()> {
                 Some(x) => x.1 += 1,
                 None => series.push((sr.id.to_ascii_lowercase(), 1, sr.stages)),
             }
-        }
-        if t.buyer_may_open {
-            for c in 0..(t.judges.len() + t.guilds.len()) as u64 {
-                out.offers.push((r.id.clone(), t.chain_id, k2::derive::offer_digest_at(&t, c)?, i.seat));
-            }
-            out.terms.push((r.id.clone(), t.chain_id, k2::doc::terms_hash(&bytes), t.logic.clone(), i.seat));
         }
     }
     out.series_short = series.into_iter().filter(|(_, have, all)| have < all).collect();
@@ -942,6 +949,7 @@ pub struct Done {
     pub owed: Vec<eravon_store::settings::HandOn>,
     pub owed_other: usize,
     pub unswept: Vec<u64>,
+    pub unswept_why: Vec<Left>,
     pub used: Vec<String>,
     pub judged: Vec<(Seat, String)>,
     pub backup_again: bool,
@@ -984,14 +992,21 @@ fn sweep(w: &Wire, i: &In<'_>, (old, old_key): (&str, &[u8; 32]), new: &str, don
     let got = (|| -> R<Sweep> {
         let balance = k2::u256::U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, old, "latest")?.0).ok_or_else(|| Fault::State(format!("{old} 的余额读不成整数")))?;
         let to = a1::call::Call { to: new.to_string(), data: Vec::new() };
-        let (terms, fee) = crate::send::pinned(&i.reach.opts, w, old, &to)?;
-        let fee_n = k2::u256::U256::from_dec(&fee).ok_or_else(|| Fault::State(format!("转账费 {fee:?} 读不成整数")))?;
-        if balance.cmp_u(&fee_n) != std::cmp::Ordering::Greater {
-            return Ok(Sweep::Short { balance: balance.to_dec(), fee });
+        let mut attempt = 0;
+        loop {
+            let (terms, fee) = crate::send::pinned(&i.reach.opts, w, old, &to)?;
+            let fee_n = k2::u256::U256::from_dec(&fee).ok_or_else(|| Fault::State(format!("转账费 {fee:?} 读不成整数")))?;
+            let kept = fee_n.overflowing_add(&crate::former::slack(terms.l1_fee.as_deref().unwrap_or("0"), attempt)).0;
+            if balance.cmp_u(&kept) != std::cmp::Ordering::Greater {
+                return Ok(Sweep::Short { balance: balance.to_dec(), fee });
+            }
+            let amount = balance.overflowing_sub(&kept).0.to_dec();
+            match send(w, &terms, old, old_key, &to, &amount) {
+                Ok(tx) => return Ok(Sweep::Moved { tx, amount }),
+                Err(e) if attempt + 1 < crate::former::TRIES && crate::former::short_of_fee(&e) => attempt += 1,
+                Err(e) => return Err(e),
+            }
         }
-        let amount = balance.overflowing_sub(&fee_n).0.to_dec();
-        let tx = send(w, &terms, old, old_key, &to, &amount)?;
-        Ok(Sweep::Moved { tx, amount })
     })();
     match got {
         Ok(how) => {
@@ -1009,7 +1024,7 @@ fn sweep(w: &Wire, i: &In<'_>, (old, old_key): (&str, &[u8; 32]), new: &str, don
             }
             done.swept.push(Swept { chain: w.chain_id, from: old.to_ascii_lowercase(), how });
         }
-        Err(f) => done.left.push(Left::of(old, Some(w.chain_id), &f)),
+        Err(f) => done.unswept_why.push(Left::of(old, Some(w.chain_id), &f)),
     }
 }
 
@@ -2312,11 +2327,13 @@ fn register(w: &Wire, i: &In<'_>, list: &Checklist, (new, new_key): (&str, &[u8;
         })();
         match got {
             Ok(tx) => {
+                if h.how == hand_on::REVOKE {
+                    if let Err(e) = eravon_goods::goods::version_taken_down(i.data, i.old, writer, i.now, &h.id, &h.digest, if tx.is_empty() { "chain" } else { &tx }) {
+                        done.left.push(Left::of(&h.id, Some(w.chain_id), &Fault::State(format!("链上已下架({tx}),本机记录没写成:{}", e.detail()))));
+                    }
+                }
                 if !tx.is_empty() {
                     if h.how == hand_on::REVOKE {
-                        if let Err(e) = eravon_goods::goods::revoked_recorded(i.data, i.old, writer, i.now, &h.id, &tx) {
-                            done.left.push(Left::of(&h.id, Some(w.chain_id), &Fault::State(format!("链上已下架({tx}),本机记录没写成:{}", e.detail()))));
-                        }
                         done.sent.push(("revoke", w.chain_id, tx.clone()));
                     } else {
                         done.sent.push(("consent", w.chain_id, tx.clone()));

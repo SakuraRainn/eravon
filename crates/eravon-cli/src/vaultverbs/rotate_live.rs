@@ -20,6 +20,9 @@ mod tests {
         down: bool,
         limits: u32,
         l1: u128,
+        jumps: u32,
+        stuck: bool,
+        revoked: Vec<String>,
         current: BTreeMap<String, String>,
         pending: BTreeMap<String, String>,
         entered: Vec<String>,
@@ -96,7 +99,12 @@ mod tests {
             let to = hex(&tx.to.expect("its receiver"));
             let items = eravon_chain::rlp::decode_all(&raw[1..]).expect("rlp");
             let num = |i: usize| items.list().expect("a list")[i].bytes().expect("a number").iter().fold(0u128, |n, x| (n << 8) | u128::from(*x));
-            let (value, want) = (num(6), num(3) * num(4) + num(6) + self.l1);
+            let plain = tx.input.is_empty() && num(6) > self.natives.get(&from).copied().unwrap_or(0) / 2;
+            if plain && self.jumps > 0 {
+                self.jumps -= 1;
+                self.l1 += self.l1 / 4;
+            }
+            let (value, want) = (num(6), num(3) * num(4) + num(6) + if plain && self.stuck { u128::MAX / 2 } else { self.l1 });
             let hash = hex(&tx.hash);
             let have = self.natives.get(&from).copied().unwrap_or(0);
             if have < want {
@@ -115,6 +123,9 @@ mod tests {
             } else if is(sol::CONSENT) {
                 self.consents.push(hex(&tx.input[tx.input.len() - 32..]));
                 "consent"
+            } else if is(sol::REVOKE) {
+                self.revoked.push(hex(&tx.input[tx.input.len() - 32..]));
+                "revoke"
             } else {
                 "coin"
             };
@@ -244,8 +255,12 @@ mod tests {
 
     impl Home {
         fn go(&self, old: &str) -> rotate::Done {
+            self.go_with(old, &[])
+        }
+
+        fn go_with(&self, old: &str, revoke: &[String]) -> rotate::Done {
             let reach = Reach { opts: crate::send::Opts { wait: Some(5), ..Default::default() }, ..Reach::default() };
-            let i = In { data: &self.data, s: &self.s, reach: &reach, seat: Seat::Seller, old, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &BOTH_SEATS };
+            let i = In { data: &self.data, s: &self.s, reach: &reach, seat: Seat::Seller, old, now: NOW, let_expire: &[], revoke, coins: Some(&[]), sends: &BOTH_SEATS };
             rotate::continue_on(&i, WRITER).expect("the rotation runs")
         }
 
@@ -254,23 +269,36 @@ mod tests {
         }
 
         fn sells(&self, id: &str, owner: &str, signer: &str, chain: u64) -> String {
+            self.version(id, owner, signer, chain, if signer == owner { 1 } else { 2 }, Some(NOW + 1_000_000), true).0
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn version(&self, id: &str, owner: &str, signer: &str, chain: u64, version: u64, posted: Option<u64>, current: bool) -> (String, String) {
             use eravon_goods::{draft::Draft, goods, terms};
             let ladder = vec![("驳回".to_string(), 0), ("全额退款".to_string(), 10_000)];
             let judges = vec![eravon_goods::resolve::JudgeEl { judge: "0x00000000000000000000000000000000000000b1".into(), amanah_hash: format!("0x{}", "11".repeat(32)), quote: "0x0102".into(), source: None }];
             let doc = terms::generate(&terms::Parts {
                 chain_id: chain, name: id, description: "", delivery_note: "", goods_private: false, delivery_private: false, seller_key: signer, seller_payout: signer, seller_fund: signer,
-                token: "0x00000000000000000000000000000000000000a4", amount: "1000", t1_secs: 86_400, t2_secs: 3_600, open_window: 7_200, buyer_may_open: true, ladder: &ladder, judges: &judges, guilds: &[], nonce: 1, expiry: 2_000_000_000, series: None,
+                token: "0x00000000000000000000000000000000000000a4", amount: "1000", t1_secs: 86_400, t2_secs: 3_600, open_window: 7_200, buyer_may_open: true, ladder: &ladder, judges: &judges, guilds: &[], nonce: version, expiry: 2_000_000_000, series: None,
             });
             let st = eravon_vault::store::open_write(&self.data, WRITER, NOW).expect("writable");
-            let tid = format!("terms-{id}-{}", &signer[2..8]);
+            let tid = format!("terms-{id}-v{version}");
             let put = |kind, id: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]| {
                 let _ = st.put(owner, kind, id, fields, parts, NOW).expect("written");
             };
-            put(eravon_store::record::Kind::Payload, &tid, &[], &[(goods::PART_TERMS.to_string(), doc.bytes.clone())]);
-            let fields = [("draft", "false"), ("listed", "true"), ("version", "1"), (goods::TERMS_ID, tid.as_str())].map(|(k, v)| (k.to_string(), v.to_string()));
-            put(eravon_store::record::Kind::Product, id, &fields, &[(goods::PART_DRAFT.to_string(), Draft { name: id.to_string(), ..Draft::default() }.seal())]);
+            let hash = hex(&eravon_terms::doc::terms_hash(&doc.bytes));
+            put(eravon_store::record::Kind::TermsDocument, &tid, &[("termsHash".to_string(), hash.clone())], &[(goods::PART_TERMS.to_string(), doc.bytes.clone())]);
+            let mut listing = vec![("version".to_string(), version.to_string())];
+            if let Some(until) = posted {
+                listing.extend([("expiry".to_string(), until.to_string()), ("postedTx".to_string(), format!("0x{version:064x}"))]);
+            }
+            put(eravon_store::record::Kind::Payload, &goods::listing_id(id, version), &listing, &[]);
+            let fields = [("draft", "false"), ("listed", "true"), ("version", version.to_string().as_str()), (goods::TERMS_ID, tid.as_str())].map(|(k, v)| (k.to_string(), v.to_string()));
+            if current {
+                put(eravon_store::record::Kind::Product, id, &fields, &[(goods::PART_DRAFT.to_string(), Draft { name: id.to_string(), ..Draft::default() }.seal())]);
+            }
             let t = eravon_terms::doc::terms(&doc.bytes).expect("terms");
-            hex(&eravon_terms::derive::offer_digest_at(&t, 0).expect("an offer"))
+            (hex(&eravon_terms::derive::offer_digest_at(&t, 0).expect("an offer")), hash)
         }
     }
 
@@ -294,6 +322,68 @@ mod tests {
         assert!(b.on(|x| x.consents.contains(&kept)), "victim: a seller whose links on a chain that was down are void once the key is changed: {:?}", b.on(|x| x.sent.iter().map(|s| s.2).collect::<Vec<_>>()));
         assert!(two.left.is_empty() && two.owed.is_empty() && two.owed_other == 0, "{:?} {:?}", two.left, two.owed);
         assert_eq!(two.new, new, "victim: one who copies the new key off the card and is paid on the key just retired");
+    }
+
+    #[test]
+    fn every_version_still_payable_outside_is_registered_whichever_the_record_points_at_and_no_other() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        a.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18))].into());
+        let far = Some(NOW + 1_000_000);
+        let (old, _) = h.version("g-a", &h.seller, &h.seller, 1, 1, far, false);
+        let (on_sale, _) = h.version("g-a", &h.seller, &h.seller, 1, 2, far, false);
+        let (lapsed, _) = h.version("g-b", &h.seller, &h.seller, 1, 1, Some(NOW - 1), false);
+        let (never_out, _) = h.version("g-a", &h.seller, &h.seller, 1, 3, None, true);
+        let (never_out_b, _) = h.version("g-b", &h.seller, &h.seller, 1, 2, None, true);
+        let one = h.go(&h.seller);
+        assert!(one.left.is_empty(), "{:?}", one.left);
+        let mut registered = a.on(|x| x.consents.clone());
+        registered.sort();
+        let mut want = vec![old, on_sale];
+        want.sort();
+        assert_eq!(registered, want, "victim: a seller with a version signed and not posted, whose links on sale stop with the key change while the card says they still pay; nor one that lapsed ({lapsed}) or was never out ({never_out}, {never_out_b})");
+    }
+
+    #[test]
+    fn a_product_taken_down_with_the_key_change_goes_down_in_every_version_that_is_out() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        a.on(|x| x.natives = [(h.seller.clone(), 10u128.pow(18))].into());
+        let far = Some(NOW + 1_000_000);
+        let hashes = [h.version("g-a", &h.seller, &h.seller, 1, 1, far, false).1, h.version("g-a", &h.seller, &h.seller, 1, 2, far, false).1];
+        let _ = h.version("g-a", &h.seller, &h.seller, 1, 3, None, true);
+        let one = h.go_with(&h.seller, &["g-a".to_string()]);
+        assert!(one.left.is_empty(), "{:?}", one.left);
+        let mut down = a.on(|x| x.revoked.clone());
+        down.sort();
+        let mut want = hashes.to_vec();
+        want.sort();
+        assert_eq!(down, want, "victim: a seller who took a product down and is still paid for the version buyers hold");
+        assert!(a.on(|x| x.consents.is_empty()));
+        let kept = eravon_goods::goods::relist::versions(&h.data, &h.seller, "g-a").expect("read");
+        assert_eq!(kept.iter().map(|v| (v.version, v.revoked)).collect::<Vec<_>>(), vec![(1, true), (2, true), (3, false)], "each version is kept as what it is");
+        assert!(eravon_goods::goods::list(&h.data, &h.seller, "").expect("listed").iter().all(|r| r.revoked), "and the product as taken down");
+    }
+
+    #[test]
+    fn a_fee_that_climbs_while_the_rest_is_moved_is_met_and_a_rest_that_stays_is_no_failed_change() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        a.on(|x| (x.natives, x.l1, x.jumps) = ([(h.seller.clone(), 10u128.pow(18))].into(), 10u128.pow(12), 1));
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        let one = h.go(&h.seller);
+        assert!(one.left.is_empty() && one.unswept.is_empty() && one.unswept_why.is_empty(), "victim: one whose change is told as failed for a few wei: {:?} {:?}", one.left, one.unswept_why);
+        assert!(one.swept.iter().any(|s| matches!(s.how, rotate::Sweep::Moved { .. })), "{:?}", one.swept);
+        let b = Node::start(1);
+        let h = home(&[&b]);
+        b.on(|x| (x.natives, x.l1, x.stuck) = ([(h.seller.clone(), 10u128.pow(18))].into(), 10u128.pow(12), true));
+        h.sells("g-a", &h.seller, &h.seller, 1);
+        let two = h.go(&h.seller);
+        assert!(two.left.is_empty() && h.office(Seat::Seller) == two.new, "the change is done: {:?}", two.left);
+        assert_eq!((two.unswept.clone(), two.unswept_why.len()), (vec![1], 1), "and what stayed behind is said on its own");
+        b.on(|x| x.stuck = false);
+        let three = h.go(&h.seller);
+        assert!(three.unswept.is_empty() && three.swept.iter().any(|s| matches!(s.how, rotate::Sweep::Moved { .. })), "run again, it goes on with the rest: {:?} {:?}", three.unswept, three.unswept_why);
     }
 
     #[test]

@@ -337,7 +337,7 @@ impl Win {
             NoteGo::Relist(reason, cand) => self.step(Step::RelistOpen, &[("reason", &reason), ("cand", &cand.unwrap_or_default())]),
             NoteGo::Identity(id) => {
                 let now = self.hx.page_at.1;
-                if !matches!(self.act(crate::action::Action::SwitchIdentity { id }, now), crate::action::Applied::IdentityKept { .. }) {
+                if !matches!(self.act(crate::action::Action::SwitchIdentity { id }, now), crate::action::Applied::IdentityKept { .. } | crate::action::Applied::Trouble(_)) {
                     eravon_ui::nav::home(self, eravon_ui::motion::Entry::Fade, now);
                 }
             }

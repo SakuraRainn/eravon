@@ -13,6 +13,7 @@ pub struct Version {
     pub terms: Vec<u8>,
     pub terms_hash: String,
     pub posted: Option<(String, String)>,
+    pub outside: Option<u64>,
     pub revoked: bool,
     pub next_tx: Option<String>,
 }
@@ -109,6 +110,10 @@ fn version_in(rec: &eravon_store::record::Record) -> u64 {
     rec.field(field::VERSION).and_then(|x| x.parse().ok()).unwrap_or(0)
 }
 
+pub fn payable(data: &str, me: &str, id: &str, now: u64) -> Result<Vec<Version>, Fault> {
+    Ok(versions(data, me, id)?.into_iter().filter(|v| !v.revoked && v.outside.is_some_and(|until| until >= now)).collect())
+}
+
 pub fn versions(data: &str, me: &str, id: &str) -> Result<Vec<Version>, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let owner = super::view::owner_in(&s, data, me, id)?;
@@ -128,8 +133,10 @@ fn versions_in(s: &eravon_vault::store::Store, owner: &str, rows: &[eravon_store
         let Ok(terms) = s.part(owner, Box_::Products, &r.id, PART_TERMS) else { continue };
         let listing = rows.iter().find(|l| l.kind == Kind::Payload && l.id == listing_id(id, version));
         let posted = listing.and_then(|l| Some((l.field(field::POSTED_TX)?.to_string(), l.field(field::POSTED_HASH)?.to_string())));
+        let outside = listing.filter(|l| l.field(field::POSTED_TX).is_some()).map(|l| l.field(field::EXPIRY).and_then(|x| x.parse().ok()).or_else(|| eravon_terms::doc::terms(&terms).ok().map(|t| t.expiry)).unwrap_or(0));
         out.push(Version {
             version,
+            outside,
             tid: r.id.clone(),
             terms,
             terms_hash: r.field(field::TERMS_HASH).unwrap_or_default().to_ascii_lowercase(),
@@ -447,7 +454,7 @@ mod tests {
 
     fn v(version: u64, posted: bool, revoked: bool) -> Version {
         let terms = crate::next::tests::sample().replace("\"nonce\":7", &format!("\"nonce\":{}", 6 + version)).into_bytes();
-        Version { version, tid: format!("terms-p-v{version}"), terms, terms_hash: format!("0x{:064x}", version), posted: posted.then(|| (format!("0x{:064x}", 100 + version), format!("0x{:064x}", 200 + version))), revoked, next_tx: None }
+        Version { version, tid: format!("terms-p-v{version}"), terms, terms_hash: format!("0x{:064x}", version), posted: posted.then(|| (format!("0x{:064x}", 100 + version), format!("0x{:064x}", 200 + version))), outside: posted.then_some(u64::MAX), revoked, next_tx: None }
     }
 
     #[test]

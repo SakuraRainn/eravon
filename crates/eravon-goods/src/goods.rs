@@ -12,7 +12,8 @@ pub use group::{coin, fold, group_of, signed_already, Coin, groups, lead_of, own
 mod judge;
 pub use judge::{judge, judge_with, local, secs_of, span, terms_fees, DAYS_MAX, E_GOODS_QUOTE_MOVED, E_GOODS_FUND, E_GOODS_FUND_UNSET, HOURS_MAX, MINUTES_MAX};
 mod save;
-pub use save::{confirm_fees, delete, note_fund, note_payout, post, publish, publish_recorded, publish_seen, revoke, revoke_proposal, revoke_version, revoked_recorded, save, set_listed, sweep, sweep_read, sweep_with, Posted, Sender, HELD, POST, PRESIGN, E_GOODS_COMPANY_PROPOSES, E_GOODS_KEY_HANDED_ON, E_GOODS_POST_UNSEEN, E_GOODS_REVOKE_UNSEEN};
+pub use relist::payable;
+pub use save::{version_taken_down, confirm_fees, delete, note_fund, note_payout, post, publish, publish_recorded, publish_seen, revoke, revoke_proposal, revoke_version, revoked_recorded, save, set_listed, sweep, sweep_read, sweep_with, Posted, Sender, HELD, POST, PRESIGN, E_GOODS_COMPANY_PROPOSES, E_GOODS_KEY_HANDED_ON, E_GOODS_POST_UNSEEN, E_GOODS_REVOKE_UNSEEN};
 mod view;
 pub mod limit;
 pub mod relist;

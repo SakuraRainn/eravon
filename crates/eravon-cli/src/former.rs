@@ -138,6 +138,22 @@ fn token(w: &Wire, from: &str, token: &str, to: &str, base: &Opts, m: &mut Moved
     Ok(Leg { token, amount, tx })
 }
 
+pub const TRIES: u32 = 3;
+
+pub fn slack(l1: &str, attempt: u32) -> U256 {
+    let l1 = l1.parse::<u128>().unwrap_or(0);
+    let part = match attempt {
+        0 => l1 / 10,
+        1 => l1 / 2,
+        _ => l1,
+    };
+    U256::from_dec(&part.to_string()).unwrap_or(U256::ZERO)
+}
+
+pub fn short_of_fee(f: &Fault) -> bool {
+    crate::send::fee_gap(&f.detail()).is_some() || crate::send::have_want(&f.detail()).is_some()
+}
+
 fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut dyn FnMut(&Post<'_>) -> R<String>, still: &dyn Fn() -> bool) -> R<Leg> {
     let dest = accept(to)?;
     let have = U256::from_dec(&eravon_chain::read::balance(&w.t, &w.table, from, "latest")?.0).unwrap_or(U256::ZERO);
@@ -149,16 +165,25 @@ fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut 
         Some(g) => g,
         None => crate::send::limit(w, from, &call, &have.to_dec())?,
     };
-    let Room { cap, tip, avail, l1, .. } = eth_room(w, &call, gas, &have, base.fees.as_ref())?;
-    if avail.is_zero() {
-        return Err(p7(FEE, "留足手续费之后没有可转的 ETH"));
+    let mut attempt = 0;
+    loop {
+        let Room { cap, tip, avail, l1, .. } = eth_room(w, &call, gas, &have, base.fees.as_ref())?;
+        let slack = slack(&l1, attempt);
+        if avail.cmp_u(&slack) != Ordering::Greater {
+            return Err(p7(FEE, "留足手续费之后没有可转的 ETH"));
+        }
+        let o = Opts { gas_limit: Some(gas), fees: Some((cap, tip)), wait: base.wait, nonce: None, l1_fee: Some(l1), via: base.via.clone() };
+        if !still() {
+            return Err(stale());
+        }
+        let amount = avail.overflowing_sub(&slack).0.to_dec();
+        match post(&Post { from, opts: &o, call: &call, value: &amount, token: "", amount: &amount }) {
+            Ok(tx) => {
+                m.sent.push(tx.clone());
+                return Ok(Leg { token: String::new(), amount, tx });
+            }
+            Err(e) if attempt + 1 < TRIES && short_of_fee(&e) => attempt += 1,
+            Err(e) => return Err(e),
+        }
     }
-    let o = Opts { gas_limit: Some(gas), fees: Some((cap, tip)), wait: base.wait, nonce: None, l1_fee: Some(l1), via: base.via.clone() };
-    if !still() {
-        return Err(stale());
-    }
-    let amount = avail.to_dec();
-    let tx = post(&Post { from, opts: &o, call: &call, value: &amount, token: "", amount: &amount })?;
-    m.sent.push(tx.clone());
-    Ok(Leg { token: String::new(), amount, tx })
 }

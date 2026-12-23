@@ -100,6 +100,13 @@ fn stamp(fields: &mut Vec<(String, String)>, c: &Ctx<'_>, old: Option<&eravon_st
     }
 }
 
+fn nothing_new(signed: Option<&[u8]>, made: &[u8], why: &[String]) -> bool {
+    use crate::resign::Reason;
+    let moved = !why.is_empty() && why.iter().all(|w| Reason::of(w).is_some_and(|r| r != Reason::Expiry));
+    let (Some(old), Ok(new)) = (signed.and_then(|b| eravon_terms::doc::terms(b).ok()), eravon_terms::doc::terms(made)) else { return false };
+    moved && crate::next::same_but_for_time(&old, &new)
+}
+
 pub(super) fn save_with(c: &Ctx<'_>, id: Option<&str>, d: &Draft, why: &[String], auto: bool, publish: bool, seen: Option<&[crate::resolve::Fee]>) -> Result<Saved, Fault> {
     crate::mark::mark(crate::mark::FEATURE);
     let (prev, listed, signed_prev) = match id {
@@ -144,6 +151,11 @@ pub(super) fn save_with(c: &Ctx<'_>, id: Option<&str>, d: &Draft, why: &[String]
                 pending: owed,
             });
         }
+    }
+    if let (true, Some(m), Some(i)) = (auto && publish && seen.is_none(), made.as_ref(), id)
+        && nothing_new(super::terms_of(c.data, c.me, i)?.as_deref(), &m.bytes, why)
+    {
+        return Ok(Saved { id: i.to_string(), chain, draft: false, version: prev, terms_hash: None, verdict, resolved, link: None, link_state: None, company_refused: None, pending: Vec::new() });
     }
     let made = made.filter(|_| publish);
     let bytes = made.as_ref().map(|m| m.bytes.clone());
@@ -617,6 +629,13 @@ pub(super) fn version_revoked(data: &str, me: &str, writer: &str, now: u64, tid:
 }
 
 pub fn revoked_recorded(data: &str, me: &str, writer: &str, now: u64, id: &str, tx: &str) -> Result<(), Fault> {
+    if let Some(tid) = product_revoked(data, me, writer, now, id, tx)? {
+        version_revoked(data, me, writer, now, &tid, tx)?;
+    }
+    Ok(())
+}
+
+fn product_revoked(data: &str, me: &str, writer: &str, now: u64, id: &str, tx: &str) -> Result<Option<String>, Fault> {
     let s = eravon_vault::store::open_write(data, writer, now)?;
     let owner = super::view::owner_in(&s, data, me, id)?;
     let rec = s.get(&owner, Box_::Products, id)?;
@@ -624,9 +643,16 @@ pub fn revoked_recorded(data: &str, me: &str, writer: &str, now: u64, id: &str, 
     fields.push((field::LISTED.to_string(), "false".into()));
     fields.push((field::REVOKED.to_string(), tx.to_string()));
     s.put(&owner, Kind::Product, id, &fields, &[], now)?;
-    drop(s);
-    if let Some(tid) = rec.field(field::TERMS_ID) {
-        version_revoked(data, me, writer, now, tid, tx)?;
+    Ok(rec.field(field::TERMS_ID).map(str::to_string))
+}
+
+pub fn version_taken_down(data: &str, me: &str, writer: &str, now: u64, id: &str, terms_hash: &str, tx: &str) -> Result<(), Fault> {
+    let bare = |h: &str| h.trim_start_matches("0x").to_ascii_lowercase();
+    for v in super::relist::versions(data, me, id)?.iter().filter(|v| bare(&v.terms_hash) == bare(terms_hash)) {
+        version_revoked(data, me, writer, now, &v.tid, tx)?;
+    }
+    if super::relist::payable(data, me, id, now)?.is_empty() {
+        product_revoked(data, me, writer, now, id, tx)?;
     }
     Ok(())
 }
@@ -1087,5 +1113,22 @@ mod cell_tests {
                 assert!(!code.contains(pat), "{f} 直问现行钥那一格:{pat}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod again_tests {
+    #[test]
+    fn a_product_judged_due_on_an_old_reading_is_not_signed_again_when_the_fresh_one_says_the_same() {
+        let signed = crate::next::tests::sample();
+        let again = signed.replace("\"nonce\":7", "\"nonce\":8").replace("\"expiry\":1800000000", "\"expiry\":1800086400");
+        let due = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let same = |made: &str, why: &[&str]| super::nothing_new(Some(signed.as_bytes()), made.as_bytes(), &due(why));
+        assert!(same(&again, &["candidate"]) && same(&again, &["candidate", "fund"]), "victim: a seller whose open window signed the same product over again every round, and whose key change then named a version never posted");
+        assert!(!same(&again, &["expiry"]) && !same(&again, &["candidate", "expiry"]), "a link about to lapse is signed for its new time");
+        assert!(!same(&again, &["candidate", super::PRESIGN]) && !same(&again, &[]), "an offer not signed yet is still owed");
+        let moved = again.replace("0xcd447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985", "0x1d447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985");
+        assert!(moved != again && !same(&moved, &["candidate"]), "a covenant that did move is signed");
+        assert!(!super::nothing_new(None, again.as_bytes(), &due(&["candidate"])));
     }
 }

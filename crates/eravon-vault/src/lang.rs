@@ -9859,7 +9859,7 @@ pub const TABLE: [(Key, &str, &str); 4225] = [
     (Key::IdRotateWords, "新钥的 12 个助记词,仅显示一次", "The 12 recovery words of the new key, shown only once"),
     (Key::IdRotateSwept, "{0}:旧钥余额 {1} 已转入新钥", "{0}: the old key's {1} moved to the new key"),
     (Key::IdRotateShort, "{0}:旧钥余额 {1} 不足以支付转账费 {2},保留在旧钥", "{0}: the old key's balance {1} cannot pay the transfer fee {2}; it stays on the old key"),
-    (Key::IdRotateUnswept, "{0}:旧钥余额尚未转入新钥", "{0}: the old key's balance has not been transferred to the new key yet"),
+    (Key::IdRotateUnswept, "{0}:旧钥余额尚未转入新钥,续做时会接着转入", "{0}: the old key's balance has not been transferred to the new key yet; resuming transfers it"),
     (Key::IdRotateStranded, "{0}:旧钥 {1} 已不在本机密钥库,余额未转入新钥", "{0}: old key {1} is no longer in this device's key store; its balance was not transferred to the new key"),
     (Key::IdRotateOwedRegister, "{0}:{1} 尚未登记到旧钥名下", "{0}: {1} is not registered under the old key yet"),
     (Key::IdRotateOwedRevoke, "{0}:{1} 尚未下架", "{0}: {1} has not been unlisted yet"),

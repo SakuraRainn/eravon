@@ -246,7 +246,7 @@ impl Win {
             let n = rows.len();
             if i >= 1 && i <= n {
                 let r = &rows[i - 1];
-                if !matches!(self.act(Action::SwitchIdentity { id: r.id.clone() }, now), Applied::IdentityKept { .. }) {
+                if !matches!(self.act(Action::SwitchIdentity { id: r.id.clone() }, now), Applied::IdentityKept { .. } | Applied::Trouble(_)) {
                     shell_nav::home(self, motion::Entry::Fade, now);
                 }
             } else if i == n + 2 {

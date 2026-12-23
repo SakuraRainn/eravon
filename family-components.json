@@ -848,6 +848,10 @@
     },
     {
      "path": "crates/eravon-chain/src/ahead/tests.rs",
+     "name": "a_batch_refused_question_by_question_with_status_400_is_cut_to_the_size_the_node_takes"
+    },
+    {
+     "path": "crates/eravon-chain/src/ahead/tests.rs",
      "name": "a_halving_holds_as_a_rest_does_and_is_forgotten_once_answered"
     },
     {
@@ -868,7 +872,7 @@
     },
     {
      "path": "crates/eravon-chain/src/ahead/tests.rs",
-     "name": "a_node_that_takes_only_small_batches_is_asked_in_batches_it_takes_and_the_size_is_remembered"
+     "name": "a_node_that_takes_only_small_batches_is_asked_in_batches_it_takes_and_the_size_is_kept"
     },
     {
      "path": "crates/eravon-chain/src/ahead/tests.rs",
@@ -6959,6 +6963,10 @@
     {
      "path": "crates/app/tests/checks_more/seat_switch.rs",
      "name": "a_seat_switch_runs_in_the_background_and_the_last_press_stands"
+    },
+    {
+     "path": "crates/app/tests/checks_more/seat_switch.rs",
+     "name": "an_identity_another_window_writes_is_refused_at_the_press_and_nothing_moves"
     },
     {
      "path": "crates/app/tests/checks_more/seat_switch.rs",

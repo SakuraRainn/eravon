@@ -33,7 +33,7 @@ pub const HEADER_FIELDS: [&str; 23] = [
 
 pub const HEADER_REQUIRED: usize = 15;
 
-const HEADER_SCALARS: [&str; 9] = ["difficulty", "number", "gasLimit", "gasUsed", "timestamp", "baseFeePerGas", "blobGasUsed", "excessBlobGas", "slotNumber"];
+pub const HEADER_SCALARS: [&str; 9] = ["difficulty", "number", "gasLimit", "gasUsed", "timestamp", "baseFeePerGas", "blobGasUsed", "excessBlobGas", "slotNumber"];
 
 const RECEIPT: &str = "eth_getTransactionReceipt";
 const BLOCK: &str = "eth_getBlockByHash";
@@ -269,7 +269,7 @@ fn next_of(child: &crate::rlp::Item) -> Result<Next, ()> {
     }
 }
 
-pub(crate) fn verify(root: &[u8; 32], key: &[u8], proof: &[Vec<u8>]) -> Result<Option<Vec<u8>>, ()> {
+pub fn verify(root: &[u8; 32], key: &[u8], proof: &[Vec<u8>]) -> Result<Option<Vec<u8>>, ()> {
     let nibbles: Vec<u8> = key.iter().flat_map(|b| [b >> 4, b & 0x0f]).collect();
     let mut at = 0usize;
     let mut next = Next::Hash(*root);
@@ -338,26 +338,32 @@ fn batches(place: &str, method: &str) -> bool {
     !u.contains(&(place.to_string(), WHOLE.to_string())) && !u.contains(&(place.to_string(), method.to_string()))
 }
 
+static WIDTHS: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+pub fn batch_width(place: &str) -> usize {
+    WIDTHS.lock().unwrap_or_else(|e| e.into_inner()).get(place).copied().unwrap_or(BATCH_MAX)
+}
+
+fn narrower(than: usize) -> usize {
+    let mut w = BATCH_MAX;
+    while w >= than && w > 2 {
+        w = w.div_ceil(2);
+    }
+    w
+}
+
 fn refused(place: &str, asked: usize, t: &Trouble) -> Stopped {
     if !refuses_batches(t) {
         return Stopped::Other;
     }
     if asked > 2 {
         let mut widths = WIDTHS.lock().unwrap_or_else(|e| e.into_inner());
-        let held = widths.get(place).copied().unwrap_or(BATCH_MAX);
-        if asked <= held {
-            widths.insert(place.to_string(), (asked / 2).max(2));
-        }
+        let held = widths.entry(place.to_string()).or_insert(BATCH_MAX);
+        *held = (*held).min(narrower(asked));
         return Stopped::Wide;
     }
     UNBATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert((place.to_string(), WHOLE.to_string()));
     Stopped::Other
-}
-
-static WIDTHS: std::sync::Mutex<BTreeMap<String, usize>> = std::sync::Mutex::new(BTreeMap::new());
-
-pub fn batch_width(place: &str) -> usize {
-    WIDTHS.lock().unwrap_or_else(|e| e.into_inner()).get(place).copied().unwrap_or(BATCH_MAX)
 }
 
 fn refuses_batches(t: &Trouble) -> bool {
@@ -756,9 +762,7 @@ fn posted(ep: &mut dyn Endpoint, place: &str, part: &[crate::rpc::Ask<'_>], tabl
                 let next = table.lock().unwrap_or_else(|e| e.into_inner()).next();
                 crate::action::step_aside(crate::patience::waited(next.ok_or(Stopped::Limited)?));
             }
-            Err(t) => {
-                return Err(refused(place, part.len(), &t));
-            }
+            Err(t) => return Err(refused(place, part.len(), &t)),
         }
     }
 }
@@ -1101,7 +1105,7 @@ thread_local! {
     static AT: std::cell::Cell<Option<[u8; 32]>> = const { std::cell::Cell::new(None) };
 }
 
-pub(crate) fn reading_at(hash: Option<[u8; 32]>) -> impl Drop {
+pub fn reading_at(hash: Option<[u8; 32]>) -> impl Drop {
     struct Clear;
     impl Drop for Clear {
         fn drop(&mut self) {
@@ -1124,12 +1128,12 @@ pub fn fact_proved(key: &crate::scan::FactKey) -> bool {
     crate::action::ahead(|held| held.facts_proved.contains(key)).unwrap_or(false)
 }
 
-pub(crate) fn time_at(chain: u64, number: u64) -> Option<u64> {
+pub fn time_at(chain: u64, number: u64) -> Option<u64> {
     let at = AT.with(|a| a.get())?;
     crate::action::ahead(|held| held.headers.get(&(chain, at)).filter(|h| h.number == number).map(|h| h.timestamp)).flatten()
 }
 
-pub(crate) fn code_at(chain: u64, who: &[u8; 20], number: u64) -> Option<bool> {
+pub fn code_at(chain: u64, who: &[u8; 20], number: u64) -> Option<bool> {
     let at = AT.with(|a| a.get())?;
     crate::action::ahead(|held| {
         let h = held.headers.get(&(chain, at))?;

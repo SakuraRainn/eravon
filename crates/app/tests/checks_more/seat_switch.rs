@@ -108,6 +108,33 @@ fn a_seat_another_window_writes_is_refused_at_the_press_and_nothing_moves() {
     answers!({ apply_settled(&mut shell, Action::SwitchRole { to: Role::Grantee }) }, Applied::Seated(Role::Grantee));
 }
 
+#[test]
+fn an_identity_another_window_writes_is_refused_at_the_press_and_nothing_moves() {
+    if super::alone_in(module_path!(), "an_identity_another_window_writes_is_refused_at_the_press_and_nothing_moves") {
+        return;
+    }
+    super::vault_open();
+    let ctx = eravon_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
+    let first = import_words(&mut shell, "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about", "a");
+    let second = import_words(&mut shell, "legal winner thank year wave sausage worth useful legal winner thank yellow", "b");
+    answers!({ apply_settled(&mut shell, Action::SwitchIdentity { id: second.clone() }) }, Applied::IdentitySwitched { .. } | Applied::IdentityKept { .. });
+    let there = app::register::read().ok().flatten().and_then(|r| r.find(&first).and_then(|row| row.home(row.seat_left_or_first()))).expect("the first identity's home");
+    let settings = there.join("settings");
+    std::fs::create_dir_all(&settings).expect("its settings folder");
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(settings.join(".lock")).expect("the lock file");
+    lock.lock().expect("held, as another window writing holds it");
+    let before = register_now();
+    match apply(&mut shell, Action::SwitchIdentity { id: first.clone() }) {
+        Applied::Trouble(f) => assert!(f.said().contains("READ_ONLY"), "{f:?}"),
+        got => panic!("victim: one with two windows told the identity was changed who can write nothing there: {got:?}"),
+    }
+    assert!(!shell.tasks.in_flight(Kind::Seat) && shell.identity_wish.is_none(), "no change begun");
+    assert_eq!(register_now(), before);
+    drop(lock);
+    answers!({ apply_settled(&mut shell, Action::SwitchIdentity { id: first.clone() }) }, Applied::IdentitySwitched { .. });
+}
+
 fn register_now() -> Option<(String, Role)> {
     app::register::read().ok().flatten().and_then(|r| r.current.clone())
 }

@@ -193,6 +193,12 @@ fn candidates(v: &Value, k: &str) -> Vec<Value> {
     v.get(k).and_then(Value::as_arr).map(|a| a.iter().map(|x| without(x, &CANDIDATE_MAY_DIFFER)).collect()).unwrap_or_default()
 }
 
+const OF_TIME: [&str; 2] = ["expiry", "nonce"];
+
+pub fn same_but_for_time(old: &eravon_terms::doc::Terms, new: &eravon_terms::doc::Terms) -> bool {
+    without(&old.block, &OF_TIME) == without(&new.block, &OF_TIME)
+}
+
 pub fn same_content(old: &eravon_terms::doc::Terms, new: &eravon_terms::doc::Terms) -> bool {
     new.seller_key.eq_ignore_ascii_case(&old.seller_key)
         && without(&old.block, &MAY_DIFFER) == without(&new.block, &MAY_DIFFER)
@@ -271,6 +277,16 @@ pub(crate) mod tests {
 
     pub(crate) fn sample() -> String {
         String::from_utf8(std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../base/eravon-conformance/terms-corpus/docs/d001_ok_full.md")).expect("terms sample")).expect("utf8")
+    }
+
+    #[test]
+    fn a_version_signed_again_with_nothing_new_in_it_differs_only_by_its_time_and_number() {
+        let base = sample();
+        let t = |s: &str| eravon_terms::doc::terms(s.as_bytes()).expect("terms read");
+        let later = base.replace("\"nonce\":7", "\"nonce\":8").replace("\"expiry\":1800000000", "\"expiry\":1800086400");
+        assert!(later != base && same_but_for_time(&t(&base), &t(&later)));
+        let covenant = later.replace("0xcd447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985", "0x1d447e35b8b6d8fe442e3d437204e52db2221a58008a05a6c4647159c324c985");
+        assert!(covenant != later && !same_but_for_time(&t(&base), &t(&covenant)), "a covenant that moved is something new to sign");
     }
 
     #[test]

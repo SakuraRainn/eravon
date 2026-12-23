@@ -166,20 +166,24 @@ pub struct Seating {
     identity: Option<String>,
 }
 
-fn held_elsewhere(role: crate::roles::Role) -> Option<crate::fault::Fault> {
-    let (row, _) = crate::register::now_row_listed().ok().flatten()?;
+fn held_elsewhere(row: &crate::identity::Row, role: crate::roles::Role) -> Option<crate::fault::Fault> {
     let at = row.home(role).filter(|p| p.is_dir())?;
     let home = crate::home::Home::open(at).ok()?;
     let holder = crate::lock::written_elsewhere(&home)?;
     Some(crate::fault::Fault::known(crate::fault::Known::ReadOnly, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&holder]))))
 }
 
+fn stays(shell: &mut Shell, f: crate::fault::Fault) -> Applied {
+    shell.seat_wish = None;
+    shell.identity_wish = None;
+    shell.desk.goto_landed = None;
+    shell.desk.role_landed = None;
+    shell.trouble(f)
+}
+
 pub(super) fn seat_start(shell: &mut Shell, want: crate::roles::Role) -> Applied {
-    if let Some(f) = held_elsewhere(want) {
-        shell.seat_wish = None;
-        shell.desk.goto_landed = None;
-        shell.desk.role_landed = None;
-        return shell.trouble(f);
+    if let Some(f) = crate::register::now_row_listed().ok().flatten().and_then(|(row, _)| held_elsewhere(&row, want)) {
+        return stays(shell, f);
     }
     let ask = OpeningAsk::of(shell);
     let unlocked = shell.unlocked();
@@ -230,6 +234,9 @@ pub(super) fn switch_identity(shell: &mut Shell, id: &str) -> Applied {
 }
 
 fn identity_start(shell: &mut Shell, id: String) -> Applied {
+    if let Some(f) = crate::register::view().ok().and_then(|r| r.find(&id).and_then(|row| held_elsewhere(row, row.seat_left_or_first()))) {
+        return stays(shell, f);
+    }
     let ask = OpeningAsk::of(shell);
     let unlocked = shell.unlocked();
     match shell.tasks.spawn(Kind::Seat, move || {
@@ -293,8 +300,10 @@ pub(super) fn seat_landed(shell: &mut Shell, got: Result<Done, crate::fault::Fau
     shell.anchor = anchor;
     let mut refused = None;
     match wished_next(shell, now_id.as_ref(), seat) {
-        Some(Wished::Identity(w)) => return identity_start(shell, w),
-        Some(Wished::Seat(w)) => match seat_start(shell, w) {
+        Some(w) => match match w {
+            Wished::Identity(w) => identity_start(shell, w),
+            Wished::Seat(w) => seat_start(shell, w),
+        } {
             Applied::Trouble(f) => refused = Some(f),
             got => return got,
         },
