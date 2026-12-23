@@ -28,6 +28,23 @@ const LIVE: u64 = 1 << 55;
 
 pub fn stage_at(k: Kind, at: u8) {
     STAGES[k as usize].store(Stage { at, done: 0, total: 0 }.pack() | LIVE, std::sync::atomic::Ordering::Relaxed);
+    ring();
+}
+
+static RANG: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub const RING_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn ring() {
+    let Some(wake) = PART.with(|p| p.borrow().as_ref().and_then(|p| p.wake.clone())) else { return };
+    {
+        let mut rang = RANG.lock().unwrap_or_else(|e| e.into_inner());
+        if rang.is_some_and(|at| at.elapsed() < RING_EVERY) {
+            return;
+        }
+        *rang = Some(std::time::Instant::now());
+    }
+    wake();
 }
 
 pub fn count(k: Kind, done: u64, total: u64) {
@@ -35,6 +52,7 @@ pub fn count(k: Kind, done: u64, total: u64) {
     let cur = Stage::unpack(slot.load(std::sync::atomic::Ordering::Relaxed));
     let s = Stage { at: cur.at, done: done.min(0x0FFF_FFFF) as u32, total: total.min(0x0FFF_FFFF) as u32 };
     slot.store(s.pack() | LIVE, std::sync::atomic::Ordering::Relaxed);
+    ring();
 }
 
 pub fn stage(k: Kind) -> Option<Stage> {
@@ -269,7 +287,7 @@ impl Tasks {
     }
 
     pub fn polled(&self) -> bool {
-        self.flying.keys().any(|k| !k.wakes_when_done())
+        self.waker.is_none() && !self.flying.is_empty()
     }
 
     pub fn read_logs_at(&mut self, indexes: crate::chainx::IndexTable) {
@@ -385,10 +403,14 @@ impl Tasks {
         let failed_tx = self.tx.clone();
         let ticket = kind.follows_source().then(|| (epoch, self.epoch_now.clone()));
         let store_era = kind.follows_source().then(eravon_store::atomic::era);
+        let dropped = kind.cut_when_dropped().then(|| {
+            let now = self.epoch_now.clone();
+            std::sync::Arc::new(move || now.load(std::sync::atomic::Ordering::SeqCst) != epoch) as eravon_chain::action::Unwanted
+        });
         let keeper = kind.keeps_reads().then(Kind::keeper).flatten();
         let indexes = if kind.reads_logs_by_index() { self.log_indexes.clone() } else { crate::chainx::IndexTable::default() };
         let carried = self.carried.clone().filter(|_| kind.carries());
-        let wake = self.waker.clone().filter(|_| kind.wakes_when_done());
+        let wake = self.waker.clone();
         let part = Part { kind, epoch, nodes, tx: self.tx.clone(), wake: self.waker.clone() };
         let started = start_thread(kind, move || {
             hold_tickets(ticket, store_era);
@@ -398,6 +420,9 @@ impl Tasks {
                     Some(a) => eravon_chain::action::enter(a),
                     None => eravon_chain::action::open(keeper),
                 };
+                if let Some(told) = dropped {
+                    eravon_chain::action::unwanted_when(told);
+                }
                 crate::chainx::read_index_table(indexes);
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
                     Ok(r) => r,

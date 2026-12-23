@@ -161,7 +161,7 @@ pub fn ask(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Tro
     }
     let mut taken: Vec<(Class, usize)> = Vec::new();
     loop {
-        if crate::endpoints::stopped() {
+        if crate::endpoints::stopped() || crate::action::unwanted() {
             return Err(Trouble::Transport(rpc::Broke::Short));
         }
         let t = match ep.call(method, params) {

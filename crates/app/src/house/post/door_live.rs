@@ -903,6 +903,20 @@ fn the_windows_way_out_is_the_setting_whatever_a_command_through_the_door_came_w
     let v = s.answered(told);
     assert!(seen.lock().expect("seen").iter().any(|h| h == "node.invalid"), "the command goes by the proxy it came with: {v:?}");
     assert_eq!(way(), eravon_net::Choice::Off, "and the window keeps to its own");
+    fn machine() -> Option<eravon_net::SystemProxies> {
+        Some(eravon_net::SystemProxies { socks: eravon_net::proxy_of("socks5://127.0.0.1:19").ok(), ..Default::default() })
+    }
+    eravon_net::read_system_with(machine);
+    set(&mut s, "system");
+    let out = || eravon_net::way_for(&far, std::time::Duration::from_secs(5)).way;
+    let by_machine = eravon_net::Way::Through(eravon_net::proxy_of("socks5://127.0.0.1:19").expect("a proxy"));
+    assert_eq!(out(), by_machine, "following the system goes by the system's proxy");
+    for args in [vec![("now", now.as_str())], vec![("now", now.as_str()), ("endpoint", endpoint.as_str()), ("chain", "1")], vec![("now", now.as_str()), ("endpoint", endpoint.as_str()), ("chain", "1"), ("proxy", through.as_str())]] {
+        let told = s.put("list", &args);
+        let v = s.answered(told);
+        assert!(v.member("misused").is_none(), "the command ran: {v:?}");
+        assert_eq!(out(), by_machine, "{args:?}: still by the system's proxy; victim: one who follows the system's proxy and is seen at their own address after one command through the window");
+    }
 }
 
 #[test]
@@ -934,4 +948,28 @@ fn a_former_keys_dust_leaves_the_windows_wallet_and_what_can_move_has_its_button
     assert_eq!(rows(some, 30 * gwei, false), Vec::new(), "victim: one on a costly day pressing for what covers the tip and not the base fee");
     assert_eq!(rows(some, gwei, true), row(some, true), "a header no node gave is a fee not read, never a fee of nothing");
     assert_eq!(rows(some, gwei, false), row(some, false), "and the next round that reads it has the button again");
+}
+
+#[test]
+fn the_export_page_is_read_when_it_is_open_and_not_behind_another_page() {
+    if !alone(&name("the_export_page_is_read_when_it_is_open_and_not_behind_another_page"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("door-export", Seat::Buyer);
+    let reads = |s: &Door| s.sh.tasks.starts(Kind::ExportRead) + s.sh.tasks.starts(Kind::Export);
+    let refreshed = |s: &mut Door| {
+        s.sh.refresh_for(crate::house::refresh::Cause::Key, None);
+        s.quiet();
+    };
+    assert!(s.sh.go_page_now(None));
+    refreshed(&mut s);
+    let before = reads(&s);
+    refreshed(&mut s);
+    assert_eq!(reads(&s), before, "victim: one whose machine warms over a page nobody opened");
+    assert!(s.sh.go_page_now(Some(crate::house::seller::Page::Export)));
+    s.quiet();
+    assert!(reads(&s) > before && s.sh.desk.sh.export.is_some(), "opened, it is read then");
+    let open = reads(&s);
+    refreshed(&mut s);
+    assert!(reads(&s) > open, "and while it is open every round reads it again");
 }

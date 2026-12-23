@@ -119,7 +119,8 @@ fn receipt(holds: bool) -> String {
 }
 
 fn publics(a: &Node, b: &Node, idx: &Node, (in_a, in_b): (Option<bool>, Option<bool>)) {
-    let at = |r: Option<bool>| Scene { receipt: r.map(receipt), logs: Some(format!("[{}]", index_log())), ..on(31_337) };
+    let sealed = format!(r#""hash":"0x{}","transactions":["{TX}"],"#, "cd".repeat(32));
+    let at = |r: Option<bool>| Scene { receipt: r.map(receipt), block: Some(sealed.clone()), logs: Some(format!("[{}]", index_log())), ..on(31_337) };
     a.set(at(in_a));
     b.set(at(in_b));
     idx.set(Scene { logs: Some(format!("[{}]", index_log())), ..on(31_337) });

@@ -112,6 +112,7 @@ impl Table {
                 kept.push(e);
             }
         }
+        crate::endpoints::table_is(on, seen);
         Ok(Table { list: kept, trace: Vec::new(), chain: std::sync::OnceLock::new(), on, facts: eravon_literals::constants::Facts::known(on), kin: Kin::default(), indexes: Indexes::preset(on) })
     }
 

@@ -215,6 +215,10 @@ impl Kind {
         }
     }
 
+    pub fn cut_when_dropped(self) -> bool {
+        matches!(self, Kind::Sync | Kind::Home | Kind::BHome | Kind::Remind | Kind::History | Kind::WalletRead | Kind::ExportRead | Kind::CandsRead)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::SelfCheck => "selfcheck",
@@ -281,10 +285,6 @@ impl Kind {
     }
 
     pub fn carries(self) -> bool {
-        false
-    }
-
-    pub fn wakes_when_done(self) -> bool {
         false
     }
 

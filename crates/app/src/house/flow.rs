@@ -817,7 +817,7 @@ impl Shell {
                     }
                 }
             }
-            if due(Kind::Export) {
+            if due(Kind::Export) && sh.desk.sh.seller.page() == Some(Page::Export) {
                 let shown = sh.desk.shown();
                 sh.spawn_export_at(Site::Page, false, move |s, data, me, mut cur, _| {
                     crate::house::refresh::draw(&shown, || cur.reload(s, data, me));

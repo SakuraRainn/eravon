@@ -249,3 +249,86 @@ fn a_batchs_limits_are_left_to_the_batch_table() {
     assert!(ep.call(M, &Value::Arr(Vec::new())).is_err());
     assert!(resting("batch-row", M).is_none(), "the single question's limit is the first in a row");
 }
+
+const KINDS: [&str; 8] = ["eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getLogs", "eth_call", "eth_getBalance", M, "eth_getTransactionByHash"];
+
+fn whole_rests_now(place: &str) -> bool {
+    resting(place, "eth_never_asked").is_some()
+}
+
+#[test]
+fn a_node_that_limits_every_method_rests_as_one_and_is_asked_a_few_dozen_times_in_nine_minutes() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let q = Value::Arr(Vec::new());
+    let nine_minutes = |chain: u64, table: &[&str]| {
+        table_is(chain, table.iter().map(|p| p.to_string()).collect());
+        let node = Limiting::new(table[0]);
+        let mut ep = opened(&node);
+        for second in 0..540 {
+            assert!(crate::patience::ask(ep.as_mut(), KINDS[second % KINDS.len()], &q).is_err());
+            move_limit_clock(std::time::Duration::from_secs(1));
+        }
+        node.asked()
+    };
+    let beside = nine_minutes(901, &["refuses-all", "good-one"]);
+    let alone = nine_minutes(902, &["refuses-alone"]);
+    assert!(beside < 40, "victim: one whose table holds a node that never answers, each read a beat late for it: asked {beside} times");
+    assert!(alone > 100 && !whole_rests_now("refuses-alone"), "one node alone rests method by method as before, never refused unasked for another method's limit: {alone}");
+}
+
+#[test]
+fn a_rest_of_the_whole_node_probes_once_doubles_to_thirty_seconds_and_ends_whole_at_an_answer() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    table_is(903, vec!["whole-node".into(), "whole-good".into()]);
+    let node = Limiting::new("whole-node");
+    let mut ep = opened(&node);
+    let q = Value::Arr(Vec::new());
+    for (n, m) in KINDS[..WHOLE_AT].iter().enumerate() {
+        assert!(!whole_rests_now("whole-node"), "after {n} methods");
+        assert!(crate::patience::ask(ep.as_mut(), m, &q).is_err());
+    }
+    let mut lengths = Vec::new();
+    for _ in 0..6 {
+        let before = node.asked();
+        assert!(matches!(crate::patience::ask(ep.as_mut(), KINDS[5], &q), Err(t) if crate::patience::class_of(&t) == crate::patience::Class::RateLimited), "said as the limit it is, in the node's words");
+        assert_eq!(node.asked(), before, "a method never asked is not sent into the same wall");
+        assert!(ep.call(crate::rpc::BROADCAST, &q).is_err());
+        assert_eq!(node.asked(), before + 1, "a transaction goes to every node whatever rests");
+        let mut waited = 0;
+        while whole_rests_now("whole-node") {
+            move_limit_clock(std::time::Duration::from_secs(1));
+            waited += 1;
+        }
+        lengths.push(waited);
+        let before = node.asked();
+        for m in &KINDS[5..] {
+            assert!(crate::patience::ask(ep.as_mut(), m, &q).is_err());
+        }
+        assert_eq!(node.asked(), before + 1, "one question tries it");
+    }
+    assert_eq!(lengths, [2, 4, 8, 16, 30, 30]);
+    table_is(903, vec!["whole-node".into()]);
+    assert!(!whole_rests_now("whole-node"), "the others taken out of the table: it stands alone and is not kept from being asked");
+    table_is(903, vec!["whole-node".into(), "whole-good".into()]);
+    move_limit_clock(REST_MOST);
+    node.lets_go();
+    for m in KINDS {
+        assert!(crate::patience::ask(ep.as_mut(), m, &q).is_ok(), "{m}: an answer lets the whole node go");
+    }
+}
+
+#[test]
+fn a_node_limiting_one_method_or_answering_between_limits_never_rests_whole() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    table_is(904, vec!["one-method".into(), "one-good".into()]);
+    let node = Limiting::new("one-method");
+    let mut ep = opened(&node);
+    let q = Value::Arr(Vec::new());
+    for m in KINDS {
+        assert!(crate::patience::ask(ep.as_mut(), m, &q).is_err());
+        node.lets_go();
+        assert!(crate::patience::ask(ep.as_mut(), "eth_chainId", &q).is_ok(), "{m}: the node answers another method: victim: one losing a good node for one method's limit");
+        *node.limits.lock().unwrap() = true;
+        assert!(!whole_rests_now("one-method"), "{m}");
+    }
+}

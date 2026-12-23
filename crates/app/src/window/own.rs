@@ -29,6 +29,8 @@ pub(super) fn no_amount(words: impl Into<String>) -> eravon_ui::layer::Amount {
     eravon_ui::layer::Amount::new(w.clone(), w)
 }
 
+const BUSY_BEAT: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl Win {
     pub(super) fn own_turn(&mut self, ctx: &egui::Context, now: f64) {
         self.update_turn(ctx, now);
@@ -49,7 +51,7 @@ impl Win {
             self.shell.desk.sh.open_back(&crate::house::platform::open_url);
         }
         if self.shell.house_busy() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            ctx.request_repaint_after(if self.shell.tasks.flying().is_empty() || self.shell.tasks.polled() { std::time::Duration::from_millis(100) } else { BUSY_BEAT });
         }
         if let Some(d) = self.shell.house_wake_in() {
             ctx.request_repaint_after(d);

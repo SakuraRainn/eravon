@@ -38,6 +38,7 @@ pub struct Scene {
     pub latest: u64,
     pub refuse: bool,
     pub receipt: Option<String>,
+    pub block: Option<String>,
     pub holds: bool,
     pub only: Option<usize>,
     pub logs: Option<String>,
@@ -58,7 +59,7 @@ pub struct Scene {
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None, slow: Vec::new(), heads: Vec::new(), refused_with: None, codes: Vec::new(), unlisted: Vec::new(), base: None }
+        Scene { estimate: ok("\"0x5208\""), head: ok("\"0x40\""), pending: Some(0), latest: 0, refuse: false, receipt: None, block: None, holds: false, only: None, logs: None, hang_receipt: false, hang: Vec::new(), fail: Vec::new(), log_cap: None, natives: Vec::new(), chain: None, call: None, slow: Vec::new(), heads: Vec::new(), refused_with: None, codes: Vec::new(), unlisted: Vec::new(), base: None }
     }
 }
 
@@ -207,7 +208,7 @@ pub fn node() -> Node {
                         let mut g = sc.lock().unwrap_or_else(|e| e.into_inner());
                         if g.heads.is_empty() { scene.head.clone() } else { g.heads.remove(0) }
                     }
-                    "eth_getBlockByNumber" => ok(&format!("{{\"baseFeePerGas\":\"{}\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}}", scene.base.unwrap_or("0x3b9aca00"))),
+                    "eth_getBlockByNumber" => ok(&format!("{{{}\"baseFeePerGas\":\"{}\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}}", scene.block.clone().unwrap_or_default(), scene.base.unwrap_or("0x3b9aca00"))),
                     "eth_feeHistory" => ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}"),
                     "eth_getCode" => ok(if params.first().and_then(|x| x.as_str()).is_some_and(|a| scene.codes.iter().any(|c| c.eq_ignore_ascii_case(a))) { "\"0x6001\"" } else { "\"0x\"" }),
                     "eth_estimateGas" => scene.estimate.clone(),

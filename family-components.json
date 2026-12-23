@@ -1587,6 +1587,10 @@
     },
     {
      "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
+     "name": "a_log_the_receipt_of_a_sealed_block_does_not_hold_still_doubts_the_index"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
      "name": "a_node_a_block_behind_the_index_reads_its_own_and_is_not_said_to_refuse"
     },
     {
@@ -1627,7 +1631,19 @@
     },
     {
      "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
+     "name": "a_receipt_taken_before_its_block_was_sealed_is_asked_anew_before_the_index_is_doubted"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
+     "name": "a_receipt_whose_block_the_node_has_not_sealed_leaves_only_the_tail_to_the_node"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
      "name": "a_wait_for_the_log_index_asks_its_head_again_even_where_the_host_keeps_the_index_answers_in_the_action"
+    },
+    {
+     "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
+     "name": "an_action_asks_the_log_index_its_head_once_for_every_question_it_already_covers"
     },
     {
      "path": "crates/eravon-chain/src/scan/vouch_tests.rs",
@@ -2948,7 +2964,19 @@
     },
     {
      "path": "crates/eravon-chain/src/endpoints/limit_tests.rs",
+     "name": "a_node_limiting_one_method_or_answering_between_limits_never_rests_whole"
+    },
+    {
+     "path": "crates/eravon-chain/src/endpoints/limit_tests.rs",
      "name": "a_node_that_keeps_limiting_rests_though_every_read_stops_short"
+    },
+    {
+     "path": "crates/eravon-chain/src/endpoints/limit_tests.rs",
+     "name": "a_node_that_limits_every_method_rests_as_one_and_is_asked_a_few_dozen_times_in_nine_minutes"
+    },
+    {
+     "path": "crates/eravon-chain/src/endpoints/limit_tests.rs",
+     "name": "a_rest_of_the_whole_node_probes_once_doubles_to_thirty_seconds_and_ends_whole_at_an_answer"
     },
     {
      "path": "crates/eravon-chain/src/endpoints/limit_tests.rs",
@@ -7018,6 +7046,14 @@
     },
     {
      "path": "crates/app/tests/tasks.rs",
+     "name": "a_reading_nobody_waits_for_any_more_stops_asking_and_one_that_may_send_asks_to_its_end"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_window_that_is_woken_by_what_lands_is_not_drawn_on_a_clock_while_it_waits"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
      "name": "every_task_kind_has_a_progress_slot"
     },
     {
@@ -9777,6 +9813,10 @@
     {
      "path": "crates/eravon-recordkit/src/kitdir.rs",
      "name": "each_part_of_the_kit_path_rule_is_named_with_where"
+    },
+    {
+     "path": "crates/eravon-recordkit/src/v2/read.rs",
+     "name": "every_entrys_first_anchor_is_the_one_found_by_asking_each_anchor_in_turn"
     },
     {
      "path": "crates/eravon-recordkit/tests/kit_corners.rs",
