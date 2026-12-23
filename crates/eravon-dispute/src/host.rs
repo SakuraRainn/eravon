@@ -1,6 +1,15 @@
 use eravon_casepost::host::{Keys, Said, Shelf, Store};
+pub use eravon_casepost::post::SELF_ID;
 use eravon_store::record::Kind;
 use eravon_store::seam::Box_;
+
+pub const FACTS: &str = "facts-";
+
+pub const WORDS_GOING: &str = "words-on-their-way";
+
+pub fn is_this_devices_own(post: &str) -> bool {
+    post == SELF_ID || post == WORDS_GOING || post.starts_with(FACTS)
+}
 
 fn sf(e: eravon_store::fault::Fault) -> Said {
     (e.name().to_string(), e.detail())

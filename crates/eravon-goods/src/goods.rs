@@ -20,6 +20,7 @@ pub use view::{Kept, LinkRow, Row, View, by_terms, row_on_sale, chain_here, chai
 use view::*;
 pub const FEES_SHOWN: &str = field::FEES_SHOWN;
 pub const TERMS_ID: &str = field::TERMS_ID;
+pub const DRAFT: &str = field::DRAFT;
 pub const BUNDLE: &str = field::BUNDLE;
 
 mod field {

@@ -156,6 +156,27 @@ pub fn claims(due: Vec<Due>) -> Vec<Note> {
         .collect()
 }
 
+pub fn todos(data: &str, writer: &str, now: u64, me: &str, t: &Table) -> Vec<Why> {
+    let mut failed = Vec::new();
+    for r in &t.rows {
+        let Some(closed) = ended_at(r) else { continue };
+        let Some(o) = eravon_orders::detail::order_of(data, me, r).filter(|o| eravon_deliver::todo::stored(o).is_none()) else { continue };
+        if let Err(e) = eravon_deliver::todo::on_closed(data, writer, now, me, &o, closed) {
+            failed.push(e);
+        }
+    }
+    failed
+}
+
+fn ended_at(r: &table::Row) -> Option<eravon_deliver::todo::Closed> {
+    let v = r.chain.as_ref()?;
+    let c = v.events.iter().rev().find(|e| e.name == "Closed")?;
+    let terminal = c.args.first()?.parse::<usize>().ok().and_then(|n| eravon_literals::literals::TERMINAL_NAMES.get(n))?.to_string();
+    let seller_paid = eravon_terms::u256::U256::from_dec(c.args.get(2)?)?;
+    let claimed = v.events.iter().find(|e| e.name == "DeliveryClaimed").and_then(|e| e.args.first().cloned());
+    Some(eravon_deliver::todo::Closed { terminal, seller_paid, claimed, terms_hash: r.terms_hash.clone() })
+}
+
 fn gather(w: &Wire<'_>, data: &str, me: &str, t: &Table, goods: &[Goods]) -> Result<Vec<Note>, Why> {
     let mut out = Vec::new();
     let note = |kind: Kind, subject: &str, instance: &str, say: String, deadline: u64| note_on(w.chain_id, kind, subject, instance, say, deadline);
@@ -417,6 +438,61 @@ mod tests {
         assert!(either.contains(&unread[0].say), "the buyer's own words, in whichever language the page speaks: {}", unread[0].say);
         let read = gather(&w, "", "", &table(Ok(eravon_orders::status::Status::of(Word::AwaitDelivery))), &[]).expect("notes");
         assert_eq!(read.iter().map(|n| n.kind).collect::<Vec<_>>(), vec![Kind::Deliver], "read again: the unread note is gone and the task is there");
+    }
+
+    #[test]
+    fn a_paid_out_order_reminds_the_seller_to_register_the_grant_without_being_opened() {
+        use eravon_dispute::view::{CaseView, Ev};
+        use eravon_terms::u256::U256;
+        let now = 1_790_000_000;
+        let data = eravon_vault::testing::fresh();
+        let mut v = eravon_vault::vault::create("48261537", eravon_store::vault::Seat::Seller, "主钥", None, now).expect("a vault");
+        v.write(&data).expect("on disk");
+        let mut session = eravon_vault::session::Session::locked(&data);
+        session.unlock("48261537").expect("opens");
+        let me = v.address.clone();
+        let st = eravon_vault::store::open_write(&data, "t", now).expect("writable");
+        st.init(&eravon_store::settings::Global::default()).expect("the machine settings");
+        st.init_identity(&me, now).expect("the identity");
+        drop(st);
+        let n = |x: u64| U256::from_dec(&x.to_string()).expect("a number");
+        let ev = |name: &str, args: &[&str]| Ev { name: name.into(), block: 5, log_index: 1, tx: "0xb".into(), args: args.iter().map(|a| a.to_string()).collect() };
+        let work = format!("0x{}", "77".repeat(32));
+        let terms = format!("0x{}", "88".repeat(32));
+        let row = |k: usize, terminal: &str, paid: &str| {
+            let instance = format!("0x{}", format!("{:02x}", 0xa0 + k).repeat(20));
+            let o = eravon_watch::order::Order {
+                id: format!("o{k}"), case_id: format!("0x{}", "11".repeat(32)), instance: instance.clone(), buyer_key: format!("0x{}", "33".repeat(20)),
+                buyer_payout: String::new(), verdict: String::new(), token: String::new(), need: String::new(), open_by: 0, candidate: 0, expiry: 0,
+                state: State::Deployed, balance: String::new(), gap: String::new(), note: String::new(), notice: String::new(), notice_at: 0,
+                deploy_tx: String::new(), expire_tx: String::new(), source: String::new(), opened: 0, extra: Vec::new(),
+            };
+            eravon_watch::order::save(&data, "t", now, &me, &o, &[]).expect("the order is kept");
+            let events = vec![ev("DeliveryClaimed", &[&work]), ev("Closed", &[terminal, "0", paid, "0", "0"])];
+            let chain = CaseView {
+                phase: 5, seats: 1, premium: n(0), deposit: n(0), lf_held: n(0), pending_redraw: false, redraw_deadline: 0, judge: String::new(), accepted: 7, window_end: 0, seat_state: None,
+                amount: n(100), token: String::new(), buyer_payout: String::new(), seller_fund: String::new(), seller_payout: String::new(), lf: n(0), events, past: false, logic: String::new(),
+            };
+            table::Row { instance, record: o.id, chain: Some(chain), terms_hash: terms.clone(), ..seller_row(Ok(eravon_orders::status::Status::of(Word::Completed))) }
+        };
+        let rows = vec![row(1, "1", "100"), row(2, "3", "60"), row(3, "3", "0"), row(4, "0", "100")];
+        let t = Table { rows, foreign: 0, agreement: String::new(), unscanned: None };
+        let net = eravon_chain::transport::Auto::web_roots().expect("a transport");
+        let nodes = eravon_chain::endpoints::Table::new(31_337, vec!["http://127.0.0.1:9".into()]).expect("a table");
+        let w = Wire { t: &net, table: &nodes, chain_id: 31_337, logic: "", registries: &[] };
+        let due = |t: &Table| {
+            let mut v: Vec<(String, Vec<(String, String)>)> = gather(&w, &data, &me, t, &[]).expect("notes").into_iter().filter(|n| n.kind == Kind::Todo).map(|n| (n.instance, n.items)).collect();
+            v.sort();
+            v
+        };
+        assert!(due(&t).is_empty());
+        assert!(todos(&data, "t", now, &me, &t).is_empty(), "each is kept");
+        let shown = due(&t);
+        assert_eq!(shown.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), vec![t.rows[0].instance.clone(), t.rows[1].instance.clone()], "victim: a seller paid out or ruled for, never told to register the grant; nothing for a share of nothing or a refund");
+        assert!(shown[0].1.iter().any(|(k, x)| k == "work" && *x == work) && shown[0].1.iter().any(|(k, x)| k == "terms" && *x == terms), "{:?}", shown[0]);
+        let kept = |k: usize| eravon_watch::order::load(&data, &me, &format!("o{k}")).expect("reads").extra("todoAt").map(str::to_string);
+        assert!(todos(&data, "t", now + 99, &me, &t).is_empty());
+        assert_eq!((kept(1), kept(3)), (Some(now.to_string()), None), "written once and not again");
     }
 
     #[test]

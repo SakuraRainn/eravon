@@ -35,6 +35,7 @@ pub struct RotView {
     pub backup_again: bool,
     pub left_on: Vec<String>,
     pub local: Vec<eravon_store::vault::Seat>,
+    pub used: Vec<eravon_store::vault::Seat>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,7 +159,7 @@ impl RotView {
 
     pub fn local_lines(&self, lang: crate::house::i18n::Lang) -> Vec<String> {
         use crate::house::i18n::Key;
-        self.local.iter().map(|s| crate::house::i18n::get(lang, if *s == eravon_store::vault::Seat::Seller { Key::IdRotateLocal } else { Key::IdRotateLocalBuyer }).0).collect()
+        self.local.iter().map(|s| crate::house::i18n::get(lang, if *s == eravon_store::vault::Seat::Seller { Key::IdRotateLocal } else { Key::IdRotateLocalBuyer }).0).chain(self.used.iter().map(|s| crate::house::i18n::filln_in(lang, Key::IdRotateUsed, &[&seat_word(lang, *s)]))).collect()
     }
 
     pub fn opens_on_resume(&self) -> bool {
@@ -269,6 +270,7 @@ impl Settings {
             stranded: l.stranded.iter().map(|(k, c, _)| (k.clone(), *c)).collect(),
             refused: l.refused.clone(),
             local: l.local.clone(),
+            used: l.judged.iter().map(|(seat, _)| *seat).collect(),
             ..RotView::default()
         }));
     }

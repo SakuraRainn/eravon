@@ -70,22 +70,36 @@ pub fn check(
     let Some((terminal, seller_paid)) = closed else {
         return Ok(None);
     };
-    if !due(&terminal, &seller_paid) {
+    on_closed(data, writer, now, me, o, Closed { terminal, seller_paid, claimed, terms_hash: String::new() })
+}
+
+pub struct Closed {
+    pub terminal: String,
+    pub seller_paid: U256,
+    pub claimed: Option<String>,
+    pub terms_hash: String,
+}
+
+pub fn on_closed(data: &str, writer: &str, now: u64, me: &str, o: &Order, c: Closed) -> Result<Option<Todo>, Why> {
+    if !due(&c.terminal, &c.seller_paid) {
         return Ok(None);
     }
     let work = crate::deliver::delivered(data, me, o)
         .map(|d| d.0)
         .filter(|m| !m.is_empty())
-        .or(claimed)
+        .or(c.claimed)
         .unwrap_or_default();
-    let receipt = order::part(data, me, &o.id, &order::part_receipt())?;
-    let r = k3::receipt::receipt(&receipt)
-        .map_err(|f| why(f.token.name(), "订单回执无效"))?;
+    let terms_hash = if c.terms_hash.is_empty() {
+        let receipt = order::part(data, me, &o.id, &order::part_receipt())?;
+        k3::receipt::receipt(&receipt).map_err(|f| why(f.token.name(), "订单回执无效"))?.terms_hash
+    } else {
+        c.terms_hash
+    };
     let t = Todo {
         grantee: o.buyer_key.clone(),
         work,
-        terms_hash: r.terms_hash.clone(),
-        terminal,
+        terms_hash,
+        terminal: c.terminal,
     };
     let mut o2 = o.clone();
     o2.set_extra("todo", TODO_SAY);

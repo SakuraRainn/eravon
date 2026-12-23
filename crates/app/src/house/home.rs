@@ -186,6 +186,9 @@ impl Home {
         let goods_notes = goods_notes(chain_t);
         let cards = eravon_home::cards::cards(&w, data, addr, &tbl, chain_t);
         let activity = eravon_home::activity::recent(&w, data, addr, &tbl, usize::MAX).map_err(said);
+        if let Ok(t) = &tbl {
+            let _ = notes::todos(data, seam::WRITER, crate::house::desk::wall_now(), addr, t);
+        }
         let ns = notes::notes(&w, data, addr, &tbl, &goods_notes).map(listed).map_err(said).map(|v| crate::house::refresh::with_unread(v, chain_id));
         let mut local_err = None;
         let marks = notes::marks(data, addr).map_err(|e| local_err = Some(e)).ok();

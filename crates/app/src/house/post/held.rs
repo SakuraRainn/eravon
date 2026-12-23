@@ -5,7 +5,7 @@ use eravon_casepost::host::{Shelf, Store};
 
 use super::page::Outgoing;
 
-const RECORD: &str = "words-on-their-way";
+const RECORD: &str = eravon_dispute::host::WORDS_GOING;
 const PART: &str = "words";
 
 static GOING: Mutex<Vec<(String, Outgoing)>> = Mutex::new(Vec::new());

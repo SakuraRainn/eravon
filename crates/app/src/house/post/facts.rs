@@ -98,11 +98,11 @@ pub fn stamp() -> u64 {
 
 fn case_name(chain: u64, venue: &str) -> String {
     let h = eravon_casepost::file::sha256(format!("{chain}|{}", venue.to_ascii_lowercase()).as_bytes());
-    format!("facts-{}", eravon_casepost::hexs::lower(&h[..16]))
+    format!("{}{}", eravon_dispute::host::FACTS, eravon_casepost::hexs::lower(&h[..16]))
 }
 
 fn key_name(chain: u64) -> String {
-    format!("facts-key-{chain}")
+    format!("{}key-{chain}", eravon_dispute::host::FACTS)
 }
 
 fn kept(data: &str) -> eravon_dispute::host::Kept<'_> {

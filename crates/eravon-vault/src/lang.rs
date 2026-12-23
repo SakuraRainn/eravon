@@ -3485,6 +3485,7 @@ pub enum Key {
     ErrEVROTATEUNSURENext,
     IdRotateLocalBuyer,
     IdRotateLocal,
+    IdRotateUsed,
     IdRotateFreshSay,
     IdRotateFreshDone,
     ErrEVROTATEDESKTOP,
@@ -4329,7 +4330,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4215] = [
+    pub const ALL: [Key; 4216] = [
         Key::KitId,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -7704,6 +7705,7 @@ impl Key {
         Key::ErrEVROTATEUNSURENext,
         Key::IdRotateLocalBuyer,
         Key::IdRotateLocal,
+        Key::IdRotateUsed,
         Key::IdRotateFreshSay,
         Key::IdRotateFreshDone,
         Key::ErrEVROTATEDESKTOP,
@@ -8548,7 +8550,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4215] = [
+pub const TABLE: [(Key, &str, &str); 4216] = [
     (Key::KitId, "记录包 ID", "Record kit ID"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -11935,6 +11937,7 @@ pub const TABLE: [(Key, &str, &str); 4215] = [
     (Key::ErrEVROTATEUNSURENext, "请稍后再试。仍读不到时,请在设置里更换这条链的节点", "Please try again later. If it still cannot be read, change this chain's node in Settings"),
     (Key::IdRotateLocalBuyer, "买家席未使用过,在本机直接换到新钥,不发送交易", "The buyer seat has never been used; it switches to a new key on this device without sending a transaction"),
     (Key::IdRotateLocal, "卖家席未使用过,在本机直接换到新钥,不发送交易", "The seller seat has never been used; it switches to a new key on this device without sending a transaction"),
+    (Key::IdRotateUsed, "{0}席已使用过,换钥需要支付网络手续费", "The {0} seat has been used; changing its key costs a network fee"),
     (Key::IdRotateFreshSay, "新建身份并切换,不发送链上交易", "Creates a new identity and switches to it, without sending an on-chain transaction"),
     (Key::IdRotateFreshDone, "已新建身份并切换", "New identity created and switched to"),
     (Key::ErrEVROTATEDESKTOP, "该席位已使用过,或无法确定是否使用过", "This seat has been used, or it cannot be determined whether it has been used"),

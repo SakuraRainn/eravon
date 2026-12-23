@@ -261,12 +261,17 @@ fn add(shell: &mut Shell, c: &Checked) -> Result<(), Fault> {
 fn home(shell: &mut Shell, c: &Checked) -> Result<(), Fault> {
     may_home(shell)?;
     eravon_cli::deskops::tokens::put_rows(&shell.desk.data, crate::house::seam::WRITER, crate::house::desk::wall_now(), &eravon_cli::deskops::chain::token_rows(&c.asked, &c.presence)).map_err(|n| token_fault(&n))?;
-    let (record, m) = (c.asked.chain.clone(), eravon_cli::deskops::chain::measured(&c.presence));
+    let record = eravon_seal::ground::Chain { standing: eravon_seal::ground::Standing::Earlier, ..c.asked.chain.clone() };
+    let m = eravon_cli::deskops::chain::measured(&c.presence);
     shell.commit_settings(|s| {
-        cs::only(s, eravon_seal::ground::Chain { standing: eravon_seal::ground::Standing::Earlier, ..record.clone() });
-        cs::settle_one(s, record.chain_id, m);
+        cs::only(s, record.clone());
+        cs::settle_one(s, record.chain_id, m.clone());
         s.testing = false;
     })?;
+    if !shell.desk.addr.is_empty() {
+        let on = eravon_vault::chains::Ground::On(record.chain_id);
+        eravon_vault::onboard::found_row(&shell.desk.data, &shell.desk.addr, on, false, Some((record, m)))?;
+    }
     shell.desk.wiz_chain = Some(eravon_vault::chains::Ground::On(c.asked.chain.chain_id));
     shell.desk.wiz_test = false;
     Ok(())

@@ -333,6 +333,52 @@ mod tests {
         assert!(a.on(|x| x.sent.is_empty()) && b.on(|x| x.sent.is_empty()), "nothing is sent");
     }
 
+    fn keeps(h: &Home, owner: &str, kind: eravon_store::record::Kind, id: &str, fields: &[(&str, &str)]) {
+        let st = eravon_vault::store::open_write(&h.data, WRITER, NOW).expect("writable");
+        let fields: Vec<(String, String)> = fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        st.put(owner, kind, id, &fields, &[], NOW).expect("written");
+    }
+
+    #[test]
+    fn what_this_device_keeps_for_itself_is_no_use_of_the_key_and_what_went_out_under_it_is() {
+        use eravon_store::record::Kind as K;
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        keeps(&h, &h.buyer, K::CasePost, eravon_dispute::host::SELF_ID, &[("since", "1"), ("pub:0xb1 wss://relay.example.test", "2")]);
+        for (kind, id, fields) in [
+            (K::CasePost, "facts-0123456789abcdef", vec![]),
+            (K::CasePost, "facts-key-1", vec![]),
+            (K::CasePost, "words-on-their-way", vec![]),
+            (K::OrderLabel, "label-1", vec![]),
+            (K::NotificationRead, "read-1", vec![]),
+            (K::Product, "p-draft", vec![("draft", "true"), ("listed", "true")]),
+        ] {
+            keeps(&h, &h.buyer, kind, id, &fields);
+        }
+        let one = asked(&h).expect("victim: one with a new identity and no ETH, whose window took in mail once, asked for a network fee to change a key nothing was ever done with");
+        assert!(one.left.is_empty() && one.sent.is_empty() && one.judged.is_empty(), "{:?} {:?}", one.left, one.judged);
+        assert!(h.office(Seat::Buyer) != h.buyer && a.on(|x| x.sent.is_empty()), "changed here, nothing sent");
+        for (kind, id, fields) in [
+            (K::Product, "p-out", vec![("draft", "false"), ("listed", "false")]),
+            (K::TermsDocument, "terms-1", vec![]),
+            (K::OfferSignature, "sig-1", vec![]),
+            (K::Payload, "listing-1", vec![]),
+            (K::Receipt, "receipt-1", vec![]),
+            (K::OrderFile, "pack-1", vec![]),
+            (K::Dossier, "dossier-1", vec![]),
+            (K::DeliveryListing, "delivery-1", vec![]),
+            (K::TxReceipt, "tx-1", vec![]),
+            (K::EvidenceOutbox, "evidence-1", vec![]),
+            (K::CasePost, "post-0123456789abcdef", vec![]),
+        ] {
+            let h = home(&[&a]);
+            keeps(&h, &h.buyer, kind, id, &fields);
+            let reach = Reach::default();
+            let i = In { data: &h.data, s: &h.s, reach: &reach, seat: Seat::Buyer, old: &h.buyer, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &BOTH_SEATS };
+            assert!(matches!(rotate::used_on_chain(&i, Seat::Buyer, &h.buyer), rotate::Trace::Used(why) if why.contains(kind.word()) && why.contains(id)), "{}: victim: a seller whose links others hold die with no word on chain; and the record is named", kind.word());
+        }
+    }
+
     #[test]
     fn a_change_left_at_the_first_step_on_every_chain_finishes_here_when_the_key_was_never_used() {
         let a = Node::start(1);

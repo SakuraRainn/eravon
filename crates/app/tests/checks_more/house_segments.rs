@@ -216,6 +216,33 @@ fn a_custom_chain_founds_the_home_where_no_machine_settings_file_is_yet_and_the_
 }
 
 #[test]
+fn a_custom_network_chosen_at_the_first_run_is_there_whichever_seat_is_taken_next() {
+    if super::alone_in(module_path!(), "a_custom_network_chosen_at_the_first_run_is_there_whichever_seat_is_taken_next") {
+        return;
+    }
+    use eravon_vault::roles::Role;
+    const TOKEN: &str = "0x00000000000000000000000000000000000000aa";
+    let mut s = seller_shell("customseats");
+    let (data, me) = (s.desk.data.clone(), s.desk.addr.clone());
+    eravon_vault::records::bind(&data).expect("bound");
+    let (row, _) = eravon_vault::records::seat_of(&me).expect("the identity");
+    let seats: Vec<(eravon_store::vault::Seat, String)> = Role::ALL.into_iter().filter_map(|r| row.current(r).map(|a| (eravon_vault::vault::seat_of(r), a.hex()))).collect();
+    assert_eq!(seats.len(), 2, "one identity, two seats");
+    for chain in [eravon_literals::constants::NETWORK_SEPOLIA.chain_id, eravon_literals::constants::NETWORK_OP.chain_id, 4_242] {
+        app::action::chain::checked(&mut s, checked(custom_cells(chain, TOKEN), TOKEN, app::action::chain::Then::Home));
+        assert!(matches!(s.desk.chain_saved, Some(Ok(c)) if c == chain), "{chain}: {:?} {:?}", s.desk.chain_saved, s.faults);
+        let ground = app::house::first::ground_on(s.desk.wiz_chain, Some(&s.settings));
+        for (seat, addr) in &seats {
+            app::house::first::land_seat(&data, *seat, addr, ground, 1_758_412_900).expect("the seat lands");
+        }
+        for (seat, addr) in &seats {
+            let h = eravon_vault::store::home_settings(&data, addr).expect("reads").expect("the home");
+            assert_eq!(h.chains.iter().map(|c| (c.chain_id, c.nodes.clone())).collect::<Vec<_>>(), vec![(chain, vec!["http://127.0.0.1:9".to_string()])], "{chain}, {seat:?}: victim: a buyer who filled in a network at the first run and finds a home with none, not a word said");
+        }
+    }
+}
+
+#[test]
 fn the_network_step_chosen_again_before_the_wizard_ends_is_what_stands_on_disk() {
     if super::alone_in(module_path!(), "the_network_step_chosen_again_before_the_wizard_ends_is_what_stands_on_disk") {
         return;

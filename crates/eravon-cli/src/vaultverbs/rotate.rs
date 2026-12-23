@@ -335,10 +335,10 @@ pub fn footprint(i: &In<'_>, key: &str) -> Trace {
         }
         Err((n, d)) => miss("在案的单", format!("{n}:{d}")),
     }
-    match eravon_payways::ways::read(i.data, key) {
-        Ok(w) if !w.fund.is_empty() && !w.fund.eq_ignore_ascii_case(key) => return Trace::Used("押金金库".into()),
-        Ok(_) => {}
-        Err(e) => miss("押金金库", e.detail()),
+    match vault_of(i, key) {
+        Trace::Unused => {}
+        Trace::Unread(why) => miss("本机", why),
+        used => return used,
     }
     let nets = nets_of(i.data, key);
     if nets.is_empty() {
@@ -390,28 +390,60 @@ pub fn footprint(i: &In<'_>, key: &str) -> Trace {
     unread.map_or(Trace::Unused, Trace::Unread)
 }
 
-pub fn used_on_chain(i: &In<'_>, seat: Seat, key: &str) -> Trace {
+pub fn left_with_others(r: &eravon_store::record::Record) -> bool {
+    use eravon_store::record::Kind as K;
+    match r.kind {
+        K::Product => r.field(eravon_goods::goods::DRAFT) == Some("false"),
+        K::TermsDocument | K::OfferSignature | K::Payload | K::Receipt | K::OrderFile | K::Dossier | K::DeliveryListing | K::TxReceipt | K::EvidenceOutbox => true,
+        K::CasePost => !eravon_dispute::host::is_this_devices_own(&r.id),
+        K::Candidates | K::OrderLabel | K::NotificationRead => false,
+    }
+}
+
+fn on_record(i: &In<'_>, key: &str) -> Trace {
     let mut unread: Option<String> = None;
-    let mut miss = |what: String, why: String| {
-        unread.get_or_insert_with(|| format!("{what}:{why}"));
-    };
     match eravon_vault::store::open_read(i.data) {
         Ok(s) => {
             for b in Box_::ALL {
                 match s.list(key, b) {
-                    Ok(rows) if !rows.is_empty() => return Trace::Used("本机记录".into()),
-                    Ok(_) | Err(eravon_store::fault::Fault::Missing(_)) => {}
-                    Err(e) => miss("本机记录".into(), e.detail()),
+                    Ok(rows) => {
+                        if let Some(r) = rows.iter().find(|r| left_with_others(r)) {
+                            return Trace::Used(format!("本机记录 {} {}", r.kind.word(), r.id));
+                        }
+                    }
+                    Err(eravon_store::fault::Fault::Missing(_)) => {}
+                    Err(e) => {
+                        unread.get_or_insert_with(|| format!("本机记录:{}", e.detail()));
+                    }
                 }
             }
         }
-        Err(e) => miss("本机记录".into(), e.detail()),
+        Err(e) => unread = Some(format!("本机记录:{}", e.detail())),
     }
+    match vault_of(i, key) {
+        Trace::Unread(why) => unread.map_or(Trace::Unread(why), Trace::Unread),
+        Trace::Unused => unread.map_or(Trace::Unused, Trace::Unread),
+        used => used,
+    }
+}
+
+fn vault_of(i: &In<'_>, key: &str) -> Trace {
     match eravon_payways::ways::read(i.data, key) {
-        Ok(w) if !w.fund.is_empty() && !w.fund.eq_ignore_ascii_case(key) => return Trace::Used("押金金库".into()),
-        Ok(_) => {}
-        Err(e) => miss("押金金库".into(), e.detail()),
+        Ok(w) if !w.fund.is_empty() && !w.fund.eq_ignore_ascii_case(key) => Trace::Used("押金金库".into()),
+        Ok(_) => Trace::Unused,
+        Err(e) => Trace::Unread(format!("押金金库:{}", e.detail())),
     }
+}
+
+pub fn used_on_chain(i: &In<'_>, seat: Seat, key: &str) -> Trace {
+    let mut unread: Option<String> = match on_record(i, key) {
+        Trace::Unused => None,
+        Trace::Unread(why) => Some(why),
+        used => return used,
+    };
+    let mut miss = |what: String, why: String| {
+        unread.get_or_insert_with(|| format!("{what}:{why}"));
+    };
     let nets = nets_of(i.data, key);
     if nets.is_empty() {
         miss("链".into(), "没有一条链".into());
