@@ -1,4 +1,4 @@
-use eravon_cli::shared::Wire;
+use eravon_cli::shared::{Leaves, Wire};
 use eravon_standard as a1;
 use eravon_terms::u256::U256;
 
@@ -18,6 +18,7 @@ pub struct Balances {
     pub address: String,
     pub native: Result<String, Fault>,
     pub coins: Vec<Coin>,
+    pub fee_unread: bool,
 }
 
 impl Balances {
@@ -71,7 +72,7 @@ pub fn read_at(w: &Wire, data: &str, me: &str, extra: &[String], priced: Option<
             Coin { token, symbol, decimals, have, worth }
         })
         .collect();
-    Balances { address: me.to_ascii_lowercase(), native, coins }
+    Balances { address: me.to_ascii_lowercase(), native, coins, fee_unread: false }
 }
 
 pub fn formers(w: &Wire, data: &str, me: &str, extra: &[String]) -> Vec<Balances> {
@@ -79,12 +80,18 @@ pub fn formers(w: &Wire, data: &str, me: &str, extra: &[String]) -> Vec<Balances
     keys.into_iter()
         .filter(|k| !k.eq_ignore_ascii_case(me))
         .map(|k| read_at(w, data, &k, extra, None))
-        .filter(|b| movable(w, b))
+        .filter_map(|b| match leaves(w, &b) {
+            Leaves::Can => Some(b),
+            Leaves::Cannot => None,
+            Leaves::Unread => Some(Balances { fee_unread: true, ..b }),
+        })
         .collect()
 }
 
-pub fn movable(w: &Wire, b: &Balances) -> bool {
-    b.coins.iter().any(|c| eravon_cli::shared::former_movable(w, Some(c.token.as_str()), &c.have)) || eravon_cli::shared::former_movable(w, None, &b.native)
+pub fn leaves(w: &Wire, b: &Balances) -> Leaves {
+    let mut all: Vec<Leaves> = b.coins.iter().map(|c| eravon_cli::shared::former_leaves(w, Some(c.token.as_str()), &c.have)).collect();
+    all.push(eravon_cli::shared::former_leaves(w, None, &b.native));
+    [Leaves::Can, Leaves::Unread].into_iter().find(|l| all.contains(l)).unwrap_or(Leaves::Cannot)
 }
 
 pub fn receive_qr(address: &str) -> Option<(usize, Vec<bool>)> {

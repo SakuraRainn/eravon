@@ -386,6 +386,7 @@ pub struct Row {
     pub fees_new: bool,
     pub company: bool,
     pub fault: Option<SendFault>,
+    pub posted_before: bool,
 }
 
 pub fn chain_of(s: &eravon_vault::store::Store, owner: &str, r: &eravon_store::record::Record) -> Option<u64> {
@@ -542,6 +543,11 @@ pub fn list(data: &str, me: &str, query: &str) -> Result<Vec<Row>, Fault> {
     let s = eravon_vault::store::open_read(data)?;
     let table = names_in(&cand_table(&s, me)?);
     let name_of = |p: &str| name_of(&table, p).unwrap_or_else(|| short_of(p));
+    let posted: std::collections::HashSet<(String, String)> = recs
+        .iter()
+        .filter(|(_, r)| r.kind == Kind::Payload && r.field(field::POSTED_TX).is_some())
+        .filter_map(|(owner, r)| Some((owner.clone(), r.id.strip_prefix("listing-")?.rsplit_once("-v")?.0.to_string())))
+        .collect();
     let mut out = Vec::new();
     for (owner, r) in recs.into_iter().filter(|(_, r)| r.kind == Kind::Product) {
         let b = match s.part(&owner, Box_::Products, &r.id, PART_DRAFT) {
@@ -574,6 +580,7 @@ pub fn list(data: &str, me: &str, query: &str) -> Result<Vec<Row>, Fault> {
             fees_new: r.field(field::FEES_NEW).is_some_and(|x| !x.is_empty()),
             company: r.field(field::COMPANY) == Some("awaiting"),
             fault: SendFault::of(&r),
+            posted_before: posted.contains(&(owner.clone(), r.id.clone())),
         });
     }
     if !q.is_empty() {

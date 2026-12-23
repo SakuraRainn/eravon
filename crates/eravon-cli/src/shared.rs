@@ -416,11 +416,23 @@ pub fn redraw_lists(f: &Flags, w: &Wire, instance: &str) -> R<(Vec<String>, Vec<
     Ok((members, hashes))
 }
 
-pub fn former_movable<E>(w: &Wire, token: Option<&str>, held: &Result<String, E>) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaves {
+    Can,
+    Cannot,
+    Unread,
+}
+
+pub fn former_leaves<E>(w: &Wire, token: Option<&str>, held: &Result<String, E>) -> Leaves {
     match held {
-        Err(_) => true,
-        Ok(x) if x == "0" => false,
-        Ok(x) => token.is_some() || more_than_dust(w, x).unwrap_or(true),
+        Err(_) => Leaves::Unread,
+        Ok(x) if x == "0" => Leaves::Cannot,
+        Ok(_) if token.is_some() => Leaves::Can,
+        Ok(x) => match more_than_dust(w, x) {
+            Some(true) => Leaves::Can,
+            Some(false) => Leaves::Cannot,
+            None => Leaves::Unread,
+        },
     }
 }
 
@@ -429,12 +441,15 @@ const PLAIN_TRANSFER_GAS: u64 = 21_000;
 const NOWHERE: &str = "0x0000000000000000000000000000000000000001";
 
 fn more_than_dust(w: &Wire, have: &str) -> Option<bool> {
-    let base = eravon_chain::clock::base_fee(&w.t, &w.table)?;
-    let fees = eravon_chain::gas::Fees::of(Some(u128::from(base)), None);
-    let have = k2::u256::U256::from_dec(have)?;
-    let call = Call { to: NOWHERE.to_string(), data: Vec::new() };
-    let room = crate::former::eth_room(w, &call, eravon_chain::send::limit_for(PLAIN_TRANSFER_GAS), &have, Some(&(fees.cap, fees.tip))).ok()?;
-    Some(!room.avail.is_zero())
+    let base = eravon_chain::clock::base_fee(&w.t, &w.table);
+    let widest = k2::u256::U256::from_u64(u64::MAX).to_be();
+    let amount = k2::u256::U256::from_dec(&u128::MAX.to_string())?.to_be();
+    let gas = eravon_chain::send::limit_for(PLAIN_TRANSFER_GAS);
+    let l1 = crate::send::l1_draft(w.chain_id, &widest, &widest, gas, NOWHERE, &amount, &[]).and_then(|d| crate::send::l1_fee(w, eravon_chain::seam::TAG_LATEST, &d));
+    let fees = eravon_chain::gas::Fees::of(Some(u128::from(base?)), None);
+    let wide = k2::u256::U256::from_dec(&fees.cap)?.mul_wide(&k2::u256::U256::from_u64(gas));
+    let (fee, over) = k2::u256::U256([wide.0[0], wide.0[1], wide.0[2], wide.0[3]]).overflowing_add(&k2::u256::U256::from_be(&l1.ok()?));
+    Some(!over && k2::u256::U256::from_dec(have)?.cmp_u(&fee) == std::cmp::Ordering::Greater)
 }
 
 pub fn wire(f: &Flags, ctx: &Ctx, who: Option<&str>) -> R<Wire> {

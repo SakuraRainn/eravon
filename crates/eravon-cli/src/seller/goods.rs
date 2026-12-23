@@ -64,6 +64,11 @@ enum Sending {
     Revoke,
 }
 
+pub(super) fn vault_said(c: &Ctx, w: &crate::shared::Wire, who: &str) -> Option<(&'static str, Out)> {
+    let fund = eravon_goods::fund::elsewhere(&c.data, who)?;
+    Some(("vaultRegistered", eravon_goods::fund::registered(&w.t, &w.table, &w.logic, who, &fund).map_or(Out::Null, Out::B)))
+}
+
 fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
     let who = c.who(f.one("--address"))?;
     let id = f.opt("--id").ok_or_else(|| Fault::Arg("要 --id".into()))?;
@@ -107,6 +112,9 @@ fn sent_each(c: &Ctx, f: &Flags, how: Sending) -> R<Out> {
                 Err(e) => return Err(goods_down(e)),
             }
             rows.push(("txs", Out::A(s.rows)));
+            if how == Sending::Post {
+                rows.extend(vault_said(c, &w, &who));
+            }
             rows.extend(w.rows());
             Ok(rows)
         })();
@@ -319,6 +327,7 @@ fn store(c: &Ctx, f: &Flags, publish: bool) -> R<Out> {
                                 Err(e) => out = Err(goods_down(e)),
                             }
                             post_rows.push(("txs", Out::A(s.rows)));
+                            post_rows.extend(vault_said(c, &w, &who));
                             out
                         })()
                     } else {

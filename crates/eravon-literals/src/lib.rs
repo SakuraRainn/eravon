@@ -15,6 +15,7 @@ pub mod misuse;
 pub mod registry;
 pub mod schema;
 pub mod seam;
+pub mod shipped;
 pub mod trace;
 pub mod units;
 

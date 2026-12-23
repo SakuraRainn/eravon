@@ -257,6 +257,9 @@ impl Win {
                             let (_, unread) = cases_said(lang, v);
                             let listing = v.new.is_empty() && *keep;
                             let mut top: Vec<(String, kv::Val)> = Vec::new();
+                            if let Some(line) = v.fee_line(lang).filter(|_| listing) {
+                                states::note_box(ui, &line);
+                            }
                             if listing {
                                 let txs = if v.txs_most > v.txs { crate::house::i18n::filln(crate::house::i18n::Key::IdRotateTxsMost, &[&v.txs.to_string(), &v.txs_most.to_string()]) } else { v.txs.to_string() };
                                 top.push((t(crate::house::i18n::Key::IdRotateTxs), kv::Val::Figure(txs)));
@@ -314,6 +317,9 @@ impl Win {
                                 states::hint(ui, &t(if v.new.is_empty() { crate::house::i18n::Key::IdRotateFreshSay } else { crate::house::i18n::Key::IdRotateFreshDone }));
                             }
                             for line in v.local_lines(lang).into_iter().filter(|_| listing) {
+                                states::hint(ui, &line);
+                            }
+                            for line in v.after_lines(lang, &net_of).into_iter().filter(|_| *keep) {
                                 states::hint(ui, &line);
                             }
                             if v.backup_again {

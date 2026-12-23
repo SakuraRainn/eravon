@@ -130,6 +130,16 @@ pub fn state<T: Transport>(t: &T, table: &Table, logic: &str, seller: &str, fund
     Ok(State { fund, bound, balance, allowance, available, agreement })
 }
 
+pub fn elsewhere(data: &str, seller: &str) -> Option<String> {
+    let ways = eravon_payways::ways::read(data, seller).ok()?;
+    let fund = ways.fund.to_ascii_lowercase();
+    (!ways.own && !fund.is_empty() && !fund.eq_ignore_ascii_case(seller)).then_some(fund)
+}
+
+pub fn registered<T: Transport>(t: &T, table: &Table, logic: &str, seller: &str, fund: &str) -> Option<bool> {
+    a1::chain::funds(t, table, logic, seller, fund).ok().map(|r| r.value)
+}
+
 pub const E_GOODS_FUND_SELLER: &str = "E_GOODS_FUND_SELLER";
 
 pub fn setup(logic: &str, token: &str, seller: &str, fund: &str, amount: &U256, allowance: &U256, bound: bool, from: &str) -> Result<Vec<a1::call::Call>, Why> {

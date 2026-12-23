@@ -116,6 +116,39 @@ fn a_reader_instance_switching_to_a_seat_another_writer_holds_is_refused_by_name
     drop(held);
 }
 
+fn hold(locks: &[PathBuf]) -> Vec<std::fs::File> {
+    locks
+        .iter()
+        .map(|p| {
+            let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(p).expect("the lock file opens");
+            f.lock().expect("held");
+            f
+        })
+        .collect()
+}
+
+fn page(answer: &str) -> String {
+    let v = eravon::json::parse_tests_1_3(answer.as_bytes()).expect("the answer is JSON");
+    match v.member("page") {
+        Some(eravon::json::Value::Str(s)) => s.clone(),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn a_pay_link_that_would_change_to_a_seat_another_window_writes_leaves_the_person_where_they_were() {
+    let b = Bench::new("link-held");
+    b.first_run();
+    let held = hold(&buyer_locks(&b.data));
+    let link = r#"{"do":"page","to":"goods"},{"do":"url","u":"eravon://open?e=AAAA"}"#;
+    let (_, out) = b.drive("link", link, true);
+    assert!(out.contains("READ_ONLY"), "said by name: {out}");
+    assert_eq!((seat(&out).as_str(), page(&out).as_str()), ("seller", "goods"), "victim: one told they are the buyer now, who finds there that nothing can be written: {out}");
+    drop(held);
+    let (_, out) = b.drive("link-free", link, true);
+    assert_eq!(seat(&out), "buyer", "with no other writer the link goes to the buyer seat as before: {out}");
+}
+
 #[test]
 fn a_second_identity_asked_while_a_switch_runs_is_where_the_switch_ends() {
     let b = Bench::new("presses");

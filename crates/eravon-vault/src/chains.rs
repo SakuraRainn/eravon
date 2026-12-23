@@ -314,6 +314,7 @@ pub fn fill_log_indexes(s: &mut Settings) -> bool {
     let mut changed = false;
     for c in s.chains.iter_mut() {
         changed |= crate::own::seed_log_indexes(c);
+        changed |= crate::own::seed_nodes(c);
         let floor = k7::network_of(c.chain_id).filter(|_| eravon_chain::deploy::preset_registry(c.chain_id, &c.registry)).map_or(0, |n| n.lowest_block());
         if c.from_block == 0 && floor > 0 {
             c.from_block = floor;
@@ -325,7 +326,7 @@ pub fn fill_log_indexes(s: &mut Settings) -> bool {
 
 fn kept_columns(s: &Settings, fresh: Chain) -> Chain {
     match s.chain(fresh.chain_id) {
-        Some(c) => Chain { rest: c.rest.clone(), log_indexes: c.log_indexes.clone(), log_indexes_seeded: c.log_indexes_seeded.clone(), ..fresh },
+        Some(c) => Chain { rest: c.rest.clone(), log_indexes: c.log_indexes.clone(), log_indexes_seeded: c.log_indexes_seeded.clone(), nodes_seeded: c.nodes_seeded.clone(), ..fresh },
         None => fresh,
     }
 }
@@ -1240,6 +1241,44 @@ mod tests {
         only(&mut local, custom(31_337));
         local.testing = true;
         assert!(!fill_test_set(&mut local), "victim: a driver's test home on a local chain reading public OP Sepolia nodes");
+    }
+
+    #[test]
+    fn a_home_still_on_the_nodes_it_was_shipped_with_gains_the_one_that_keeps_old_receipts_once_and_no_other_does() {
+        let home = |c: Chain| {
+            let mut s = Settings::default();
+            only(&mut s, c);
+            let _ = fill_log_indexes(&mut s);
+            s
+        };
+        let on = |chain: u64| k7::network_of(chain).expect("a preset");
+        for a in eravon_literals::shipped::ADDED {
+            assert!(k7::factory_of(&on(a.chain_id)).contains(&a.node), "{}: a new home has it too", a.chain_id);
+            let with = |nodes: Vec<&str>| Chain { nodes: nodes.into_iter().map(str::to_string).collect(), ..factory(&on(a.chain_id)) };
+            let nodes = |s: &Settings| s.chain(a.chain_id).map(|c| c.nodes.clone()).unwrap_or_default();
+            for shipped in a.shipped {
+                let mut s = home(with(shipped.to_vec()));
+                let mut want: Vec<String> = shipped.iter().map(|x| x.to_string()).collect();
+                want.push(a.node.to_string());
+                assert_eq!(nodes(&s), want, "victim: one whose home was made before and whose past payments only one node still answers for");
+                let kept = s.clone();
+                assert!(!fill_log_indexes(&mut s) && format!("{s:?}") == format!("{kept:?}"), "opened again, nothing changes");
+                s.chains.iter_mut().for_each(|c| c.nodes.retain(|n| n != a.node));
+                assert!(!fill_log_indexes(&mut s) && nodes(&s) == *shipped, "victim: one who removed it and finds it back at each opening");
+                let own = "https://own.example/v2/key";
+                let mut turned = shipped.to_vec();
+                turned.rotate_left(1);
+                for changed in [shipped[1..].to_vec(), turned, [shipped.to_vec(), vec![own]].concat(), vec![own]] {
+                    if a.shipped.iter().any(|x| **x == changed[..]) {
+                        continue;
+                    }
+                    let s = home(with(changed.clone()));
+                    assert_eq!(nodes(&s), changed, "victim: one who chose their own nodes and whose questions go to one they never chose");
+                }
+                let elsewhere = home(Chain { registry: [0x11; 20], ..with(shipped.to_vec()) });
+                assert_eq!(nodes(&elsewhere), *shipped, "a chain on a registry of the owner's own is let be");
+            }
+        }
     }
 
     #[test]

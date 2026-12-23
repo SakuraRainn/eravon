@@ -136,6 +136,7 @@ pub enum Want {
     Read(String, String),
     Logs(String, u64),
     Trace(String, String, String),
+    BaseFee,
 }
 
 #[derive(Debug)]
@@ -172,7 +173,7 @@ impl Recall {
     }
 
     pub fn missed(&self) -> bool {
-        self.wanted.lock().map(|w| !w.is_empty()).unwrap_or(false)
+        self.wanted.lock().map(|w| w.iter().any(|x| *x != Want::BaseFee)).unwrap_or(false)
     }
 
     pub fn used(&self) -> BTreeSet<String> {
@@ -269,6 +270,12 @@ pub(crate) fn answer(chain: u64, method: &str, params_json: &str) -> Option<R<Re
             Err(r.unread(&k))
         }
     })
+}
+
+pub(crate) fn base_fee_missed(chain: u64) {
+    if let Some(r) = current_on(chain) {
+        r.want(Want::BaseFee);
+    }
 }
 
 pub(crate) fn params_text(params: &[Out]) -> String {
@@ -506,10 +513,11 @@ impl Store {
         self.answers.insert(key, k);
     }
 
-    pub fn set_head(&mut self, block: u64, time: u64, agreement: Agreement, endpoints: usize) {
+    pub fn set_head(&mut self, block: u64, time: u64, base_fee: Option<u64>, agreement: Agreement, endpoints: usize) {
         self.head = block;
         let latest = params_text(&[Out::S(seam::TAG_LATEST.to_string()), Out::B(false)]);
-        let body = fingerprint(&In::Obj(vec![("number".into(), In::Str(seam::quantity(block))), ("timestamp".into(), In::Str(seam::quantity(time)))]));
+        let fee = base_fee.map(|f| ("baseFeePerGas".to_string(), In::Str(seam::quantity(f))));
+        let body = fingerprint(&In::Obj(fee.into_iter().chain([("number".into(), In::Str(seam::quantity(block))), ("timestamp".into(), In::Str(seam::quantity(time)))]).collect()));
         self.put(key(seam::M_GET_BLOCK, &latest), Kept { value: Ok(body), agreement, endpoints });
         self.put(key(seam::M_BLOCK_NUMBER, "[]"), Kept { value: Ok(format!("\"{}\"", seam::quantity(block))), agreement, endpoints });
     }
@@ -595,6 +603,7 @@ impl Store {
                 self.retrace.remove(&k);
                 self.traces.insert(k, got);
             }
+            Want::BaseFee => {}
         }
         Ok(())
     }
@@ -920,7 +929,7 @@ mod tests {
     #[test]
     fn a_store_goes_to_its_document_part_and_back_unchanged() {
         let mut s = Store::fresh(31337);
-        s.set_head(9, 100, Agreement::Agreed, 2);
+        s.set_head(9, 100, Some(7), Agreement::Agreed, 2);
         s.put(key(seam::M_CALL, "[{\"data\":\"0x01\",\"to\":\"0xa\"},\"latest\"]"), Kept { value: Err(Refused::Reverted("reverted".into())), agreement: Agreement::Single, endpoints: 1 });
         s.tracks.push(Track { rest: ",\"address\":\"0xaa\"".into(), lo: 0, hi: 9, rows: vec![fingerprint(&log("0xaa", &["0x01"], 3))], segs: vec![Seg { lo: 0, agreement: Agreement::Single, endpoints: 1, left: vec![("http://x".into(), "限流".into())] }, Seg { lo: 5, agreement: Agreement::Agreed, endpoints: 2, left: Vec::new() }] });
         s.traces.insert("0x1 0xa 0x12345678".into(), Traced::Found { call: crate::trace::Call { from: "0xb".into(), input: "0x12345678".into() }, agreement: Agreement::Agreed, endpoints: 2 });
@@ -988,7 +997,7 @@ mod tests {
     #[test]
     fn the_head_answers_the_latest_block_and_the_block_number() {
         let mut s = Store::fresh(1);
-        s.set_head(0x20, 0x99, Agreement::Agreed, 2);
+        s.set_head(0x20, 0x99, None, Agreement::Agreed, 2);
         let r = Recall::over(Arc::new(s));
         within(&r, || {
             let b = answer(1, seam::M_GET_BLOCK, &params_text(&[Out::S(seam::TAG_LATEST.into()), Out::B(false)])).unwrap().unwrap();

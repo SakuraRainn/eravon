@@ -194,6 +194,10 @@ impl PayLink {
         crate::house::case::segment_of(&doc, goods, self.held.iter().find(|(s, _)| *s == name).map(|(_, t)| t))
     }
 
+    pub fn is_candidate(&self, addr: &str) -> bool {
+        matches!(self.verified(), Some(Ok(o)) if o.cands.iter().any(|c| c.address.eq_ignore_ascii_case(addr)))
+    }
+
     pub fn cand_label(&self, addr: &str) -> String {
         match &self.verified() {
             Some(Ok(o)) => o.cands.iter().find(|c| c.address.eq_ignore_ascii_case(addr)).map(Cand::label).unwrap_or_else(|| eravon_orders::table::short(addr)),

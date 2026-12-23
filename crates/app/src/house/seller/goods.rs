@@ -467,6 +467,22 @@ pub struct GasRow {
     pub chain: u64,
     pub id: String,
     pub got: Result<eravon_cli::send::Cost, Said>,
+    pub vault: Option<(String, Option<bool>)>,
+}
+
+pub fn vaults_of(rows: &[GasRow]) -> Vec<(u64, Option<bool>)> {
+    rows.iter().filter_map(|r| r.vault.as_ref().map(|(_, held)| (r.chain, *held))).collect()
+}
+
+pub fn vaults_said(lang: crate::house::i18n::Lang, vaults: &[(u64, Option<bool>)], name: &dyn Fn(u64) -> String) -> Vec<String> {
+    use crate::house::i18n::{filln_in, get, Key};
+    let on = |want: Option<bool>| {
+        let mut chains: Vec<u64> = vaults.iter().filter(|(_, held)| *held == want).map(|(c, _)| *c).collect();
+        chains.sort_unstable();
+        chains.dedup();
+        chains.into_iter().map(name).collect::<Vec<_>>().join(&get(lang, Key::ListJoin).0)
+    };
+    [(Some(false), Key::GoodsVaultUnheld), (None, Key::GoodsVaultUnread)].into_iter().map(|(want, k)| (on(want), k)).filter(|(names, _)| !names.is_empty()).map(|(names, k)| filln_in(lang, k, &[&names])).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -1137,14 +1153,18 @@ impl Goods {
                 let c = ctx(data, addr, f, now, signer, chain);
                 let mut hold = Hold(None);
                 let _ = g1::post(&c, &id, &mut hold);
+                let mut vault = eravon_goods::fund::elsewhere(data, addr).map(|f| (f, None));
                 let got = match hold.0 {
                     None => Err(Said::bad("E_GOODS_NOTHING", id.clone())),
                     Some(call) => crate::house::orders::wire_on(data, addr, chain).and_then(|w| {
                         crate::house::gasusd::read_on(&w, now);
+                        if let Some((fund, held)) = vault.as_mut() {
+                            *held = eravon_goods::fund::registered(&w.t, &w.table, &w.logic, addr, fund);
+                        }
                         eravon_cli::send::cost(&w, addr, &call, "0", &eravon_cli::send::Opts::default()).map_err(|e| Said::bad(e.name(), e.detail()))
                     }),
                 };
-                GasRow { chain, id, got }
+                GasRow { chain, id, got, vault }
             })
             .collect()
     }
@@ -2010,7 +2030,7 @@ mod pass_tests {
         let data = std::env::temp_dir().join(format!("eravon-pass-send-{}", std::process::id())).display().to_string();
         let addr = "0x00000000000000000000000000000000000000a1";
         let mut g = super::Goods::blank(addr);
-        g.pass = Some(super::Pass::Gas { rows: rows.into_iter().map(|(chain, id)| super::GasRow { chain, id: id.to_string(), got: Err(super::Said::bad("E_TEST", String::new())) }).collect(), short: Vec::new() });
+        g.pass = Some(super::Pass::Gas { rows: rows.into_iter().map(|(chain, id)| super::GasRow { chain, id: id.to_string(), got: Err(super::Said::bad("E_TEST", String::new())), vault: None }).collect(), short: Vec::new() });
         let f = crate::house::seller::Field { registries: Vec::new(), home: String::new() };
         let key = crate::house::orders::Key::of(&eravon_vault::session::Session::locked(&data), addr);
         g.publish_send(&data, addr, &f, 1_790_000_000, &eravon_goods::sign::Signer::locked(), &key, "ok");
@@ -2021,7 +2041,7 @@ mod pass_tests {
     fn a_post_cancelled_on_the_sheet_is_named_and_the_pieces_stay_off_the_board() {
         let addr = "0x00000000000000000000000000000000000000a1";
         let mut g = super::Goods::blank(addr);
-        g.pass = Some(super::Pass::Gas { rows: vec![super::GasRow { chain: 1, id: "p1".into(), got: Err(super::Said::bad("E_TEST", String::new())) }], short: Vec::new() });
+        g.pass = Some(super::Pass::Gas { rows: vec![super::GasRow { chain: 1, id: "p1".into(), got: Err(super::Said::bad("E_TEST", String::new())), vault: None }], short: Vec::new() });
         g.post_cancel("这一版还没上公告板");
         let said = g.said.clone().expect("victim: a seller who closed the sheet and took the product for published");
         assert_eq!((said.name.as_str(), said.tone, g.pass.is_none()), (eravon_goods::link::E_GOODS_LINK_UNPOSTED, crate::house::seller::Tone::Note, true));
@@ -2101,14 +2121,26 @@ fn reopens() -> bool {
 #[cfg(test)]
 mod gas_tests {
     #[test]
+    fn a_vault_that_has_not_registered_the_key_is_said_before_publishing_and_one_not_read_is_not_taken_as_registered() {
+        use crate::house::i18n::Lang;
+        let row = |chain: u64, vault: Option<(&str, Option<bool>)>| super::GasRow { chain, id: "p".into(), got: Err(super::Said::bad("E_TEST", String::new())), vault: vault.map(|(f, h)| (f.to_string(), h)) };
+        let said = |rows: &[super::GasRow]| super::vaults_said(Lang::Zh, &super::vaults_of(rows), &|c| format!("chain-{c}"));
+        let v = said(&[row(1, Some(("0xf7", Some(false)))), row(1, Some(("0xf7", Some(false)))), row(10, Some(("0xf7", None))), row(8453, Some(("0xf7", Some(true)))), row(7, None)]);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert!(v[0].contains("chain-1") && !v[0].contains("chain-10") && !v[0].contains("8453"), "victim: a seller who pays to publish what nobody can buy: {v:?}");
+        assert!(v[1].contains("chain-10"), "{v:?}");
+        assert!(said(&[row(1, None), row(10, Some(("0xf7", Some(true))))]).is_empty(), "registered, or the seller's own key: nothing said");
+    }
+
+    #[test]
     fn the_confirmation_counts_chains_and_sums_each_chains_pieces() {
         let cost = |need: &str| Ok(eravon_cli::send::Cost { gas_limit: 0, max_fee: [0; 32], priority_fee: [0; 32], fee_source: "", balance: "100".into(), need: need.into(), l1_fee: [0; 32] });
-        let rows = vec![super::GasRow { chain: 1, id: "a".into(), got: cost("30") }, super::GasRow { chain: 1, id: "b".into(), got: cost("40") }, super::GasRow { chain: 10, id: "c".into(), got: cost("5") }];
+        let rows = vec![super::GasRow { chain: 1, id: "a".into(), got: cost("30"), vault: None }, super::GasRow { chain: 1, id: "b".into(), got: cost("40"), vault: None }, super::GasRow { chain: 10, id: "c".into(), got: cost("5"), vault: None }];
         let per = super::gas_by_chain(&rows);
         assert_eq!(per.len(), 2, "victim: a seller told two chains when two products go to one");
         assert_eq!((per[0].chain, per[0].pieces, per[0].need.as_str()), (1, 2, "70"));
         assert!(per[0].covered());
-        let rows = vec![super::GasRow { chain: 1, id: "a".into(), got: cost("60") }, super::GasRow { chain: 1, id: "b".into(), got: cost("60") }];
+        let rows = vec![super::GasRow { chain: 1, id: "a".into(), got: cost("60"), vault: None }, super::GasRow { chain: 1, id: "b".into(), got: cost("60"), vault: None }];
         assert!(!super::gas_by_chain(&rows)[0].covered(), "each piece is covered alone but not together");
     }
 }

@@ -151,23 +151,14 @@ fn seat(sh: &mut Shell, a: &Act) -> Said {
     Ok(crate::house::i18n::get_named(crate::lang::lang(), &format!("seat.{to}")).0)
 }
 
-fn held_elsewhere(role: crate::roles::Role) -> Option<crate::fault::Fault> {
-    let (row, _) = crate::register::now_row_listed().ok().flatten()?;
-    let at = row.home(role).filter(|p| p.is_dir())?;
-    let home = crate::home::Home::open(at).ok()?;
-    let lock = crate::lock::take(&home).ok()?;
-    (lock.mode() == crate::lock::Mode::Reader).then(|| crate::fault::Fault::known(crate::fault::Known::ReadOnly, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&lock.holder().to_string()]))))
-}
-
 pub(crate) fn switch_seat(sh: &mut Shell, s: Seat) -> Result<bool, String> {
     if s != sh.desk.seat() {
-        if let Some(f) = held_elsewhere(eravon_vault::vault::role_of(s.store())) {
-            return Err(format!("{} · {}", f.said(), f.tail()));
-        }
+        let from = sh.desk.sh.stands();
         if !sh.desk.sh.go(crate::house::seller::Leave::Seat(s)) {
             return Ok(false);
         }
         if let crate::action::Applied::Trouble(f) = crate::action::apply_settled(sh, crate::action::Action::SwitchRole { to: eravon_vault::vault::role_of(s.store()) }) {
+            sh.desk.sh.back_to(from);
             return Err(format!("{} · {}", f.said(), f.tail()));
         }
     }

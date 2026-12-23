@@ -146,10 +146,12 @@ pub fn rotate_out(sh: &crate::shell::Shell, lang: Lang) -> Out {
             let chains: Vec<(String, String)> = v.seat_groups(lang, keep).into_iter().flat_map(|(_, n, rows)| rows.into_iter().map(move |(k, c)| (format!("{n} \u{b7} {k}"), c.text().to_string()))).collect();
             let mut m = head;
             m.extend([
+                ("after", Out::A(if keep { v.after_lines(lang, &name).into_iter().map(s).collect() } else { Vec::new() })),
                 ("awaiting", Out::B(v.awaiting())),
                 ("backupAgain", opt(v.backup_again.then(|| w(lang, Key::IdRotateBackupAgain)))),
                 ("blocked", Out::B(v.blocked())),
                 ("chains", if keep { pairs(&chains) } else { Out::Null }),
+                ("fee", opt(v.fee_line(lang).filter(|_| listing))),
                 ("fresh", opt((!keep).then(|| w(lang, if v.new.is_empty() { Key::IdRotateFreshSay } else { Key::IdRotateFreshDone })))),
                 ("left", Out::A(v.left.iter().map(|x| s(x.clone())).collect())),
                 ("local", opt(listing.then(|| v.local_lines(lang).join("\n")).filter(|x| !x.is_empty()))),

@@ -200,6 +200,7 @@ private fun RotateSheet(host: Host) {
         r.text("fault")?.let { Banner(it, Sym.error, "bad", modifier = Modifier.padding(vertical = 8.dp)) }
         val newKey = r.text("new")
         if (r.optBoolean("busy") && !r.has("chains") && newKey == null) Loading()
+        r.text("fee")?.let { Banner(it, Sym.info, "info", modifier = Modifier.padding(top = 12.dp)) }
         if (newKey == null && r.has("txs")) SheetKv(w("IdRotateTxs"), "${r.optLong("txs")}")
         SheetKvList(r.optJSONArray("chains"))
         r.text("local")?.let { Banner(it, Sym.info, "info", modifier = Modifier.padding(top = 12.dp)) }

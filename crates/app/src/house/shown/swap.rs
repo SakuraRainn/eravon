@@ -356,7 +356,7 @@ mod have_tests {
 
     fn wallet(own: bool) -> Wallet {
         let coin = eravon_wallet::balance::Coin { token: USDC.into(), symbol: "USDC".into(), decimals: Some(6), have: Ok("500000000".into()), worth: None };
-        let b = eravon_wallet::balance::Balances { address: "0xa1".into(), native: Ok("0".into()), coins: vec![coin] };
+        let b = eravon_wallet::balance::Balances { address: "0xa1".into(), native: Ok("0".into()), coins: vec![coin], fee_unread: false };
         let held = vec![(USDC.to_ascii_uppercase().replacen("0X", "0x", 1), U256::from_dec("120000000").expect("a number"))];
         let v = crate::house::wallet::Vault { chain: 10, own, in_flight: Some(Ok(held)), ..Default::default() };
         Wallet { purses: vec![crate::house::wallet::Purse { chain: 10, balances: Ok(b), formers: Vec::new() }], vaults: vec![(10, Ok(v))], ..Default::default() }

@@ -166,7 +166,21 @@ pub struct Seating {
     identity: Option<String>,
 }
 
+fn held_elsewhere(role: crate::roles::Role) -> Option<crate::fault::Fault> {
+    let (row, _) = crate::register::now_row_listed().ok().flatten()?;
+    let at = row.home(role).filter(|p| p.is_dir())?;
+    let home = crate::home::Home::open(at).ok()?;
+    let holder = crate::lock::written_elsewhere(&home)?;
+    Some(crate::fault::Fault::known(crate::fault::Known::ReadOnly, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&holder]))))
+}
+
 pub(super) fn seat_start(shell: &mut Shell, want: crate::roles::Role) -> Applied {
+    if let Some(f) = held_elsewhere(want) {
+        shell.seat_wish = None;
+        shell.desk.goto_landed = None;
+        shell.desk.role_landed = None;
+        return shell.trouble(f);
+    }
     let ask = OpeningAsk::of(shell);
     let unlocked = shell.unlocked();
     shell.seat_wish = Some(want);
@@ -277,12 +291,19 @@ pub(super) fn seat_landed(shell: &mut Shell, got: Result<Done, crate::fault::Fau
     entered(shell, entering);
     super::keys::reroot_carried(shell, carried, now_id.as_deref());
     shell.anchor = anchor;
+    let mut refused = None;
     match wished_next(shell, now_id.as_ref(), seat) {
         Some(Wished::Identity(w)) => return identity_start(shell, w),
-        Some(Wished::Seat(w)) => return seat_start(shell, w),
+        Some(Wished::Seat(w)) => match seat_start(shell, w) {
+            Applied::Trouble(f) => refused = Some(f),
+            got => return got,
+        },
         None => {}
     }
     shell.seat_follow();
+    if let Some(f) = refused {
+        return Applied::Trouble(f);
+    }
     match identity {
         Some(id) => Applied::IdentitySwitched { id },
         None => Applied::Seated(seat),

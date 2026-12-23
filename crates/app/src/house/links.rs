@@ -31,17 +31,23 @@ impl Shell {
         let known = d.kind != crate::house::seam::LINK_UNKNOWN;
         let head = format!("{}:{}", crate::house::i18n::t(if known { crate::house::i18n::Key::ToastLinkGot } else { crate::house::i18n::Key::ToastLinkUnknown }), d.kind);
         let data = self.desk.data.clone();
+        let was = (self.desk.sh.stands(), self.desk.sh.paylink.clone());
         let key = crate::house::paylink::land_link(&mut self.desk.sh, &data, u, &d);
         let switching = self.desk.seat() != Seat::of_store(eravon_vault::vault::seat_of(self.settings.role));
         let refused = switching && matches!(crate::house::act::family_said_started(self, crate::action::Action::SwitchRole { to: eravon_vault::vault::role_of(self.desk.seat().store()) }), crate::action::Applied::Trouble(_));
+        if refused {
+            self.desk.sh.back_to(was.0);
+            self.desk.sh.paylink = was.1;
+            self.desk.tr.push(Step::Url, crate::house::mark::FEATURE, format!("{} · {} 字节 · 换席没成", d.kind, d.bytes));
+            self.desk.flush();
+            return;
+        }
         if self.desk.sh.paylink.as_ref().is_some_and(|p| p.wants_open) {
             self.spawn_paylink_open();
         }
         if self.desk.seat() == Seat::Buyer && self.desk.sh.seller.page() == Some(crate::house::seller::Page::PayLink) {
             if switching {
-                if !refused {
-                    self.desk.goto_landed = Some(crate::house::seller::Page::PayLink);
-                }
+                self.desk.goto_landed = Some(crate::house::seller::Page::PayLink);
             } else {
                 self.desk.goto = Some(Some(crate::house::seller::Page::PayLink));
             }

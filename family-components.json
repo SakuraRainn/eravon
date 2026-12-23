@@ -6926,6 +6926,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/seat_switch.rs",
+     "name": "a_seat_another_window_writes_is_refused_at_the_press_and_nothing_moves"
+    },
+    {
+     "path": "crates/app/tests/checks_more/seat_switch.rs",
      "name": "a_seat_switch_runs_in_the_background_and_the_last_press_stands"
     },
     {

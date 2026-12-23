@@ -82,6 +82,32 @@ fn a_seat_switch_runs_in_the_background_and_the_last_press_stands() {
     home_back(&id, Role::Author, &elsewhere, was);
 }
 
+#[test]
+fn a_seat_another_window_writes_is_refused_at_the_press_and_nothing_moves() {
+    if super::alone_in(module_path!(), "a_seat_another_window_writes_is_refused_at_the_press_and_nothing_moves") {
+        return;
+    }
+    super::vault_open();
+    let ctx = eravon_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(eravon_ui::skin::dress(&ctx));
+    import_words(&mut shell, "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about", "a");
+    let other = app::register::read().ok().flatten().and_then(|r| r.now().and_then(|(row, _)| row.home(Role::Grantee))).expect("the other seat's home");
+    let settings = other.join("settings");
+    std::fs::create_dir_all(&settings).expect("its settings folder");
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(settings.join(".lock")).expect("the lock file");
+    lock.lock().expect("held, as another window writing holds it");
+    let at = shell.home.as_ref().map(|h| h.root().to_path_buf());
+    match apply(&mut shell, Action::SwitchRole { to: Role::Grantee }) {
+        Applied::Trouble(f) => assert!(f.said().contains("READ_ONLY"), "{f:?}"),
+        got => panic!("victim: one told the seat was changed who can write nothing there: {got:?}"),
+    }
+    assert!(!shell.tasks.in_flight(Kind::Seat), "no change of seat begun");
+    assert_eq!((register_seat(), shell.settings.role, shell.seat_wish), (Some(Role::Author), Role::Author, None));
+    assert_eq!(shell.home.as_ref().map(|h| h.root().to_path_buf()), at, "still in the home it was");
+    drop(lock);
+    answers!({ apply_settled(&mut shell, Action::SwitchRole { to: Role::Grantee }) }, Applied::Seated(Role::Grantee));
+}
+
 fn register_now() -> Option<(String, Role)> {
     app::register::read().ok().flatten().and_then(|r| r.current.clone())
 }

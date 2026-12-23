@@ -84,7 +84,7 @@ impl Default for Global {
 
 const GLOBAL_MEMBERS: [&str; 12] = ["buyerReady", "casePost", "exportDir", "firstSeats", "lastWriter", "notifyAll", "notifyOthers", "pastCases", "refreshEvery", "sellerReady", "tokens", "v"];
 
-const IDENTITY_MEMBERS: [&str; 14] = ["company", "companyMode", "companyPast", "flows", "former", "formerOn", "handOn", "payout", "rotation", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
+const IDENTITY_MEMBERS: [&str; 15] = ["company", "companyMode", "companyPast", "flows", "former", "formerOn", "handOn", "payout", "rotation", "signedOut", "swept", "timeCheck", "v", "zikaronDir", "zikaronLink"];
 
 fn unknown_members(v: &In, known: &[&str]) -> Vec<(String, In)> {
     match v {
@@ -214,6 +214,7 @@ pub struct Identity {
     pub hand_on: Vec<HandOn>,
     pub rotation: Vec<Passed>,
     pub former_on: Vec<(u64, String)>,
+    pub signed_out: Vec<(u64, String)>,
     pub flows: Vec<Flow>,
     pub extra: Vec<(String, In)>,
 }
@@ -526,6 +527,16 @@ impl Identity {
         }
     }
 
+    pub fn note_signed_out(&mut self, key: &str, at: u64) {
+        let key = key.to_ascii_lowercase();
+        self.signed_out.retain(|(_, k)| *k != key);
+        self.signed_out.push((at, key));
+    }
+
+    pub fn has_signed_out(&self, key: &str) -> bool {
+        self.signed_out.iter().any(|(_, k)| k.eq_ignore_ascii_case(key))
+    }
+
     pub fn hand_flows_on(&mut self) {
         for f in &mut self.flows {
             f.handed = true;
@@ -603,6 +614,9 @@ impl Identity {
         if !self.former_on.is_empty() {
             members.push(("formerOn", Out::A(self.former_on.iter().map(|(c, k)| Out::O(vec![("chain", Out::N(*c)), ("key", Out::S(k.clone()))])).collect())));
         }
+        if !self.signed_out.is_empty() {
+            members.push(("signedOut", Out::A(self.signed_out.iter().map(|(at, k)| Out::O(vec![("at", Out::N(*at)), ("key", Out::S(k.clone()))])).collect())));
+        }
         let mut extra = self.extra.clone();
         if !self.flows.is_empty() {
             extra.push(("flows".to_string(), In::Arr(self.flows.iter().map(FlowDoc::to_in).collect())));
@@ -660,6 +674,10 @@ impl Identity {
             former_on: match v.get("formerOn") {
                 None => Vec::new(),
                 Some(_) => doc::need_arr(&v, "formerOn")?.iter().map(|x| Ok((doc::need_u64(x, "chain")?, doc::need_str(x, "key")?))).collect::<R<Vec<_>>>()?,
+            },
+            signed_out: match v.get("signedOut") {
+                None => Vec::new(),
+                Some(_) => doc::need_arr(&v, "signedOut")?.iter().map(|x| Ok((doc::need_u64(x, "at")?, doc::need_str(x, "key")?))).collect::<R<Vec<_>>>()?,
             },
             flows: match v.get("flows") {
                 None => Vec::new(),

@@ -10,6 +10,10 @@ pub fn take(home: &crate::home::Home) -> Result<Lock, Fault> {
     eravon_store::lock::take(&at(home)).map_err(Fault::from)
 }
 
+pub fn written_elsewhere(home: &crate::home::Home) -> Option<String> {
+    take(home).ok().filter(|l| l.mode() == Mode::Reader).map(|l| l.holder().to_string())
+}
+
 pub fn holds_writer_at(held: Option<&std::path::Path>, home: &crate::home::Home) -> bool {
     eravon_store::lock::holds_writer_at(held, &at(home))
 }

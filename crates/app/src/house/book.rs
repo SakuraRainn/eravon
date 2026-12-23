@@ -327,7 +327,7 @@ mod tests {
             tokens: vec![("0xt1".into(), "这一地址上没有码".into())],
             kept: std::sync::Arc::new({
                 let mut k = eravon_chain::recall::Store::fresh(31337);
-                k.set_head(9, 1_780_000_000, eravon_chain::read::Agreement::Agreed, 2);
+                k.set_head(9, 1_780_000_000, Some(1_000_000_000), eravon_chain::read::Agreement::Agreed, 2);
                 k
             }),
         }

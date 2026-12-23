@@ -391,13 +391,13 @@ pub(crate) fn wallet_former_move(c: &Ctx, f: &Flags) -> R<Out> {
     if let Some(t) = f.one("--token") {
         let t = h2::payout::accept(t.trim()).map_err(home::down)?;
         let held = k2::u256::U256::from_be(&a1::chain::erc20_balance(&w.t, &w.table, &t, &from)?.value).to_dec();
-        if shared::former_movable(&w, Some(&t), &Ok::<_, Fault>(held.clone())) {
+        if shared::former_leaves(&w, Some(&t), &Ok::<_, Fault>(held.clone())) != shared::Leaves::Cannot {
             coins.push((t, held));
         }
     }
     let (native, _) = eravon_chain::read::balance(&w.t, &w.table, &from, "latest")?;
-    if coins.is_empty() && !shared::former_movable(&w, None, &Ok::<_, Fault>(native.clone())) {
-        return Err(former::p7(former::AMOUNT, format!("{from} 上没有可转到 {who} 的")));
+    if coins.is_empty() && shared::former_leaves(&w, None, &Ok::<_, Fault>(native.clone())) == shared::Leaves::Cannot {
+        return Err(former::p7(if native == "0" { former::AMOUNT } else { former::FEE }, format!("{from} 上没有可转到 {who} 的")));
     }
     let eth = native != "0";
     let leg = |token: &str, amount: &str, tx: Option<&str>| {

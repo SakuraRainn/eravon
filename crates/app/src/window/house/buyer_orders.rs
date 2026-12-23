@@ -485,7 +485,7 @@ impl Win {
             }
             Inner::Docs(tab) => super::casepages::papers_page(ui, tab, o.papers.as_ref(), &goods, &r.row.number, &coin, &names),
             Inner::History => {
-                super::history::page(ui, lang, "bo-history", &r.seller, &o.history, self.shell.house_in_flight(crate::task::Kind::History));
+                super::history::page(ui, lang, "bo-history", &r.seller, &o.history, self.shell.house_in_flight(crate::task::Kind::History), false);
                 None
             }
             Inner::Lapse => {

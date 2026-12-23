@@ -36,6 +36,8 @@ pub struct RotView {
     pub left_on: Vec<String>,
     pub local: Vec<eravon_store::vault::Seat>,
     pub used: Vec<eravon_store::vault::Seat>,
+    pub vaults: Vec<(u64, String)>,
+    pub goods_left: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,7 +161,32 @@ impl RotView {
 
     pub fn local_lines(&self, lang: crate::house::i18n::Lang) -> Vec<String> {
         use crate::house::i18n::Key;
-        self.local.iter().map(|s| crate::house::i18n::get(lang, if *s == eravon_store::vault::Seat::Seller { Key::IdRotateLocal } else { Key::IdRotateLocalBuyer }).0).chain(self.used.iter().map(|s| crate::house::i18n::filln_in(lang, Key::IdRotateUsed, &[&seat_word(lang, *s)]))).collect()
+        self.local.iter().map(|s| crate::house::i18n::get(lang, if *s == eravon_store::vault::Seat::Seller { Key::IdRotateLocal } else { Key::IdRotateLocalBuyer }).0).collect()
+    }
+
+    pub fn fee_line(&self, lang: crate::house::i18n::Lang) -> Option<String> {
+        use crate::house::i18n::Key;
+        match self.used.as_slice() {
+            [] => None,
+            [one] => Some(crate::house::i18n::filln_in(lang, Key::IdRotateUsed, &[&seat_word(lang, *one)])),
+            _ => Some(crate::house::i18n::get(lang, Key::IdRotateUsedBoth).0),
+        }
+    }
+
+    pub fn after_lines(&self, lang: crate::house::i18n::Lang, name: &dyn Fn(u64) -> String) -> Vec<String> {
+        use crate::house::i18n::Key;
+        let mut out: Vec<String> = Vec::new();
+        let mut funds: Vec<&str> = self.vaults.iter().map(|(_, f)| f.as_str()).collect();
+        funds.sort_unstable();
+        funds.dedup();
+        for f in funds {
+            let on: Vec<String> = self.vaults.iter().filter(|(_, x)| x == f).map(|(c, _)| name(*c)).collect();
+            out.push(crate::house::i18n::filln_in(lang, Key::IdRotateVault, &[&eravon_orders::table::short(f), &on.join(&crate::house::i18n::get(lang, Key::ListJoin).0)]));
+        }
+        if self.goods_left {
+            out.push(crate::house::i18n::get(lang, Key::IdRotateGoods).0);
+        }
+        out
     }
 
     pub fn opens_on_resume(&self) -> bool {
@@ -271,6 +298,8 @@ impl Settings {
             refused: l.refused.clone(),
             local: l.local.clone(),
             used: l.judged.iter().map(|(seat, _)| *seat).collect(),
+            vaults: l.vaults.clone(),
+            goods_left: !l.terms.is_empty(),
             ..RotView::default()
         }));
     }
@@ -280,6 +309,7 @@ impl Settings {
         let reach = eravon_cli::vaultverbs::rotate::Reach::default();
         let i = eravon_cli::vaultverbs::rotate::In { data, s, reach: &reach, seat: self.seat.store(), old: &self.me, now, let_expire, revoke, coins: None, sends: sends() };
         let left_on = if leave && keep { eravon_cli::vaultverbs::rotate::held_on(&i) } else { Vec::new() };
+        let goods_left = keep && matches!(&self.rotate, Some(Ok(v)) if v.goods_left);
         let none: [String; 0] = [];
         let i = if leave { eravon_cli::vaultverbs::rotate::In { coins: Some(&none), ..i } } else { i };
         let got = if keep { eravon_cli::vaultverbs::rotate::continue_on(&i, seam::WRITER) } else { eravon_cli::vaultverbs::rotate::fresh(&i, seam::WRITER) };
@@ -298,6 +328,8 @@ impl Settings {
             owed_other: d.owed_other,
             backup_again: d.backup_again,
             left_on: left_on.clone(),
+            vaults: d.funds.iter().map(|(c, f, _)| (*c, f.clone())).collect(),
+            goods_left,
             ..RotView::default()
         }));
     }
@@ -314,6 +346,19 @@ mod tests {
             unfinished,
             ..RotView::default()
         }
+    }
+
+    #[test]
+    fn a_vault_on_another_key_and_the_goods_on_sale_are_said_before_and_after_the_change() {
+        use crate::house::i18n::Lang;
+        let vault = "0x00000000000000000000000000000000000000f7";
+        let v = RotView { vaults: vec![(1, vault.into()), (10, vault.into())], goods_left: true, ..RotView::default() };
+        for lang in [Lang::Zh, Lang::En] {
+            let said = v.after_lines(lang, &|c| format!("chain-{c}"));
+            assert_eq!(said.len(), 2, "one line for the vault, whatever the chains, and one for the goods: {said:?}");
+            assert!(said[0].contains("chain-1") && said[0].contains("chain-10") && said[0].contains(&eravon_orders::table::short(vault)), "victim: a seller whose new goods nobody can pay for and who is not told the vault has to register the new key: {said:?}");
+        }
+        assert!(RotView::default().after_lines(Lang::Zh, &|c| c.to_string()).is_empty(), "nothing to say, nothing said");
     }
 
     #[test]

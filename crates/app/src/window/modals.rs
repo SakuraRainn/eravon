@@ -65,7 +65,9 @@ impl Win {
         if let Some((role, stack, place, hist)) = self.ux.wiz_from.take() {
             let seated = self.shell.identities.as_ref().and_then(|r| r.now()).map(|(row, _)| row.address(role).is_some()).unwrap_or(false);
             if self.shell.settings.role != role && seated {
-                self.act(Action::SwitchRole { to: self.shell.other_role() }, now);
+                if matches!(self.act(Action::SwitchRole { to: self.shell.other_role() }, now), Applied::Trouble(_)) {
+                    return;
+                }
             }
             self.ux.nav.stack = stack;
             if let Some(p) = place {

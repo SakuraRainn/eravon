@@ -168,7 +168,7 @@ fn the_refreshers_reads_asked_ahead_take_the_same_round_trips_for_three_times_th
         let tb = table(port);
         let _a = eravon_chain::action::open(None);
         let mut store = eravon_chain::recall::Store::fresh(1);
-        store.set_head(500, 1_700_006_000, eravon_chain::read::Agreement::Agreed, 2);
+        store.set_head(500, 1_700_006_000, None, eravon_chain::read::Agreement::Agreed, 2);
         let params: Vec<String> = (0..n).map(|i| format!("[\"{}\",\"latest\"]", addr(i))).collect();
         eravon_chain::read::ask_ahead_raw(&t, &tb, eravon_chain::seam::M_GET_CODE, &params);
         for p in &params {
@@ -201,7 +201,7 @@ fn new_log_queries_of_one_shape_are_one_question_and_each_keeps_its_own() {
         let tb = table(port);
         let _a = eravon_chain::action::open(None);
         let mut store = eravon_chain::recall::Store::fresh(1);
-        store.set_head(500, 1_700_006_000, eravon_chain::read::Agreement::Agreed, 2);
+        store.set_head(500, 1_700_006_000, None, eravon_chain::read::Agreement::Agreed, 2);
         let wants: Vec<(String, u64)> = (0..n).map(|i| (rest(i), from(i))).collect();
         if joined {
             let got = store.read_logs(&t, &tb, &wants);

@@ -12,6 +12,7 @@ pub const REST: &str = "restApis";
 pub const REST_ON: &str = "restApiMode";
 pub const LOG_INDEXES: &str = "logIndexes";
 pub const LOG_INDEXES_SEEDED: &str = "logIndexesSeeded";
+pub const NODES_SEEDED: &str = "nodesSeeded";
 pub const LOG_ASKS: &str = "logAsks";
 pub const NAME: &str = "name";
 pub const NODES: &str = "nodes";
@@ -59,11 +60,12 @@ pub struct Chain {
     pub rest: Vec<String>,
     pub log_indexes: Vec<String>,
     pub log_indexes_seeded: Vec<String>,
+    pub nodes_seeded: Vec<String>,
 }
 
 impl Chain {
     pub fn new(chain_id: u64, standing: Standing, registry: [u8; 20], from_block: u64) -> Chain {
-        Chain { chain_id, standing, name: None, registry, from_block, revocations: None, book: None, nodes: Vec::new(), rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new() }
+        Chain { chain_id, standing, name: None, registry, from_block, revocations: None, book: None, nodes: Vec::new(), rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new(), nodes_seeded: Vec::new() }
     }
 
     pub fn specs(&self) -> Vec<String> {
@@ -98,6 +100,9 @@ impl Chain {
         if !self.log_indexes_seeded.is_empty() {
             m.push((LOG_INDEXES_SEEDED.to_string(), Value::Arr(self.log_indexes_seeded.iter().map(|x| Value::Str(x.clone())).collect())));
         }
+        if !self.nodes_seeded.is_empty() {
+            m.push((NODES_SEEDED.to_string(), Value::Arr(self.nodes_seeded.iter().map(|x| Value::Str(x.clone())).collect())));
+        }
         Value::Obj(m)
     }
 
@@ -130,6 +135,7 @@ impl Chain {
             rest: texts(x.member(REST)),
             log_indexes: texts(x.member(LOG_INDEXES)),
             log_indexes_seeded: texts(x.member(LOG_INDEXES_SEEDED)),
+            nodes_seeded: texts(x.member(NODES_SEEDED)),
         })
     }
 }

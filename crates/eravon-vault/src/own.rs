@@ -54,6 +54,22 @@ pub fn seed_log_indexes(c: &mut eravon_seal::ground::Chain) -> bool {
     changed
 }
 
+pub fn seed_nodes(c: &mut eravon_seal::ground::Chain) -> bool {
+    if !eravon_chain::deploy::preset_registry(c.chain_id, &c.registry) {
+        return false;
+    }
+    let mut changed = false;
+    for a in eravon_literals::shipped::ADDED.iter().filter(|a| a.chain_id == c.chain_id) {
+        if c.nodes_seeded.iter().any(|x| x == a.node) || !a.shipped.iter().any(|s| c.nodes == *s) {
+            continue;
+        }
+        c.nodes.push(a.node.to_string());
+        c.nodes_seeded.push(a.node.to_string());
+        changed = true;
+    }
+    changed
+}
+
 pub fn same_index(chain: u64, a: &str, b: &str) -> bool {
     let at = |u: &str| crate::chainx::typed(&format!("{chain}={u}")).ok().map(|x| x.url.for_transport().trim_end_matches('/').to_string());
     a == b || at(a).is_some_and(|x| at(b) == Some(x))

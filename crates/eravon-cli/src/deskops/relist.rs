@@ -287,6 +287,7 @@ pub struct Moved {
     pub revoked: Vec<String>,
     pub held: Vec<String>,
     pub done: bool,
+    pub vault: Option<Option<bool>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -296,6 +297,10 @@ pub struct Report {
 }
 
 impl Report {
+    pub fn vaults(&self) -> Vec<(u64, Option<bool>)> {
+        self.done.iter().filter_map(|d| d.got.as_ref().ok().and_then(|m| m.vault).map(|held| (d.chain, held))).collect()
+    }
+
     pub fn all_done(&self) -> bool {
         self.done.iter().all(|d| d.got.as_ref().is_ok_and(|m| m.done)) && self.gas.iter().all(|g| g.enough)
     }
@@ -318,13 +323,20 @@ pub fn run(r: &Run<'_>, picked: &[&Item]) -> Report {
     for chain in chains {
         let on: Vec<&Item> = picked.iter().copied().filter(|i| i.chain == chain && i.owes()).collect();
         let gas = gas(r.data, r.me, chain, &on, r.chains);
-        let done: Vec<Done> = if gas.enough {
+        let mut done: Vec<Done> = if gas.enough {
             on_chain(r, chain, &on)
         } else {
             let why = gas.unread.clone().unwrap_or_else(|| (E_RELIST_GAS.into(), format!("chain {chain}: {} sends need {} and the key holds {}", gas.sends(), gas.need, gas.have)));
             on.iter().map(|i| Done { id: i.id.clone(), chain, got: Err(why.clone()) }).collect()
         };
         rep.gas.push(gas);
+        let posted = |d: &Done| d.got.as_ref().is_ok_and(|m| m.link.is_some());
+        if done.iter().any(posted) && let Some(fund) = eravon_goods::fund::elsewhere(r.data, r.me) {
+            let held = r.chains.wire(chain).ok().and_then(|w| eravon_goods::fund::registered(&w.t, &w.table, &w.logic, r.me, &fund));
+            for m in done.iter_mut().filter(|d| posted(d)).filter_map(|d| d.got.as_mut().ok()) {
+                m.vault = Some(held);
+            }
+        }
         let c = (r.make)(chain);
         for d in &done {
             let _ = relist::keep_fault(&c, &d.id, d.got.as_ref().err());

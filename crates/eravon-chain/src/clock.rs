@@ -24,7 +24,15 @@ pub fn now<T: Transport>(t: &T, table: &Table) -> R<(Now, Reading)> {
 }
 
 pub fn base_fee<T: Transport>(t: &T, table: &Table) -> Option<u64> {
-    let r = latest(t, table).ok()?;
+    let fee = latest(t, table).ok().and_then(|r| field(&r, "baseFeePerGas").ok());
+    if fee.is_none() {
+        crate::recall::base_fee_missed(table.on);
+    }
+    fee
+}
+
+pub fn base_fee_at<T: Transport>(t: &T, table: &Table, block: u64) -> Option<u64> {
+    let r = read::read_agreed(t, table, seam::M_GET_BLOCK, vec![Out::S(seam::quantity(block)), Out::B(false)]).ok()?;
     field(&r, "baseFeePerGas").ok()
 }
 

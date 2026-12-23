@@ -167,8 +167,9 @@ impl Win {
             self.lock_now(now);
         }
         if switch {
-            self.act(Action::SwitchRole { to: self.shell.other_role() }, now);
-            shell_nav::home(self, motion::Entry::Root, now);
+            if !matches!(self.act(Action::SwitchRole { to: self.shell.other_role() }, now), Applied::Trouble(_)) {
+                shell_nav::home(self, motion::Entry::Root, now);
+            }
         }
         if status.sync_clicked {
             self.refresh_chain(now);
@@ -224,9 +225,17 @@ impl Win {
                 v
             })
             .collect();
+        let seat = self.shell.settings.role;
+        let kinds: Vec<String> = rows
+            .iter()
+            .map(|r| match r.address(seat).or_else(|| r.address(seat.other())) {
+                Some(a) => format!("{} \u{b7} {}", t(id_kind_key(r.kind())), eravon_orders::table::short(&a.hex())),
+                None => t(id_kind_key(r.kind())).to_string(),
+            })
+            .collect();
         let mut items: Vec<menu::Item> = vec![menu::Item::Head(t(Key::IdSwitchTitle))];
         for (i, r) in rows.iter().enumerate() {
-            items.push(menu::Item::Who(menu::Who { name: &names[i], kind: t(id_kind_key(r.kind())), tags: &tags[i], current: current.as_deref() == Some(r.id.as_str()) }));
+            items.push(menu::Item::Who(menu::Who { name: &names[i], kind: &kinds[i], tags: &tags[i], current: current.as_deref() == Some(r.id.as_str()) }));
         }
         items.push(menu::Item::Sep);
         items.push(menu::row(t(Key::IdNewTitle)));

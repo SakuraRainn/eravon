@@ -1,6 +1,6 @@
 use crate::house::i18n::{self, Lang};
 
-pub const NAMES: [&str; 384] = [
+pub const NAMES: [&str; 385] = [
     "E_FLOW_CLAIM_FAILS",
     "E_FLOW_L1_CODE",
     "E_GL_CHAIN",
@@ -98,6 +98,7 @@ pub const NAMES: [&str; 384] = [
     "E_UNWRAP_FEE",
     "E_TX_NOT_YET",
     "E_P7_NO_ETH",
+    "E_P7_FORMER_FEE",
     "E_P7_NO_TOKEN",
     "E_PAYWAYS_CHANNEL",
     "E_PAYWAYS_ID_FORM",

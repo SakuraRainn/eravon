@@ -304,10 +304,13 @@ impl Win {
                 card::form(ui, |ui, f| {
                     for p in &w.purses {
                     for b in &p.formers {
-                        let (shown, whole) = crate::house::shown::wallet::former_held(p.chain, b, lang);
+                        let (mut shown, whole) = crate::house::shown::wallet::former_held(p.chain, b, lang);
+                        if b.fee_unread {
+                            shown = format!("{shown} \u{b7} {}", t(crate::house::i18n::Key::SyncNotYet));
+                        }
                         let label = t(crate::house::i18n::Key::WlFormerMove);
                         let head = if w.purses.len() > 1 { format!("{} · {}", short(&b.address), crate::house::coin::chain_name(p.chain, self.shell.settings.chain(p.chain).and_then(|c| c.name.as_deref()))) } else { short(&b.address) };
-                        let (row, pressed) = f.line(ui, None, &head, &shown, false, false, c(C::Ink), |ui| key::key(ui, &label, Role::Secondary, !busy && open.contains(&p.chain)).clicked());
+                        let (row, pressed) = f.line(ui, None, &head, &shown, false, false, c(C::Ink), |ui| !b.fee_unread && key::key(ui, &label, Role::Secondary, !busy && open.contains(&p.chain)).clicked());
                         if shown != whole {
                             let _ = eravon_ui::layer::tip(row, whole);
                         }

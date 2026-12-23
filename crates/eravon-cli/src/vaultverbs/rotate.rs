@@ -62,6 +62,7 @@ pub struct Checklist {
     pub former_on: Vec<(u64, String)>,
     pub local: Vec<Seat>,
     pub judged: Vec<(Seat, String)>,
+    pub vaults: Vec<(u64, String)>,
 }
 
 impl Checklist {
@@ -97,6 +98,7 @@ impl Checklist {
         self.stranded.extend(l.stranded);
         self.refused.extend(l.refused);
         self.judged.extend(l.judged);
+        self.vaults.extend(l.vaults);
         for f in l.former_on {
             if !self.former_on.contains(&f) {
                 self.former_on.push(f);
@@ -420,6 +422,13 @@ fn on_record(i: &In<'_>, key: &str) -> Trace {
         }
         Err(e) => unread = Some(format!("本机记录:{}", e.detail())),
     }
+    match eravon_vault::store::read_identity(i.data, key) {
+        Ok(t) if t.has_signed_out(key) => return Trace::Used("用它登录过网站或证明过地址".into()),
+        Ok(_) | Err(eravon_store::fault::Fault::Missing(_)) => {}
+        Err(e) => {
+            unread.get_or_insert_with(|| format!("本机记录:{}", e.detail()));
+        }
+    }
     match vault_of(i, key) {
         Trace::Unread(why) => unread.map_or(Trace::Unread(why), Trace::Unread),
         Trace::Unused => unread.map_or(Trace::Unused, Trace::Unread),
@@ -702,6 +711,11 @@ fn seat_list(i: &In<'_>, new: Option<&str>) -> R<Checklist> {
             match in_flight(&w, i.data, i.old) {
                 Ok(c) => scanned.extend(c.into_iter().map(|x| (x, chain))),
                 Err(f) => out.cases_unread.push((chain, f.name().to_string(), f.detail(), i.seat)),
+            }
+        }
+        if let Some(fund) = matches!(i.seat, Seat::Seller).then(|| vault_elsewhere(i)).flatten().filter(|_| matches!(seg, Seg::Open | Seg::Claim(_))) {
+            if a1::chain::funds(&w.t, &w.table, &w.logic, i.old, &fund).is_ok_and(|r| r.value) {
+                out.vaults.push((chain, fund));
             }
         }
         if matches!(seg, Seg::Open | Seg::Claim(_)) {
@@ -1005,9 +1019,17 @@ fn make_new(i: &In<'_>, _writer: &str) -> R<(String, Option<String>, Vec<Left>)>
     Ok((new, phrase, Vec::new()))
 }
 
+const NEW_LABEL: &str = "换钥新钥";
+
+pub(super) fn unused_label(labels: &[String], base: &str) -> String {
+    let taken = |l: &str| labels.iter().any(|x| x.trim().eq_ignore_ascii_case(l));
+    std::iter::once(base.to_string()).chain((2u32..).map(|n| format!("{base} {n}"))).find(|l| !taken(l)).unwrap_or_else(|| base.to_string())
+}
+
 fn add_new(i: &In<'_>, writer: &str) -> R<(String, String, Vec<Left>)> {
     let st = eravon_vault::store::open_write(i.data, writer, i.now)?;
-    let (new, phrase) = eravon_vault::accounts::new_words_as(i.s, i.seat, "换钥新钥", false, i.now).map_err(|e| Fault::State(e.detail()))?;
+    let labels: Vec<String> = i.s.vault().map_err(|e| Fault::State(e.detail()))?.identities.into_iter().map(|x| x.label).collect();
+    let (new, phrase) = eravon_vault::accounts::new_words_as(i.s, i.seat, &unused_label(&labels, NEW_LABEL), false, i.now).map_err(|e| Fault::State(e.detail()))?;
     eravon_vault::accounts::switch(i.data, i.seat, i.old).map_err(|e| Fault::State(e.detail()))?;
     let b = eravon_vault::onboard::born_added(&st, i.data, &new, eravon_vault::chains::Ground::On(eravon_vault::store::network(i.data, i.old).unwrap_or(k7::default_network().chain_id)), i.now);
     b.own.map_err(|e| Fault::State(e.detail()))?;
@@ -2115,6 +2137,10 @@ fn each_chain(chains: &[OnChain], mut step: impl FnMut(&OnChain) -> R<()>) -> Ve
             step(c).err().map(|f| (Some(c.chain), f))
         })
         .collect()
+}
+
+fn vault_elsewhere(i: &In<'_>) -> Option<String> {
+    eravon_goods::fund::elsewhere(i.data, i.old).filter(|fund| i.s.key_for(fund).is_err())
 }
 
 fn fund_new(w: &Wire, i: &In<'_>, new: &str, done: &mut Done) {

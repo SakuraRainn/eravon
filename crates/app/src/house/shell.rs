@@ -85,6 +85,12 @@ pub struct Toast {
     pub detail: Option<String>,
 }
 
+pub(crate) struct Stands {
+    seat: Seat,
+    prev: Option<Seat>,
+    page: Option<crate::house::seller::Page>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Table {
     #[default]
@@ -355,6 +361,16 @@ impl Shell {
 
     pub fn set_seat(&mut self, s: Seat) {
         self.seat = s;
+    }
+
+    pub(crate) fn stands(&self) -> Stands {
+        Stands { seat: self.seat, prev: self.prev_seat, page: self.seller.page() }
+    }
+
+    pub(crate) fn back_to(&mut self, was: Stands) {
+        self.seat = was.seat;
+        self.prev_seat = was.prev;
+        self.seller.set_page(&Door(()), was.page);
     }
 
     pub fn go(&mut self, to: crate::house::seller::Leave) -> bool {

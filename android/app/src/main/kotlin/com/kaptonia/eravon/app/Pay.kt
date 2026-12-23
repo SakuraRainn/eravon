@@ -631,6 +631,7 @@ fun LapsePage(l: JSONObject?) {
 fun HistoryPage(h: JSONObject?) {
     if (h == null) return
     PageHead(h.optString("title"))
+    h.text("note")?.let { Banner(it, Sym.info, "info", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
     val b = h.obj("body") ?: return
     when (b.optString("state")) {
         "ok" -> KvList(b.arr("rows"))

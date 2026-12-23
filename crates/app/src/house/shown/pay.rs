@@ -249,14 +249,18 @@ pub fn history_title(lang: Lang, who: &str) -> String {
     format!("{} · {}", w(lang, Key::PlHistory), eravon_orders::table::short(who))
 }
 
-pub fn history_out(lang: Lang, who: &str, h: &crate::house::history::Hist, reading: bool) -> Out {
+pub fn history_note(lang: Lang, candidate: bool) -> String {
+    if candidate { w(lang, Key::PlHistoryParty) } else { String::new() }
+}
+
+pub fn history_out(lang: Lang, who: &str, h: &crate::house::history::Hist, reading: bool, candidate: bool) -> Out {
     let body = match history_rows(lang, h) {
         Some(Ok(v)) => obj(vec![("rows", pairs(&v.into_iter().map(|(k, x, _)| (k, x)).collect::<Vec<_>>())), ("state", s("ok"))]),
         Some(Err(e)) => obj(vec![("box", refusal_box(lang, &super::face::line_of(lang, &e), &e)), ("state", s("error"))]),
         None if reading => obj(vec![("state", s("loading"))]),
         None => obj(vec![("state", s("none"))]),
     };
-    obj(vec![("body", body), ("title", s(history_title(lang, who)))])
+    obj(vec![("body", body), ("note", if candidate { s(history_note(lang, true)) } else { Out::Null }), ("title", s(history_title(lang, who)))])
 }
 
 pub fn text_out(lang: Lang, title: &str, sub: &str, goods: bool, seg: Option<&crate::house::case::Segment>, checked: Option<&Result<String, Said>>, picks: bool) -> Out {
@@ -506,7 +510,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
                     Some((_, guild, Ok(ck))) => obj(vec![("kind", s("lapse")), ("lapse", lapse_out(lang, &pl.cand_label(a), guild, &ck))]),
                     _ => obj(vec![("kind", s("lapse"))]),
                 },
-                crate::house::paylink::PlInner::History(a) => obj(vec![("history", history_out(lang, a, &pl.history, sh.house_in_flight(crate::task::Kind::History))), ("kind", s("history"))]),
+                crate::house::paylink::PlInner::History(a) => obj(vec![("history", history_out(lang, a, &pl.history, sh.house_in_flight(crate::task::Kind::History), pl.is_candidate(a))), ("kind", s("history"))]),
             };
             m.push(("inner", x));
         }

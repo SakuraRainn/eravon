@@ -8,6 +8,7 @@ use crate::send::Opts;
 use crate::shared::Wire;
 
 pub const AMOUNT: &str = "E_P7_AMOUNT";
+pub const FEE: &str = "E_P7_FORMER_FEE";
 pub const STALE: &str = "E_P7_STALE";
 
 pub fn p7(token: &str, why: impl Into<String>) -> Fault {
@@ -90,7 +91,7 @@ pub fn run(w: &Wire, from: &str, to: &str, tokens: &[String], eth: bool, base: &
     if eth {
         match ether(w, from, to, base, &mut m, post, still) {
             Ok(leg) => m.moved.push(leg),
-            Err(e) if !m.moved.is_empty() && p7_of(&e) == Some(AMOUNT) => {}
+            Err(e) if !m.moved.is_empty() && matches!(p7_of(&e), Some(AMOUNT | FEE)) => {}
             Err(e) => m.stop = Some(Stop::Eth(e)),
         }
     }
@@ -150,7 +151,7 @@ fn ether(w: &Wire, from: &str, to: &str, base: &Opts, m: &mut Moved, post: &mut 
     };
     let Room { cap, tip, avail, l1, .. } = eth_room(w, &call, gas, &have, base.fees.as_ref())?;
     if avail.is_zero() {
-        return Err(p7(AMOUNT, "留足手续费之后没有可转的 ETH"));
+        return Err(p7(FEE, "留足手续费之后没有可转的 ETH"));
     }
     let o = Opts { gas_limit: Some(gas), fees: Some((cap, tip)), wait: base.wait, nonce: None, l1_fee: Some(l1), via: base.via.clone() };
     if !still() {

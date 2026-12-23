@@ -241,7 +241,7 @@ pub fn shown(sh: &crate::shell::Shell) -> Vec<(&'static str, Out)> {
         .map(|(chain, b)| {
             let (held, whole) = former_held(chain, b, lang);
             let head = if many { format!("{} · {}", eravon_orders::table::short(&b.address), chain_said(sh, chain)) } else { eravon_orders::table::short(&b.address) };
-            obj(vec![("address", s(b.address.clone())), ("chainId", Out::N(chain)), ("head", s(head)), ("held", s(held)), ("sendable", Out::B(idle && open.contains(&chain))), ("whole", s(whole))])
+            obj(vec![("address", s(b.address.clone())), ("chainId", Out::N(chain)), ("head", s(head)), ("held", s(held)), ("sendable", Out::B(idle && !b.fee_unread && open.contains(&chain))), ("whole", s(whole))])
         })
         .collect();
     m.push(("formers", Out::A(formers)));

@@ -151,6 +151,7 @@ pub(super) fn bundle_publish(c: &Ctx, f: &Flags, fingerprint: &str) -> R<Out> {
                         }
                     }
                     m.push(("txs", Out::A(k.rows)));
+                    m.extend(super::goods::vault_said(c, &w, &who));
                 }
                 m.push(("link", sv.link.clone().map_or(Out::Null, Out::S)));
                 m.push(("sent", Out::B(posted || !sending && sv.link.is_some())));

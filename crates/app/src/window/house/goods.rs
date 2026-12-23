@@ -71,7 +71,7 @@ impl Win {
                         let r = g.lead_row();
                         let name = if r.name.trim().is_empty() { t(crate::house::i18n::Key::GoodsUnnamed) } else { r.name.clone() };
                         let price = if r.price.is_empty() { "—".to_string() } else { format!("{} {}", r.price, token_shown(r.chain, lang, &r.token)) };
-                        let (word, tone) = group_word(lang, g.state, g.count, g.total);
+                        let (word, tone) = group_word(lang, g.state, g.count, g.total, g.pieces.iter().any(|p| p.state == g.state && p.row.posted_before));
                         let names = if r.cands.is_empty() { "—".to_string() } else { r.cands.join(&t(crate::house::i18n::Key::ListJoin)) };
                         table::Row { cells: vec![table::Cell::Text({
                             let body = crate::house::seller::goods::list_line(&eravon_goods::refs::read(&r.description).body);
@@ -117,7 +117,7 @@ impl Win {
         let sending: Vec<String> = self.shell.desk.sh.seller.goods.as_ref().and_then(|g| g.pass.as_ref()).map(|p| match p {
             crate::house::seller::Pass::Gas { rows, .. } => rows.iter().map(|r| r.id.clone()).collect(),
         }).unwrap_or_default();
-        let (word, tone) = group_word(lang, s.state.0, s.state.1, s.state.2);
+        let (word, tone) = group_word(lang, s.state.0, s.state.1, s.state.2, s.pieces.iter().any(|p| p.state == s.state.0 && p.view.as_ref().is_ok_and(|x| x.row.posted_before)));
         let pills = if !sending.is_empty() && s.state.0 == eravon_goods::goods::PieceState::Unsent { Vec::new() } else { vec![hero_pill(&word, tone)] };
         self.hero_keys(ui, &name, &format!("{} · {price}", t(crate::house::i18n::Key::NavGoods)), &pills);
         if !v.row.draft && v.editing {
@@ -140,7 +140,7 @@ impl Win {
                 let copied = card::form(ui, |ui, f| {
                     for p in &s.pieces {
                         let title = chain_said(p.chain);
-                        let (word, tone) = piece_word(lang, p.state);
+                        let (word, tone) = piece_word(lang, p.state, p.view.as_ref().is_ok_and(|x| x.row.posted_before));
                         let Ok(pv) = &p.view else {
                             let e = p.view.as_ref().err().cloned().unwrap_or_else(|| crate::house::seller::Said::bad("E_APP_SCRIPT", String::new()));
                             let _ = f.line(ui, None, &title, &crate::house::refusal::line(lang, &e.name, &e.detail), false, false, c(C::Ink), |_| ());
@@ -180,7 +180,7 @@ impl Win {
                         });
                     }
                     for w in &s.waiting {
-                        let (word, tone) = piece_word(lang, eravon_goods::goods::PieceState::Waiting);
+                        let (word, tone) = piece_word(lang, eravon_goods::goods::PieceState::Waiting, false);
                         let _ = f.line(ui, None, &chain_said(*w), "", false, false, c(C::Ink), |ui| {
                             if key::key(ui, &t(crate::house::i18n::Key::GoodsPublishHere), Role::Primary, true).clicked() {
                                 act = Some(crate::house::seam::STEP_PD_EDIT);
@@ -943,6 +943,9 @@ impl Win {
                     if !owed.is_empty() {
                         states::note_box(ui, &format!("{} · {}", t(K::GoodsDepositShort), owed.join("\n")));
                     }
+                    for line in crate::house::seller::goods::vaults_said(lang, &crate::house::seller::goods::vaults_of(&rows), &name_on) {
+                        states::note_box(ui, &line);
+                    }
                     for c in &per {
                         card::form(ui, |ui, f| {
                             f.summary(ui, Glyph::Globe, card::Tint::Blue, &name_on(c.chain), None, &crate::house::i18n::filln(K::ChainNumbered, &[&c.chain.to_string()]), |_| ());
@@ -1138,16 +1141,17 @@ fn period_row(ui: &mut egui::Ui, cells: [&mut String; 3], bad: [bool; 3], end: b
     });
 }
 
-pub(super) fn piece_word(lang: crate::lang::Lang, st: eravon_goods::goods::PieceState) -> (String, eravon_ui::palette::Tone) {
-    group_word(lang, st, 1, 1)
+pub(super) fn piece_word(lang: crate::lang::Lang, st: eravon_goods::goods::PieceState, before: bool) -> (String, eravon_ui::palette::Tone) {
+    group_word(lang, st, 1, 1, before)
 }
 
-pub(super) fn group_word(lang: crate::lang::Lang, st: eravon_goods::goods::PieceState, count: usize, total: usize) -> (String, eravon_ui::palette::Tone) {
+pub(super) fn group_word(lang: crate::lang::Lang, st: eravon_goods::goods::PieceState, count: usize, total: usize, before: bool) -> (String, eravon_ui::palette::Tone) {
     use crate::house::i18n::Key as K;
     use eravon_goods::goods::PieceState as P;
     use eravon_ui::palette::Tone;
     let (one, many, tone) = match st {
         P::FeesNew => (K::GoodsFeesNewTitle, K::GoodsNFeesNew, Tone::Warn),
+        P::Unsent if before => (K::RelistStateReady, K::GoodsNAgain, Tone::Warn),
         P::Unsent => (K::GoodsUnsent, K::GoodsNUnsent, Tone::Warn),
         P::Unrevoked => (K::GoodsUnrevoked, K::GoodsNUnrevoked, Tone::Warn),
         P::ToSign => (K::GoodsPending, K::GoodsNToSign, Tone::Warn),

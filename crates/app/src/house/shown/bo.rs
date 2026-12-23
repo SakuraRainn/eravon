@@ -668,7 +668,7 @@ fn inner_out(sh: &crate::shell::Shell, o: &Open, r: &BRow, inner: crate::house::
     match inner {
         Inner::Judge(tab) => obj(vec![("bench", super::case::bench_out(lang, tab, o, r, &coin)), ("kind", s("judge")), ("tab", Out::N(u64::from(tab)))]),
         Inner::Docs(tab) => obj(vec![("docs", super::case::papers_out(lang, tab, o.papers.as_ref(), &goods(r, lang), &r.row.number, &coin)), ("kind", s("docs")), ("tab", Out::N(u64::from(tab)))]),
-        Inner::History => obj(vec![("history", super::pay::history_out(lang, &r.seller, &o.history, sh.house_in_flight(crate::task::Kind::History))), ("kind", s("history"))]),
+        Inner::History => obj(vec![("history", super::pay::history_out(lang, &r.seller, &o.history, sh.house_in_flight(crate::task::Kind::History), false)), ("kind", s("history"))]),
         Inner::Lapse => {
             let lapse = o.bench.as_ref().and_then(|b| b.as_ref().ok()).and_then(|b| {
                 let q = b.quote.as_ref().ok()?;

@@ -179,7 +179,10 @@ fn has_key(s: &eravon_vault::session::Session, address: &str) -> bool {
 }
 
 pub fn signed(s: &eravon_vault::session::Session, address: &str, text: &str) -> R<String> {
-    s.sign_text_for(address, text).map(|b| eravon::hexfmt::encode(&b)).map_err(crate::home::down)
+    let sig = s.sign_text_for(address, text).map(|b| eravon::hexfmt::encode(&b)).map_err(crate::home::down)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let _ = eravon_vault::store::change_identity(s.data(), address, |t| t.note_signed_out(address, now));
+    Ok(sig)
 }
 
 pub const IS_PROVE_SAYS: (&str, &str) = ("这是地址证明链接,请直接点开或用 address-prove", "This is an address proof link; open it, or use address-prove");

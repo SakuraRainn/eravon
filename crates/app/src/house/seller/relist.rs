@@ -115,7 +115,7 @@ pub fn period(data: &str, addr: &str, now: u64, f: &Field, signer: &eravon_goods
     let chains = HouseChains { data, addr, key, live: &live };
     let held = rl::held_by_orders(data, addr);
     let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &[], held: &held }, &picked);
-    Some(if rep.all_done() { Said::ok(&crate::house::i18n::filln(crate::house::i18n::Key::RelistAutoDoneN, &[&rep.done.len().to_string()])) } else { first_bad(&rep).unwrap_or_else(|| Said::ok("")) })
+    Some(if rep.all_done() { done_said(crate::house::i18n::Key::RelistAutoDoneN, &rep) } else { first_bad(&rep).unwrap_or_else(|| Said::ok("")) })
 }
 
 pub fn sweep_wanted(data: &str, addr: &str) -> bool {
@@ -180,7 +180,7 @@ impl Goods {
         let chains = HouseChains { data, addr, key, live: &live };
         let held = rl::held_by_orders(data, addr);
         let rep = rl::run(&rl::Run { data, me: addr, make: &make, chains: &chains, fees_seen: &shown, held: &held }, &refs);
-        u.said = Some(if rep.all_done() { Said::ok(&crate::house::i18n::filln(crate::house::i18n::Key::RelistDoneN, &[&rep.done.len().to_string()])) } else { first_bad(&rep).unwrap_or_else(|| Said::ok("")) });
+        u.said = Some(if rep.all_done() { done_said(crate::house::i18n::Key::RelistDoneN, &rep) } else { first_bad(&rep).unwrap_or_else(|| Said::ok("")) });
         u.report = Some(rep);
         u.items = rl::items(data, addr).unwrap_or_default();
         self.reload(data, addr);
@@ -193,6 +193,12 @@ impl Goods {
         }
     }
 
+}
+
+fn done_said(k: crate::house::i18n::Key, rep: &rl::Report) -> Said {
+    let mut line = vec![crate::house::i18n::filln(k, &[&rep.done.len().to_string()])];
+    line.extend(super::goods::vaults_said(crate::lang::lang(), &rep.vaults(), &|c| crate::house::coin::chain_name(c, None)));
+    Said::ok(&line.join(" · "))
 }
 
 fn first_bad(rep: &rl::Report) -> Option<Said> {

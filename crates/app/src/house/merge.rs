@@ -423,7 +423,7 @@ mod tests {
     }
 
     fn goods_row(id: &str) -> eravon_goods::goods::Row {
-        eravon_goods::goods::Row { id: id.into(), name: "lamp".into(), description: String::new(), price: "1".into(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: Vec::new(), series: None, chain: 1, group: id.into(), every: false, created: 0, revoked: false, revoking: false, editing: false, fees_new: false, company: false, fault: None }
+        eravon_goods::goods::Row { id: id.into(), name: "lamp".into(), description: String::new(), price: "1".into(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 0, listed: true, pending: Vec::new(), series: None, chain: 1, group: id.into(), every: false, created: 0, revoked: false, posted_before: false, revoking: false, editing: false, fees_new: false, company: false, fault: None }
     }
 
     #[test]

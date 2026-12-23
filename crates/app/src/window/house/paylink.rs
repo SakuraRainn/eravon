@@ -54,7 +54,7 @@ impl Win {
                     super::casepages::lapse_page(ui, &crate::house::shown::order::label_of(&self.shell.desk.cand_names.2, a, Some(pl.cand_label(a))), guild, &ck);
                 }
             }
-            crate::house::paylink::PlInner::History(a) => super::history::page(ui, lang, "pl-history", a, &pl.history, self.shell.house_in_flight(crate::task::Kind::History)),
+            crate::house::paylink::PlInner::History(a) => super::history::page(ui, lang, "pl-history", a, &pl.history, self.shell.house_in_flight(crate::task::Kind::History), pl.is_candidate(a)),
         }
     }
 

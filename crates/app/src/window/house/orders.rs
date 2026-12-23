@@ -276,7 +276,7 @@ impl Win {
                 super::casepages::papers_page(ui, tab, os.open.papers.as_ref(), &goods, &number, &coin, &names)
             }
             Inner::History => {
-                super::history::page(ui, lang, "order-history", &r.buyer, &os.open.history, self.shell.house_in_flight(crate::task::Kind::History));
+                super::history::page(ui, lang, "order-history", &r.buyer, &os.open.history, self.shell.house_in_flight(crate::task::Kind::History), false);
                 None
             }
             Inner::Lapse => {

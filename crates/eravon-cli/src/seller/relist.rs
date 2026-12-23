@@ -68,6 +68,9 @@ pub fn done_out(d: &rl::Done) -> Out {
             m.push(("nextTx", x.next_tx.clone().map_or(Out::Null, Out::S)));
             m.push(("ok", Out::B(true)));
             m.push(("revoked", Out::A(x.revoked.iter().map(|t| Out::S(t.clone())).collect())));
+            if let Some(held) = x.vault {
+                m.push(("vaultRegistered", held.map_or(Out::Null, Out::B)));
+            }
         }
         Err((n, w)) => {
             m.push(("ok", Out::B(false)));
@@ -181,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_product_the_update_could_not_send_counts_as_not_done_and_one_held_by_orders_does_not() {
-        let moved = |done: bool| rl::Moved { link: None, next_tx: None, revoked: Vec::new(), held: Vec::new(), done };
+        let moved = |done: bool| rl::Moved { link: None, next_tx: None, revoked: Vec::new(), held: Vec::new(), done, vault: None };
         let rep = rl::Report {
             done: vec![
                 rl::Done { id: "p1".into(), chain: 1, got: Ok(moved(true)) },
@@ -192,6 +195,11 @@ mod tests {
         };
         assert_eq!(super::undone_of(&rep), vec![("p3".to_string(), "E_RELIST_GAS".to_string(), "no gas".to_string())], "victim: a seller told the products were updated while one was never sent; one still held by open orders waits and is not a failure");
         let s = String::from_utf8(eravon_literals::json::write(&crate::answer::undone("S1", &super::undone_of(&rep), Vec::new()))).unwrap_or_default();
+        let posted = rl::Done { id: "p4".into(), chain: 10, got: Ok(rl::Moved { vault: Some(Some(false)), ..moved(true) }) };
+        let line = |d: &rl::Done| String::from_utf8(eravon_literals::json::write(&super::done_out(d))).unwrap_or_default();
+        assert!(line(&posted).contains(r#""vaultRegistered":false"#), "victim: a seller whose product was put up again for a vault that cannot take the deposit");
+        assert!(!line(&rep.done[0]).contains("vaultRegistered"), "the seller's own key is the vault: nothing to register");
+        assert_eq!(rl::Report { done: vec![posted, rep.done[0].clone()], gas: Vec::new() }.vaults(), vec![(10, Some(false))]);
         assert!(s.contains(r#""downToken":"E_RELIST_GAS""#) && s.contains(r#""layer":"S1""#), "{s}");
     }
 }

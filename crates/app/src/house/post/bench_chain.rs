@@ -19,6 +19,8 @@ pub(crate) mod stub {
         pub down: bool,
         pub asked: usize,
         pub natives: Vec<(String, u128)>,
+        pub base_fee: Option<u64>,
+        pub headless: bool,
         pub methods: Vec<String>,
     }
 
@@ -81,7 +83,11 @@ pub(crate) mod stub {
             return t.rekeyed.iter().find(|(was, _)| addr(was) == asked).map_or(asked, |(_, now)| addr(now));
         }
         if is(&eravon_terms::derive::keccak(b"getEthBalance(address)")) {
-            return format!("{:064x}", 1_000_000_000_000_000_000u64);
+            let who = format!("0x{}", hex(data.get(16..36).unwrap_or(&[0; 20])).trim_start_matches("0x"));
+            return format!("{:064x}", t.natives.iter().find(|(a, _)| *a == who).map_or(1_000_000_000_000_000_000, |(_, n)| *n));
+        }
+        if is(&eravon_terms::derive::keccak(b"getBasefee()")) {
+            return word(0);
         }
         (0..8).map(|_| word(0)).collect()
     }
@@ -157,7 +163,8 @@ pub(crate) mod stub {
         match method.as_str() {
             "eth_chainId" => "\"0x1\"".to_string(),
             "eth_blockNumber" => format!("\"0x{:x}\"", 0x40 + t.mined),
-            "eth_getBlockByNumber" | "eth_getBlockByHash" => format!("{{\"baseFeePerGas\":\"0x3b9aca00\",\"hash\":\"0x{}\",\"number\":\"0x{:x}\",\"parentHash\":\"0x{}\",\"timestamp\":\"0x{AT:x}\"}}", "ab".repeat(32), 0x40 + t.mined, "aa".repeat(32)),
+            "eth_getBlockByNumber" if t.headless && first != "latest" => "null".to_string(),
+            "eth_getBlockByNumber" | "eth_getBlockByHash" => format!("{{\"baseFeePerGas\":\"0x{:x}\",\"hash\":\"0x{}\",\"number\":\"0x{:x}\",\"parentHash\":\"0x{}\",\"timestamp\":\"0x{AT:x}\"}}", t.base_fee.unwrap_or(1_000_000_000), "ab".repeat(32), 0x40 + t.mined, "aa".repeat(32)),
             "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".to_string(),
             "eth_getCode" if first == p.instance => format!("\"{}\"", hex(&eravon_terms::derive::runtime(eravon_literals::constants::STANDARD_TABLE.logic))),
             "eth_getCode" => "\"0x\"".to_string(),

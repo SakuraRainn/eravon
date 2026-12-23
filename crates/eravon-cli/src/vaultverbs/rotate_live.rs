@@ -380,6 +380,28 @@ mod tests {
     }
 
     #[test]
+    fn a_new_key_made_beside_another_takes_a_name_no_identity_here_has() {
+        let of = |labels: &[&str]| rotate::unused_label(&labels.iter().map(|l| l.to_string()).collect::<Vec<_>>(), "k");
+        assert_eq!(of(&["a"]), "k");
+        assert_eq!(of(&["a", "k"]), "k 2");
+        assert_eq!(of(&["k", "K 2", " k 3 "]), "k 4", "victim: one with five rows of one name in the menu, who takes payment on the wrong one");
+    }
+
+    #[test]
+    fn a_key_that_signed_in_to_a_site_has_been_used_and_its_change_is_told_on_chain() {
+        let a = Node::start(1);
+        let h = home(&[&a]);
+        let reach = Reach::default();
+        let i = In { data: &h.data, s: &h.s, reach: &reach, seat: Seat::Buyer, old: &h.buyer, now: NOW, let_expire: &[], revoke: &[], coins: Some(&[]), sends: &BOTH_SEATS };
+        assert_eq!(rotate::used_on_chain(&i, Seat::Buyer, &h.buyer), rotate::Trace::Unused);
+        crate::deskops::web::signed(&h.s, &h.buyer, "sign in to site.example").expect("signed");
+        assert!(matches!(rotate::used_on_chain(&i, Seat::Buyer, &h.buyer), rotate::Trace::Used(_)), "victim: one whose account at a site hangs on a key changed without a word on chain");
+        assert_eq!(rotate::used_on_chain(&i, Seat::Seller, &h.seller), rotate::Trace::Unused, "the other key never signed in");
+        let kept = eravon_vault::store::read_identity(&h.data, &h.buyer).expect("reads");
+        assert!(kept.has_signed_out(&h.buyer) && !String::from_utf8_lossy(&kept.seal()).contains("site.example"), "which site is not kept");
+    }
+
+    #[test]
     fn a_change_left_at_the_first_step_on_every_chain_finishes_here_when_the_key_was_never_used() {
         let a = Node::start(1);
         let h = home(&[&a]);

@@ -474,7 +474,7 @@ mod group_tests {
     }
 
     fn row(id: &str, chain: u64, group: &str) -> Row {
-        Row { id: id.into(), name: String::new(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 1, listed: true, pending: Vec::new(), series: None, chain, group: group.into(), every: false, created: 1, revoked: false, revoking: false, editing: false, fees_new: false, company: false, fault: None }
+        Row { id: id.into(), name: String::new(), description: String::new(), price: String::new(), token: String::new(), draft: false, cands: Vec::new(), version: 1, updated: 1, listed: true, pending: Vec::new(), series: None, chain, group: group.into(), every: false, created: 1, revoked: false, revoking: false, editing: false, fees_new: false, company: false, fault: None, posted_before: false }
     }
 
     #[test]
@@ -524,6 +524,23 @@ mod group_tests {
         assert_eq!(gs.len(), 1);
         let _ = pieces_of(&at.data, &at.me, "p-old").expect("找得到");
         assert_eq!(file("p-old"), before, "reading an old record writes not a byte");
+    }
+
+    #[test]
+    fn a_product_that_was_on_the_board_is_known_as_such_when_its_next_version_waits() {
+        let at = home(&[1]);
+        let s = eravon_vault::store::open_write(&at.data, "goods-test", NOW).expect("writable");
+        for (id, posted) in [("p-sold", true), ("p-new", false)] {
+            let mut d = Draft::default();
+            d.name = id.into();
+            s.put(&at.me, Kind::Product, id, &[(field::DRAFT.to_string(), "false".into()), (field::VERSION.to_string(), "2".into()), (field::PENDING.to_string(), POST.into())], &[(PART_DRAFT.to_string(), d.seal())], NOW).expect("kept");
+            let fields = if posted { vec![(field::POSTED_TX.to_string(), "0xab".to_string())] } else { Vec::new() };
+            s.put(&at.me, Kind::Payload, &listing_id(id, 1), &fields, &[(PART_LISTING.to_string(), br#"{"chainId":1,"v":"eravon.listing/1"}"#.to_vec())], NOW).expect("the first version");
+        }
+        drop(s);
+        let rows = list(&at.data, &at.me, "").expect("listed");
+        let of = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.posted_before);
+        assert_eq!((of("p-sold"), of("p-new")), (Some(true), Some(false)), "victim: a seller whose product still sells by its earlier link, told it was never published");
     }
 
     #[test]

@@ -351,6 +351,7 @@ fn fetch_all(t: &Auto, table: &Table, store: &mut Store, wanted: &[Want]) -> Res
                 settle(store.keep_logs(rest, *f, got))?;
             }
             Want::Trace(..) => settle(store.fetch(t, table, w))?,
+            Want::BaseFee => {}
         }
     }
     if batched.is_empty() {
@@ -586,7 +587,7 @@ fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
         Err(e) => return kept_fail(out, &p, book, &store, e),
     };
     let agreement = if word == "single" { a2::read::Agreement::Single } else { a2::read::Agreement::Agreed };
-    store.set_head(h, time, agreement, endpoints);
+    store.set_head(h, time, None, agreement, endpoints);
     out.tick = Some(Tick { block: h, chain_time: time, agreement: word, endpoints, at: p.now, pass: None });
     let meta = |w: &str| Meta { block: h, at: p.now, agreement: w.to_string() };
     let read_wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -624,13 +625,23 @@ fn run_in(table: &Table, p: &Plan, prior: Option<Book>) -> Pass {
     }
     let mut last: Option<(Result<Summary, a2::fault::Fault>, std::collections::BTreeSet<String>)> = None;
     let mut fetched: Vec<Want> = Vec::new();
+    let mut header_asked = false;
     for _ in 0..ROUNDS {
         if !p.ticket.live() {
             return fail(out, void());
         }
         let rec = Recall::over(Arc::new(store.clone()));
         let got = recall::within(&rec, || build(&t, table, &p, side, &keys));
-        let wanted = rec.take_wanted();
+        let mut wanted = rec.take_wanted();
+        let fee_wanted = wanted.contains(&Want::BaseFee) && !std::mem::replace(&mut header_asked, true);
+        wanted.retain(|w| *w != Want::BaseFee);
+        let fee = if fee_wanted { eravon_chain::clock::base_fee_at(&t, table, h) } else { None };
+        if fee.is_some() {
+            store.set_head(h, time, fee, agreement, endpoints);
+        }
+        if wanted.is_empty() && fee.is_some() {
+            continue;
+        }
         if wanted.is_empty() {
             last = Some((got, rec.used()));
             break;

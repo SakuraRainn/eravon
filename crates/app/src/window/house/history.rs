@@ -1,8 +1,8 @@
 use super::*;
 
-pub(super) fn page(ui: &mut egui::Ui, lang: crate::house::i18n::Lang, id: &str, who: &str, h: &crate::house::history::Hist, reading: bool) {
+pub(super) fn page(ui: &mut egui::Ui, lang: crate::house::i18n::Lang, id: &str, who: &str, h: &crate::house::history::Hist, reading: bool, candidate: bool) {
     let t = |k: crate::house::i18n::Key| crate::house::i18n::get(lang, k).0;
-    Win::hero(ui, &crate::house::shown::pay::history_title(lang, who), "", &[]);
+    Win::hero(ui, &crate::house::shown::pay::history_title(lang, who), &crate::house::shown::pay::history_note(lang, candidate), &[]);
     match crate::house::shown::pay::history_rows(lang, h) {
         Some(Ok(rows)) => {
             card::form(ui, |ui, f| {

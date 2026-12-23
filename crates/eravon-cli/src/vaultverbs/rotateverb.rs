@@ -115,6 +115,7 @@ fn list_rows(l: &Checklist) -> Vec<(&'static str, Out)> {
         ("refunds", Out::A(l.refunds.iter().map(|(id, st)| Out::O(vec![("id", Out::S(id.clone())), seat(st)])).collect())),
         ("refused", Out::A(l.refused.iter().map(|(st, n, w)| Out::O(vec![("name", Out::S(n.clone())), seat(st), ("why", Out::S(w.clone()))])).collect())),
         ("usedOnChain", judged(&l.judged)),
+        ("vaultsToRegister", Out::A(l.vaults.iter().map(|(c, f)| Out::O(vec![("chainId", Out::N(*c)), ("fund", Out::S(f.clone()))])).collect())),
         ("terms", Out::A(l.terms.iter().map(|(id, c, h, _, st)| Out::O(vec![("chainId", Out::N(*c)), ("id", Out::S(id.clone())), seat(st), ("termsHash", Out::S(hex(h)))])).collect())),
         ("txs", Out::N(l.txs)),
         ("txsAtMost", Out::N(l.txs_most)),

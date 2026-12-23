@@ -904,3 +904,34 @@ fn the_windows_way_out_is_the_setting_whatever_a_command_through_the_door_came_w
     assert!(seen.lock().expect("seen").iter().any(|h| h == "node.invalid"), "the command goes by the proxy it came with: {v:?}");
     assert_eq!(way(), eravon_net::Choice::Off, "and the window keeps to its own");
 }
+
+#[test]
+fn a_former_keys_dust_leaves_the_windows_wallet_and_what_can_move_has_its_button() {
+    if !alone(&name("a_former_keys_dust_leaves_the_windows_wallet_and_what_can_move_has_its_button"), FLAG) {
+        return;
+    }
+    let mut s = Door::open("door-dust", Seat::Buyer);
+    let former = format!("0x{}", "d1".repeat(20));
+    eravon_vault::store::change_identity(&s.d.b.data, &s.d.b.me, |t| t.former.push(former.clone())).expect("a former key");
+    let mut rows = |held: u128, base: u64, headless: bool| {
+        s.d.chain.on(|t| (t.natives, t.base_fee, t.headless, t.methods) = (vec![(former.clone(), held)], Some(base), headless, Vec::new()));
+        s.sh.load_wallet();
+        for _ in 0..2 {
+            s.quiet();
+            s.sh.refresh_for(crate::house::refresh::Cause::Key, None);
+        }
+        s.quiet();
+        assert!(s.sh.desk.sh.failed_any().is_none(), "a header not read fails no round: {:?}", s.sh.desk.sh.failed_any());
+        let asked = s.d.chain.on(|t| std::mem::take(&mut t.methods));
+        assert!(asked.iter().all(|m| m != "eth_feeHistory" && m != "eth_gasPrice"), "no fee is asked by a refresh: {asked:?}");
+        let w = s.sh.desk.sh.wallet.clone().expect("the wallet page");
+        w.purses.iter().flat_map(|p| p.formers.iter()).map(|b| (b.native.clone().ok(), b.fee_unread)).collect::<Vec<_>>()
+    };
+    let (gwei, some) = (1_000_000_000u64, 500_000_000_000_000u128);
+    let row = |held: u128, unread: bool| vec![(Some(held.to_string()), unread)];
+    assert_eq!(rows(some, gwei, false), row(some, false), "victim: one whose refund to a former key is told as not read yet, with nothing to press");
+    assert_eq!(rows(19_435_332_000, gwei, false), Vec::new(), "victim: one shown a row on a former key whose every press is refused");
+    assert_eq!(rows(some, 30 * gwei, false), Vec::new(), "victim: one on a costly day pressing for what covers the tip and not the base fee");
+    assert_eq!(rows(some, gwei, true), row(some, true), "a header no node gave is a fee not read, never a fee of nothing");
+    assert_eq!(rows(some, gwei, false), row(some, false), "and the next round that reads it has the button again");
+}
